@@ -139,7 +139,7 @@ export async function makeSolver(canvas, onError) {
       uniform.set([...touch.start,...touch.end,...touch.force,1,0],68+i*8);
     });
     uniform.set([config.vectors?1:0,config.transport===false?0:1,config.threshold??.50,config.colorRate??0],100);
-    uniform.set([config.cellDiffusion??.4,config.implicit?1:0,0,0],104);
+    uniform.set([config.cellDiffusion??.4,config.implicit?1:0,config.film??0,config.filmThickness??480],104);
     uniform.set([config.phaseR??.31,config.phaseG??.52,config.phaseB??.57,config.selfAdvection===false?0:1],108);
     uniform.set([config.bloomKnee??.55,config.bloomRadius??.78,config.rayLength??.72,config.rayFalloff??1.25],112);
     uniform.set([config.sunX??.50,config.sunY??.27,config.rayOcclusion??1,optical.samples],116);

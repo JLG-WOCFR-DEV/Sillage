@@ -10,6 +10,7 @@ const ranges={
     ["exposure","Luminosité",.25,2,.05,1,"%"],
     ["colorRate","Cycle des couleurs",0,2,.05,0,"×"]
   ],
+  filmRanges:[["film","Iridescence",0,1,.01,0,"%"],["filmThickness","Épaisseur du film",120,1100,10,480," nm"]],
   bloomRanges:[
     ["bloom","Intensité du halo",0,2,.05,1,"%"],["threshold","Seuil lumineux",0,1.5,.05,.5,"%"],
     ["bloomKnee","Douceur du seuil",0,1,.05,.55,"%"],["bloomRadius","Étendue du halo",0,1,.02,.78,"%"]
@@ -56,7 +57,7 @@ export function setupSettings(config,onChange,onPresetScene){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
   const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled"];
-  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2]};
+  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3]};
   function restore(saved){
     Object.assign(config,defaults);
     custom=[...palettes.mineral];
@@ -104,6 +105,7 @@ export function setupSettings(config,onChange,onPresetScene){
     el("background").value=config.background;el("particles").value=config.particles;el("particleSlider").value=config.particles;
     highlight("quality",config.quality);
     highlight("mode",config.mode);
+    el("filmGroup").hidden=config.mode!==5;
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
     el("field").textContent=el("experiment").value?"COMPARAISON":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION"][config.mode];
     const profile=qualityProfiles[config.quality];
@@ -186,8 +188,11 @@ export function setupSettings(config,onChange,onPresetScene){
   };
   el("defaults").onclick=()=>{Object.assign(config,defaults);custom=[...palettes.mineral];sync();save();};
   sync();
-  return overrides=>{
+  const apply=overrides=>{
     if(overrides){Object.assign(config,overrides);sync();save();}
     else refreshColors();
   };
+  apply.snapshot=snapshot;
+  apply.restore=values=>{restore(values);sync();save();};
+  return apply;
 }

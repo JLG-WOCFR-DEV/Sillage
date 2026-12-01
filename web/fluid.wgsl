@@ -351,7 +351,12 @@ fn shade(uv:vec2f)->vec3f {
     let reflection=reflect(vec3f(0,0,-1),n);
     let glint=pow(max(0.0,dot(reflection,normalize(vec3f(-.55,-.4,.9)))),14.0);
     let rim=pow(1.0-n.z,1.8);
-    return coverage*(.78*tint+cfg.optics.w*(glint*vec3f(.95,.91,.85)+rim*spectrum(phase+.19)));
+    // Three wavelength samples of thin-film interference at a water/air interface.
+    let cosFilm=sqrt(1.0-(1.0-n.z*n.z)/(1.33*1.33));
+    let path=2.0*1.33*cfg.diffusionLab.w*(.62+.38*min(depth,2.4))*cosFilm;
+    let interference=.5-.5*cos(6.283185*path/vec3f(650,530,460));
+    let surface=mix(.78*tint,(.23+.98*interference)*(.52+.48*tint),cfg.diffusionLab.z);
+    return coverage*(surface+cfg.optics.w*(glint*vec3f(.95,.91,.85)+rim*spectrum(phase+.19)));
   }
   if(cfg.flags.y==1){
     let edge=1.0-exp(-12.0*length(grad));

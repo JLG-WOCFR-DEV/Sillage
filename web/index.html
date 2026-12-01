@@ -24,11 +24,12 @@
         <button data-scene="0" data-name="Confluence" aria-pressed="true"><img src="confluence.webp" alt=""><span>Confluence<small>Courants croisés</small></span></button>
         <button data-scene="1" data-name="Marée polaire" aria-pressed="false"><img src="polaire.webp" alt=""><span>Marée polaire<small>Nappes latérales</small></span></button>
         <button data-scene="2" data-name="Incandescence" aria-pressed="false"><img src="incandescence.webp" alt=""><span>Incandescence<small>Panaches ascendants</small></span></button>
-        <label for="looks">Variations</label><select id="looks"><option value="">Choisir un rendu…</option></select>
+        <button id="surprise">Surprends-moi</button><label for="looks">Variations</label><select id="looks"><option value="">Choisir un rendu…</option></select>
         <label for="experiment">Laboratoire comparatif</label><select id="experiment"><option value="">Choisir un phénomène…</option></select>
       </nav>
     </div>
     <div class="transport">
+      <button id="record" class="glass" title="Enregistrer une vidéo">REC</button>
       <button id="capture" class="glass" title="Enregistrer le rendu en PNG">PNG ↓</button>
       <button id="step" class="glass square" title="Avancer de 1/60 s" aria-label="Avancer de 1/60 s" hidden>▸│</button>
       <button id="reset" class="glass square" title="Recommencer" aria-label="Recommencer">↺</button>
@@ -36,6 +37,7 @@
       <button id="stir" class="light" title="Brasser le fluide"><span aria-hidden="true">∿</span> Brasser</button>
     </div>
   </div>
+  <button id="exitZen" class="glass" hidden>Quitter Zen</button>
   <aside id="settings" hidden aria-labelledby="inspectorTitle">
     <header><h2 id="inspectorTitle">Réglages</h2><button id="closeSettings" class="close" aria-label="Fermer les réglages">×</button></header>
     <div class="sections" role="group" aria-label="Catégorie de réglages">
@@ -49,7 +51,7 @@
         <label class="form-label" for="palette">Palette</label>
         <select id="palette"><option value="scene">Palette de la scène</option><option value="mineral">Minérale</option><option value="boreal">Boréale</option><option value="ember">Braise</option><option value="orchid">Orchidée</option><option value="graphite">Graphite</option><option value="custom">Personnalisée</option></select>
         <div id="swatches" aria-label="Modifier les huit couleurs de la palette"></div>
-        <fieldset id="cosineGroup" hidden><legend>Phases de la palette cosinus</legend><div id="cosineRanges"></div></fieldset><div id="colorRanges"></div><label class="switch">Relief éclairé<input id="shading" type="checkbox"></label>
+        <fieldset id="filmGroup" hidden><legend>Film nacré</legend><div id="filmRanges"></div></fieldset><fieldset id="cosineGroup" hidden><legend>Phases de la palette cosinus</legend><div id="cosineRanges"></div></fieldset><div id="colorRanges"></div><label class="switch">Relief éclairé<input id="shading" type="checkbox"></label>
         <label class="switch">Couleur de fond<input id="background" type="color"></label><label class="switch">Fond transparent<input id="transparent" type="checkbox"></label>
       </section>
       <section id="effects" hidden>
@@ -58,7 +60,7 @@
           <div id="bloomRanges"></div></fieldset>
         <fieldset><legend>Sunrays</legend>
           <label class="switch">Rayons de lumière<input id="raysEnabled" type="checkbox"></label>
-          <div id="rayRanges"></div></fieldset>
+          <button id="placeSun" class="glass">Placer le soleil sur la scène</button><div id="rayRanges"></div></fieldset>
         <p class="effects-note">Ces effets éclairent le fluide et ses particules dans les vues Pigment, Néon, Vitesse, Fumée, Liquide et Cosinus.</p>
       </section>
       <section id="fluid" hidden>
@@ -70,7 +72,7 @@
         <input id="particles" type="number" min="0" max="200000" step="1" inputmode="numeric">
         <input id="particleSlider" type="range" min="0" max="200000" step="1000" aria-label="Régler le nombre de particules">
         <div class="counts"><button data-count="0">0</button><button data-count="10000">10 k</button><button data-count="50000">50 k</button><button data-count="200000">200 k</button></div>
-        <label for="particleColor" class="form-label">Couleur des traceurs</label><select id="particleColor"><option value="0">Couleurs de la palette</option><option value="1">Ivoire lumineux</option><option value="2">Graphite</option></select>
+        <label for="particleColor" class="form-label">Couleur des traceurs</label><select id="particleColor"><option value="0">Couleurs de la palette</option><option value="1">Ivoire lumineux</option><option value="2">Graphite</option><option value="3">Braises</option></select>
         <div id="tracerRanges"></div>
       </section>
       <section id="quality" hidden>
@@ -82,7 +84,7 @@
         <details id="userPresets"><summary>Mes préréglages</summary><label class="form-label" for="presetName">Nom du préréglage</label><input id="presetName" maxlength="48" placeholder="Mon préréglage"><button id="savePreset" class="glass" disabled>Enregistrer</button><label class="form-label" for="savedPresets">Rappeler un préréglage</label><select id="savedPresets"></select></details>
       </section>
     </div>
-    <footer><button id="defaults">Rétablir les réglages</button></footer>
+    <footer><button id="zen">Zen · H</button><button id="share">Lien</button><button id="defaults">Rétablir les réglages</button></footer>
   </aside>
   <dialog id="credits" aria-labelledby="creditsTitle">
     <header><h2 id="creditsTitle">Crédits de Sillage</h2><form method="dialog"><button class="close" aria-label="Fermer les crédits" autofocus>×</button></form></header>

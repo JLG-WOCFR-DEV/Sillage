@@ -107,3 +107,9 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 #effects legend {font-size:15px;color:var(--text)}
 #effects .switch {margin-bottom:10px}
 .effects-note {font-size:12px;line-height:1.45;color:var(--muted)}
+
+.zen .topbar,.zen .bottom,.zen .case-label,.zen .stage::after{display:none}
+#exitZen{position:absolute;z-index:2;right:var(--pad);top:var(--top);opacity:.28}
+#exitZen:hover,#exitZen:focus-visible{opacity:1}
+.placing-sun canvas{cursor:crosshair}
+#zen,#share{background:transparent;font-size:12px}

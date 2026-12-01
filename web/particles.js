@@ -7,7 +7,7 @@ struct Params {
   style:vec4f, // opacity, palette phase, coloring mode, density masking
   colors:array<vec4f,8>,
 }
-struct Tracer { pos:vec2f, clock:f32, life:f32, history:array<vec2f,4>, ink:f32 }
+struct Tracer { pos:vec2f, clock:f32, life:f32, history:array<vec2f,4>, ink:f32, speed:f32 }
 @group(0) @binding(0) var<uniform> cfg:Params;
 @group(0) @binding(1) var velocity:texture_2d<f32>;
 @group(0) @binding(2) var linearSampler:sampler;
@@ -40,6 +40,7 @@ fn flow(p:vec2f)->vec2f{
    t.pos=clamp(t.pos+dt*flow(t.pos+0.5*dt*flow(t.pos)),vec2f(.0001),vec2f(.9999));
  }
  t.ink=textureSampleLevel(dye,linearSampler,t.pos,0).x;
+ t.speed=length(flow(t.pos));
  moving[i]=t;
 }
 struct Sprite { @builtin(position) pos:vec4f, @location(0) uv:vec2f,@location(1) color:vec4f }
@@ -58,6 +59,7 @@ struct Sprite { @builtin(position) pos:vec4f, @location(0) uv:vec2f,@location(1)
  let u=fract(hash(i+31u)+cfg.style.y)*8.0;let idx=u32(u);
  var color=mix(cfg.colors[idx].rgb,cfg.colors[(idx+1u)%8u].rgb,fract(u));
  if(cfg.style.z==1){color=vec3f(1,.95,.81);}if(cfg.style.z==2){color=vec3f(.13,.16,.22);}
+ if(cfg.style.z==3){let heat=smoothstep(.02,.42,t.speed);color=mix(vec3f(.55,.025,.002),vec3f(3.2,1.35,.14),heat);}
  let fade=(1.0-f32(seg)*.23)*mix(1.0,smoothstep(.02,.84,t.ink),cfg.style.w);
  return Sprite(vec4f(ndc,0,1),corner,vec4f(color,cfg.style.x*fade*min(t.life*4.0,1.0)));
 }
@@ -68,25 +70,35 @@ struct Sprite { @builtin(position) pos:vec4f, @location(0) uv:vec2f,@location(1)
 
 export async function makeTracers(device,format) {
   const shader=device.createShaderModule({label:"Traceurs lagrangiens",code:shaderCode});
-  const [compute,render]=await Promise.all([
+  function spritePipeline(additive){
+    const blend={
+      color:{srcFactor:"src-alpha",dstFactor:additive?"one":"one-minus-src-alpha"},
+      alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}
+    };
+    return device.createRenderPipelineAsync({label:additive?"drawEmbers":"drawTracers",layout:"auto",
+      vertex:{module:shader,entryPoint:"sprite"},fragment:{module:shader,entryPoint:"paint",targets:[{format,blend}]}});
+  }
+  const [compute,render,embers]=await Promise.all([
     device.createComputePipelineAsync({label:"advanceTracers",layout:"auto",compute:{module:shader,entryPoint:"advance"}}),
-    device.createRenderPipelineAsync({label:"drawTracers",layout:"auto",vertex:{module:shader,entryPoint:"sprite"},
-      fragment:{module:shader,entryPoint:"paint",targets:[{format,blend:{
-        color:{srcFactor:"src-alpha",dstFactor:"one-minus-src-alpha"},alpha:{srcFactor:"one",dstFactor:"one-minus-src-alpha"}}}]}})
+    spritePipeline(false),spritePipeline(true)
   ]);
+  let activePipeline=render;
   const params=device.createBuffer({size:176,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const sampler=device.createSampler({minFilter:"linear",magFilter:"linear"});
   const data=new Float32Array(44);
-  let buffer,renderGroup,groups=new WeakMap(),count=0,vertices=6;
+  let buffer,renderGroups=new Map(),groups=new WeakMap(),count=0,vertices=6;
   function update(pass,velocity,ink,config,dt,time,reset,canvas,colors){
     const previous=count;
     count=Math.min(maxParticles,Math.max(0,Math.floor(config.particles??0)));
     if(!count)return;
     if(!buffer){
       buffer=device.createBuffer({label:"positions et historique des traceurs",size:maxParticles*56,usage:GPUBufferUsage.STORAGE});
-      renderGroup=device.createBindGroup({layout:render.getBindGroupLayout(0),entries:[
-        {binding:0,resource:{buffer:params}},{binding:4,resource:{buffer}}]});
+      for(const pipeline of [render,embers]){
+        renderGroups.set(pipeline,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
+          {binding:0,resource:{buffer:params}},{binding:4,resource:{buffer}}]}));
+      }
     }
+    activePipeline=config.particleColor===3?embers:render;
     const trail=config.trail??0;
     vertices=trail>0?24:6;
     data.set([dt,time,count,reset?0:previous,canvas.width,canvas.height,(config.particleSize??1.25)*canvas.width/(canvas.clientWidth||canvas.width),
@@ -102,7 +114,7 @@ export async function makeTracers(device,format) {
   }
   function draw(pass){
     if(!count)return;
-    pass.setPipeline(render);pass.setBindGroup(0,renderGroup);pass.draw(vertices,count);
+    pass.setPipeline(activePipeline);pass.setBindGroup(0,renderGroups.get(activePipeline));pass.draw(vertices,count);
   }
   return {update,draw};
 }
