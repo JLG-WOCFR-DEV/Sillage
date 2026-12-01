@@ -1,0 +1,6 @@
+{
+  "name": "Sillage",
+  "id": "studio.sillage.fluid",
+  "window": { "title": "Sillage · Laboratoire de fluides" },
+  "capabilities": { "application": true, "webview": { "hosts": ["127.0.0.1"] } }
+}

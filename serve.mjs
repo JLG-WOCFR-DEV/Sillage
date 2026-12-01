@@ -1,0 +1,22 @@
+import {createServer} from "node:http";
+import {readFile} from "node:fs/promises";
+const files = new Map([
+  ["/",["index.html","text/html"]],["/style.css",["style.css","text/css"]],
+  ["/settings.js",["settings.js","text/javascript"]],["/app.js",["app.js","text/javascript"]],["/solver.js",["solver.js","text/javascript"]],
+  ...["experiments.js","particles.js"].map(name=>["/"+name,[name,"text/javascript"]]),
+  ["/fluid.wgsl",["fluid.wgsl","text/plain"]],
+  ...["confluence","polaire","incandescence"].map(name=>["/"+name+".webp",[name+".webp","image/webp"]])
+]);
+const server=createServer(async(req,res)=>{
+  const path=req.url.split("?")[0];
+  if(path==="/health"){res.writeHead(200,{"Content-Type":"text/plain"});res.end("sillage-webgpu-v1");return;}
+  if(!files.has(path)){res.writeHead(404);res.end();return;}
+  const [file,type]=files.get(path);
+  try{
+    const body=await readFile(new URL("./web/"+file,import.meta.url));
+    res.writeHead(200,{"Content-Type":type.startsWith("text/")?type+"; charset=utf-8":type,"Cache-Control":"no-store"});res.end(body);
+  }catch{res.writeHead(500);res.end("Lecture impossible");}
+});
+server.on("error",err=>{console.error(err.message);process.exit(1);});
+server.listen(8731,"127.0.0.1",()=>console.log("Sillage · http://127.0.0.1:8731/"));
+

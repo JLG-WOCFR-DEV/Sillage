@@ -1,0 +1,74 @@
+# Sillage — Atelier de fluides
+
+Démo interactive de fluides 2D inspirée de [l’article de Volodymyr Shcherbiuk](https://vlsch.com/blog/fluid-simulation-navier-stokes) et de [sa publication sur X](https://x.com/VL_Shch/status/2127848190577930744).
+
+## Lancement
+
+| Version | Sous Windows | Exécution |
+| --- | --- | --- |
+| WebGPU seule | Double-cliquer sur `Lancer-WebGPU.cmd` | Le navigateur ouvre http://127.0.0.1:8731/ |
+| Fenêtre native | Double-cliquer sur `Lancer-Natif.cmd` | Native Shell 0.7.2, backend GPUI Fast et surface WebGPU dans WebView2 |
+
+Les deux lanceurs utilisent Node.js et partagent le serveur local. Le lanceur natif cible Windows x64 et télécharge, si nécessaire, les deux archives officielles de [Native Shell](https://github.com/longbridge/nsh/releases/tag/v0.7.2). Il vérifie leurs empreintes SHA-256 avant extraction. WebView2 et un pilote graphique prenant en charge WebGPU sont requis pour la fenêtre native.
+
+Pour lancer uniquement le serveur, exécuter `node serve.mjs` depuis ce dossier. Le contenu de `web/` peut aussi être servi directement par un hébergement statique HTTPS.
+
+## Commandes
+
+Glisser sur l’image injecte du pigment et transmet la direction du geste au fluide. Au clavier, donner le focus au canevas avec Tab, utiliser les flèches pour peindre et Espace pour suspendre ou reprendre la simulation.
+
+**Confluence** fait se rencontrer trois jets dans des tourbillons contrarotatifs. **Marée polaire** étire les encres en nappes latérales. **Incandescence** injecte l’encre depuis le bas et ajoute une poussée ascendante dépendante de sa concentration.
+
+La simulation occupe la fenêtre dès l’ouverture. Glisser sur l’image injecte du pigment et de la vitesse. Les surfaces tactiles acceptent jusqu’à cinq contacts simultanés. **Brasser** dessine un geste continu, **Salve de jets** lance quatre impulsions, et **Recommencer** restaure le champ de départ. En pause, **▸│** avance de 1/60 s, ou d’une itération visible dans l’expérience de stabilité. **PNG ↓** enregistre les surfaces de rendu à leur résolution courante, y compris les deux vues du laboratoire.
+
+Un nouveau profil démarre sur **Soie irisée**. Le nom de la scène en bas à gauche donne accès aux trois scènes et aux variations **Poussière boréale**, **Soie irisée**, **Encre sur papier** et **Plasma spectral**. Le bouton **Laboratoire** en haut de la fenêtre ouvre directement les expériences. **Scène libre** permet de revenir à l’atelier.
+
+### Laboratoire
+
+Les deux vues partagent l’état initial, l’horloge et tous les gestes. Dessiner dans l’une agit aussi sur l’autre. Les légendes indiquent la variable comparée.
+
+| Expériences | À observer |
+| --- | --- |
+| Grille de vitesse, injection | Direction des vecteurs et différence entre une impulsion seule et un apport de pigment |
+| Diffusion, stabilité de la diffusion | Étalement de deux taches, puis comparaison cellule par cellule des schémas explicite et implicite. Au coefficient 0,4, le premier pas explicite donne une densité centrale négative, affichée en rouge |
+| Advection, auto-advection | Transport d’un filament par le champ de vitesse, puis transport de la vitesse par elle-même |
+| Projection, divergence résiduelle, mémoire de pression | Effet de la projection sur l’encre et sur la divergence signée. Comparaison de deux solveurs à quatre passes avec et sans réutilisation de la pression |
+| Résolution du pigment | Même grille de vitesse de 128 × 80 et même geste, pigment à 128 × 80 à gauche et 768 × 480 à droite |
+| Confinement des tourbillons, flottabilité thermique | Effet du confinement sur les petites rotations, puis ascension d’une source chauffée face à une encre passive |
+| Bloom, Sunrays | Comparaison synchronisée avec et sans halo ou faisceaux radiaux |
+| Palette cosinus, contours lumineux | Transformation d’une même densité en bandes colorées et en contours néon |
+
+### Réglages en surimpression
+
+| Onglet | Commandes |
+| --- | --- |
+| Couleur | Neuf visualisations, cinq palettes et huit couleurs éditables, phases RVB du cosinus, cycle de couleurs, saturation, luminosité, éclairage, fond et transparence |
+| Effets | Bloom multi-échelle avec seuil progressif, intensité et étendue. Sunrays avec source mobile, intensité, longueur, atténuation et ombre portée par le pigment |
+| Fluide | Vitesse du temps, tourbillons, débit, sources animées, diffusion, dissipation du pigment, amortissement de la vitesse, poussée thermique, refroidissement et pinceau |
+| Particules | Nombre entier de **0 à 200 000 par vue**, rayon, couleur, opacité, lien à la densité d’encre et longueur des filés. Le champ numérique accepte une valeur exacte et le curseur avance par milliers |
+| Qualité | Trois profils, grille de vitesse de 64 × 40 à 512 × 320, itérations et mémoire de pression, projection, vecteurs et préréglages personnels |
+
+Les réglages et la scène sont mémorisés dans le profil local. **Qualité → Mes préréglages** conserve plusieurs configurations nommées. Les comparaisons imposent les paramètres nécessaires au phénomène choisi.
+
+## Calcul
+
+Le même shader WGSL pilote les deux versions. Une grille décalée, par défaut de 320 × 200 cellules, porte les vitesses aux faces. Chaque pas transporte la vitesse, applique les forces et le confinement de vorticité, puis projette la vitesse avec des parois imperméables. Le solveur peut réutiliser la pression au pas suivant. La chaleur est un champ transporté et refroidi qui agit sur la vitesse verticale. La correction de MacCormack pour le pigment est bornée par les quatre cellules donneuses.
+
+| Qualité | Grille du pigment | Itérations de Jacobi | Côté maximal du rendu |
+| --- | --- | --- | --- |
+| Éco | 640 × 400 | 12 | 1 280 px |
+| Équilibrée | 1 280 × 800 | 20 | 2 048 px |
+| Ultra | 2 048 × 1 280 | 32 | 4 096 px |
+
+Au premier lancement, Équilibrée est sélectionnée sur ordinateur et Éco sur les fenêtres de moins de 600 pixels de large. Changer de profil rééchantillonne le pigment sur le GPU et conserve la vitesse, la pression et le temps de simulation. Une baisse de résolution peut lisser les filaments les plus fins.
+
+`native/App.tsx` étend la surface WebView2 à toute la zone cliente de la fenêtre GPUI Fast. `web/settings.js` pilote les commandes en surimpression. `web/solver.js` orchestre les passes GPU et `web/fluid.wgsl` contient les noyaux de calcul et d’affichage.
+
+
+Les traceurs de `web/particles.js` échantillonnent la vitesse avec une intégration au point milieu et conservent quatre positions pour les filés. Leur population est indépendante des textures de vitesse et de pigment.
+
+## Références visuelles
+
+- [Fluid Simulation — From the Navier-Stokes Equations to Code, VlSch](https://vlsch.com/blog/fluid-simulation-navier-stokes)
+- [WebGL Fluid Simulation, Pavel Dobryakov](https://paveldogreat.github.io/WebGL-Fluid-Simulation/)
+- [Forma](https://youtu.be/3gRDa1qe5sk) et [Magic Fluids](https://www.youtube.com/watch?v=XjILd9lIyYw)
