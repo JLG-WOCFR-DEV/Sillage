@@ -22,6 +22,12 @@ const ranges={
   ],
   cosineRanges:[["phaseR","Rouge",0,1,.01,.31,"%"],["phaseG","Vert",0,1,.01,.52,"%"],["phaseB","Bleu",0,1,.01,.57,"%"]],
   cellRanges:[["cellDiffusion","Coefficient par pas",.05,.8,.05,.4,""]],
+  tunnelRanges:[
+    ["inflow","Vitesse d’entrée",10,140,2,70," c/s"],
+    ["viscosity","Viscosité ν",0,0.002,0.00001,0,"nu"],
+    ["obstacleSize","Taille de l’obstacle",0.06,0.28,0.005,0.125,"%"],
+    ["obstacleAngle","Incidence",-35,35,1,12,"deg"]
+  ],
   motionRanges:[
     ["speed","Vitesse du temps",.25,2,.05,1,"×"],
     ["curl","Tourbillons",0,50,1,6,""],
@@ -45,19 +51,30 @@ function formatted(value,unit){
   if(unit==="deg") return value+"°";
   if(unit==="radius") return value.toLocaleString("fr-FR")+" %";
   if(unit==="/s") return value.toLocaleString("fr-FR")+" s⁻¹";
+  if(unit==="nu") return value===0 ? "0" : (value*1e4).toLocaleString("fr-FR",{maximumFractionDigits:2})+"×10⁻⁴";
   return value.toLocaleString("fr-FR")+unit;
 }
 
 export function setupSettings(config,onChange,onPresetScene){
-  const defaults={quality:innerWidth<600?"eco":"standard",palette:"scene",auto:true,mode:0,particles:0,particleColor:0,grid:320,iterations:0,projection:true,vectors:false,shading:true,background:"#020308",transparent:false,bloomEnabled:true,raysEnabled:false};
+  const defaults={
+    quality:innerWidth<600?"eco":"standard",palette:"scene",auto:true,mode:0,particles:0,particleColor:0,
+    grid:320,iterations:0,projection:true,vectors:false,shading:true,background:"#020308",transparent:false,
+    bloomEnabled:true,raysEnabled:false,tunnel:false,obstacle:"none",obstacleText:"SILLAGE",tool:"fluid",
+    pressureSolver:"jacobi",advectionScheme:"euler"
+  };
   const specs=Object.values(ranges).flat();
   for(const spec of specs) defaults[spec[0]]=spec[5];
   let custom=[...palettes.mineral];
   function read(key,fallback){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
-  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled"];
+  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel"];
   const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3]};
+  const stringSelects={
+    obstacle:["none","cylinder","airfoil","text"],
+    pressureSolver:["jacobi","sor","multigrid"],
+    advectionScheme:["euler","rk2","maccormack"]
+  };
   function restore(saved){
     Object.assign(config,defaults);
     custom=[...palettes.mineral];
@@ -75,13 +92,16 @@ export function setupSettings(config,onChange,onPresetScene){
     if([0,1,2,3,4,5,6,7,8].includes(saved.mode)) config.mode=saved.mode;
     for(const key of checks)if(typeof saved[key]==="boolean")config[key]=saved[key];
     for(const [key,allowed] of Object.entries(selects))if(allowed.includes(saved[key]))config[key]=saved[key];
+    for(const [key,allowed] of Object.entries(stringSelects))if(allowed.includes(saved[key]))config[key]=saved[key];
+    if(["fluid","wall","erase"].includes(saved.tool)) config.tool=saved.tool;
+    if(typeof saved.obstacleText==="string" && saved.obstacleText.trim()) config.obstacleText=saved.obstacleText.slice(0,18);
     if(Number.isInteger(saved.particles))config.particles=Math.max(0,Math.min(200000,saved.particles));
     if(/^#[0-9a-f]{6}$/i.test(saved.background))config.background=saved.background;
     if(Array.isArray(saved.custom)&&saved.custom.length===8&&saved.custom.every(c=>/^#[0-9a-f]{6}$/i.test(c))) custom=saved.custom;
   }
   restore(read(storageKey,{}));
   function refreshColors(){
-    config.colors=config.palette==="custom"?custom:palettes[config.palette==="scene"?scenePalettes[config.scene]:config.palette];
+    config.colors=config.palette==="custom"?custom:palettes[config.palette==="scene"?(scenePalettes[config.scene]??"mineral"):config.palette];
     el("palette").value=config.palette;
     [...el("swatches").children].forEach((input,i)=>input.value=config.colors[i]);
   }
@@ -95,6 +115,16 @@ export function setupSettings(config,onChange,onPresetScene){
       button.setAttribute("aria-pressed",String(button.dataset[attr]===String(value)));
     }
   }
+  function updateReynolds(){
+    const out = el("reynoldsValue");
+    if(!out) return;
+    if(!config.tunnel || config.obstacle==="none"){ out.textContent="—"; return; }
+    const uPhys = config.inflow / 200;
+    const lenPhys = config.obstacle==="airfoil" ? config.obstacleSize * 2.4 : config.obstacleSize;
+    if(config.viscosity <= 0){ out.textContent="∞ (non visqueux)"; return; }
+    const re = Math.round((uPhys * lenPhys) / config.viscosity);
+    out.textContent = "Re ≈ " + re.toLocaleString("fr-FR");
+  }
   function sync(){
     refreshColors();
     for(const [key,,,,,,unit] of specs){
@@ -102,15 +132,21 @@ export function setupSettings(config,onChange,onPresetScene){
     }
     for(const key of checks)el(key).checked=config[key];
     for(const key of Object.keys(selects))el(key).value=config[key];
+    for(const key of Object.keys(stringSelects))el(key).value=config[key];
+    el("obstacleText").value=config.obstacleText;
+    el("obstacleTextGroup").hidden=config.obstacle!=="text";
     el("background").value=config.background;el("particles").value=config.particles;el("particleSlider").value=config.particles;
     highlight("quality",config.quality);
     highlight("mode",config.mode);
+    highlight("tool",config.tool);
+    document.body.classList.toggle("painting-wall",config.tool!=="fluid");
     el("filmGroup").hidden=config.mode!==5;
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
     el("field").textContent=el("experiment").value?"COMPARAISON":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION"][config.mode];
     const profile=qualityProfiles[config.quality];
     el("qualityInk").textContent=profile.ink.join(" × ");
-    el("qualityPressure").textContent=config.iterations||profile.pressure;
+    el("qualityPressure").textContent=config.pressureSolver==="multigrid"?(config.retention>0?"1 cycle F":"2 cycles F"):(config.iterations||profile.pressure);
+    updateReynolds();
   }
   for(const [group,controls] of Object.entries(ranges)){
     for(const [key,name,min,max,step,,unit] of controls){
@@ -119,7 +155,7 @@ export function setupSettings(config,onChange,onPresetScene){
       const out=document.createElement("output");out.id=key+"Value";out.htmlFor=key;label.append(out);
       const input=document.createElement("input");
       Object.assign(input,{id:key,type:"range",min,max,step});
-      input.oninput=()=>{config[key]=input.valueAsNumber;out.value=formatted(config[key],unit);onChange();};
+      input.oninput=()=>{config[key]=input.valueAsNumber;out.value=formatted(config[key],unit);updateReynolds();onChange();};
       input.onchange=save;
       row.append(label,input);el(group).append(row);
     }
@@ -134,8 +170,21 @@ export function setupSettings(config,onChange,onPresetScene){
     input.onchange=save;el("swatches").append(input);
   }
   el("palette").onchange=e=>{config.palette=e.target.value;refreshColors();save();};
-  for(const key of checks)el(key).onchange=e=>{config[key]=e.target.checked;save();};
+  for(const key of checks)el(key).onchange=e=>{config[key]=e.target.checked;sync();save();};
   for(const key of Object.keys(selects))el(key).onchange=e=>{config[key]=Number(e.target.value);sync();save();};
+  for(const key of Object.keys(stringSelects))el(key).onchange=e=>{
+    config[key]=e.target.value;
+    if(key==="obstacle"){
+      if(config.obstacle==="text")config.obstacleAngle=0;
+      else if(config.obstacle==="airfoil" && config.obstacleAngle===0)config.obstacleAngle=12;
+    }
+    sync();save();
+  };
+  el("obstacleText").oninput=e=>{config.obstacleText=e.target.value;onChange();};
+  el("obstacleText").onchange=save;
+  for(const button of document.querySelectorAll("[data-tool]")){
+    button.onclick=()=>{config.tool=button.dataset.tool;sync();save();};
+  }
   el("background").oninput=e=>{config.background=e.target.value;onChange();};el("background").onchange=save;
   function setCount(n){config.particles=Math.trunc(Math.max(0,Math.min(200000,n||0)));sync();save();}
   el("particles").onchange=e=>setCount(e.target.valueAsNumber);

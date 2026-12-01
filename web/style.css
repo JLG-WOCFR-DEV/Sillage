@@ -112,4 +112,11 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 #exitZen{position:absolute;z-index:2;right:var(--pad);top:var(--top);opacity:.28}
 #exitZen:hover,#exitZen:focus-visible{opacity:1}
 .placing-sun canvas{cursor:crosshair}
+.painting-wall canvas{cursor:cell}
+.tools-grid{grid-template-columns:repeat(3,1fr);margin-bottom:10px}
+#obstacleText{width:100%;padding:6px 8px;margin-bottom:10px;border:1px solid var(--line);border-radius:6px;background:#292a30;font-size:13px;letter-spacing:.04em}
+#obstacleTextGroup{margin-top:8px}
+#fluid select{margin-bottom:10px}
+.compact-dl{margin:2px 0 10px}.compact-dl div{margin:4px 0}
+#clearWalls{width:100%;min-height:34px;font-size:12px}
 #zen,#share{background:transparent;font-size:12px}

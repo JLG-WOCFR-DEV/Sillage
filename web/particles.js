@@ -5,6 +5,7 @@ struct Params {
   time:vec4f, // step, sim time, active count, first index to initialize
   view:vec4f, // viewport pixels, marker radius in pixels, trail duration
   style:vec4f, // opacity, palette phase, coloring mode, density masking
+  bounds:vec4f, // tunnel (0/1), solidActive (0/1), inflow (ref-cells/s), solidEdited (0/1)
   colors:array<vec4f,8>,
 }
 struct Tracer { pos:vec2f, clock:f32, life:f32, history:array<vec2f,4>, ink:f32, speed:f32 }
@@ -14,22 +15,46 @@ struct Tracer { pos:vec2f, clock:f32, life:f32, history:array<vec2f,4>, ink:f32,
 @group(0) @binding(3) var<storage,read_write> moving:array<Tracer>;
 @group(0) @binding(4) var<storage,read> visible:array<Tracer>;
 @group(0) @binding(5) var dye:texture_2d<f32>;
+@group(0) @binding(6) var solid:texture_2d<f32>;
+
 fn hash(i:u32)->f32{
  var x=i; x=(x^(x>>16u))*0x7feb352du; x=(x^(x>>15u))*0x846ca68bu;
  return f32(x^(x>>16u))/4294967296.0;
 }
+fn sampleSolid(p:vec2f)->vec4f{
+ return textureSampleLevel(solid,linearSampler,clamp(p,vec2f(0.0),vec2f(1.0)),0);
+}
 fn flow(p:vec2f)->vec2f{
+ if(cfg.bounds.x>0.5 && p.x<=0.0){return vec2f(cfg.bounds.z/320.0,0.0);}
+ if(cfg.bounds.y>0.5 && sampleSolid(p).g<=0.0){return vec2f(0.0);}
  let halfCell=.5/vec2f(textureDimensions(velocity));
- return vec2f(textureSampleLevel(velocity,linearSampler,p-vec2f(halfCell.x,0),0).x,
-              textureSampleLevel(velocity,linearSampler,p-vec2f(0,halfCell.y),0).y)/vec2f(320,200);
+ let q=clamp(p,vec2f(0.0),vec2f(1.0));
+ return vec2f(textureSampleLevel(velocity,linearSampler,q-vec2f(halfCell.x,0),0).x,
+              textureSampleLevel(velocity,linearSampler,q-vec2f(0,halfCell.y),0).y)/vec2f(320,200);
+}
+fn spawnFluidPos(seed:u32, atInlet:bool)->vec2f{
+ let margin=0.004;
+ for(var attempt=0u;attempt<12u;attempt++){
+   let s=seed+attempt*1597u;
+   let px=select(hash(s*2u),0.004+0.012*hash(s*2u),atInlet);
+   let py=0.01+0.98*hash(s*2u+1u);
+   let p=vec2f(px,py);
+   if(cfg.bounds.y<0.5 || sampleSolid(p).g>margin){return p;}
+ }
+ return vec2f(0.005,0.05+0.90*hash(seed+991u));
 }
 @compute @workgroup_size(128) fn advance(@builtin(global_invocation_id) id:vec3u){
  let i=id.x;if(i>=u32(cfg.time.z)){return;}
  var t=moving[i];
  let dt=cfg.time.x;
- if(i>=u32(cfg.time.w)||t.life<=0.0){
-   let seed=i+u32(cfg.time.y*997.0)*7477u;
-   t.pos=vec2f(hash(seed*2u),hash(seed*2u+1u));
+ let tunnel=cfg.bounds.x>0.5;
+ let hasSolid=cfg.bounds.y>0.5;
+ let margin=0.004;
+ let needsInit=i>=u32(cfg.time.w)||t.life<=0.0;
+ let seed=i+u32(cfg.time.y*997.0)*7477u+13u;
+ if(needsInit){
+   let atInlet=tunnel && i<u32(cfg.time.w);
+   t.pos=spawnFluidPos(seed,atInlet);
    for(var k=0;k<4;k++){t.history[k]=t.pos;}
    t.clock=0;t.life=7.0+15.0*hash(seed+813u);
  }else if(dt>0){
@@ -37,7 +62,37 @@ fn flow(p:vec2f)->vec2f{
    if(t.clock>=max(.015,cfg.view.w*.10)){
      t.history[3]=t.history[2];t.history[2]=t.history[1];t.history[1]=t.history[0];t.history[0]=t.pos;t.clock=0;
    }
-   t.pos=clamp(t.pos+dt*flow(t.pos+0.5*dt*flow(t.pos)),vec2f(.0001),vec2f(.9999));
+   let mid=t.pos+0.5*dt*flow(t.pos);
+   var nextPos=t.pos+dt*flow(mid);
+   if(tunnel && nextPos.x>=0.996){
+     t.pos=spawnFluidPos(seed+517u,true);
+     for(var k=0;k<4;k++){t.history[k]=t.pos;}
+     t.clock=0;t.life=7.0+15.0*hash(seed+813u);
+   }else{
+     t.pos=clamp(nextPos,vec2f(.0005),vec2f(.9995));
+   }
+ }
+ // Enforce strict obstacle containment (during motion AND live mask editing).
+ if(hasSolid){
+   let s=sampleSolid(t.pos);
+   if(s.g<=margin){
+     let n=s.ba;let len=length(n);
+     var pushed=t.pos;
+     if(len>1e-4){
+       pushed=clamp(t.pos+(n/len)*(margin-s.g+0.002)/vec2f(1.6,1.0),vec2f(.001),vec2f(.999));
+     }
+     if(sampleSolid(pushed).g>margin*0.5){
+       t.pos=pushed;
+       // Clamp history points out of solid so trails never cut across walls.
+       for(var k=0;k<4;k++){
+         if(sampleSolid(t.history[k]).g<=0.0){t.history[k]=t.pos;}
+       }
+     }else{
+       t.pos=spawnFluidPos(seed+2311u,tunnel);
+       for(var k=0;k<4;k++){t.history[k]=t.pos;}
+       t.clock=0;
+     }
+   }
  }
  t.ink=textureSampleLevel(dye,linearSampler,t.pos,0).x;
  t.speed=length(flow(t.pos));
@@ -70,6 +125,9 @@ struct Sprite { @builtin(position) pos:vec4f, @location(0) uv:vec2f,@location(1)
 
 export async function makeTracers(device,format) {
   const shader=device.createShaderModule({label:"Traceurs lagrangiens",code:shaderCode});
+  const diag=await shader.getCompilationInfo();
+  const errs=diag.messages.filter(m=>m.type==="error");
+  if(errs.length)throw Error("particles.wgsl: "+errs.map(e=>e.lineNum+" "+e.message).join("\n"));
   function spritePipeline(additive){
     const blend={
       color:{srcFactor:"src-alpha",dstFactor:additive?"one":"one-minus-src-alpha"},
@@ -83,38 +141,41 @@ export async function makeTracers(device,format) {
     spritePipeline(false),spritePipeline(true)
   ]);
   let activePipeline=render;
-  const params=device.createBuffer({size:176,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  const params=device.createBuffer({size:192,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const sampler=device.createSampler({minFilter:"linear",magFilter:"linear"});
-  const data=new Float32Array(44);
-  let buffer,renderGroups=new Map(),groups=new WeakMap(),count=0,vertices=6;
-  function update(pass,velocity,ink,config,dt,time,reset,canvas,colors){
+  const data=new Float32Array(48);
+  let buffer,renderGroups=new Map(),groups=new WeakMap(),count=0,vertices=6,lastSolid=null;
+  function update(pass,velocity,ink,solidView,config,dt,time,reset,canvas,colors,solidActive,solidChanged){
     const previous=count;
     count=Math.min(maxParticles,Math.max(0,Math.floor(config.particles??0)));
     if(!count)return;
     if(!buffer){
-      buffer=device.createBuffer({label:"positions et historique des traceurs",size:maxParticles*56,usage:GPUBufferUsage.STORAGE});
+      buffer=device.createBuffer({label:"positions et historique des traceurs",size:maxParticles*56,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
       for(const pipeline of [render,embers]){
         renderGroups.set(pipeline,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
           {binding:0,resource:{buffer:params}},{binding:4,resource:{buffer}}]}));
       }
     }
+    if(solidView!==lastSolid){groups=new WeakMap();lastSolid=solidView;}
     activePipeline=config.particleColor===3?embers:render;
     const trail=config.trail??0;
     vertices=trail>0?24:6;
     data.set([dt,time,count,reset?0:previous,canvas.width,canvas.height,(config.particleSize??1.25)*canvas.width/(canvas.clientWidth||canvas.width),
-      trail,config.particleOpacity??.7,(config.phase??0)/360,config.particleColor??0,config.particleInk??.55]);
-    data.set(colors,12);
+      trail,config.particleOpacity??.7,(config.phase??0)/360,config.particleColor??0,config.particleInk??.55,
+      config.tunnel?1:0,solidActive?1:0,config.inflow??70,solidChanged?1:0]);
+    data.set(colors,16);
     device.queue.writeBuffer(params,0,data);
-    if(dt===0&&!reset&&count<=previous)return;
+    if(dt===0&&!reset&&!solidChanged&&count<=previous)return;
     if(!groups.has(velocity))groups.set(velocity,new WeakMap());
     const inkGroups=groups.get(velocity);
     if(!inkGroups.has(ink))inkGroups.set(ink,device.createBindGroup({layout:compute.getBindGroupLayout(0),entries:[
-      {binding:0,resource:{buffer:params}},{binding:1,resource:velocity},{binding:2,resource:sampler},{binding:3,resource:{buffer}},{binding:5,resource:ink}]}));
+      {binding:0,resource:{buffer:params}},{binding:1,resource:velocity},{binding:2,resource:sampler},
+      {binding:3,resource:{buffer}},{binding:5,resource:ink},{binding:6,resource:solidView}]}));
     pass.setPipeline(compute);pass.setBindGroup(0,inkGroups.get(ink));pass.dispatchWorkgroups(Math.ceil(count/128));
   }
   function draw(pass){
     if(!count)return;
     pass.setPipeline(activePipeline);pass.setBindGroup(0,renderGroups.get(activePipeline));pass.draw(vertices,count);
   }
-  return {update,draw};
+  return {update,draw,getBuffer:()=>buffer,getCount:()=>count};
 }

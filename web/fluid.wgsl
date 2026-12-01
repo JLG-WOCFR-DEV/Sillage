@@ -17,10 +17,13 @@ struct Settings {
   background:vec4f,
   contacts:array<vec4f,8>, // 4 additional stroke segments and their impulses
   options:vec4f, // vectors, dye transport, bloom threshold, palette cycling
-  diffusionLab:vec4f, // coefficient per step and implicit scheme
+  diffusionLab:vec4f, // coefficient per step, implicit scheme, film strength, film thickness
   bands:vec4f, // RGB phase offsets and velocity self-advection
   bloomParams:vec4f, // soft knee, scatter radius, ray reach, ray decay
   sun:vec4f, // light origin in viewport coordinates, occlusion, sample count
+  tunnel:vec4f, // tunnel (0/1), inflow (ref-cells/s), kinematic viscosity, vel advection scheme (0/1/2)
+  obstacle:vec4f, // obstacle type (0..3), cx, cy, size (fraction of height)
+  obstacleExtra:vec4f, // angleRad, solidActive (0/1), smokeRake (0/1), reserved
 }
 @group(0) @binding(0) var<uniform> cfg: Settings;
 @group(0) @binding(1) var vel: texture_2d<f32>;
@@ -29,15 +32,51 @@ struct Settings {
 @group(0) @binding(4) var pressure: texture_2d<f32>;
 @group(0) @binding(5) var result: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(6) var linearSampler: sampler;
+@group(0) @binding(7) var solid: texture_2d<f32>;
 
 fn cell(t: texture_2d<f32>, p: vec2i) -> vec4f {
   return textureLoad(t, clamp(p, vec2i(0), vec2i(textureDimensions(t))-1), 0);
 }
+fn isSolidCell(p: vec2i) -> bool {
+  if (cfg.obstacleExtra.y < 0.5) { return false; }
+  let d = vec2i(textureDimensions(solid));
+  if (p.x < 0 || p.y < 0 || p.x >= d.x || p.y >= d.y) { return true; }
+  return textureLoad(solid, p, 0).x > 0.5;
+}
+fn sampleSolid(uv: vec2f) -> vec4f {
+  return textureSampleLevel(solid, linearSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0);
+}
+fn pushOutOfSolid(uv: vec2f, margin: f32) -> vec2f {
+  if (cfg.obstacleExtra.y < 0.5) { return uv; }
+  let s = sampleSolid(uv);
+  if (s.g < margin) {
+    let n = s.ba;
+    let len = length(n);
+    let dir = select(vec2f(0.0), n / len, len > 1e-4);
+    return clamp(uv + dir * (margin - s.g) / vec2f(1.6, 1.0), vec2f(0.0005), vec2f(0.9995));
+  }
+  return uv;
+}
+fn enforceFaceBounds(p: vec2i, dims: vec2i, vIn: vec2f) -> vec2f {
+  let tunnel = cfg.tunnel.x > 0.5;
+  var v = vIn;
+  if (isSolidCell(p)) { return vec2f(0.0); }
+  if ((p.x + 1 == dims.x && !tunnel) || (p.x + 1 < dims.x && isSolidCell(p + vec2i(1, 0)))) {
+    v.x = 0.0;
+  }
+  if (p.y + 1 == dims.y || isSolidCell(p + vec2i(0, 1))) {
+    v.y = 0.0;
+  }
+  return v;
+}
 fn faceVelocity(p: vec2f) -> vec2f {
+  if (cfg.tunnel.x > 0.5 && p.x <= 0.0) { return vec2f(cfg.tunnel.y, 0.0); }
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(p).g <= 0.0) { return vec2f(0.0); }
   // Face values (right, bottom) live half a cell beyond cell centres.
   let texel = 1.0 / vec2f(textureDimensions(vel));
-  return vec2f(textureSampleLevel(vel,linearSampler,p-vec2f(0.5*texel.x,0),0).x,
-               textureSampleLevel(vel,linearSampler,p-vec2f(0,0.5*texel.y),0).y);
+  let q = clamp(p, vec2f(0.0), vec2f(1.0));
+  return vec2f(textureSampleLevel(vel,linearSampler,q-vec2f(0.5*texel.x,0),0).x,
+               textureSampleLevel(vel,linearSampler,q-vec2f(0,0.5*texel.y),0).y);
 }
 // Dye stores optical depth and two transported pigment concentrations.
 fn pigment(depth:f32, mineral:f32, traceAmount:f32)->vec3f {
@@ -48,12 +87,47 @@ fn spin(q: vec2f, center: vec2f, strength:f32, width:f32) -> vec2f {
   let a=strength*exp(-dot(d,d)/width);
   return center+vec2f(cos(a)*d.x-sin(a)*d.y,sin(a)*d.x+cos(a)*d.y);
 }
+// Laminar smoke rake ribbons injected at the wind tunnel inlet.
+fn tunnelSmoke(y: f32) -> vec3f {
+  var depth = 0.0;
+  var mineral = 0.5;
+  var traceVal = 0.5;
+  let cy = cfg.obstacle.z;
+  let span = max(0.09, cfg.obstacle.w * 1.15);
+  // 7 crisp ribbons focused around the obstacle wake plus 2 outer reference streams.
+  for (var i = -4; i <= 4; i++) {
+    let fi = f32(i);
+    let ry = cy + fi * (span * 0.42);
+    let dy = y - ry;
+    let w = select(0.0085, 0.0115, i == 0);
+    let g = exp(-(dy * dy) / (2.0 * w * w));
+    if (g > 0.001) {
+      depth += g * select(1.15, 1.45, abs(i) <= 1);
+      let side = smoothstep(-2.0, 2.0, fi);
+      mineral = mix(mineral, side, clamp(g, 0.0, 1.0));
+      traceVal = mix(traceVal, 0.5 + 0.45 * sin(fi * 1.35), clamp(g, 0.0, 1.0));
+    }
+  }
+  return pigment(min(depth, 1.8), mineral, traceVal);
+}
+
 // Initialize actual dye concentrations and face velocities. Once seeded, the
 // visible ink is carried by the projected field, including during user input.
 @compute @workgroup_size(8,8) fn seedDye(@builtin(global_invocation_id) id: vec3u) {
   let dims=textureDimensions(result);
   if (any(id.xy>=dims)) {return;}
   let uv=(vec2f(id.xy)+0.5)/vec2f(dims);
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(uv).g <= 0.0) {
+    textureStore(result, id.xy, vec4f(0.0));
+    return;
+  }
+  if (cfg.tunnel.x > 0.5) {
+    // Seed laminar filaments reaching partway toward the obstacle for immediate feedback.
+    let reach = smoothstep(0.24, 0.04, uv.x);
+    let ink = tunnelSmoke(uv.y) * reach;
+    textureStore(result, id.xy, vec4f(ink, 0.0));
+    return;
+  }
   if(cfg.physics.x>0){
     let p=(uv-.5)*vec2f(1.6,1);
     let dot1=exp(-dot(p-vec2f(-.12,.011),p-vec2f(-.12,.011))*390.0);
@@ -121,11 +195,28 @@ fn current(q:vec2f,t:f32)->vec2f{
 @compute @workgroup_size(8,8) fn seedVelocity(@builtin(global_invocation_id) id: vec3u) {
   let dims=textureDimensions(result);
   if(any(id.xy>=dims)){return;}
-  let q=((vec2f(id.xy)+0.5)/vec2f(dims)-0.5)*vec2f(1.6,1);
+  let p = vec2i(id.xy);
+  let uv = (vec2f(id.xy)+0.5)/vec2f(dims);
+  let q = (uv-0.5)*vec2f(1.6,1);
+  if (cfg.tunnel.x > 0.5) {
+    var flow = vec2f(cfg.tunnel.y, 0.0);
+    // Tiny localized transverse kick right behind an obstacle at t=0 triggers
+    // natural Hopf bifurcation cleanly without biasing steady-state Strouhal frequency.
+    if (cfg.obstacleExtra.y > 0.5) {
+      let wakeCenter = (vec2f(cfg.obstacle.y, cfg.obstacle.z) - 0.5) * vec2f(1.6, 1.0) + vec2f(cfg.obstacle.w * 0.85, 0.0);
+      let dw = q - wakeCenter;
+      let sigma2 = max(0.002, cfg.obstacle.w * cfg.obstacle.w * 0.45);
+      flow.y += 0.04 * cfg.tunnel.y * exp(-dot(dw, dw) / sigma2);
+    }
+    flow = enforceFaceBounds(p, vec2i(dims), flow);
+    textureStore(result, id.xy, vec4f(flow, 0.0, 1.0));
+    return;
+  }
   var flow=current(q,0);
   if(cfg.physics.x==1){flow=vortex(q,820,.080)+vec2f(8,0);}
   if(cfg.physics.x==4){flow=350.0*q*exp(-dot(q,q)*15.0)+vortex(q,370,.096);}
   if(cfg.physics.x==2 || cfg.physics.x==3 || cfg.physics.x==5){flow=vec2f(0);}
+  flow = enforceFaceBounds(p, vec2i(dims), flow);
   textureStore(result,id.xy,vec4f(flow,0,1));
 }
 struct Jet { origin:vec2f, axis:vec2f, width:f32, extent:f32 }
@@ -152,17 +243,89 @@ fn brushCoordinates(uv:vec2f,start:vec2f,end:vec2f)->vec2f{
   let nearest=clamp(dot(offset,path)/max(dot(path,path),0.000001),0.0,1.0);
   return (offset-path*nearest)/cfg.step.w;
 }
+fn traceVel(pos: vec2f, dt: f32) -> vec2f {
+  let unit = 1.0 / vec2f(320.0, 200.0);
+  let v0 = faceVelocity(pos);
+  if (cfg.tunnel.w < 0.5) {
+    return pos - cfg.bands.w * dt * unit * v0;
+  }
+  let mid = pos - 0.5 * cfg.bands.w * dt * unit * v0;
+  return pos - cfg.bands.w * dt * unit * faceVelocity(mid);
+}
+fn sampleUAtFace(tex: texture_2d<f32>, pos: vec2f, h: vec2f) -> f32 {
+  if (cfg.tunnel.x > 0.5 && pos.x <= 0.0) { return cfg.tunnel.y; }
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(pos).g <= 0.0) { return 0.0; }
+  return textureSampleLevel(tex, linearSampler, clamp(pos - vec2f(0.5 * h.x, 0.0), vec2f(0.0), vec2f(1.0)), 0).x;
+}
+fn sampleVAtFace(tex: texture_2d<f32>, pos: vec2f, h: vec2f) -> f32 {
+  if (cfg.tunnel.x > 0.5 && pos.x <= 0.0) { return 0.0; }
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(pos).g <= 0.0) { return 0.0; }
+  return textureSampleLevel(tex, linearSampler, clamp(pos - vec2f(0.0, 0.5 * h.y), vec2f(0.0), vec2f(1.0)), 0).y;
+}
+
+// Forward RK2 predictor pass for MacCormack velocity advection (scheme == 2).
+@compute @workgroup_size(8,8) fn predictVelocity(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(result);
+  if (any(id.xy >= dims)) { return; }
+  let p = vec2i(id.xy);
+  let h = 1.0 / vec2f(dims);
+  let uv = (vec2f(id.xy) + 0.5) * h;
+  let dt = cfg.step.x;
+  let backX = traceVel(uv + vec2f(0.5 * h.x, 0.0), dt);
+  let backY = traceVel(uv + vec2f(0.0, 0.5 * h.y), dt);
+  let v = enforceFaceBounds(p, vec2i(dims), vec2f(sampleUAtFace(vel, backX, h), sampleVAtFace(vel, backY, h)));
+  textureStore(result, id.xy, vec4f(v, 0.0, 1.0));
+}
+
 @compute @workgroup_size(8,8) fn advectVelocity(@builtin(global_invocation_id) id: vec3u) {
   let dims=textureDimensions(result);
   if(any(id.xy>=dims)){return;}
+  let p = vec2i(id.xy);
   let h=1.0/vec2f(dims);
   let uv=(vec2f(id.xy)+0.5)*h;
   let dt=cfg.step.x;
-  let unit=1.0/vec2f(320,200);
-  let backX=uv-cfg.bands.w*dt*unit*faceVelocity(uv+vec2f(h.x*0.5,0));
-  let backY=uv-cfg.bands.w*dt*unit*faceVelocity(uv+vec2f(0,h.y*0.5));
-  var v=vec2f(textureSampleLevel(vel,linearSampler,backX,0).x,textureSampleLevel(vel,linearSampler,backY,0).y)*exp(-cfg.optics.x*dt);
-  if(cfg.flags.z>0 && cfg.physics.x==0){
+  let faceX = uv + vec2f(0.5 * h.x, 0.0);
+  let faceY = uv + vec2f(0.0, 0.5 * h.y);
+  let backX = traceVel(faceX, dt);
+  let backY = traceVel(faceY, dt);
+  var v = vec2f(sampleUAtFace(vel, backX, h), sampleVAtFace(vel, backY, h));
+
+  // MacCormack correction with 4-donor min/max limiter when scheme == 2.
+  if (cfg.tunnel.w > 1.5) {
+    let pred = cell(aux, p).xy;
+    let cur = cell(vel, p).xy;
+    let revX = traceVel(faceX, -dt);
+    let revY = traceVel(faceY, -dt);
+    let rev = vec2f(sampleUAtFace(aux, revX, h), sampleVAtFace(aux, revY, h));
+    let corr = pred + 0.5 * (cur - rev);
+
+    let bxUv = clamp(backX - vec2f(0.5 * h.x, 0.0), vec2f(0.0), vec2f(1.0));
+    let px = vec2i(floor(bxUv * vec2f(dims) - 0.5));
+    let ux00 = cell(vel, px).x; let ux10 = cell(vel, px + vec2i(1, 0)).x;
+    let ux01 = cell(vel, px + vec2i(0, 1)).x; let ux11 = cell(vel, px + vec2i(1, 1)).x;
+    var uMin = min(min(ux00, ux10), min(ux01, ux11));
+    var uMax = max(max(ux00, ux10), max(ux01, ux11));
+    if (cfg.tunnel.x > 0.5 && backX.x <= 0.0) { uMin = min(uMin, cfg.tunnel.y); uMax = max(uMax, cfg.tunnel.y); }
+    if (cfg.obstacleExtra.y > 0.5 && sampleSolid(backX).g <= 0.0) { uMin = min(uMin, 0.0); uMax = max(uMax, 0.0); }
+
+    let byUv = clamp(backY - vec2f(0.0, 0.5 * h.y), vec2f(0.0), vec2f(1.0));
+    let py = vec2i(floor(byUv * vec2f(dims) - 0.5));
+    let vy00 = cell(vel, py).y; let vy10 = cell(vel, py + vec2i(1, 0)).y;
+    let vy01 = cell(vel, py + vec2i(0, 1)).y; let vy11 = cell(vel, py + vec2i(1, 1)).y;
+    var vMin = min(min(vy00, vy10), min(vy01, vy11));
+    var vMax = max(max(vy00, vy10), max(vy01, vy11));
+    if (cfg.obstacleExtra.y > 0.5 && sampleSolid(backY).g <= 0.0) { vMin = min(vMin, 0.0); vMax = max(vMax, 0.0); }
+
+    // Fall back to RK2 near boundaries or solids to avoid stencil overshoot.
+    let nearEdge = (backX.x <= h.x || backX.x >= 1.0 - h.x || backY.y <= h.y || backY.y >= 1.0 - h.y);
+    let nearSolid = (cfg.obstacleExtra.y > 0.5 && (sampleSolid(faceX).g < 2.0 * h.y || sampleSolid(faceY).g < 2.0 * h.y));
+    if (!nearEdge && !nearSolid) {
+      v = vec2f(clamp(corr.x, uMin, uMax), clamp(corr.y, vMin, vMax));
+    }
+  }
+
+  v *= exp(-cfg.optics.x * dt);
+  if(cfg.flags.z>0 && cfg.physics.x==0 && cfg.tunnel.x < 0.5){
     let drift=current((uv-0.5)*vec2f(1.6,1),cfg.step.y);
     v+=(drift-v)*(1.0-exp(-0.54*dt));
     for(var i=0u;i<3u;i++){
@@ -186,15 +349,131 @@ fn brushCoordinates(uv:vec2f,start:vec2f,end:vec2f)->vec2f{
     let q=brushCoordinates(uv,stroke.xy,stroke.zw);
     v+=dt*cfg.dynamics.z*exp(-dot(q,q)*.84)*(6.4*motion.xy+180.0*vec2f(-q.y,q.x));
   }
+  v = enforceFaceBounds(p, vec2i(dims), v);
   textureStore(result,id.xy,vec4f(v,0,1));
 }
+
+// Implicit viscous velocity diffusion: (I - alpha * Laplacian) u* = u_rhs.
+// Binding 1 (vel) = fixed RHS u_0, Binding 3 (aux) = current iterate u^(k).
+// Enforces no-slip ghost (-u) across solid obstacles and free-slip on tunnel top/bottom walls.
+@compute @workgroup_size(8,8) fn diffuseVelocity(@builtin(global_invocation_id) id: vec3u) {
+  let dims = vec2i(textureDimensions(result));
+  if (any(id.xy >= vec2u(dims))) { return; }
+  let p = vec2i(id.xy);
+  if (isSolidCell(p)) {
+    textureStore(result, id.xy, vec4f(0.0, 0.0, 0.0, 1.0));
+    return;
+  }
+  let tunnel = cfg.tunnel.x > 0.5;
+  let inflow = cfg.tunnel.y;
+  let alpha = cfg.tunnel.z * cfg.step.x * f32(dims.y) * f32(dims.y);
+  let rhsV = cell(vel, p).xy;
+
+  // --- U component at right face (x + 1/2, y) ---
+  var uOut = 0.0;
+  let uActive = (p.x + 1 < dims.x && !isSolidCell(p + vec2i(1, 0))) || (p.x + 1 == dims.x && tunnel);
+  if (uActive) {
+    var sumU = 0.0;
+    var diagU = 0.0;
+    // Left neighbor u(x-1/2, y)
+    if (p.x == 0) {
+      sumU += select(0.0, inflow, tunnel);
+      diagU += alpha;
+    } else if (isSolidCell(p - vec2i(1, 0))) {
+      diagU += alpha;
+    } else {
+      sumU += cell(aux, p - vec2i(1, 0)).x;
+      diagU += alpha;
+    }
+    // Right neighbor u(x+3/2, y)
+    if (p.x + 1 == dims.x) {
+      // Open outlet: Neumann du/dx = 0 (contributes 0 to diag & sum)
+    } else if ((p.x + 2 == dims.x && !tunnel) || (p.x + 2 < dims.x && isSolidCell(p + vec2i(2, 0)))) {
+      diagU += alpha;
+    } else {
+      sumU += cell(aux, p + vec2i(1, 0)).x;
+      diagU += alpha;
+    }
+    // Top neighbor u(x+1/2, y-1)
+    if (p.y == 0) {
+      if (!tunnel) { diagU += 2.0 * alpha; } // free-slip in tunnel, no-slip in closed box
+    } else if (isSolidCell(p + vec2i(0, -1)) || (p.x + 1 < dims.x && isSolidCell(p + vec2i(1, -1)))) {
+      // No-slip ghost u_ghost = -u_c right at solid wall
+      diagU += 2.0 * alpha;
+    } else {
+      sumU += cell(aux, p + vec2i(0, -1)).x;
+      diagU += alpha;
+    }
+    // Bottom neighbor u(x+1/2, y+1)
+    if (p.y + 1 == dims.y) {
+      if (!tunnel) { diagU += 2.0 * alpha; }
+    } else if (isSolidCell(p + vec2i(0, 1)) || (p.x + 1 < dims.x && isSolidCell(p + vec2i(1, 1)))) {
+      diagU += 2.0 * alpha;
+    } else {
+      sumU += cell(aux, p + vec2i(0, 1)).x;
+      diagU += alpha;
+    }
+    uOut = (rhsV.x + alpha * sumU) / (1.0 + diagU);
+  }
+
+  // --- V component at bottom face (x, y + 1/2) ---
+  var vOut = 0.0;
+  let vActive = (p.y + 1 < dims.y) && !isSolidCell(p + vec2i(0, 1));
+  if (vActive) {
+    var sumV = 0.0;
+    var diagV = 0.0;
+    // Left neighbor v(x-1, y+1/2)
+    if (p.x == 0) {
+      // Prescribed inlet v = 0 (or closed wall v = 0)
+      diagV += 2.0 * alpha;
+    } else if (isSolidCell(p + vec2i(-1, 0)) || isSolidCell(p + vec2i(-1, 1))) {
+      diagV += 2.0 * alpha;
+    } else {
+      sumV += cell(aux, p + vec2i(-1, 0)).y;
+      diagV += alpha;
+    }
+    // Right neighbor v(x+1, y+1/2)
+    if (p.x + 1 == dims.x) {
+      if (!tunnel) { diagV += 2.0 * alpha; } // Neumann dv/dx = 0 at open outlet
+    } else if (isSolidCell(p + vec2i(1, 0)) || isSolidCell(p + vec2i(1, 1))) {
+      diagV += 2.0 * alpha;
+    } else {
+      sumV += cell(aux, p + vec2i(1, 0)).y;
+      diagV += alpha;
+    }
+    // Top neighbor v(x, y-1/2)
+    if (p.y == 0 || isSolidCell(p + vec2i(0, -1))) {
+      diagV += alpha;
+    } else {
+      sumV += cell(aux, p + vec2i(0, -1)).y;
+      diagV += alpha;
+    }
+    // Bottom neighbor v(x, y+3/2)
+    if (p.y + 2 >= dims.y || isSolidCell(p + vec2i(0, 2))) {
+      diagV += alpha;
+    } else {
+      sumV += cell(aux, p + vec2i(0, 1)).y;
+      diagV += alpha;
+    }
+    vOut = (rhsV.y + alpha * sumV) / (1.0 + diagV);
+  }
+
+  textureStore(result, id.xy, vec4f(uOut, vOut, 0.0, 1.0));
+}
+
 fn centred(p:vec2i)->vec2f {
+  if (isSolidCell(p)) { return vec2f(0.0); }
+  let tunnel = cfg.tunnel.x > 0.5;
   let v=cell(vel,p).xy;
-  return 0.5*(v+vec2f(cell(vel,p-vec2i(1,0)).x,cell(vel,p-vec2i(0,1)).y));
+  let uL = select(cell(vel,p-vec2i(1,0)).x, select(0.0, cfg.tunnel.y, tunnel), p.x == 0);
+  let vT = select(cell(vel,p-vec2i(0,1)).y, 0.0, p.y == 0);
+  return 0.5*(v+vec2f(uL, vT));
 }
 @compute @workgroup_size(8,8) fn curlField(@builtin(global_invocation_id) id:vec3u){
   if(any(id.xy>=textureDimensions(result))){return;}
-  let p=vec2i(id.xy); let x=vec2i(1,0); let y=vec2i(0,1);
+  let p=vec2i(id.xy);
+  if (isSolidCell(p)) { textureStore(result, p, vec4f(0.0, 0.0, 0.0, 1.0)); return; }
+  let x=vec2i(1,0); let y=vec2i(0,1);
   let c=0.5*(centred(p+x).y-centred(p-x).y-centred(p+y).x+centred(p-y).x);
   textureStore(result,p,vec4f(c,0,0,1));
 }
@@ -205,31 +484,20 @@ fn centred(p:vec2i)->vec2f {
   let g=vec2f(abs(cell(aux,p+x).x)-abs(cell(aux,p-x).x),abs(cell(aux,p+y).x)-abs(cell(aux,p-y).x));
   let n=g/max(length(g),0.001);
   var v=clamp(cell(vel,p).xy+cfg.step.x*(0.32*cfg.step.z)*cell(aux,p).x*vec2f(n.y,-n.x),vec2f(-210),vec2f(210));
-  if(id.x+1==dims.x){v.x=0;} if(id.y+1==dims.y){v.y=0;}
+  v = enforceFaceBounds(p, vec2i(dims), v);
   textureStore(result,p,vec4f(v,0,1));
-}
-@compute @workgroup_size(8,8) fn divergence(@builtin(global_invocation_id) id:vec3u){
-  if(any(id.xy>=textureDimensions(result))){return;}
-  let p=vec2i(id.xy); let v=cell(vel,p).xy;
-  let left=select(cell(vel,p-vec2i(1,0)).x,0.0,p.x==0);
-  let top=select(cell(vel,p-vec2i(0,1)).y,0.0,p.y==0);
-  textureStore(result,p,vec4f(v.x-left+v.y-top,0,0,1));
-}
-@compute @workgroup_size(8,8) fn jacobi(@builtin(global_invocation_id) id:vec3u){
-  if(any(id.xy>=textureDimensions(result))){return;}
-  let p=vec2i(id.xy); let x=vec2i(1,0); let y=vec2i(0,1);
-  let sum=cell(pressure,p-x).x+cell(pressure,p+x).x+cell(pressure,p-y).x+cell(pressure,p+y).x;
-  textureStore(result,p,vec4f((sum-cell(aux,p).x)*0.25,0,0,1));
-}
-@compute @workgroup_size(8,8) fn project(@builtin(global_invocation_id) id:vec3u){
-  if(any(id.xy>=textureDimensions(result))){return;}
-  let p=vec2i(id.xy); let center=cell(pressure,p).x;
-  let grad=vec2f(cell(pressure,p+vec2i(1,0)).x,cell(pressure,p+vec2i(0,1)).x)-center;
-  textureStore(result,p,vec4f(cell(vel,p).xy-grad,0,1));
 }
 fn trace(uv:vec2f,dt:f32)->vec2f{
   let h=cfg.options.y/vec2f(320,200);
-  return uv-dt*h*faceVelocity(uv-0.5*dt*h*faceVelocity(uv));
+  let p = uv-dt*h*faceVelocity(uv-0.5*dt*h*faceVelocity(uv));
+  return pushOutOfSolid(p, 0.0025);
+}
+fn sampleDyeAt(t: texture_2d<f32>, p: vec2f) -> vec4f {
+  if (cfg.tunnel.x > 0.5) {
+    if (p.x <= 0.0) { return vec4f(tunnelSmoke(p.y) * cfg.obstacleExtra.z, 0.0); }
+    if (p.x >= 1.0) { return vec4f(0.0); }
+  }
+  return textureSampleLevel(t, linearSampler, clamp(p, vec2f(0.0), vec2f(1.0)), 0);
 }
 @compute @workgroup_size(8,8) fn transferDye(@builtin(global_invocation_id) id:vec3u){
   let dims=textureDimensions(result);
@@ -237,30 +505,66 @@ fn trace(uv:vec2f,dt:f32)->vec2f{
   let uv=(vec2f(id.xy)+0.5)/vec2f(dims);
   textureStore(result,id.xy,textureSampleLevel(dye,linearSampler,uv,0));
 }
+@compute @workgroup_size(8,8) fn clearSolidVelocity(@builtin(global_invocation_id) id:vec3u){
+  let dims=textureDimensions(result);
+  if(any(id.xy>=dims)){return;}
+  let p=vec2i(id.xy);
+  textureStore(result,id.xy,vec4f(enforceFaceBounds(p,vec2i(dims),cell(vel,p).xy),0,1));
+}
+@compute @workgroup_size(8,8) fn clearSolidDye(@builtin(global_invocation_id) id:vec3u){
+  let dims=textureDimensions(result);
+  if(any(id.xy>=dims)){return;}
+  let uv=(vec2f(id.xy)+0.5)/vec2f(dims);
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(uv).g <= 0.0) {
+    textureStore(result, id.xy, vec4f(0.0));
+  } else {
+    textureStore(result, id.xy, cell(dye, vec2i(id.xy)));
+  }
+}
 @compute @workgroup_size(8,8) fn predictDye(@builtin(global_invocation_id) id:vec3u){
   let dims=textureDimensions(result);
   if(any(id.xy>=dims)){return;}
   let uv=(vec2f(id.xy)+0.5)/vec2f(dims);
-  textureStore(result,id.xy,textureSampleLevel(dye,linearSampler,trace(uv,cfg.step.x),0));
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(uv).g <= 0.0) {
+    textureStore(result, id.xy, vec4f(0.0));
+    return;
+  }
+  textureStore(result,id.xy,sampleDyeAt(dye, trace(uv,cfg.step.x)));
 }
 @compute @workgroup_size(8,8) fn advectDye(@builtin(global_invocation_id) id:vec3u){
   let dims=textureDimensions(result);
   if(any(id.xy>=dims)){return;}
   let uv=(vec2f(id.xy)+0.5)/vec2f(dims); let dt=cfg.step.x;
-  // MacCormack correction limited to the four donors to avoid ringing.
-  let pos=vec2i(floor(trace(uv,dt)*vec2f(dims)-0.5));
-  let a=cell(dye,pos).rgb; let b=cell(dye,pos+vec2i(1,0)).rgb;
-  let c0=cell(dye,pos+vec2i(0,1)).rgb; let d=cell(dye,pos+vec2i(1,1)).rgb;
-  let reversed=textureSampleLevel(aux,linearSampler,trace(uv,-dt),0).rgb;
-  let corrected=cell(aux,vec2i(id.xy)).rgb+0.5*(cell(dye,vec2i(id.xy)).rgb-reversed);
-  var c=clamp(corrected,min(min(a,b),min(c0,d)),max(max(a,b),max(c0,d)))*exp(-cfg.dynamics.x*dt);
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(uv).g <= 0.0) {
+    textureStore(result, id.xy, vec4f(0.0));
+    return;
+  }
+  let traced = trace(uv, dt);
+  var c = vec3f(0.0);
+  if (cfg.tunnel.x > 0.5 && (traced.x <= 0.0 || traced.x >= 1.0)) {
+    c = sampleDyeAt(dye, traced).rgb;
+  } else {
+    // MacCormack correction limited to the four donors to avoid ringing.
+    let pos=vec2i(floor(clamp(traced, vec2f(0.0), vec2f(1.0))*vec2f(dims)-0.5));
+    let a=cell(dye,pos).rgb; let b=cell(dye,pos+vec2i(1,0)).rgb;
+    let c0=cell(dye,pos+vec2i(0,1)).rgb; let d=cell(dye,pos+vec2i(1,1)).rgb;
+    let reversed=sampleDyeAt(aux, trace(uv,-dt)).rgb;
+    let corrected=cell(aux,vec2i(id.xy)).rgb+0.5*(cell(dye,vec2i(id.xy)).rgb-reversed);
+    c=clamp(corrected,min(min(a,b),min(c0,d)),max(max(a,b),max(c0,d)));
+  }
+  c *= exp(-cfg.dynamics.x*dt);
   var heat=cell(aux,vec2i(id.xy)).a*exp(-cfg.physics.w*dt);
+  if (cfg.tunnel.x > 0.5 && cfg.obstacleExtra.z > 0.5 && uv.x < 0.032) {
+    let rakeMask = smoothstep(0.032, 0.008, uv.x);
+    let rakeInk = tunnelSmoke(uv.y) * cfg.dynamics.y;
+    c = mix(c, max(c, rakeInk), rakeMask * min(1.0, dt * 32.0));
+  }
   if(cfg.physics.x==5 && cfg.flags.z>0){
     let fromJet=(uv-vec2f(.5+.08*sin(.9*cfg.step.y),.70))*vec2f(1.6,1);
     let dose=dt*5.0*exp(-dot(fromJet,fromJet)*920.0);
     heat+=dose;c+=pigment(dose,.62,.3);
   }
-  if(cfg.flags.z>0 && cfg.physics.x==0){
+  if(cfg.flags.z>0 && cfg.physics.x==0 && cfg.tunnel.x < 0.5){
     for(var i=0u;i<3u;i++){
       let k=f32(i);let local=jetCoordinates(uv,emitter(k));
       let filaments=0.5+0.5*cos(9.0*local.y+0.85*sin(local.x*3.1+cfg.step.y*0.65));
@@ -289,11 +593,20 @@ fn trace(uv:vec2f,dt:f32)->vec2f{
   let dims=textureDimensions(result);
   if(any(id.xy>=dims)){return;}
   let uv=(vec2f(id.xy)+.5)/vec2f(dims);
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(uv).g <= 0.0) {
+    textureStore(result, id.xy, vec4f(0.0));
+    return;
+  }
   let r=sqrt(4.0*cfg.physics.y*cfg.step.x)/vec2f(320,200);
   let x=vec2f(r.x,0);let y=vec2f(0,r.y);
-  let sum=textureSampleLevel(dye,linearSampler,uv-x,0)+textureSampleLevel(dye,linearSampler,uv+x,0)
-         +textureSampleLevel(dye,linearSampler,uv-y,0)+textureSampleLevel(dye,linearSampler,uv+y,0);
-  textureStore(result,id.xy,sum*.25);
+  let center = textureSampleLevel(dye,linearSampler,uv,0);
+  let pL = select(uv-x, uv, cfg.obstacleExtra.y > 0.5 && sampleSolid(uv-x).g <= 0.0);
+  let pR = select(uv+x, uv, cfg.obstacleExtra.y > 0.5 && sampleSolid(uv+x).g <= 0.0);
+  let pT = select(uv-y, uv, cfg.obstacleExtra.y > 0.5 && sampleSolid(uv-y).g <= 0.0);
+  let pB = select(uv+y, uv, cfg.obstacleExtra.y > 0.5 && sampleSolid(uv+y).g <= 0.0);
+  let sum=textureSampleLevel(dye,linearSampler,pL,0)+textureSampleLevel(dye,linearSampler,pR,0)
+         +textureSampleLevel(dye,linearSampler,pT,0)+textureSampleLevel(dye,linearSampler,pB,0);
+  textureStore(result,id.xy,select(sum*.25, center, false));
 }
 @compute @workgroup_size(8,8) fn diffuseCells(@builtin(global_invocation_id) id:vec3u){
   if(any(id.xy>=textureDimensions(result))){return;}
@@ -303,10 +616,7 @@ fn trace(uv:vec2f,dt:f32)->vec2f{
   let value=select(old+k*(sum-4.0*old),(old+k*sum)/(1.0+4.0*k),cfg.diffusionLab.y>0);
   textureStore(result,p,vec4f(clamp(value,-2048.0,2048.0),0,0,1));
 }
-@compute @workgroup_size(8,8) fn decayPressure(@builtin(global_invocation_id) id:vec3u){
-  if(any(id.xy>=textureDimensions(result))){return;}
-  textureStore(result,id.xy,cell(pressure,vec2i(id.xy))*cfg.optics.y);
-}
+
 struct Vertex { @builtin(position) pos:vec4f, @location(0) uv:vec2f }
 @vertex fn vertex(@builtin(vertex_index) i:u32)->Vertex {
   let p=vec2f(f32((i<<1u)&2u),f32(i&2u));
@@ -368,18 +678,46 @@ fn shade(uv:vec2f)->vec3f {
   }
   return coverage*(tint*mix(1.0,relief,cfg.optics.w)+cfg.optics.w*.075*pow(max(0.0,dot(normal,normalize(vec3f(-.48,-.64,.95)))),17.0));
 }
+fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool) -> vec3f {
+  let mask = 1.0 - smoothstep(-aa, aa, s.g);
+  if (mask <= 0.001) { return base; }
+  let n = normalize(select(vec2f(0.0, -1.0), s.ba, length(s.ba) > 1e-4));
+  let lightDir = normalize(vec2f(-0.55, -0.83));
+  let lit = 0.5 + 0.5 * dot(n, lightDir);
+  let rim = exp(-abs(s.g) / max(aa * 2.2, 0.003));
+  var body = vec3f(0.09, 0.105, 0.13) + lit * vec3f(0.075, 0.085, 0.105);
+  var edgeCol = mix(vec3f(0.32, 0.38, 0.48), vec3f(0.86, 0.90, 0.96), lit);
+  if (isLightBg) {
+    body = vec3f(0.14, 0.145, 0.16) + lit * vec3f(0.06, 0.06, 0.07);
+    edgeCol = vec3f(0.34, 0.34, 0.36);
+  } else if (isTech) {
+    body = vec3f(0.11, 0.12, 0.14);
+    edgeCol = vec3f(0.58, 0.64, 0.72);
+  }
+  let solidColor = mix(body, edgeCol, rim * 0.55);
+  return mix(base, solidColor, mask);
+}
 @fragment fn display(in:Vertex)->@location(0) vec4f{
   let scale=min(vec2f(1),vec2f(cfg.look.w/1.6,1.6/cfg.look.w));
   let uv=(in.uv-.5)*scale+.5;
+  let solidSample = sampleSolid(uv);
+  let aa = max(fwidth(solidSample.g), 0.0015);
   if(cfg.flags.y>=7){
     let dims=vec2i(textureDimensions(vel));
     let p=clamp(vec2i(uv*vec2f(dims)),vec2i(0),dims-1);
     var value=cell(pressure,p).x*.045;
     if(cfg.flags.y==7){
-      let v=cell(vel,p).xy;
-      let left=select(cell(vel,p-vec2i(1,0)).x,0.0,p.x==0);
-      let top=select(cell(vel,p-vec2i(0,1)).y,0.0,p.y==0);
-      value=v.x-left+v.y-top;
+      if (isSolidCell(p)) {
+        value = 0.0;
+      } else {
+        let tunnel = cfg.tunnel.x > 0.5;
+        let v=cell(vel,p).xy;
+        let uR = select(v.x, 0.0, (p.x+1 == dims.x && !tunnel) || (p.x+1 < dims.x && isSolidCell(p+vec2i(1,0))));
+        let uL = select(select(cell(vel,p-vec2i(1,0)).x, 0.0, isSolidCell(p-vec2i(1,0))), select(0.0, cfg.tunnel.y, tunnel), p.x==0);
+        let vB = select(v.y, 0.0, p.y+1 == dims.y || isSolidCell(p+vec2i(0,1)));
+        let vT = select(cell(vel,p-vec2i(0,1)).y, 0.0, p.y==0 || isSolidCell(p-vec2i(0,1)));
+        value = (uR - uL) + (vB - vT);
+      }
     }
     if(cfg.flags.y==9){
       let size=vec2f(textureDimensions(dye));
@@ -390,7 +728,11 @@ fn shade(uv:vec2f)->vec3f {
       return vec4f(mix(mix(vec3f(.96,.945,.91),dyeColor,1.0-exp(-8.0*abs(value))),vec3f(.7,.69,.66),grid*.55),1);
     }
     let signedColor=select(vec3f(.15,.62,.97),vec3f(1,.34,.15),value>0);
-    return vec4f(mix(vec3f(.032,.039,.056),signedColor,1.0-exp(-abs(value))),1);
+    var techCol = mix(vec3f(.032,.039,.056),signedColor,1.0-exp(-abs(value)));
+    if (cfg.obstacleExtra.y > 0.5) {
+      techCol = compositeSolid(techCol, solidSample, aa, false, true);
+    }
+    return vec4f(techCol,1);
   }
   var c=shade(uv);
 
@@ -403,7 +745,6 @@ fn shade(uv:vec2f)->vec3f {
     c.r=shade(uv+vec2f(fringe,0)).r;
     c.b=shade(uv-vec2f(fringe,0)).b;
     c*=.93+.07*cos(uv.y*1850.0);
-
   }
   if(cfg.options.x>0){
     let grid=vec2f(32,20);let local=fract(uv*grid)-.5;
@@ -418,8 +759,12 @@ fn shade(uv:vec2f)->vec3f {
   }
 
   c=mix(vec3f(luminance(c)),c,cfg.grading.x)*cfg.grading.y;
-  let mapped=max(c,vec3f(0));
-  let coverage=smoothstep(.0,.13,textureSampleLevel(dye,linearSampler,uv,0).x);
+  var mapped=max(c,vec3f(0));
+  if (cfg.obstacleExtra.y > 0.5) {
+    mapped = compositeSolid(mapped, solidSample, aa, cfg.flags.y == 3, false);
+  }
+  let solidCover = select(0.0, 1.0 - smoothstep(-aa, aa, solidSample.g), cfg.obstacleExtra.y > 0.5);
+  let coverage=max(smoothstep(.0,.13,textureSampleLevel(dye,linearSampler,uv,0).x), solidCover);
   if(cfg.background.w>0){return vec4f(mapped*coverage,coverage);}
   return vec4f(mapped,1);
 }
@@ -464,7 +809,12 @@ fn filtered4(t:texture_2d<f32>,uv:vec2f,offset:vec2f)->vec4f {
   if(any(id.xy>=dims)){return;}
   let uv=(vec2f(id.xy)+.5)/vec2f(dims);
   let scale=min(vec2f(1),vec2f(cfg.look.w/1.6,1.6/cfg.look.w));
-  let density=textureSampleLevel(dye,linearSampler,(uv-.5)*scale+.5,0).x;
+  let simUv=(uv-.5)*scale+.5;
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(simUv).g <= 0.0) {
+    textureStore(result, id.xy, vec4f(0.0, 0.0, 0.0, 0.0));
+    return;
+  }
+  let density=textureSampleLevel(dye,linearSampler,simUv,0).x;
   let lit=filtered4(aux,uv,.25/vec2f(dims)).rgb;
   let transmission=exp(-cfg.sun.z*(1.9*density+.45*peak(lit)));
   textureStore(result,id.xy,vec4f(lit,transmission));

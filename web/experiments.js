@@ -15,19 +15,42 @@ export const experiments = {
   palette: {name:"Palette cosinus", a:"Densité brute", b:"Palette cosinus", initial:1, left:{mode:3},right:{mode:6}},
   bloomStudy:{name:"Bloom",a:"Sans halo",b:"Bloom multi-échelle",initial:1,left:{mode:1,bloomEnabled:false,raysEnabled:false},right:{mode:1,bloomEnabled:true,raysEnabled:false}},
   raysStudy:{name:"Sunrays",a:"Sans rayons",b:"Rayons avec occlusion",initial:1,left:{mode:5,bloomEnabled:false,raysEnabled:false},right:{mode:5,bloomEnabled:false,raysEnabled:true}},
-  neon: {name:"Contours lumineux", a:"Pigment", b:"Néon et halo", initial:1, left:{mode:0},right:{mode:1,bloom:1.55}}
+  neon: {name:"Contours lumineux", a:"Pigment", b:"Néon et halo", initial:1, left:{mode:0},right:{mode:1,bloom:1.55}},
+  karman: {
+    name:"Allée de von Kármán", a:"Sans obstacle · écoulement libre", b:"Cylindre · Re 150", initial:0,
+    left:{tunnel:true,obstacle:"none",obstacleX:0.35,inflow:70,viscosity:0.000292,obstacleSize:0.125,curl:0,drag:0,decay:0.005,pressureSolver:"multigrid",advectionScheme:"maccormack",mode:0,palette:"aero",bloomEnabled:true,raysEnabled:false},
+    right:{tunnel:true,obstacle:"cylinder",obstacleX:0.35,inflow:70,viscosity:0.000292,obstacleSize:0.125,curl:0,drag:0,decay:0.005,pressureSolver:"multigrid",advectionScheme:"maccormack",mode:0,palette:"aero",bloomEnabled:true,raysEnabled:false}
+  },
+  airfoil: {
+    name:"Profil d’aile NACA", a:"Incidence 0° · laminaire", b:"Incidence 18° · décrochage", initial:0,
+    left:{tunnel:true,obstacle:"airfoil",obstacleX:0.36,obstacleAngle:0,obstacleSize:0.12,inflow:70,viscosity:0.00026,curl:0,drag:0,decay:0.005,pressureSolver:"multigrid",advectionScheme:"maccormack",mode:0,palette:"aero",bloomEnabled:true,raysEnabled:false},
+    right:{tunnel:true,obstacle:"airfoil",obstacleX:0.36,obstacleAngle:18,obstacleSize:0.12,inflow:70,viscosity:0.00026,curl:0,drag:0,decay:0.005,pressureSolver:"multigrid",advectionScheme:"maccormack",mode:0,palette:"aero",bloomEnabled:true,raysEnabled:false}
+  },
+  pressureSolvers: {
+    name:"Solveur de pression", a:"Jacobi · 20 passes", b:"Multigrille · 2 cycles F", initial:0,
+    left:{tunnel:true,obstacle:"cylinder",obstacleX:0.35,inflow:70,viscosity:0.000292,obstacleSize:0.125,curl:0,drag:0,decay:0.005,pressureSolver:"jacobi",iterations:20,retention:0,mode:7},
+    right:{tunnel:true,obstacle:"cylinder",obstacleX:0.35,inflow:70,viscosity:0.000292,obstacleSize:0.125,curl:0,drag:0,decay:0.005,pressureSolver:"multigrid",mgCycles:2,retention:0,mode:7}
+  },
+  velAdvection: {
+    name:"Transport de vitesse", a:"Euler · semi-lagrangien", b:"MacCormack · faible dissipation", initial:0,
+    left:{tunnel:true,obstacle:"cylinder",obstacleX:0.35,inflow:70,viscosity:0.00024,obstacleSize:0.125,curl:0,drag:0,decay:0.004,pressureSolver:"multigrid",advectionScheme:"euler",mode:0,palette:"aero",bloomEnabled:true,raysEnabled:false},
+    right:{tunnel:true,obstacle:"cylinder",obstacleX:0.35,inflow:70,viscosity:0.00024,obstacleSize:0.125,curl:0,drag:0,decay:0.004,pressureSolver:"multigrid",advectionScheme:"maccormack",mode:0,palette:"aero",bloomEnabled:true,raysEnabled:false}
+  }
 };
 
 export function comparisonConfig(config, experiment, right) {
-  // A jet from the same origin feeds both halves of the heat experiment.
+  // Preserve closed-box baseline for original experiments; tunnel experiments explicitly opt in.
   return {...config,scene:0,initial:experiment.initial,mode:3,auto:experiment.initial===5,
     decay:0.017,curl:3,diffusion:0,buoyancy:0,vectors:false,projection:true,
-    transport:true,selfAdvection:true, ...experiment[right?"right":"left"]};
+    transport:true,selfAdvection:true,tunnel:false,obstacle:"none",viscosity:0,
+    pressureSolver:"jacobi",advectionScheme:"euler",wallStrokes:[],wallVersion:0,
+    ...experiment[right?"right":"left"]};
 }
 
 export const looks={
   dust:{name:"Poussière boréale", scene:1,mode:4,palette:"boreal",particles:90000,particleSize:1.2,trail:1.25,particleOpacity:.78,particleInk:.9,bloomEnabled:true,raysEnabled:true,rays:.35,bloom:1.1},
   silk:{name:"Soie irisée",scene:0,mode:5,palette:"orchid",particles:0,bloomEnabled:true,raysEnabled:true,rays:.38,bloom:.85},
   paper:{name:"Encre sur papier",scene:2,mode:3,palette:"graphite",particles:0,raysEnabled:false,bloomEnabled:false},
-  plasma:{name:"Plasma spectral",scene:0,mode:6,palette:"scene",particles:36000,particleSize:1.4,trail:2.4,particleOpacity:.68,particleInk:.95,bloomEnabled:true,raysEnabled:true,rays:.6,bloom:1.4}
+  plasma:{name:"Plasma spectral",scene:0,mode:6,palette:"scene",particles:36000,particleSize:1.4,trail:2.4,particleOpacity:.68,particleInk:.95,bloomEnabled:true,raysEnabled:true,rays:.6,bloom:1.4},
+  karman:{name:"Soufflerie Kármán",scene:3,mode:0,palette:"aero",tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,pressureSolver:"multigrid",advectionScheme:"maccormack",particles:20000,particleColor:1,particleSize:1.0,trail:1.1,particleOpacity:.55,particleInk:.35,bloomEnabled:true,bloom:.85,raysEnabled:false}
 };

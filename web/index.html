@@ -24,6 +24,7 @@
         <button data-scene="0" data-name="Confluence" aria-pressed="true"><img src="confluence.webp" alt=""><span>Confluence<small>Courants croisés</small></span></button>
         <button data-scene="1" data-name="Marée polaire" aria-pressed="false"><img src="polaire.webp" alt=""><span>Marée polaire<small>Nappes latérales</small></span></button>
         <button data-scene="2" data-name="Incandescence" aria-pressed="false"><img src="incandescence.webp" alt=""><span>Incandescence<small>Panaches ascendants</small></span></button>
+        <button data-scene="3" data-name="Soufflerie" aria-pressed="false"><img src="soufflerie.png" alt=""><span>Soufflerie<small>Obstacles &amp; Kármán</small></span></button>
         <button id="surprise">Surprends-moi</button><label for="looks">Variations</label><select id="looks"><option value="">Choisir un rendu…</option></select>
         <label for="experiment">Laboratoire comparatif</label><select id="experiment"><option value="">Choisir un phénomène…</option></select>
       </nav>
@@ -49,7 +50,7 @@
         <fieldset><legend>Visualisation</legend><div class="modes">
           <button data-mode="0" aria-pressed="true">Pigment</button><button data-mode="1" aria-pressed="false">Néon</button><button data-mode="2" aria-pressed="false">Vitesse</button><button data-mode="3" aria-pressed="false">Papier</button><button data-mode="4" aria-pressed="false">Fumée</button><button data-mode="5" aria-pressed="false">Liquide</button><button data-mode="6" aria-pressed="false">Cosinus</button><button data-mode="7" aria-pressed="false">Divergence</button><button data-mode="8" aria-pressed="false">Pression</button></div></fieldset>
         <label class="form-label" for="palette">Palette</label>
-        <select id="palette"><option value="scene">Palette de la scène</option><option value="mineral">Minérale</option><option value="boreal">Boréale</option><option value="ember">Braise</option><option value="orchid">Orchidée</option><option value="graphite">Graphite</option><option value="custom">Personnalisée</option></select>
+        <select id="palette"><option value="scene">Palette de la scène</option><option value="mineral">Minérale</option><option value="boreal">Boréale</option><option value="ember">Braise</option><option value="orchid">Orchidée</option><option value="graphite">Graphite</option><option value="aero">Aérodynamique</option><option value="custom">Personnalisée</option></select>
         <div id="swatches" aria-label="Modifier les huit couleurs de la palette"></div>
         <fieldset id="filmGroup" hidden><legend>Film nacré</legend><div id="filmRanges"></div></fieldset><fieldset id="cosineGroup" hidden><legend>Phases de la palette cosinus</legend><div id="cosineRanges"></div></fieldset><div id="colorRanges"></div><label class="switch">Relief éclairé<input id="shading" type="checkbox"></label>
         <label class="switch">Couleur de fond<input id="background" type="color"></label><label class="switch">Fond transparent<input id="transparent" type="checkbox"></label>
@@ -64,6 +65,20 @@
         <p class="effects-note">Ces effets éclairent le fluide et ses particules dans les vues Pigment, Néon, Vitesse, Fumée, Liquide et Cosinus.</p>
       </section>
       <section id="fluid" hidden>
+        <fieldset><legend>Soufflerie &amp; obstacles</legend>
+          <div class="modes tools-grid" role="group" aria-label="Outil sur la toile">
+            <button data-tool="fluid" aria-pressed="true">Fluide</button>
+            <button data-tool="wall" aria-pressed="false">Mur</button>
+            <button data-tool="erase" aria-pressed="false">Gomme</button>
+          </div>
+          <label class="switch">Mode soufflerie<input id="tunnel" type="checkbox"></label>
+          <label class="form-label" for="obstacle">Obstacle</label>
+          <select id="obstacle"><option value="none">Aucun</option><option value="cylinder">Cylindre</option><option value="airfoil">Profil d’aile NACA</option><option value="text">Texte</option></select>
+          <div id="obstacleTextGroup" hidden><label class="form-label" for="obstacleText">Texte de l’obstacle</label><input id="obstacleText" maxlength="18" value="SILLAGE" placeholder="SILLAGE"></div>
+          <div id="tunnelRanges"></div>
+          <dl class="compact-dl"><div><dt>Nombre de Reynolds</dt><dd id="reynoldsValue">—</dd></div></dl>
+          <button id="clearWalls" class="glass">Effacer les murs dessinés</button>
+        </fieldset>
         <fieldset><legend>Mouvement</legend><div id="motionRanges"></div><label class="switch">Sources animées <input id="auto" type="checkbox" checked></label></fieldset>
         <fieldset><legend>Pinceau</legend><div id="brushRanges"></div><button id="burst" class="glass">Salve de jets</button></fieldset>
       </section>
@@ -79,8 +94,10 @@
         <fieldset><legend>Précision du calcul</legend><div id="profiles" class="profiles"></div></fieldset>
         <label class="form-label" for="grid">Grille de vitesse</label><select id="grid"><option value="64">64 × 40</option><option value="128">128 × 80</option><option value="320">320 × 200</option><option value="512">512 × 320</option></select>
         <label class="form-label" for="iterations">Calcul de pression</label><select id="iterations"><option value="0">Selon la qualité</option><option>4</option><option>12</option><option>20</option><option>36</option><option>60</option></select>
+        <label class="form-label" for="pressureSolver">Solveur de pression</label><select id="pressureSolver"><option value="jacobi">Jacobi</option><option value="sor">Red-Black SOR</option><option value="multigrid">Multigrille (Galerkin F)</option></select>
+        <label class="form-label" for="advectionScheme">Transport de vitesse</label><select id="advectionScheme"><option value="euler">Euler (semi-lagrangien)</option><option value="rk2">RK2 (point milieu)</option><option value="maccormack">MacCormack (limité)</option></select>
         <div id="solverRanges"></div><label class="switch">Projection de pression<input id="projection" type="checkbox"></label><label class="switch">Afficher les vecteurs<input id="vectors" type="checkbox"></label>
-        <dl><div><dt>Grille de pigment</dt><dd id="qualityInk"></dd></div><div><dt>Itérations de pression</dt><dd id="qualityPressure"></dd></div><div><dt>Surface de rendu</dt><dd id="qualityCanvas"></dd></div></dl>
+        <dl><div><dt>Grille de pigment</dt><dd id="qualityInk"></dd></div><div><dt>Itérations de pression</dt><dd id="qualityPressure"></dd></div><div><dt>Surface de rendu</dt><dd id="qualityCanvas"></dd></div><div><dt>Temps GPU (total / pression)</dt><dd id="qualityGpu">—</dd></div></dl>
         <details id="userPresets"><summary>Mes préréglages</summary><label class="form-label" for="presetName">Nom du préréglage</label><input id="presetName" maxlength="48" placeholder="Mon préréglage"><button id="savePreset" class="glass" disabled>Enregistrer</button><label class="form-label" for="savedPresets">Rappeler un préréglage</label><select id="savedPresets"></select></details>
       </section>
     </div>

@@ -5,7 +5,7 @@ import { makeSolver, qualityProfiles } from "./solver.js";
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
 
-const config = {scene:0, drawing:false, brush:[0.5,0.5,0,0], brushStart:[0.5,0.5]};
+const config = {scene:0, drawing:false, brush:[0.5,0.5,0,0], brushStart:[0.5,0.5], wallStrokes:[], wallVersion:0};
 let paused=false, reset=true, dirty=true, failed=false, solver, activePointer=null, pulse=false;
 let lastInput=0, lastPoint=[0.5,0.5], previous=0, frames=0, windowStart=0;
 let stirring=null, stirCount=0, stepOnce=false, jets=[];
@@ -79,7 +79,13 @@ for(const button of scenes.querySelectorAll("[data-scene]")){
     leaveLook();setExperiment(null);el("looks").value="";el("experiment").value="";
     config.scene=Number(button.dataset.scene);el("sceneTitle").textContent=button.dataset.name;
     for(const choice of scenes.querySelectorAll("button"))choice.setAttribute("aria-pressed",String(choice===button));
-    scenes.hidePopover();refreshColors({buoyancy:config.scene===2?37:0});rememberView();restart();
+    scenes.hidePopover();
+    if(config.scene===3){
+      refreshColors({tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack"});
+    }else{
+      refreshColors({tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:config.scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler"});
+    }
+    rememberView();restart();
   };
 }
 for(const [key,item] of Object.entries(experiments))el("labShortcut").add(new Option(item.name,key));
@@ -112,7 +118,7 @@ try{
   const saved=JSON.parse(localStorage.getItem(navigationKey));
   if(!saved && !localStorage.getItem("sillage.atelier.settings.v1")){
     el("looks").value="silk";el("looks").dispatchEvent(new Event("change"));
-  }else if(saved && [0,1,2].includes(saved.scene)){
+  }else if(saved && [0,1,2,3].includes(saved.scene)){
     config.scene=saved.scene;
     const look=Object.hasOwn(looks,saved.look)?saved.look:null;
     const lab=Object.hasOwn(experiments,saved.experiment)?saved.experiment:null;
@@ -190,9 +196,22 @@ function input(point,now){
   config.brush=[...point,component(0,320),component(1,200)];
   lastInput=now;lastPoint=point;pulse=true;
 }
+let wallPointer=null, wallLast=null;
+function stampWall(start,end){
+  const mode=config.tool==="erase"?-1:1;
+  const radius=Math.max(0.012,(config.radius/100)*0.55);
+  config.wallStrokes.push({start,end,radius,mode});
+  dirty=true;
+}
+el("clearWalls").onclick=()=>{config.wallStrokes=[];config.wallVersion++;dirty=true;};
 canvas.onpointerdown=e=>{
   if(sunArmed && e.button===0 && sunPointer===null){sunPointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);moveSun(e);return;}
-  if(sunArmed||paused||e.button!==0)return;
+  if(sunArmed||e.button!==0)return;
+  if(config.tool==="wall"||config.tool==="erase"){
+    wallPointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);
+    wallLast=position(e);stampWall(wallLast,wallLast);return;
+  }
+  if(paused)return;
   if(activePointer!==null){
     if(touches.size>=4)return;
     const point=position(e);
@@ -206,6 +225,7 @@ canvas.onpointerdown=e=>{
 };
 canvas.onpointermove=e=>{
   if(e.pointerId===sunPointer){moveSun(e);return;}
+  if(e.pointerId===wallPointer){const next=position(e);stampWall(wallLast,next);wallLast=next;return;}
   if(paused)return;
   if(e.pointerId===activePointer){input(position(e),performance.now());return;}
   const touch=touches.get(e.pointerId);if(!touch)return;
@@ -215,6 +235,7 @@ canvas.onpointermove=e=>{
 };
 canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>{
   if(e.pointerId===sunPointer){cancelSun();return;}
+  if(e.pointerId===wallPointer){wallPointer=null;wallLast=null;return;}
   if(e.pointerId===activePointer)activePointer=null;
   const touch=touches.get(e.pointerId);
   if(touch){touch.released=true;if(paused)touches.delete(e.pointerId);}
@@ -297,7 +318,7 @@ el("surprise").onclick=()=>{
   const keys=Object.keys(looks).filter(k=>k!==appearance);
   const look=keys[Math.floor(Math.random()*keys.length)];
   el("looks").value=look;el("looks").dispatchEvent(new Event("change"));
-  refreshColors({phase:Math.floor(Math.random()*360),curl:4+Math.floor(Math.random()*12),film:look==="silk"?.85:0});
+  refreshColors({phase:Math.floor(Math.random()*360),curl:look==="karman"?0:4+Math.floor(Math.random()*12),film:look==="silk"?.85:0});
 };
 el("share").onclick=async()=>{
   const url=new URL(location.href);
@@ -307,7 +328,7 @@ el("share").onclick=async()=>{
 };
 try{
   const shared=JSON.parse(new URLSearchParams(location.hash.slice(1)).get("atelier"));
-  if(shared && [0,1,2].includes(shared.scene) && shared.values && typeof shared.values==="object"){
+  if(shared && [0,1,2,3].includes(shared.scene) && shared.values && typeof shared.values==="object"){
     scenes.querySelector('[data-scene="'+shared.scene+'"]').click();refreshColors.restore(shared.values);
     if(Object.hasOwn(experiments,shared.lab)){el("experiment").value=shared.lab;el("experiment").dispatchEvent(new Event("change"));}
   }
@@ -357,6 +378,10 @@ async function tick(now){
     if(!paused)frames++;
     if(now-windowStart>=800){
       el("fps").textContent=paused?"— IPS":Math.round(frames*1000/(now-windowStart))+" IPS";
+      const gpu=solver.getGpuTiming?.();
+      if(gpu?.supported && gpu.samples>0){
+        el("qualityGpu").textContent=`${gpu.totalMs.toFixed(2)} ms / ${gpu.pressureMs.toFixed(2)} ms`;
+      }
       windowStart=now;frames=0;
     }
     requestAnimationFrame(tick);

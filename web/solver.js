@@ -1,4 +1,7 @@
 import {makeTracers} from "./particles.js";
+import {makeObstacles, obstacleTypes} from "./obstacles.js";
+import {makePressureSolver} from "./pressure.js";
+
 const opticsQuality={eco:{width:320,levels:4,samples:24},standard:{width:640,levels:5,samples:48},ultra:{width:960,levels:6,samples:64}};
 export const qualityProfiles = {
   eco: { label:"Éco", ink:[640,400], pressure:12, maxPixels:1280, dpr:1 },
@@ -10,18 +13,36 @@ export const palettes = {
   boreal:["#060319","#2b138c","#7d42e3","#61bfff","#57ffc9","#07b092","#06406b","#06143b"],
   ember:["#080212","#420531","#a6072b","#fa260e","#ff820e","#ffde66","#ff853d","#570e29"],
   orchid:["#140d29","#3a1980","#8b46b6","#ff82c0","#ffd8c1","#ffae72","#b84782","#401439"],
-  graphite:["#08090d","#262b36","#4b5261","#8994a0","#e7e8e4","#c4bdab","#746e66","#34302d"]
+  graphite:["#08090d","#262b36","#4b5261","#8994a0","#e7e8e4","#c4bdab","#746e66","#34302d"],
+  aero:["#040a18","#0b3b75","#00a3e8","#6cf5ff","#ffde73","#ff6b2b","#d11d53","#160a2e"]
 };
-export const scenePalettes = ["mineral","boreal","ember"];
+export const scenePalettes = ["mineral","boreal","ember","aero"];
 
+const advectionSchemes = { euler: 0, rk2: 1, maccormack: 2 };
 
 // Bindings match fluid.wgsl. Each entry point receives only resources it uses.
 const kernels = {
-  diffuseCells:[0,2,3,5],diffuseDye:[0,2,5,6], decayPressure:[0,4,5], transferDye: [2,5,6], seedDye: [0,5], seedVelocity: [0,5], advectVelocity: [0,1,2,5,6],
-  curlField: [1,5], confine: [0,1,3,5], divergence: [1,5],
-  jacobi: [3,4,5], project: [1,4,5], predictDye: [0,1,2,5,6], advectDye: [0,1,2,3,5,6],
-  display:[0,1,2,4,6], prefilterBloom:[0,2,5,6], reduceBloom:[2,5,6], expandBloom:[0,2,3,5,6],
-  lightMask:[0,2,3,5,6], scatterRays:[0,3,5,6], finishFrame:[0,1,2,3,6]
+  diffuseCells:[0,2,3,5],
+  diffuseDye:[0,2,5,6,7],
+  transferDye:[2,5,6],
+  clearSolidVelocity:[0,1,5,7],
+  clearSolidDye:[0,2,5,6,7],
+  seedDye:[0,5,6,7],
+  seedVelocity:[0,5,7],
+  predictVelocity:[0,1,5,6,7],
+  advectVelocity:[0,1,2,3,5,6,7],
+  diffuseVelocity:[0,1,3,5,7],
+  curlField:[0,1,5,7],
+  confine:[0,1,3,5,7],
+  predictDye:[0,1,2,5,6,7],
+  advectDye:[0,1,2,3,5,6,7],
+  display:[0,1,2,4,6,7],
+  prefilterBloom:[0,2,5,6],
+  reduceBloom:[2,5,6],
+  expandBloom:[0,2,3,5,6],
+  lightMask:[0,2,3,5,6,7],
+  scatterRays:[0,3,5,6],
+  finishFrame:[0,1,2,3,6]
 };
 
 export async function makeSolver(canvas, onError) {
@@ -29,7 +50,8 @@ export async function makeSolver(canvas, onError) {
   if (!navigator.gpu) throw Error("WebGPU est indisponible. Ouvrez la démo sur localhost ou HTTPS avec un navigateur compatible.");
   const adapter = await navigator.gpu.requestAdapter({powerPreference: "high-performance"});
   if (!adapter) throw Error("Aucun adaptateur WebGPU disponible. Vérifiez l’accélération graphique du navigateur.");
-  const device = await adapter.requestDevice();
+  const hasTimestamps = adapter.features.has("timestamp-query");
+  const device = await adapter.requestDevice(hasTimestamps ? { requiredFeatures: ["timestamp-query"] } : undefined);
   device.addEventListener("uncapturederror", event => onError(event.error.message));
   device.lost.then(info => onError("Périphérique graphique perdu. Rechargez la page. " + info.message));
   const context = canvas.getContext("webgpu");
@@ -48,22 +70,36 @@ export async function makeSolver(canvas, onError) {
           fragment:{module:shader,entryPoint:name,targets:[{format:name==="display"?"rgba16float":format}]},primitive:{topology:"triangle-list"}})
       : await device.createComputePipelineAsync({label:name,layout:"auto",compute:{module:shader,entryPoint:name}});
   }));
-  const tracers=await makeTracers(device,"rgba16float");
+  const [tracers, obstacles, pressureSolver] = await Promise.all([
+    makeTracers(device,"rgba16float"),
+    makeObstacles(device),
+    makePressureSolver(device)
+  ]);
+
+  // Hardware GPU timestamp-query instrumentation (6 timestamps: pre-pressure, pressure, post-pressure/dye).
+  let querySet = null, resolveBuf = null, readBuf = null, readPending = false;
+  const gpuTiming = { supported: hasTimestamps, simMs: 0, pressureMs: 0, totalMs: 0, samples: 0 };
+  if (hasTimestamps) {
+    querySet = device.createQuerySet({ type: "timestamp", count: 6 });
+    resolveBuf = device.createBuffer({ size: 6 * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+    readBuf = device.createBuffer({ size: 6 * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  }
+
   const resources = {
-    settings:{buffer:device.createBuffer({size:480, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})},
+    settings:{buffer:device.createBuffer({size:528, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})},
     sampler:device.createSampler({minFilter:"linear",magFilter:"linear"})
   };
   const textures = {};
   function allocate(name,size) {
     textures[name]=device.createTexture({label:name,size,format:"rgba16float",
-      usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.RENDER_ATTACHMENT});
+      usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
     resources[name]=textures[name].createView();
   }
   let grid;
   allocate("empty",[1,1]);
   const groups = new Map();
   function bindings(kernel, fields) {
-    const ids = ["settings",fields.v,fields.d,fields.a,fields.p,fields.out,"sampler"];
+    const ids = ["settings",fields.v,fields.d,fields.a,fields.p,fields.out,"sampler","solid"];
     const key = kernel + "/" + kernels[kernel].map(i=>ids[i]).join("/");
     if (!groups.has(key)) {
       groups.set(key,device.createBindGroup({layout:pipelines[kernel].getBindGroupLayout(0),
@@ -71,8 +107,8 @@ export async function makeSolver(canvas, onError) {
     }
     return groups.get(key);
   }
-  const uniform = new Float32Array(120);
-  let profile, inkWidth, lastColors;
+  const uniform = new Float32Array(132);
+  let profile, inkWidth, lastColors, lastTunnel = false, lastInflow = 70, lastSolidActive = false;
   function fitTexture(name,size){
     const previous=textures[name];
     if(previous?.width===size[0] && previous.height===size[1])return;
@@ -87,7 +123,8 @@ export async function makeSolver(canvas, onError) {
     });
     lastColors=colors;
   }
-  let ink = 0, time = 0, diffusionClock=0;
+  let ink = 0, time = 0, diffusionClock=0, currentVelocity="v0";
+
   function frame(config, dt, reset) {
     const quality=config.quality ?? defaultQuality;
     const nextProfile=qualityProfiles[quality];
@@ -99,7 +136,6 @@ export async function makeSolver(canvas, onError) {
     let replaced=[];
     const copyInk=!!profile && inkWidth!==inkSize[0] && !reset;
     if(inkWidth!==inkSize[0]) {
-      // Keep the live ink as the source until the resampling dispatch is submitted.
       if(profile) {
         replaced=[textures.d0,textures.d1,textures.predict];
         resources.previousInk=resources["d"+ink];
@@ -115,12 +151,38 @@ export async function makeSolver(canvas, onError) {
     if(gridChanged){
       if(copyVelocity)resources.previousVelocity=resources[currentVelocity];
       grid=[gridWidth,gridWidth*5/8];
-      for(const name of ["v0","v1","p0","p1","curl","div"]){
+      for(const name of ["v0","v1","v2","v3","p0","curl"]){
         if(textures[name])replaced.push(textures[name]);
         allocate(name,grid);
       }
       groups.clear();
+      pressureSolver.invalidateCache();
     }
+
+    // Sync solid SDF texture (cylinder / airfoil / text / painted walls).
+    const solidInfo = obstacles.sync(grid, config);
+    if (resources.solid !== solidInfo.view) {
+      resources.solid = solidInfo.view;
+      groups.clear();
+    }
+    const solidActive = solidInfo.active;
+    const solidChanged = solidInfo.changed;
+    const tunnel = !!config.tunnel;
+    const inflow = config.inflow ?? 70;
+    const viscosity = config.viscosity ?? 0;
+    const schemeId = advectionSchemes[config.advectionScheme ?? "euler"] ?? 0;
+    const obsType = obstacleTypes[config.obstacle ?? "none"] ?? 0;
+    const obsX = config.obstacleX ?? (obsType === 3 ? (tunnel ? 0.45 : 0.5) : (tunnel ? 0.25 : 0.5));
+    const obsY = config.obstacleY ?? (tunnel ? 0.495 : 0.5);
+    const obsSize = config.obstacleSize ?? 0.125;
+    const obsAngleRad = ((config.obstacleAngle ?? 0) * Math.PI) / 180;
+    const smokeRake = config.smokeRake === false ? 0 : 1;
+    const solverMode = config.pressureSolver ?? "jacobi";
+    const retention = config.retention ?? 1;
+    lastTunnel = tunnel; lastInflow = inflow; lastSolidActive = solidActive;
+
+    pressureSolver.prepareFrame(grid, tunnel, inflow, retention, solverMode, solidChanged);
+
     time = reset ? 0 : time + dt;
     uniform.set([dt,time,config.curl,config.radius/100,...config.brush,config.scene,config.mode,+config.auto,+config.drawing]);
     uniform.set(config.brushStart ?? config.brush.slice(0,2),12);
@@ -128,10 +190,10 @@ export async function makeSolver(canvas, onError) {
     uniform[15]=canvas.width/canvas.height;
     uniform.set([config.saturation??1,config.exposure??1,bloom,Number((config.palette ?? "scene")!=="scene")],16);
     uniform.set([config.decay??0.065,config.flow??1,config.force??1,config.deposit??1],20);
-    const colors=config.colors ?? palettes[scenePalettes[config.scene]];
+    const colors=config.colors ?? palettes[scenePalettes[config.scene] ?? "mineral"];
     writePalette(colors);
     uniform.set([config.initial??0,config.diffusion??0,config.buoyancy??(config.scene===2?37:0),config.cooling??.65],56);
-    uniform.set([config.drag??.15,config.retention??1,rays,config.shading===false?0:1],60);
+    uniform.set([config.drag??.15,retention,rays,config.shading===false?0:1],60);
     const bg=parseInt((config.background??"#020308").slice(1),16);
     uniform.set([(bg>>16)/255,((bg>>8)&255)/255,(bg&255)/255,config.transparent?1:0],64);
     uniform.fill(0,68,100);
@@ -143,14 +205,19 @@ export async function makeSolver(canvas, onError) {
     uniform.set([config.phaseR??.31,config.phaseG??.52,config.phaseB??.57,config.selfAdvection===false?0:1],108);
     uniform.set([config.bloomKnee??.55,config.bloomRadius??.78,config.rayLength??.72,config.rayFalloff??1.25],112);
     uniform.set([config.sunX??.50,config.sunY??.27,config.rayOcclusion??1,optical.samples],116);
+    uniform.set([tunnel?1:0, inflow, viscosity, schemeId], 120);
+    uniform.set([obsType, obsX, obsY, obsSize], 124);
+    uniform.set([obsAngleRad, solidActive?1:0, smokeRake, 0], 128);
     device.queue.writeBuffer(resources.settings.buffer,0,uniform);
+
     const encoder=device.createCommandEncoder();
+    const recordTs = hasTimestamps && !readPending && dt > 0;
     if (reset || gridChanged) {
-      for (const p of ["p0","p1"]) {
-        encoder.beginRenderPass({colorAttachments:[{view:resources[p],clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]}).end();
-      }
+      encoder.beginRenderPass({colorAttachments:[{view:resources.p0,clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]}).end();
     }
-    let compute=encoder.beginComputePass();
+
+    // Pass 1: Pre-pressure simulation (seeding, velocity advection, viscosity, curl/confinement)
+    let compute = encoder.beginComputePass(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : undefined);
     function run(kernel, fields, size=grid) {
       compute.setPipeline(pipelines[kernel]);
       compute.setBindGroup(0,bindings(kernel,fields));
@@ -173,36 +240,65 @@ export async function makeSolver(canvas, onError) {
     const cellLab=config.initial===6;
     if (dt>0 && !cellLab) {
       const next = currentVelocity === "v0" ? "v1" : "v0";
-      run("advectVelocity",{v:currentVelocity,d:"d"+ink,out:next});
-      run("curlField",{v:next,out:"curl"});
-      run("confine",{v:next,a:"curl",out:currentVelocity});
-      if(config.projection!==false){
-        run("divergence",{v:currentVelocity,out:"div"});
-        // An even Jacobi count leaves pressure in the starting texture.
-        const iterations=config.iterations || profile.pressure;
-        if(uniform[61]<1){
-          run("decayPressure",{p:"p0",out:"p1"});
-        }
-        const start=uniform[61]<1?1:0;
-        for(let j=0;j<iterations;j++){
-          const src=(start+j)%2;
-          run("jacobi",{a:"div",p:"p"+src,out:"p"+(1-src)});
-        }
-        const pressure="p"+((start+iterations)%2);
-        run("project",{v:currentVelocity,p:pressure,out:next});
-        if(pressure==="p1"){
-          run("transferDye",{d:"p1",out:"p0"});
-        }
-        currentVelocity=next;
+      if (schemeId === 2) {
+        run("predictVelocity", {v: currentVelocity, out: "v2"});
       }
+      run("advectVelocity",{v:currentVelocity,d:"d"+ink,a:"v2",out:next});
+      let velAfterAdv = next;
+      // Physical kinematic viscosity (implicit Jacobi with no-slip obstacle walls)
+      if (viscosity > 0) {
+        // velAfterAdv holds RHS fixed; ping-pong v2 <-> v3 for 8 implicit iterations.
+        const visIters = 8;
+        let guess = velAfterAdv;
+        let dst = "v2";
+        for (let vi = 0; vi < visIters; vi++) {
+          dst = vi % 2 === 0 ? "v2" : "v3";
+          run("diffuseVelocity", {v: velAfterAdv, a: guess, out: dst});
+          guess = dst;
+        }
+        velAfterAdv = dst;
+      }
+      run("curlField",{v:velAfterAdv,out:"curl"});
+      run("confine",{v:velAfterAdv,a:"curl",out:currentVelocity});
     }
+    compute.end();
+
+    // Pass 2: Pressure Poisson solve & MAC velocity projection
+    const runProjection = dt > 0 && !cellLab && config.projection !== false;
+    compute = encoder.beginComputePass(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 2, endOfPassWriteIndex: 3 } } : undefined);
+    if (reset || gridChanged) {
+      pressureSolver.resetPressure(compute);
+    }
+    if (runProjection) {
+      const next = currentVelocity === "v0" ? "v1" : "v0";
+      const iterations = config.iterations || profile.pressure;
+      pressureSolver.solveAndProject(
+        compute,
+        resources[currentVelocity], currentVelocity,
+        resources.solid,
+        resources[next], next,
+        resources.p0, "p0",
+        {
+          solverMode,
+          iterations,
+          mgCycles: config.mgCycles,
+          retention,
+          clearPressure: reset || gridChanged,
+          solidChanged
+        }
+      );
+      currentVelocity = next;
+    }
+    compute.end();
+
+    // Pass 3: Dye advection/diffusion, solid containment & Lagrangian tracers
+    compute = encoder.beginComputePass(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 4, endOfPassWriteIndex: 5 } } : undefined);
     if(cellLab && dt>0){
       diffusionClock+=dt;
       if(config.singleStep || diffusionClock>=.18){
         diffusionClock=0;
         const src="d"+ink,dst="d"+(1-ink);
         let guess=src;
-        // Hold the right-hand side fixed while Jacobi refines the new density.
         for(let i=0;i<(config.implicit?13:1);i++){
           const out=i%2===0?dst:"predict";
           run("diffuseCells",{d:src,a:guess,out},inkSize);
@@ -219,10 +315,22 @@ export async function makeSolver(canvas, onError) {
       }else{
         ink=1-ink;
       }
-
+    }else if(solidChanged && solidActive){
+      // Immediately enforce zero normal velocity and clear pigment inside freshly painted obstacles even while paused.
+      const vNext = currentVelocity === "v0" ? "v1" : "v0";
+      run("clearSolidVelocity", {v: currentVelocity, out: vNext});
+      currentVelocity = vNext;
+      const src="d"+ink, dst="d"+(1-ink);
+      run("clearSolidDye",{d:src,out:dst},inkSize);
+      ink=1-ink;
     }
-    tracers.update(compute,resources[currentVelocity],resources["d"+ink],config,dt,time,reset,canvas,uniform.subarray(24,56));
+    tracers.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,uniform.subarray(24,56),solidActive,solidChanged);
     compute.end();
+
+    if (recordTs) {
+      encoder.resolveQuerySet(querySet, 0, 6, resolveBuf, 0);
+      encoder.copyBufferToBuffer(resolveBuf, 0, readBuf, 0, 6 * 8);
+    }
 
     fitTexture("sceneHDR",[canvas.width,canvas.height]);
     const pass=encoder.beginRenderPass({colorAttachments:[{view:resources.sceneHDR,
@@ -276,12 +384,168 @@ export async function makeSolver(canvas, onError) {
     output.draw(3);
     output.end();
     device.queue.submit([encoder.finish()]);
+
+    if (recordTs) {
+      readPending = true;
+      readBuf.mapAsync(GPUMapMode.READ).then(() => {
+        const ts = new BigInt64Array(readBuf.getMappedRange());
+        const preMs = Number(ts[1] - ts[0]) / 1e6;
+        const pMs = Number(ts[3] - ts[2]) / 1e6;
+        const postMs = Number(ts[5] - ts[4]) / 1e6;
+        readBuf.unmap();
+        readPending = false;
+        const tot = preMs + pMs + postMs;
+        if (tot >= 0 && tot < 500) {
+          const alpha = gpuTiming.samples < 8 ? 1 / (gpuTiming.samples + 1) : 0.12;
+          gpuTiming.simMs = gpuTiming.samples ? gpuTiming.simMs * (1 - alpha) + (preMs + postMs) * alpha : (preMs + postMs);
+          gpuTiming.pressureMs = gpuTiming.samples ? gpuTiming.pressureMs * (1 - alpha) + pMs * alpha : pMs;
+          gpuTiming.totalMs = gpuTiming.simMs + gpuTiming.pressureMs;
+          gpuTiming.samples++;
+        }
+      }).catch(() => { readPending = false; });
+    }
+
     if(replaced.length){
       for(const texture of replaced) texture.destroy();
       delete resources.previousInk;
       delete resources.previousVelocity;
     }
   }
-  let currentVelocity="v0";
-  return {frame, ready:()=>device.queue.onSubmittedWorkDone(), adapter:adapter.info?.description || adapter.info?.vendor || "WebGPU"};
+
+  // Quantitative GPU field readback for CFD verification & telemetry.
+  async function readTextureRGBA16(tex) {
+    const w = tex.width, h = tex.height;
+    const stride = Math.ceil((w * 8) / 256) * 256;
+    const buf = device.createBuffer({ size: stride * h, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const enc = device.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow: stride }, [w, h]);
+    device.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const raw = new Float16Array(buf.getMappedRange().slice(0));
+    buf.unmap();
+    buf.destroy();
+    return { w, h, strideHalf: stride / 2, raw };
+  }
+
+  async function inspect(opts = {}) {
+    await device.queue.onSubmittedWorkDone();
+    const velData = await readTextureRGBA16(textures[currentVelocity]);
+    const solidData = await readTextureRGBA16(obstacles.getTexture());
+    const { w, h, strideHalf: sv, raw: vr } = velData;
+    const { strideHalf: ss, raw: sr } = solidData;
+    const isSolid = (x, y) => lastSolidActive && sr[y * ss + x * 4] > 0.5;
+    const uAt = (x, y) => vr[y * sv + x * 4];
+    const vAt = (x, y) => vr[y * sv + x * 4 + 1];
+
+    let sumSqDiv = 0, maxDiv = 0, fluidCells = 0, solidCells = 0;
+    let maxSolidNormalVel = 0, inletFlux = 0, outletFlux = 0, totalKE = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const sHere = isSolid(x, y);
+        const u = uAt(x, y), v = vAt(x, y);
+        if (sHere) {
+          solidCells++;
+          maxSolidNormalVel = Math.max(maxSolidNormalVel, Math.abs(u), Math.abs(v));
+          continue;
+        }
+        fluidCells++;
+        const sR = (x + 1 < w && isSolid(x + 1, y)) || (x + 1 === w && !lastTunnel);
+        const sB = (y + 1 < h && isSolid(x, y + 1)) || (y + 1 === h);
+        if (sR) maxSolidNormalVel = Math.max(maxSolidNormalVel, Math.abs(u));
+        if (sB) maxSolidNormalVel = Math.max(maxSolidNormalVel, Math.abs(v));
+
+        const uR = sR ? 0 : u;
+        const uL = x === 0 ? (lastTunnel ? lastInflow : 0) : (isSolid(x - 1, y) ? 0 : uAt(x - 1, y));
+        const vB = sB ? 0 : v;
+        const vT = y === 0 ? 0 : (isSolid(x, y - 1) ? 0 : vAt(x, y - 1));
+        if (x === 0) inletFlux += uL;
+        if (x === w - 1) outletFlux += uR;
+        const div = (uR - uL) + (vB - vT);
+        sumSqDiv += div * div;
+        maxDiv = Math.max(maxDiv, Math.abs(div));
+        const uc = 0.5 * (uR + uL), vc = 0.5 * (vB + vT);
+        totalKE += 0.5 * (uc * uc + vc * vc);
+      }
+    }
+
+    const result = {
+      grid: [w, h],
+      fluidCells,
+      solidCells,
+      rmsDiv: Math.sqrt(sumSqDiv / Math.max(1, fluidCells)),
+      maxDiv,
+      maxSolidNormalVel,
+      inletFlux,
+      outletFlux,
+      fluxBalanceError: lastTunnel ? Math.abs(outletFlux - inletFlux) / Math.max(1e-6, Math.abs(inletFlux)) : Math.abs(outletFlux - inletFlux),
+      meanKE: totalKE / Math.max(1, fluidCells),
+      gpuTiming: { ...gpuTiming }
+    };
+
+    if (opts.probe) {
+      const px = Math.max(1, Math.min(w - 2, Math.floor(opts.probe[0] * w)));
+      const py = Math.max(1, Math.min(h - 2, Math.floor(opts.probe[1] * h)));
+      const uC = 0.5 * (uAt(px, py) + uAt(px - 1, py));
+      const vC = 0.5 * (vAt(px, py) + vAt(px, py - 1));
+      const dvdx = 0.5 * ((vAt(px + 1, py) + vAt(px + 1, py - 1)) - (vAt(px - 1, py) + vAt(px - 1, py - 1))) * 0.5;
+      const dudy = 0.5 * ((uAt(px, py + 1) + uAt(px - 1, py + 1)) - (uAt(px, py - 1) + uAt(px - 1, py - 1))) * 0.5;
+      result.probe = { x: px, y: py, u: uC, v: vC, curl: dvdx - dudy };
+    }
+
+    if (opts.checkDye) {
+      const dyeData = await readTextureRGBA16(textures["d" + ink]);
+      const dw = dyeData.w, dh = dyeData.h, sd = dyeData.strideHalf, dr = dyeData.raw;
+      let solidDyeMax = 0, solidDyeSum = 0, checkedSolidTexels = 0;
+      const eps = 1.5 / h; // strictly interior to solid SDF
+      for (let y = 0; y < dh; y++) {
+        const gy = Math.min(h - 1, Math.floor(((y + 0.5) / dh) * h));
+        for (let x = 0; x < dw; x++) {
+          const gx = Math.min(w - 1, Math.floor(((x + 0.5) / dw) * w));
+          const sdf = sr[gy * ss + gx * 4 + 1];
+          if (lastSolidActive && sdf < -eps) {
+            const dVal = dr[y * sd + x * 4];
+            checkedSolidTexels++;
+            solidDyeMax = Math.max(solidDyeMax, dVal);
+            solidDyeSum += dVal;
+          }
+        }
+      }
+      result.dyeContainment = { checkedSolidTexels, solidDyeMax, solidDyeSum };
+    }
+
+    if (opts.checkParticles) {
+      const pCount = tracers.getCount();
+      const pBuf = tracers.getBuffer();
+      let insideSolid = 0;
+      if (pCount > 0 && pBuf && lastSolidActive) {
+        const bytes = pCount * 56;
+        const stage = device.createBuffer({ size: bytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        const enc = device.createCommandEncoder();
+        enc.copyBufferToBuffer(pBuf, 0, stage, 0, bytes);
+        device.queue.submit([enc.finish()]);
+        await stage.mapAsync(GPUMapMode.READ);
+        const f = new Float32Array(stage.getMappedRange());
+        for (let i = 0; i < pCount; i++) {
+          const px = f[i * 14], py = f[i * 14 + 1];
+          const gx = Math.max(0, Math.min(w - 1, Math.floor(px * w)));
+          const gy = Math.max(0, Math.min(h - 1, Math.floor(py * h)));
+          const sdf = sr[gy * ss + gx * 4 + 1];
+          if (sdf < -1.0 / h) insideSolid++;
+        }
+        stage.unmap();
+        stage.destroy();
+      }
+      result.particleContainment = { count: pCount, insideSolid };
+    }
+
+    return result;
+  }
+
+  return {
+    frame,
+    inspect,
+    getGpuTiming: () => ({ ...gpuTiming }),
+    ready: () => device.queue.onSubmittedWorkDone(),
+    adapter: adapter.info?.description || adapter.info?.vendor || "WebGPU"
+  };
 }
