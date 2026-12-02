@@ -3,6 +3,7 @@ import { setupSettings } from "./settings.js";
 import { makeSolver, qualityProfiles } from "./solver.js";
 import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera } from "./studio.js";
 import { maxElements, cyclingTint, hexToRgb } from "./strokes.js";
+import { createBridge } from "./bridge.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
@@ -13,7 +14,7 @@ let lastInput=0, lastPoint=[0.5,0.5], previous=0, frames=0, windowStart=0;
 let stirring=null, stirCount=0, stepOnce=false, jets=[];
 const touches=new Map();
 const secondary=el("secondary");
-let experiment=null, secondarySolver=null, pendingCapture=false;
+let experiment=null, secondarySolver=null, pendingCapture=false, recording=null;
 function setExperiment(next) {
   experiment=next;
   document.body.classList.toggle("comparing",!!next);
@@ -31,12 +32,19 @@ function setExperiment(next) {
   resizeCanvas();
 }
 
+function syncHostState(){
+  bridge.sendState({
+    paused,
+    sceneName: el("sceneTitle")?.textContent || "Sillage",
+    recording: !!recording
+  });
+}
 function showState(){
   el("state").textContent=paused?"EN PAUSE":"EN DIRECT";
   el("pause").textContent=paused?"▶  Reprendre":"Ⅱ   Pause";
   el("pause").setAttribute("aria-label",paused?"Reprendre":"Mettre en pause");
   document.body.classList.toggle("paused",paused);el("step").hidden=!paused;
-  window.nsh?.postMessage(paused?"En pause":"En direct");
+  syncHostState();
 }
 function toggle(){paused=!paused; showState(); previous=0;}
 function restart(){
@@ -49,12 +57,78 @@ function restart(){
 el("pause").onclick=toggle;
 el("reset").onclick=restart;
 el("step").onclick=()=>{if(paused){stepOnce=true;dirty=true;}};
-window.addEventListener("message",e=>{
-  if (!window.nsh) return;
-  if(e.data==="toggle") toggle();
-  if(e.data==="reset") restart();
-  if(e.data==="stir") el("stir").click();
+
+function renderCapabilities(caps){
+  el("capRuntime").textContent = caps.runtimeLabel;
+  const tierLabels = { discrete:"discret", "apple-silicon":"Apple Silicon", integrated:"intégré", mobile:"mobile", software:"logiciel" };
+  const tier = tierLabels[caps.gpu.tier] ? ` · ${tierLabels[caps.gpu.tier]}` : "";
+  el("capGpu").textContent = (caps.gpu.label || "WebGPU") + tier;
+  const dispParts = [`${Number(caps.display.dpr).toLocaleString("fr-FR", { maximumFractionDigits: 2 })}×`];
+  if (caps.display.refreshRate) dispParts.push(`${Math.round(caps.display.refreshRate)} Hz`);
+  if (caps.display.hdr) dispParts.push("HDR");
+  else if (caps.display.p3Gamut) dispParts.push("P3");
+  else dispParts.push("SDR");
+  el("capDisplay").textContent = dispParts.join(" · ");
+  el("capRecommended").textContent = qualityProfiles[caps.recommendedQuality]?.label || caps.recommendedQuality;
+
+  const badgeSpecs = [
+    [caps.features.nativeShell, "Pont natif", true],
+    [caps.features.timestampQuery, "Timestamps GPU", false],
+    [caps.features.shaderF16, "Shader F16", false],
+    [caps.features.hdr, "HDR", false],
+    [caps.features.p3Gamut, "P3", false],
+    [caps.features.taskbarProgress, "Barre tâches", true],
+    [caps.features.haptics, "Haptique", true],
+    [caps.features.nativeShare, "Partage natif", true],
+    [caps.features.clipboardImage, "Copie PNG", caps.features.nativeShell],
+    [caps.features.mediaRecorder, "REC", false],
+    [caps.features.touch, `Tactile ×${caps.maxTouchPoints}`, false]
+  ];
+  const badges = el("capBadges");
+  badges.replaceChildren();
+  for (const [enabled, label, isNativeBadge] of badgeSpecs) {
+    if (!enabled) continue;
+    const tag = document.createElement("span");
+    tag.textContent = label;
+    if (isNativeBadge) tag.className = "native";
+    badges.append(tag);
+  }
+
+  const showFull = caps.features.fullscreen;
+  const showTop = caps.features.alwaysOnTop;
+  el("nativeWindowControls").hidden = !showFull && !showTop;
+  el("fullscreenRow").hidden = !showFull;
+  el("alwaysOnTopRow").hidden = !showTop;
+  el("nativeFullscreen").checked = caps.window.mode === "fullScreen";
+  el("nativeAlwaysOnTop").checked = !!caps.window.alwaysOnTop;
+  el("copyImage").hidden = !caps.features.clipboardImage;
+}
+
+const bridge = createBridge({
+  onAction(action) {
+    if (action === "toggle") toggle();
+    else if (action === "reset") restart();
+    else if (action === "stir") el("stir").click();
+    else if (action === "zen") toggleZen();
+    else if (action === "capture") el("capture").click();
+  },
+  onCapabilities: renderCapabilities
 });
+window.__sillageCapabilities = () => bridge.getCapabilities();
+renderCapabilities(bridge.getCapabilities());
+
+el("nativeFullscreen").onchange = async e => {
+  const wanted = e.target.checked;
+  try { await bridge.setFullscreen(wanted); }
+  catch { e.target.checked = !wanted; }
+};
+el("nativeAlwaysOnTop").onchange = async e => {
+  const wanted = e.target.checked;
+  try { await bridge.setAlwaysOnTop(wanted); }
+  catch { e.target.checked = !wanted; }
+};
+let pendingCopyImage = false;
+el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
 const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
 const scenes=el("scenes");
 const navigationKey="sillage.atelier.scene.v1";
@@ -87,7 +161,7 @@ for(const button of scenes.querySelectorAll("[data-scene]")){
     }else{
       refreshColors({tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:config.scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler"});
     }
-    rememberView();restart();
+    rememberView();syncHostState();bridge.haptic("selection");restart();
   };
 }
 for(const [key,item] of Object.entries(experiments))el("labShortcut").add(new Option(item.name,key));
@@ -147,7 +221,6 @@ function composite(target){
   return target;
 }
 function newComposite(){const target=document.createElement("canvas");target.width=0;return target;}
-let recording=null;
 el("record").disabled=!window.MediaRecorder || !canvas.captureStream;
 el("record").onclick=()=>{
   if(recording){if(recording.recorder.state==="recording")recording.recorder.stop();return;}
@@ -159,14 +232,14 @@ el("record").onclick=()=>{
     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
     recorder.onstop=()=>{
       stream.getTracks().forEach(track=>track.stop());
-      recording=null;el("record").textContent="REC";
+      recording=null;el("record").textContent="REC";syncHostState();
       if(!chunks.length)return;
       const link=document.createElement("a");
       link.href=URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType}));
       link.download="Sillage."+ (recorder.mimeType.includes("mp4")?"mp4":"webm");
       link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
     };
-    recorder.start(1000);recording={target,recorder};el("record").textContent="■ REC";dirty=true;
+    recorder.start(1000);recording={target,recorder};el("record").textContent="■ REC";syncHostState();dirty=true;
   }catch(error){stream.getTracks().forEach(track=>track.stop());window.alert(error.message);}
 };
 function exportFrame(){
@@ -470,7 +543,11 @@ el("surprise").onclick=()=>{
 el("share").onclick=async()=>{
   const url=new URL(location.href);
   url.hash=new URLSearchParams({atelier:JSON.stringify({scene:config.scene,lab:el("experiment").value,values:refreshColors.snapshot()})});
-  try{await navigator.clipboard.writeText(url.href);el("share").textContent="Lien copié";setTimeout(()=>el("share").textContent="Lien",1800);}
+  try{
+    const res=await bridge.shareLink({title:"Sillage — "+el("sceneTitle").textContent,text:"Réglages Sillage",url:url.href});
+    el("share").textContent=res?.action==="shared"?"Partagé":"Lien copié";
+    setTimeout(()=>el("share").textContent="Lien",1800);
+  }
   catch{window.prompt("Copier le lien vers ces réglages",url.href);}
 };
 try{
@@ -534,6 +611,16 @@ async function tick(now){
       }else solver.frame(live,dt,reset);
       if(recording)composite(recording.target);
       if(pendingCapture){pendingCapture=false;exportFrame();}
+      if(pendingCopyImage){
+        pendingCopyImage=false;
+        bridge.copyImage(composite(newComposite())).then(()=>{
+          el("copyImage").textContent="Image copiée";
+          setTimeout(()=>el("copyImage").textContent="Copier l’image (PNG)",1800);
+        }).catch(()=>{
+          el("copyImage").textContent="Copie refusée";
+          setTimeout(()=>el("copyImage").textContent="Copier l’image (PNG)",1800);
+        });
+      }
       reset=false;stepOnce=false;dirty=false;pulse=false;
       config.brushStart=lastPoint;
       for(const [id,touch] of touches){touch.start=touch.end;if(touch.released)touches.delete(id);}
@@ -556,6 +643,7 @@ async function tick(now){
 try{
   solver=await makeSolver(canvas,failure);
   document.querySelector(".engine").title=solver.adapter;
+  bridge.setGpuCapabilities(solver.gpuInfo);
   el("hdrNote").textContent=solver.hdrCapable()?"Écran HDR détecté : les hautes lumières dépassent le blanc SDR.":"Aucun écran HDR détecté : la sortie reste identique en SDR.";
   showTake();drawMarks();
   showState();windowStart=performance.now();requestAnimationFrame(tick);

@@ -641,6 +641,19 @@ export async function makeSolver(canvas, onError) {
     hdrCapable: () => typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches,
     getGpuTiming: () => ({ ...gpuTiming }),
     ready: () => device.queue.onSubmittedWorkDone(),
-    adapter: adapter.info?.description || adapter.info?.vendor || "WebGPU"
+    adapter: adapter.info?.description || adapter.info?.vendor || "WebGPU",
+    gpuInfo: {
+      vendor: adapter.info?.vendor || "",
+      architecture: adapter.info?.architecture || "",
+      device: adapter.info?.device || "",
+      description: adapter.info?.description || "",
+      isFallback: !!adapter.isFallbackAdapter,
+      timestampQuery: hasTimestamps,
+      shaderF16: adapter.features.has("shader-f16"),
+      subgroups: adapter.features.has("subgroups"),
+      maxTexture2D: adapter.limits.maxTextureDimension2D,
+      maxStorageBuffer: adapter.limits.maxStorageBufferBindingSize,
+      maxWorkgroupInvocations: adapter.limits.maxComputeInvocationsPerWorkgroup
+    }
   };
 }

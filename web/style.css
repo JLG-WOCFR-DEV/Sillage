@@ -141,3 +141,9 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 @keyframes element-spin{to{rotate:1turn}}
 .placing-elements canvas{cursor:copy}
 #dropHint{position:absolute;inset:18px;z-index:5;display:grid;place-content:center;border:2px dashed #f2f0e6aa;border-radius:16px;background:#06080cb8;font:clamp(20px,3vw,34px) Georgia,serif;text-align:center;padding:20px;pointer-events:none}
+#deviceDetails{border-top:1px solid var(--line);padding:10px 0 6px;font-size:13px}
+#deviceDetails summary{cursor:pointer;margin-bottom:6px}
+.cap-badges{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 10px}
+.cap-badges span{font:10px var(--mono);padding:3px 6px;border-radius:5px;background:#262832;border:1px solid #ffffff1c;color:#dce0d7}
+.cap-badges span.native{background:#233329;border-color:#88d6a255;color:#c9f2d5}
+.full-btn{width:100%;min-height:34px;font-size:12px;margin:4px 0 6px}

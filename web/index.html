@@ -141,6 +141,20 @@
         <label class="form-label" for="advectionScheme">Transport de vitesse</label><select id="advectionScheme"><option value="euler">Euler (semi-lagrangien)</option><option value="rk2">RK2 (point milieu)</option><option value="maccormack">MacCormack (limité)</option></select>
         <div id="solverRanges"></div><label class="switch">Projection de pression<input id="projection" type="checkbox"></label><label class="switch">Afficher les vecteurs<input id="vectors" type="checkbox"></label>
         <dl><div><dt>Grille de pigment</dt><dd id="qualityInk"></dd></div><div><dt>Itérations de pression</dt><dd id="qualityPressure"></dd></div><div><dt>Surface de rendu</dt><dd id="qualityCanvas"></dd></div><div><dt>Temps GPU (total / pression)</dt><dd id="qualityGpu">—</dd></div></dl>
+        <details id="deviceDetails" open><summary>Appareil &amp; pont natif</summary>
+          <dl class="compact-dl">
+            <div><dt>Exécution</dt><dd id="capRuntime">—</dd></div>
+            <div><dt>GPU WebGPU</dt><dd id="capGpu">—</dd></div>
+            <div><dt>Écran</dt><dd id="capDisplay">—</dd></div>
+            <div><dt>Profil conseillé</dt><dd id="capRecommended">—</dd></div>
+          </dl>
+          <div id="capBadges" class="cap-badges" aria-label="Capacités détectées"></div>
+          <div id="nativeWindowControls" hidden>
+            <label class="switch" id="fullscreenRow" hidden>Plein écran<input id="nativeFullscreen" type="checkbox"></label>
+            <label class="switch" id="alwaysOnTopRow" hidden>Toujours au premier plan<input id="nativeAlwaysOnTop" type="checkbox"></label>
+          </div>
+          <button id="copyImage" class="glass full-btn" hidden>Copier l’image (PNG)</button>
+        </details>
         <details id="userPresets"><summary>Mes préréglages</summary><label class="form-label" for="presetName">Nom du préréglage</label><input id="presetName" maxlength="48" placeholder="Mon préréglage"><button id="savePreset" class="glass" disabled>Enregistrer</button><label class="form-label" for="savedPresets">Rappeler un préréglage</label><select id="savedPresets"></select></details>
       </section>
     </div>
