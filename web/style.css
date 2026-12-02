@@ -437,3 +437,8 @@ body.solid-ui .element-menu{background:#16171d;border:1px solid #ffffff24}
 .aero-head .model-mini + b{margin-left:2px}
 #scenes .chip{width:auto;gap:6px;padding:0 11px;min-height:28px;border-radius:999px;background:#ffffff12;border:1px solid #ffffff24;font-size:12px}
 #scenes .chip:hover{background:#ffffff22}
+
+/* Ink drop look: the glossy ball that rides on the brush */
+.orb{position:absolute;z-index:0;translate:-50% -50%;border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle at 66% 30%,#fff7e0 0 3.5%,#ffd9a0 5%,transparent 9%),radial-gradient(circle at 38% 32%,#8ea4cc 0,#3a4a70 28%,#141b30 62%,#05070d 100%);
+  box-shadow:0 0 0 1.5px #7fd8ff66,0 0 18px #6fd0ff40,inset 0 -6px 14px #000d,inset 3px 4px 10px #b8ccf033,0 10px 26px #000c}

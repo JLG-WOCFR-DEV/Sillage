@@ -19,7 +19,9 @@ export const palettes = {
   // The bath bomb colours (Twilight, Sex Bomb, Big Blue, Think Pink, Avobath, Buttercup).
   bathbomb:["#05040b","#3b1f5e","#d84778","#fb8d9b","#e8a5cf","#fdd967","#8cb766","#24afbe"],
   // Full-saturation hues on black, for the splat look.
-  spectrum:["#000000","#3a00ff","#00b3ff","#00ffa8","#d4ff00","#ff9500","#ff0055","#c800ff"]
+  spectrum:["#000000","#3a00ff","#00b3ff","#00ffa8","#d4ff00","#ff9500","#ff0055","#c800ff"],
+  // Ink drop: jade, lagoon, ultramarine, violet, magenta, copper and gold.
+  orb:["#0f7a4c","#2fe0a0","#3fd6d0","#3a78e0","#6a3fd8","#d24ab8","#e8743a","#f2c46a"]
 };
 export const scenePalettes = ["mineral","boreal","ember","aero"];
 

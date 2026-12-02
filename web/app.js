@@ -232,6 +232,12 @@ for(const button of document.querySelectorAll("[popovertarget]")){
 el("sceneButton").dataset.align="start";
 // Keyboard shortcuts open them from their usual button.
 popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));
+// Physics each scene starts from; a variation applies its own values on top.
+function sceneBase(scene){
+  return scene===3
+    ?{tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack"}
+    :{tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler"};
+}
 function placeScenes(){placePopover(scenes);}
 for(const id of ["sceneButton","presetButton"])el(id).addEventListener("click",()=>showSettings(false));
 for(const button of scenes.querySelectorAll("[data-scene]")){
@@ -240,11 +246,7 @@ for(const button of scenes.querySelectorAll("[data-scene]")){
     config.scene=Number(button.dataset.scene);el("sceneTitle").textContent=button.dataset.name;
     for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed",String(choice===button));
     syncGallery();if(scenes.matches(":popover-open"))scenes.hidePopover();
-    if(config.scene===3){
-      refreshColors({tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack"});
-    }else{
-      refreshColors({tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:config.scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler"});
-    }
+    refreshColors(sceneBase(config.scene));
     rememberView();syncHostState();bridge.haptic("selection");restart();
   };
 }
@@ -313,12 +315,13 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
     if(id==="looks"){
       el("experiment").value="";setExperiment(null);
       leaveLook();
-      const {name,scene,blurb,burst:splats,...style}=item;
+      const {name,scene,blurb,burst:splats,wander,...own}=item;
+      const style={...sceneBase(scene),...own};
       baseValues=Object.fromEntries(Object.keys(style).map(key=>[key,config[key]]));
       appearance=select.value;
       // A million foam grains is too much for the economy profile.
       if(["foam","bathbomb"].includes(select.value) && config.quality==="eco")style.particles=262144;
-      refreshColors({...style,scene,buoyancy:scene===2?37:0});
+      refreshColors({...style,scene});
       for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed","false");
     }else{
       leaveLook();el("looks").value="";setExperiment(item);refreshColors({});
@@ -1075,6 +1078,28 @@ function advanceJets(dt){
   }
   jets=jets.filter(jet=>jet.age<=.19);
 }
+// The ink drop look: when nobody draws, the brush wanders on a slow path and a
+// glossy ball rides on it, as in the classic "ball in ink" demos. Pointer
+// strokes take over and the ball follows them.
+let wanderClock=0;
+function wanderActive(){return !!(appearance && looks[appearance]?.wander) && !experiment && activePointer===null && !stirring && !take.playing && !paused;}
+function advanceWander(dt){
+  if(!wanderActive()||dt<=0)return;
+  wanderClock+=dt;const t=wanderClock;
+  const target=[.5+.31*Math.sin(.33*t)+.08*Math.sin(.92*t+1.7),.5+.27*Math.sin(.25*t+1.1)+.07*Math.cos(.75*t)];
+  const k=1-Math.exp(-dt*3);
+  const next=[lastPoint[0]+(target[0]-lastPoint[0])*k,lastPoint[1]+(target[1]-lastPoint[1])*k];
+  config.brush=[...next,(next[0]-lastPoint[0])*320/dt,(next[1]-lastPoint[1])*200/dt];
+  config.brushStart=lastPoint;lastPoint=next;
+}
+const orb=el("orb");
+function syncOrb(){
+  const on=!!(appearance && looks[appearance]?.wander) && !experiment;
+  if(orb.hidden===on)orb.hidden=!on;
+  if(!on)return;
+  const {unit}=canvasBox(),[x,y]=screenOf(lastPoint),d=Math.max(14,1.5*(config.radius??4)/100*unit);
+  orb.style.cssText=`left:${x}px;top:${y}px;width:${d}px;height:${d}px`;
+}
 function advanceStir(dt) {
   if(!stirring||dt<=0)return;
   stirring.elapsed+=dt;
@@ -1350,11 +1375,11 @@ async function tick(now){
     if(!paused||dirty||reset||take.playing){
       let dt=reset?0:stepOnce?1/60:paused?0:Math.min((now-(previous||now-16.67))/1000,1/30)*config.speed;
       config.singleStep=stepOnce;
-      config.drawing=pulse||activePointer!==null||!!stirring;
+      config.drawing=pulse||activePointer!==null||!!stirring||wanderActive();
       if(now-lastInput>70){config.brush[2]=0;config.brush[3]=0;}
       config.contacts=[...touches.values()];
       for(const touch of config.contacts)if(now-touch.at>70)touch.force=[0,0];
-      advanceJets(dt);advanceStir(dt);
+      advanceJets(dt);advanceStir(dt);advanceWander(dt);
       const sound=audio.sample(dt);
       if(sound.onset && config.audioBursts && dt>0 && !take.playing)burst(2+Math.round(3*sound.bass),120+160*sound.bass);
       let overrides=audioModulation(config,sound);
@@ -1394,6 +1419,7 @@ async function tick(now){
           solver.aero()?.then(result=>updateAero(result,t));
         }
       }
+      syncOrb();
       if(recording)composite(recording.target);
       if(camera)cameraHud.draw(hudOn,hudOn.has("fluid")?canvas:null,config.cameraGain??1);
       if(pendingCapture){pendingCapture=false;exportFrame();}

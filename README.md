@@ -42,7 +42,7 @@ Le bouton **Exporter** regroupe l’image PNG, la copie, le partage, la vidéo a
 
 La barre d’outils à gauche de la toile donne accès au pinceau, au peigne, aux éléments, aux murs, à la symétrie, à la taille du pinceau, à la couleur du pigment et à la teinte cyclique, sans ouvrir les réglages. La variation **Bain moussant**, inspirée de GPU Fluid Experiments de haxiomic, lâche un million de grains sur une grille régulière. Le courant les serre en filaments de mousse violette et cyan.
 
-Un nouveau profil démarre sur **Soie irisée**. Le bouton **Préréglages** (P), en haut à droite, ouvre une galerie illustrée : les quatre scènes, puis dix variations. Chaque vignette est rendue par le moteur.
+Un nouveau profil démarre sur **Soie irisée**. Le bouton **Préréglages** (P), en haut à droite, ouvre une galerie illustrée : les quatre scènes, puis onze variations. Chaque vignette est rendue par le moteur.
 
 | Variation | Inspiration |
 | --- | --- |
@@ -50,6 +50,7 @@ Un nouveau profil démarre sur **Soie irisée**. Le bouton **Préréglages** (P)
 | Bain moussant | Un million de grains, d’après GPU Fluid Experiments de haxiomic |
 | Bombe de bain | Encres pastel aux couleurs des bombes de bain et un million de grains de mousse colorés par la vitesse, d’après [BathBombFluidDynamics](https://ollyc2015.github.io/BathBombFluidDynamics/) |
 | Éclaboussures | Fond noir, volée d’éclaboussures au départ, confinement 30, relief, halo et rayons, d’après la [WebGL Fluid Simulation](https://paveldogreat.github.io/WebGL-Fluid-Simulation/) de Pavel Dobryakov |
+| Bille d’encre | Une bille brillante erre sur fond noir et laisse une encre froissée en relief, dont la teinte tourne avec le temps. Dès qu’on dessine, elle suit le pointeur. D’après les démos « bille dans l’encre » |
 | Soufflerie Kármán | Allée de tourbillons derrière un cylindre |
 
 Le bouton **Laboratoire** (L) affiche un voyant **ON**/**OFF** :
