@@ -3,7 +3,7 @@ import {readFile} from "node:fs/promises";
 const files = new Map([
   ["/",["index.html","text/html"]],["/style.css",["style.css","text/css"]],
   ["/settings.js",["settings.js","text/javascript"]],["/app.js",["app.js","text/javascript"]],["/solver.js",["solver.js","text/javascript"]],
-  ...["experiments.js","particles.js","obstacles.js","pressure.js"].map(name=>["/"+name,[name,"text/javascript"]]),
+  ...["experiments.js","particles.js","obstacles.js","pressure.js","strokes.js","studio.js"].map(name=>["/"+name,[name,"text/javascript"]]),
   ["/fluid.wgsl",["fluid.wgsl","text/plain"]],
   ...["confluence","polaire","incandescence"].map(name=>["/"+name+".webp",[name+".webp","image/webp"]]),
   ["/soufflerie.png",["soufflerie.png","image/png"]]

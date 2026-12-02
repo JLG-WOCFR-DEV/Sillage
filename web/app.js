@@ -1,11 +1,13 @@
 import {experiments, looks, comparisonConfig} from "./experiments.js";
 import { setupSettings } from "./settings.js";
 import { makeSolver, qualityProfiles } from "./solver.js";
+import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera } from "./studio.js";
+import { maxElements, cyclingTint, hexToRgb } from "./strokes.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
 
-const config = {scene:0, drawing:false, brush:[0.5,0.5,0,0], brushStart:[0.5,0.5], wallStrokes:[], wallVersion:0};
+const config = {scene:0, drawing:false, brush:[0.5,0.5,0,0], brushStart:[0.5,0.5], wallStrokes:[], wallVersion:0, elements:[], pressure:1, tilt:[0,0]};
 let paused=false, reset=true, dirty=true, failed=false, solver, activePointer=null, pulse=false;
 let lastInput=0, lastPoint=[0.5,0.5], previous=0, frames=0, windowStart=0;
 let stirring=null, stirCount=0, stepOnce=false, jets=[];
@@ -190,6 +192,10 @@ function position(e){
   return [((clip((e.clientX-box.left)/box.width)-.5)*Math.min(1,aspect/1.6))+.5,
           ((clip((e.clientY-box.top)/box.height)-.5)*Math.min(1,1.6/aspect))+.5];
 }
+// Only pens report a meaningful pressure; mice and most touch screens send 0.5 or 0.
+function pen(e){
+  return {pressure:e.pointerType==="pen"?Math.max(.05,e.pressure||0):1, tilt:[e.tiltX||0,e.tiltY||0]};
+}
 function input(point,now){
   const dt=Math.max(0.008,(now-lastInput)/1000);
   const component=(i,cells)=>Math.max(-200,Math.min(200,(point[i]-lastPoint[i])*cells/dt));
@@ -211,31 +217,37 @@ canvas.onpointerdown=e=>{
     wallPointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);
     wallLast=position(e);stampWall(wallLast,wallLast);return;
   }
+  if(elementTools.includes(config.tool)){
+    const point=position(e);
+    placing={id:e.pointerId,pos:point,end:point};e.currentTarget.setPointerCapture(e.pointerId);drawMarks();return;
+  }
   if(paused)return;
   if(activePointer!==null){
     if(touches.size>=4)return;
     const point=position(e);
-    touches.set(e.pointerId,{start:point,end:point,force:[0,0],at:performance.now(),released:false});
+    touches.set(e.pointerId,{start:point,end:point,force:[0,0],at:performance.now(),released:false,...pen(e)});
     e.currentTarget.setPointerCapture(e.pointerId);
     return;
   }
   stirring=null;
   activePointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);
-  lastPoint=position(e);config.brushStart=lastPoint;input(lastPoint,performance.now());
+  lastPoint=position(e);config.brushStart=lastPoint;Object.assign(config,pen(e));input(lastPoint,performance.now());
 };
 canvas.onpointermove=e=>{
   if(e.pointerId===sunPointer){moveSun(e);return;}
   if(e.pointerId===wallPointer){const next=position(e);stampWall(wallLast,next);wallLast=next;return;}
+  if(placing && e.pointerId===placing.id){placing.end=position(e);drawMarks();return;}
   if(paused)return;
-  if(e.pointerId===activePointer){input(position(e),performance.now());return;}
+  if(e.pointerId===activePointer){Object.assign(config,pen(e));input(position(e),performance.now());return;}
   const touch=touches.get(e.pointerId);if(!touch)return;
   const end=position(e),now=performance.now(),dt=Math.max(.008,(now-touch.at)/1000);
   touch.force=end.map((p,i)=>Math.max(-200,Math.min(200,(p-touch.end[i])*[320,200][i]/dt)));
-  touch.end=end;touch.at=now;
+  touch.end=end;touch.at=now;Object.assign(touch,pen(e));
 };
 canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>{
   if(e.pointerId===sunPointer){cancelSun();return;}
   if(e.pointerId===wallPointer){wallPointer=null;wallLast=null;return;}
+  if(placing && e.pointerId===placing.id){if(e.type==="pointercancel")placing=null;else commitElement();drawMarks();return;}
   if(e.pointerId===activePointer)activePointer=null;
   const touch=touches.get(e.pointerId);
   if(touch){touch.released=true;if(paused)touches.delete(e.pointerId);}
@@ -264,12 +276,146 @@ el("stir").onclick=()=>{
   lastPoint=stirPoint(0,angle);
   config.brushStart=lastPoint;
 };
-el("burst").onclick=()=>{
-  if(paused)toggle();
-  jets=Array.from({length:4},(_,i)=>{
+function burst(count=4,speed=160){
+  jets=Array.from({length:count},(_,i)=>{
     const angle=Math.random()*2*Math.PI;
-    return {start:[.27+.46*Math.random(),.28+.44*Math.random()],force:[160*Math.cos(angle),160*Math.sin(angle)],age:-.075*i};
+    return {start:[.27+.46*Math.random(),.28+.44*Math.random()],force:[speed*Math.cos(angle),speed*Math.sin(angle)],age:-.075*i};
   });
+}
+el("burst").onclick=()=>{if(paused)toggle();burst();};
+
+// Persistent elements: vortex, black hole, jet and source. A drag sets their
+// direction (jet, source), their size and spin (vortex, black hole).
+const elementTools=["vortex","blackhole","jet","source"];
+let placing=null;
+const marks=el("elementMarks");
+function screenOf(p){
+  const box=canvas.getBoundingClientRect(),aspect=box.width/box.height;
+  return [((p[0]-.5)/Math.min(1,aspect/1.6)+.5)*box.width,((p[1]-.5)/Math.min(1,1.6/aspect)+.5)*box.height];
+}
+function draftElement(){
+  const {pos,end}=placing,kind=config.tool;
+  const dx=(end[0]-pos[0])*1.6,dy=end[1]-pos[1],dist=Math.hypot(dx,dy);
+  const brush=Math.max(.01,(config.radius??4)/100);
+  const sized=(kind==="vortex"||kind==="blackhole")&&dist>.02;
+  return {kind,pos,axis:dist>.01?[dx/dist,dy/dist]:[1,0],spin:kind==="vortex"&&dx<-.01?-1:1,
+    radius:sized?Math.max(1.2,Math.min(7,dist/brush)):{vortex:2.2,blackhole:2.6,jet:1.6,source:1.9}[kind],
+    hue:Math.random()*6.283,load:kind==="blackhole"?0:1,strength:1,
+    tint:config.inkCycle===false?hexToRgb(config.inkColor):cyclingTint(Math.random())};
+}
+function commitElement(){
+  const element=draftElement();placing=null;
+  config.elements=[...config.elements,element].slice(-maxElements);dirty=true;
+}
+function drawMarks(){
+  const brush=Math.max(.01,(config.radius??4)/100),box=canvas.getBoundingClientRect();
+  const scale=box.height/Math.min(1,1.6/(box.width/box.height));
+  const items=[...config.elements,...(placing?[{...draftElement(),draft:true}]:[])];
+  marks.replaceChildren(...items.map(item=>{
+    const mark=document.createElement("i"),[x,y]=screenOf(item.pos),size=2*item.radius*brush*scale;
+    mark.className="mark-"+item.kind+(item.draft?" draft":"");
+    mark.style.cssText=`left:${x}px;top:${y}px;width:${size}px;height:${size}px;--angle:${Math.atan2(item.axis[1],item.axis[0])}rad;--tint:rgb(${item.tint.map(c=>Math.round(c*255)).join(",")})`;
+    if(item.spin<0)mark.classList.add("reverse");
+    return mark;
+  }));
+}
+el("undoElement").onclick=()=>{config.elements=config.elements.slice(0,-1);drawMarks();dirty=true;};
+el("clearElements").onclick=()=>{config.elements=[];drawMarks();dirty=true;};
+new ResizeObserver(drawMarks).observe(canvas);
+
+// Transported colour: a dropped or chosen photo becomes pigment.
+async function usePhoto(file){
+  if(!file || !file.type.startsWith("image/") || !solver)return;
+  try{
+    const bitmap=await createImageBitmap(file);
+    solver.setPhoto(bitmap);bitmap.close();
+    el("clearPhoto").disabled=false;
+    if(config.mode!==10 && config.mode!==11)refreshColors({mode:11});
+    dirty=true;
+  }catch(error){window.alert("Image illisible : "+error.message);}
+}
+el("loadPhoto").onclick=()=>el("photoFile").click();
+el("photoFile").onchange=e=>{usePhoto(e.target.files[0]);e.target.value="";};
+el("clearPhoto").onclick=()=>{solver?.setPhoto(null);el("clearPhoto").disabled=true;restart();};
+let dragDepth=0;
+window.addEventListener("dragenter",e=>{if(e.dataTransfer?.types.includes("Files")){dragDepth++;el("dropHint").hidden=false;}});
+window.addEventListener("dragleave",()=>{if(--dragDepth<=0){dragDepth=0;el("dropHint").hidden=true;}});
+window.addEventListener("dragover",e=>{if(e.dataTransfer?.types.includes("Files"))e.preventDefault();});
+window.addEventListener("drop",e=>{
+  e.preventDefault();dragDepth=0;el("dropHint").hidden=true;
+  usePhoto([...(e.dataTransfer?.files??[])].find(file=>file.type.startsWith("image/")));
+});
+
+// Sound: an audio file or the microphone modulates the scene.
+const audio=makeAudio();
+function showAudio(message){
+  el("audioStop").hidden=!audio.state.active;
+  el("audioStatus").textContent=message ?? (audio.state.active?"À l’écoute · "+audio.state.label:"Les basses gonflent les tourbillons, les médiums le débit des jets, les aigus font tourner la palette.");
+}
+el("audioFileButton").onclick=()=>el("audioFile").click();
+el("audioFile").onchange=async e=>{
+  const file=e.target.files[0];e.target.value="";if(!file)return;
+  try{await audio.useFile(file);showAudio();}catch(error){audio.stop();showAudio("Lecture impossible : "+error.message);}
+};
+el("microphone").onclick=async()=>{
+  try{await audio.useMicrophone();showAudio();}catch(error){audio.stop();showAudio("Micro indisponible : "+error.message);}
+};
+el("audioStop").onclick=()=>{audio.stop();showAudio();};
+
+// Webcam optical flow.
+let camera=null;
+el("camera").onchange=async e=>{
+  if(e.target.checked){
+    try{camera=await startCamera();config.camera=true;el("cameraStatus").textContent="Caméra active. Bougez lentement devant l’objectif.";}
+    catch(error){e.target.checked=false;el("cameraStatus").textContent="Caméra indisponible : "+error.message;}
+  }else{
+    camera?.stop();camera=null;config.camera=false;solver?.setCamera(null);
+    el("cameraStatus").textContent="Vos mouvements devant la caméra poussent le fluide. L’image reste sur cet appareil.";
+  }
+  dirty=true;
+};
+
+// Gesture takes: timestamped inputs, replayed step by step from a reset.
+const take=makeGestureTake();
+let lastTake=null, replayElements=null;
+function showTake(){
+  el("takeRecord").textContent=take.recording?"■ Arrêter":"● Enregistrer";
+  el("takePlay").textContent=take.playing?"■ Arrêter":"▶ Rejouer";
+  el("takePlay").disabled=!lastTake && !take.playing;el("takeExport").disabled=!lastTake;
+  document.body.classList.toggle("taking",take.recording);
+  const frames=lastTake?.frames??[];
+  const seconds=frames.reduce((sum,f)=>sum+f.dt,0);
+  el("takeStatus").textContent=take.recording?"Enregistrement en cours…":
+    take.playing?"Lecture · "+Math.round(take.progress*100)+" %":
+    lastTake?"Prise de "+seconds.toFixed(1).replace(".",",")+" s · "+frames.length+" pas":"Une prise repart d’une scène réinitialisée et rejoue chaque pas de temps à l’identique.";
+}
+el("takeRecord").onclick=()=>{
+  if(take.recording){lastTake=take.stop()??lastTake;showTake();return;}
+  take.cancel();restart();if(paused)toggle();
+  take.start({scene:config.scene,values:refreshColors.snapshot(),elements:config.elements});
+  showTake();
+};
+function playTake(recorded){
+  take.cancel();
+  if([0,1,2,3].includes(recorded.scene) && recorded.scene!==config.scene)scenes.querySelector('[data-scene="'+recorded.scene+'"]').click();
+  if(recorded.values)refreshColors.restore(recorded.values);
+  replayElements=Array.isArray(recorded.elements)?recorded.elements:[];
+  restart();if(paused)toggle();take.play(recorded);showTake();
+}
+el("takePlay").onclick=()=>{if(take.playing){take.cancel();replayElements=null;showTake();}else if(lastTake)playTake(lastTake);};
+el("takeExport").onclick=()=>{
+  const url=URL.createObjectURL(new Blob([JSON.stringify(lastTake)],{type:"application/json"}));
+  const link=document.createElement("a");link.href=url;link.download="Sillage-geste.json";link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+};
+el("takeImport").onclick=()=>el("takeFile").click();
+el("takeFile").onchange=async e=>{
+  const file=e.target.files[0];e.target.value="";if(!file)return;
+  try{
+    const recorded=JSON.parse(await file.text());
+    if(!validTake(recorded))throw Error("format inconnu");
+    lastTake=recorded;playTake(recorded);
+  }catch(error){el("takeStatus").textContent="Prise illisible : "+error.message;}
 };
 function advanceJets(dt){
   for(const jet of jets){
@@ -313,6 +459,7 @@ window.addEventListener("keydown",e=>{
   if(credits.open || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.matches("input,textarea,select"))return;
   if(e.key.toLowerCase()==="h" || (e.key==="Escape" && document.body.classList.contains("zen")))toggleZen();
   if(e.key==="Escape")cancelSun();
+  if(e.key==="Backspace" && config.elements.length){e.preventDefault();el("undoElement").click();}
 });
 el("surprise").onclick=()=>{
   const keys=Object.keys(looks).filter(k=>k!==appearance);
@@ -355,18 +502,36 @@ async function tick(now){
   if(failed)return;
   try{
     if(experiment&&!secondarySolver)secondarySolver=await makeSolver(secondary,failure);
-    if(!paused||dirty||reset){
-      const dt=reset?0:stepOnce?1/60:paused?0:Math.min((now-(previous||now-16.67))/1000,1/30)*config.speed;
+    if(!paused||dirty||reset||take.playing){
+      let dt=reset?0:stepOnce?1/60:paused?0:Math.min((now-(previous||now-16.67))/1000,1/30)*config.speed;
       config.singleStep=stepOnce;
       config.drawing=pulse||activePointer!==null||!!stirring;
       if(now-lastInput>70){config.brush[2]=0;config.brush[3]=0;}
       config.contacts=[...touches.values()];
       for(const touch of config.contacts)if(now-touch.at>70)touch.force=[0,0];
       advanceJets(dt);advanceStir(dt);
+      const sound=audio.sample(dt);
+      if(sound.onset && config.audioBursts && dt>0 && !take.playing)burst(2+Math.round(3*sound.bass),120+160*sound.bass);
+      let overrides=audioModulation(config,sound);
+      if(take.playing && !reset){
+        const step=take.next();
+        if(step){
+          if(step.elements)replayElements=step.elements;
+          dt=step.dt;
+          overrides={drawing:step.drawing,brush:step.brush,brushStart:step.brushStart,contacts:step.contacts,
+            pressure:step.pressure,tilt:step.tilt,tool:step.tool,symmetry:step.symmetry,elements:replayElements??[],...step.modulation};
+        }else{replayElements=null;showTake();}
+      }
+      const live=overrides?{...config,...overrides}:config;
+      take.capture(live,dt,take.playing?null:audioModulation(config,sound));
+      if(camera){const frame=camera.grab();if(frame)solver.setCamera(frame);}
+      if(sound.active){
+        el("meterBass").style.width=Math.round(sound.bass*100)+"%";el("meterMid").style.width=Math.round(sound.mid*100)+"%";el("meterHigh").style.width=Math.round(sound.high*100)+"%";
+      }
       if(experiment){
-        solver.frame(comparisonConfig(config,experiment,false),dt,reset);
-        secondarySolver.frame(comparisonConfig(config,experiment,true),dt,reset);
-      }else solver.frame(config,dt,reset);
+        solver.frame(comparisonConfig(live,experiment,false),dt,reset);
+        secondarySolver.frame(comparisonConfig(live,experiment,true),dt,reset);
+      }else solver.frame(live,dt,reset);
       if(recording)composite(recording.target);
       if(pendingCapture){pendingCapture=false;exportFrame();}
       reset=false;stepOnce=false;dirty=false;pulse=false;
@@ -382,6 +547,7 @@ async function tick(now){
       if(gpu?.supported && gpu.samples>0){
         el("qualityGpu").textContent=`${gpu.totalMs.toFixed(2)} ms / ${gpu.pressureMs.toFixed(2)} ms`;
       }
+      if(take.playing||take.recording)showTake();
       windowStart=now;frames=0;
     }
     requestAnimationFrame(tick);
@@ -390,6 +556,8 @@ async function tick(now){
 try{
   solver=await makeSolver(canvas,failure);
   document.querySelector(".engine").title=solver.adapter;
+  el("hdrNote").textContent=solver.hdrCapable()?"Écran HDR détecté : les hautes lumières dépassent le blanc SDR.":"Aucun écran HDR détecté : la sortie reste identique en SDR.";
+  showTake();drawMarks();
   showState();windowStart=performance.now();requestAnimationFrame(tick);
 }catch(e){failure(e.message);}
 

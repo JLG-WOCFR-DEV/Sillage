@@ -7,7 +7,7 @@ Démo interactive de fluides 2D inspirée de [l’article de Volodymyr Shcherbiu
 | Version | Sous Windows | Exécution |
 | --- | --- | --- |
 | WebGPU seule | Double-cliquer sur `Lancer-WebGPU.cmd` | Le navigateur ouvre http://127.0.0.1:8731/ |
-| Fenêtre native | Double-cliquer sur `Lancer-Natif.cmd` | Native Shell 0.7.2, backend GPUI Fast et surface WebGPU dans WebView2 |
+| Fenêtre native | Double-cliquer sur `Lancer-Natif.cmd` | Native Shell 0.7.2, backend GPUI Fast, barre de titre propre à Sillage et surface WebGPU dans WebView2 |
 
 Les deux lanceurs utilisent Node.js et partagent le serveur local. Le lanceur natif cible Windows x64 et télécharge, si nécessaire, les deux archives officielles de [Native Shell](https://github.com/longbridge/nsh/releases/tag/v0.7.2). Il vérifie leurs empreintes SHA-256 avant extraction. WebView2 et un pilote graphique prenant en charge WebGPU sont requis pour la fenêtre native.
 
@@ -20,6 +20,20 @@ Glisser sur l’image injecte du pigment et transmet la direction du geste au fl
 **Confluence** fait se rencontrer trois jets dans des tourbillons contrarotatifs. **Marée polaire** étire les encres en nappes latérales. **Incandescence** injecte l’encre depuis le bas et ajoute une poussée ascendante dépendante de sa concentration.
 
 La simulation occupe la fenêtre dès l’ouverture. Glisser sur l’image injecte du pigment et de la vitesse. Les surfaces tactiles acceptent jusqu’à cinq contacts simultanés. **Brasser** dessine un geste continu, **Salve de jets** lance quatre impulsions, et **Recommencer** restaure le champ de départ. En pause, **▸│** avance de 1/60 s, ou d’une itération visible dans l’expérience de stabilité. **PNG ↓** enregistre les surfaces de rendu à leur résolution courante, y compris les deux vues du laboratoire.
+
+### Studio
+
+L’onglet **Studio** des réglages regroupe les outils de création.
+
+| Outil | Usage |
+| --- | --- |
+| Pinceau, Peigne | Le pinceau pousse et teinte le fluide. Avec un stylet, la pression règle la largeur et la charge, et l’inclinaison décale la teinte. Le peigne d’ebru tire de 2 à 16 dents parallèles |
+| Symétrie | Miroir, radiale × 3, 4, 6 ou 8 et kaléidoscope × 12. Chaque copie reçoit la vitesse du geste tournée avec elle |
+| Vortex, Trou noir, Jet, Source | Cliquer pose un élément permanent. Glisser règle la taille et le sens d’un vortex, ou la direction d’un jet et d’une source. Le trou noir avale l’encre. Retour arrière retire le dernier élément |
+| Couleur transportée | Les vues **Aquarelle** et **Couleur** transportent une vraie couleur. Les pigments se mélangent par absorption, comme des encres. Une image déposée sur la toile devient de la peinture que le fluide emporte et que l’encre réfracte |
+| Son | Un fichier audio ou le micro module les tourbillons, le débit, la lumière et la palette. Les attaques de basse peuvent lancer des salves |
+| Gestes enregistrés | **Enregistrer** repart d’une scène réinitialisée et note chaque pas de temps. **Rejouer** reproduit le même fluide à l’identique. Une prise s’exporte et s’importe en JSON |
+| Caméra | Expérimental. Le flot optique de la webcam pousse le fluide. L’image reste sur l’appareil |
 
 Un nouveau profil démarre sur **Soie irisée**. Le nom de la scène en bas à gauche donne accès aux trois scènes et aux variations **Poussière boréale**, **Soie irisée**, **Encre sur papier** et **Plasma spectral**. Le bouton **Laboratoire** en haut de la fenêtre ouvre directement les expériences. **Scène libre** permet de revenir à l’atelier.
 
@@ -42,8 +56,9 @@ Les deux vues partagent l’état initial, l’horloge et tous les gestes. Dessi
 
 | Onglet | Commandes |
 | --- | --- |
-| Couleur | Neuf visualisations, cinq palettes et huit couleurs éditables, phases RVB du cosinus, cycle de couleurs, saturation, luminosité, éclairage, fond et transparence |
-| Effets | Bloom multi-échelle avec seuil progressif, intensité et étendue. Sunrays avec source mobile, intensité, longueur, atténuation et ombre portée par le pigment |
+| Couleur | Onze visualisations, dont Aquarelle et Couleur, cinq palettes et huit couleurs éditables, phases RVB du cosinus, cycle de couleurs, saturation, luminosité, éclairage, fond et transparence |
+| Effets | Bloom multi-échelle avec seuil progressif, intensité et étendue. Sunrays avec source mobile, intensité, longueur, atténuation et ombre portée par le pigment. Courbe de tons classique ou AgX filmique, sortie HDR étendue et aberration chromatique des tourbillons |
+| Studio | Outils de dessin, symétrie, éléments persistants, couleur transportée et photo, son, prises de gestes et caméra |
 | Fluide | Vitesse du temps, tourbillons, débit, sources animées, diffusion, dissipation du pigment, amortissement de la vitesse, poussée thermique, refroidissement et pinceau |
 | Particules | Nombre entier de **0 à 200 000 par vue**, rayon, couleur, opacité, lien à la densité d’encre et longueur des filés. Le champ numérique accepte une valeur exacte et le curseur avance par milliers |
 | Qualité | Trois profils, grille de vitesse de 64 × 40 à 512 × 320, itérations et mémoire de pression, projection, vecteurs et préréglages personnels |
@@ -62,7 +77,9 @@ Le même shader WGSL pilote les deux versions. Une grille décalée, par défaut
 
 Au premier lancement, Équilibrée est sélectionnée sur ordinateur et Éco sur les fenêtres de moins de 600 pixels de large. Changer de profil rééchantillonne le pigment sur le GPU et conserve la vitesse, la pression et le temps de simulation. Une baisse de résolution peut lisser les filaments les plus fins.
 
-`native/App.tsx` étend la surface WebView2 à toute la zone cliente de la fenêtre GPUI Fast. `web/settings.js` pilote les commandes en surimpression. `web/solver.js` orchestre les passes GPU et `web/fluid.wgsl` contient les noyaux de calcul et d’affichage.
+`native/App.tsx` masque la barre de titre du système, dessine celle de Sillage avec `TitleBar` et étend la surface WebView2 au reste de la fenêtre GPUI Fast. `web/settings.js` pilote les commandes en surimpression. `web/solver.js` orchestre les passes GPU et `web/fluid.wgsl` contient les noyaux de calcul et d’affichage. `web/strokes.js` convertit gestes, symétries, dents du peigne et éléments persistants en un buffer de traits. `web/studio.js` gère le son, les prises de gestes et la webcam.
+
+La couleur transportée vit dans deux textures à la résolution du pigment. Elles contiennent l’absorbance RVB et la charge de pigment. En vue Aquarelle, l’encre joue le rôle de l’eau : seul le pigment mouillé se déplace et le papier sec le fige.
 
 
 Les traceurs de `web/particles.js` échantillonnent la vitesse avec une intégration au point milieu et conservent quatre positions pour les filés. Leur population est indépendante des textures de vitesse et de pigment.

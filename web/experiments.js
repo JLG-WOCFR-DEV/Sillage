@@ -44,6 +44,7 @@ export function comparisonConfig(config, experiment, right) {
     decay:0.017,curl:3,diffusion:0,buoyancy:0,vectors:false,projection:true,
     transport:true,selfAdvection:true,tunnel:false,obstacle:"none",viscosity:0,
     pressureSolver:"jacobi",advectionScheme:"euler",wallStrokes:[],wallVersion:0,
+    elements:[],symmetry:"none",camera:false,
     ...experiment[right?"right":"left"]};
 }
 

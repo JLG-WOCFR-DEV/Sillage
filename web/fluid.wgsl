@@ -24,7 +24,15 @@ struct Settings {
   tunnel:vec4f, // tunnel (0/1), inflow (ref-cells/s), kinematic viscosity, vel advection scheme (0/1/2)
   obstacle:vec4f, // obstacle type (0..3), cx, cy, size (fraction of height)
   obstacleExtra:vec4f, // angleRad, solidActive (0/1), smokeRake (0/1), reserved
+  strokeInfo:vec4f, // stroke count, transported colour active, refraction, paper granulation
+  render:vec4f, // tone mapping (0 classic, 1 AgX), vorticity fringe, HDR peak, camera flow gain
+  paint:vec4f, // wet mobility threshold, edge darkening, colour decay factor, camera flow scale
 }
+// Gestures, symmetric copies, comb tines and persistent elements share one list.
+// seg: start.xy end.xy · force: impulse.xy (cells/s) or unit axis, chirality, radius scale
+// style: kind (0 brush, 1 vortex, 2 black hole, 3 jet, 4 source), ink load, hue offset, strength
+// tint: transported pigment colour in display space.
+struct Stroke { seg:vec4f, force:vec4f, style:vec4f, tint:vec4f }
 @group(0) @binding(0) var<uniform> cfg: Settings;
 @group(0) @binding(1) var vel: texture_2d<f32>;
 @group(0) @binding(2) var dye: texture_2d<f32>;
@@ -33,6 +41,10 @@ struct Settings {
 @group(0) @binding(5) var result: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(6) var linearSampler: sampler;
 @group(0) @binding(7) var solid: texture_2d<f32>;
+@group(0) @binding(8) var<storage, read> strokes: array<Stroke>;
+// Binding 4 carries the pressure in display, the camera flow in advectVelocity and
+// advectDye, the vorticity in finishFrame and the water depth in the colour kernels.
+const ASPECT = vec2f(1.6, 1.0);
 
 fn cell(t: texture_2d<f32>, p: vec2i) -> vec4f {
   return textureLoad(t, clamp(p, vec2i(0), vec2i(textureDimensions(t))-1), 0);
@@ -121,6 +133,8 @@ fn tunnelSmoke(y: f32) -> vec3f {
     textureStore(result, id.xy, vec4f(0.0));
     return;
   }
+  // Watercolour starts on dry paper: the dye is the water and only strokes bring it.
+  if (cfg.flags.y == 10 && cfg.tunnel.x < 0.5) { textureStore(result, id.xy, vec4f(0.0)); return; }
   if (cfg.tunnel.x > 0.5) {
     // Seed laminar filaments reaching partway toward the obstacle for immediate feedback.
     let reach = smoothstep(0.24, 0.04, uv.x);
@@ -243,6 +257,56 @@ fn brushCoordinates(uv:vec2f,start:vec2f,end:vec2f)->vec2f{
   let nearest=clamp(dot(offset,path)/max(dot(path,path),0.000001),0.0,1.0);
   return (offset-path*nearest)/cfg.step.w;
 }
+fn elementFalloff(s:Stroke,uv:vec2f)->f32{
+  let d=(uv-s.seg.xy)*ASPECT;
+  let r=max(cfg.step.w*s.force.w,.004);
+  return exp(-dot(d,d)/(r*r));
+}
+fn jetFalloff(s:Stroke,uv:vec2f)->f32{
+  let d=(uv-s.seg.xy)*ASPECT;
+  let r=max(cfg.step.w*s.force.w,.004);
+  let along=dot(d,s.force.xy);let across=dot(d,vec2f(-s.force.y,s.force.x));
+  return exp(-pow((along-.9*r)/(1.8*r),2.0)-pow(across/(.55*r),2.0));
+}
+// Velocity change from one stroke or persistent element, in grid cells per second.
+// Gestures add an impulse. Persistent elements relax the local flow toward their
+// own target, which keeps them bounded however long they run.
+fn strokeForce(s:Stroke,uv:vec2f,dt:f32,v:vec2f)->vec2f{
+  let kind=u32(s.style.x+.5);
+  if(kind==0u){
+    let q=brushCoordinates(uv,s.seg.xy,s.seg.zw)/s.force.w;
+    return dt*cfg.dynamics.z*exp(-dot(q,q)*.84)*(6.4*s.force.xy+180.0*s.force.z*vec2f(-q.y,q.x));
+  }
+  let d=(uv-s.seg.xy)*ASPECT;
+  let r=max(cfg.step.w*s.force.w,.004);
+  var goal=vec2f(0);
+  var rate=0.0;
+  if(kind==1u || kind==2u){
+    // A pure radial pull is a gradient that the projection would cancel, so the
+    // black hole keeps only its swirl and swallows ink in advectDye.
+    let swirl=select(1.0,.65,kind==2u);
+    goal=s.style.w*swirl*s.force.z*260.0*vec2f(-d.y,d.x)/r*exp(-dot(d,d)/(r*r));
+    rate=5.0*exp(-dot(d,d)/(2.4*r*r));
+  }else if(kind==3u){
+    let f=jetFalloff(s,uv);
+    goal=s.style.w*160.0*s.force.xy;rate=8.0*f;
+  }else{
+    let f=elementFalloff(s,uv);
+    goal=s.style.w*45.0*s.force.xy;rate=3.0*f;
+  }
+  return (goal-v)*(1.0-exp(-rate*dt));
+}
+// Ink carried by one stroke during this step.
+fn strokeDose(s:Stroke,uv:vec2f,dt:f32)->f32{
+  let kind=u32(s.style.x+.5);
+  if(kind==0u){
+    let q=brushCoordinates(uv,s.seg.xy,s.seg.zw)/s.force.w;
+    return dt*cfg.dynamics.w*s.style.y*(8.0+.055*length(s.force.xy))*exp(-1.28*dot(q,q));
+  }
+  if(kind==3u){return dt*s.style.w*s.style.y*2.6*jetFalloff(s,uv);}
+  if(kind==4u){return dt*s.style.w*s.style.y*3.4*elementFalloff(s,uv);}
+  return 0.0;
+}
 fn traceVel(pos: vec2f, dt: f32) -> vec2f {
   let unit = 1.0 / vec2f(320.0, 200.0);
   let v0 = faceVelocity(pos);
@@ -337,17 +401,12 @@ fn sampleVAtFace(tex: texture_2d<f32>, pos: vec2f, h: vec2f) -> f32 {
     let heat=textureSampleLevel(dye,linearSampler,uv,0).a;
     v.y-=dt*cfg.physics.z*(1.0-exp(-heat));
   }
-  if(cfg.flags.w>0){
-    let local=brushCoordinates(uv,cfg.look.xy,cfg.brush.xy);
-    let impulse=exp(-dot(local,local)*0.84);
-    let tangent=vec2f(-local.y,local.x);
-    v+=cfg.dynamics.z*dt*impulse*(6.4*cfg.brush.zw+180.0*tangent);
-  }
-  for(var i=0u;i<4u;i++){
-    let stroke=cfg.contacts[2u*i];let motion=cfg.contacts[2u*i+1u];
-    if(motion.z==0){break;}
-    let q=brushCoordinates(uv,stroke.xy,stroke.zw);
-    v+=dt*cfg.dynamics.z*exp(-dot(q,q)*.84)*(6.4*motion.xy+180.0*vec2f(-q.y,q.x));
+  let strokeCount=u32(cfg.strokeInfo.x);
+  for(var i=0u;i<strokeCount;i++){v+=strokeForce(strokes[i],uv,dt,v);}
+  if(cfg.render.w>0){
+    // Optical flow from the camera drags the fluid where something moves.
+    let cam=textureSampleLevel(pressure,linearSampler,uv,0);
+    v+=(cam.xy-v)*(1.0-exp(-cfg.render.w*cam.z*dt*7.0));
   }
   v = enforceFaceBounds(p, vec2i(dims), v);
   textureStore(result,id.xy,vec4f(v,0,1));
@@ -553,6 +612,8 @@ fn sampleDyeAt(t: texture_2d<f32>, p: vec2f) -> vec4f {
     c=clamp(corrected,min(min(a,b),min(c0,d)),max(max(a,b),max(c0,d)));
   }
   c *= exp(-cfg.dynamics.x*dt);
+  // Water evaporates faster than ink fades, so washes dry within a few seconds.
+  if (cfg.flags.y == 10) { c *= exp(-.6*dt); }
   var heat=cell(aux,vec2i(id.xy)).a*exp(-cfg.physics.w*dt);
   if (cfg.tunnel.x > 0.5 && cfg.obstacleExtra.z > 0.5 && uv.x < 0.032) {
     let rakeMask = smoothstep(0.032, 0.008, uv.x);
@@ -573,21 +634,122 @@ fn sampleDyeAt(t: texture_2d<f32>, p: vec2f) -> vec4f {
       c+=pigment(amount,0.5+0.5*cos(k*2.29+cfg.step.y*0.39),filaments);
     }
   }
-  if(cfg.flags.w>0){
-    let local=brushCoordinates(uv,cfg.look.xy,cfg.brush.xy);let r=length(local);
-    let amount=cfg.dynamics.w*dt*(8.0+0.055*length(cfg.brush.zw))*exp(-1.28*r*r);
-    heat+=amount;
-    c+=pigment(amount,0.5+0.5*cos(0.9*cfg.step.y),0.5+0.5*cos(15.0*r));
+  let strokeCount=u32(cfg.strokeInfo.x);
+  for(var i=0u;i<strokeCount;i++){
+    let s=strokes[i];
+    let dose=strokeDose(s,uv,dt);
+    let kind=u32(s.style.x+.5);
+    if(kind==2u){c*=exp(-dt*s.style.w*7.0*elementFalloff(s,uv));heat*=exp(-dt*s.style.w*7.0*elementFalloff(s,uv));continue;}
+    if(dose<=0){continue;}
+    let ring=select(.6,.5+.5*cos(15.0*length(brushCoordinates(uv,s.seg.xy,s.seg.zw)/s.force.w)),kind==0u);
+    heat+=dose*select(1.0,2.2,kind==4u);
+    c+=pigment(dose,.5+.5*cos(.9*cfg.step.y+s.style.z),ring);
   }
-  for(var i=0u;i<4u;i++){
-    let stroke=cfg.contacts[2u*i];let motion=cfg.contacts[2u*i+1u];
-    if(motion.z==0){break;}
-    let q=brushCoordinates(uv,stroke.xy,stroke.zw);
-    let dose=dt*cfg.dynamics.w*(8.0+.055*length(motion.xy))*exp(-1.28*dot(q,q));
-    heat+=dose;c+=pigment(dose,.5+.5*cos(cfg.step.y+f32(i)*2.1),.5+.5*cos(15.0*length(q)));
+  if(cfg.render.w>0){
+    let cam=textureSampleLevel(pressure,linearSampler,uv,0);
+    let dose=dt*cfg.render.w*cam.z*2.2;
+    heat+=dose;c+=pigment(dose,.5+.5*cos(.45*cfg.step.y),.55);
   }
   textureStore(result,id.xy,vec4f(c*min(1.0,8.0/max(c.x,0.0001)),min(heat,8.0)));
 }
+// ---------------------------------------------------------------------------
+// Transported colour: rgb holds Beer-Lambert absorbance, a holds pigment load.
+// Adding absorbances mixes subtractively (yellow + cyan gives green, not grey).
+// In watercolour mode the dye depth is the water: dry paper holds its pigment.
+fn mobility(uv:vec2f)->f32{
+  if(cfg.flags.y!=10){return 1.0;}
+  let w=max(cfg.paint.x,.001);
+  return smoothstep(.5*w,2.0*w,textureSampleLevel(pressure,linearSampler,uv,0).x);
+}
+fn traceColour(uv:vec2f,dt:f32)->vec2f{return trace(uv,dt*mobility(uv));}
+fn sampleColour(t:texture_2d<f32>,p:vec2f)->vec4f{
+  if(cfg.tunnel.x>0.5 && (p.x<=0.0 || p.x>=1.0)){return vec4f(0);}
+  return textureSampleLevel(t,linearSampler,clamp(p,vec2f(0),vec2f(1)),0);
+}
+fn hash2(p:vec2f)->f32{return fract(sin(dot(p,vec2f(127.1,311.7)))*43758.5453);}
+fn valueNoise(p:vec2f)->f32{
+  let i=floor(p);let f=fract(p);let u=f*f*(3.0-2.0*f);
+  return mix(mix(hash2(i),hash2(i+vec2f(1,0)),u.x),mix(hash2(i+vec2f(0,1)),hash2(i+vec2f(1,1)),u.x),u.y);
+}
+// Cold-pressed paper: fine tooth, medium felt marks and a slow cockle.
+fn paperGrain(uv:vec2f)->f32{
+  let q=uv*ASPECT;
+  return .52*valueNoise(q*410.0)+.31*valueNoise(q*131.0+7.3)+.17*valueNoise(q*29.0+2.1);
+}
+@compute @workgroup_size(8,8) fn predictColour(@builtin(global_invocation_id) id:vec3u){
+  let dims=textureDimensions(result);
+  if(any(id.xy>=dims)){return;}
+  let uv=(vec2f(id.xy)+0.5)/vec2f(dims);
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(uv).g <= 0.0) {textureStore(result,id.xy,vec4f(0));return;}
+  textureStore(result,id.xy,sampleColour(dye,traceColour(uv,cfg.step.x)));
+}
+@compute @workgroup_size(8,8) fn advectColour(@builtin(global_invocation_id) id:vec3u){
+  let dims=textureDimensions(result);
+  if(any(id.xy>=dims)){return;}
+  let uv=(vec2f(id.xy)+0.5)/vec2f(dims); let dt=cfg.step.x;
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(uv).g <= 0.0) {textureStore(result,id.xy,vec4f(0));return;}
+  let wetness=mobility(uv);
+  let traced=traceColour(uv,dt);
+  var c=sampleColour(dye,traced);
+  if(!(cfg.tunnel.x>0.5 && (traced.x<=0.0 || traced.x>=1.0))){
+    let pos=vec2i(floor(clamp(traced,vec2f(0),vec2f(1))*vec2f(dims)-0.5));
+    let a=cell(dye,pos);let b=cell(dye,pos+vec2i(1,0));
+    let c0=cell(dye,pos+vec2i(0,1));let d=cell(dye,pos+vec2i(1,1));
+    let reversed=sampleColour(aux,traceColour(uv,-dt));
+    let corrected=cell(aux,vec2i(id.xy))+0.5*(cell(dye,vec2i(id.xy))-reversed);
+    c=clamp(corrected,min(min(a,b),min(c0,d)),max(max(a,b),max(c0,d)));
+  }
+  // Pigment fades with the ink only while it is wet; dry washes stay put.
+  c*=exp(-cfg.dynamics.x*cfg.paint.z*dt*wetness);
+  let grain=paperGrain(uv);
+  let settle=select(1.0,max(.15,1.0+cfg.strokeInfo.w*(grain-.5)*1.8),cfg.flags.y==10);
+  let strokeCount=u32(cfg.strokeInfo.x);
+  for(var i=0u;i<strokeCount;i++){
+    let s=strokes[i];
+    let kind=u32(s.style.x+.5);
+    if(kind==2u){c*=exp(-dt*s.style.w*7.0*elementFalloff(s,uv));continue;}
+    let dose=strokeDose(s,uv,dt);
+    if(dose<=0){continue;}
+    c+=dose*.42*settle*vec4f(-log(clamp(s.tint.rgb,vec3f(.025),vec3f(1))),1);
+  }
+  textureStore(result,id.xy,clamp(c,vec4f(0),vec4f(14,14,14,4)));
+}
+// Load a photo (already cropped to the domain) as fully covering pigment.
+@compute @workgroup_size(8,8) fn seedColour(@builtin(global_invocation_id) id:vec3u){
+  let dims=textureDimensions(result);
+  if(any(id.xy>=dims)){return;}
+  let uv=(vec2f(id.xy)+0.5)/vec2f(dims);
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(uv).g <= 0.0) {textureStore(result,id.xy,vec4f(0));return;}
+  let photo=textureSampleLevel(aux,linearSampler,uv,0);
+  textureStore(result,id.xy,photo.a*vec4f(-log(clamp(photo.rgb,vec3f(.02),vec3f(1))),1));
+}
+// Lucas-Kanade optical flow between two mirrored camera frames, in reference cells / second.
+fn camLuma(t:texture_2d<f32>,uv:vec2f)->f32{
+  return dot(textureSampleLevel(t,linearSampler,clamp(uv,vec2f(0),vec2f(1)),0).rgb,vec3f(.299,.587,.114));
+}
+@compute @workgroup_size(8,8) fn cameraFlow(@builtin(global_invocation_id) id:vec3u){
+  let dims=textureDimensions(result);
+  if(any(id.xy>=dims)){return;}
+  let h=1.0/vec2f(dims);
+  let uv=(vec2f(id.xy)+0.5)*h;
+  var sxx=0.0;var sxy=0.0;var syy=0.0;var sxt=0.0;var syt=0.0;var change=0.0;
+  for(var j=-2;j<=2;j++){
+    for(var i=-2;i<=2;i++){
+      let p=uv+vec2f(f32(i),f32(j))*h*1.5;
+      let ix=.5*(camLuma(aux,p+vec2f(h.x,0))-camLuma(aux,p-vec2f(h.x,0)));
+      let iy=.5*(camLuma(aux,p+vec2f(0,h.y))-camLuma(aux,p-vec2f(0,h.y)));
+      let it=camLuma(aux,p)-camLuma(dye,p);
+      sxx+=ix*ix;sxy+=ix*iy;syy+=iy*iy;sxt+=ix*it;syt+=iy*it;change+=abs(it);
+    }
+  }
+  let det=sxx*syy-sxy*sxy;
+  var flow=vec2f(0);
+  if(det>1e-7){flow=vec2f(sxy*syt-syy*sxt,sxy*sxt-sxx*syt)/det;}
+  flow=clamp(flow*cfg.paint.w,vec2f(-220),vec2f(220));
+  let mask=smoothstep(.35,1.6,change);
+  textureStore(result,id.xy,vec4f(flow*mask,mask,1));
+}
+
 // Four symmetric samples integrate an isotropic diffusion with variance 2 D dt per axis.
 @compute @workgroup_size(8,8) fn diffuseDye(@builtin(global_invocation_id) id:vec3u){
   let dims=textureDimensions(result);
@@ -678,6 +840,40 @@ fn shade(uv:vec2f)->vec3f {
   }
   return coverage*(tint*mix(1.0,relief,cfg.optics.w)+cfg.optics.w*.075*pow(max(0.0,dot(normal,normalize(vec3f(-.48,-.64,.95)))),17.0));
 }
+fn colourAt(uv:vec2f)->vec4f{return textureSampleLevel(aux,linearSampler,clamp(uv,vec2f(0),vec2f(1)),0);}
+// Light leaving a pigment layer on a dark ground keeps its hue whatever its load.
+fn emitted(p:vec4f)->vec3f{return exp(-p.rgb/max(p.a,.001))*min(p.a,1.0);}
+fn colourShade(uv:vec2f)->vec3f{
+  let hc=1.0/vec2f(textureDimensions(aux));
+  let paint=colourAt(uv);
+  let water=textureSampleLevel(dye,linearSampler,uv,0).x;
+  let hd=1.0/vec2f(textureDimensions(dye));
+  let wet=vec2f(textureSampleLevel(dye,linearSampler,uv+vec2f(hd.x,0),0).x-textureSampleLevel(dye,linearSampler,uv-vec2f(hd.x,0),0).x,
+                textureSampleLevel(dye,linearSampler,uv+vec2f(0,hd.y),0).x-textureSampleLevel(dye,linearSampler,uv-vec2f(0,hd.y),0).x)
+           *vec2f(textureDimensions(dye))/vec2f(1280,800);
+  if(cfg.flags.y==10){
+    let grain=paperGrain(uv);
+    let edgeGrad=vec2f(colourAt(uv+vec2f(hc.x,0)).a-colourAt(uv-vec2f(hc.x,0)).a,
+                       colourAt(uv+vec2f(0,hc.y)).a-colourAt(uv-vec2f(0,hc.y)).a)*vec2f(textureDimensions(aux))/vec2f(1280,800);
+    // Pigment migrates to the rim of a drying wash, darkening its edge.
+    let edge=1.0+cfg.paint.y*2.4*smoothstep(.02,.5,length(edgeGrad));
+    let settle=1.0+cfg.strokeInfo.w*(.5-grain)*.7;
+    let paper=vec3f(.972,.955,.915)*(.95+.07*grain);
+    var col=paper*exp(-paint.rgb*.85*edge*settle);
+    let damp=smoothstep(.02,.7,water);
+    let n=normalize(vec3f(-wet*6.0,1));
+    let gloss=pow(max(0.0,dot(reflect(vec3f(0,0,-1),n),normalize(vec3f(-.5,-.55,.9)))),24.0);
+    col=col*(1.0-.09*damp)+damp*.10*gloss;
+    return col;
+  }
+  // The ink layer behaves as a lens: each channel bends by its own index.
+  let bend=-wet*cfg.strokeInfo.z*.018;
+  let col=vec3f(emitted(colourAt(uv+bend*1.12)).r,emitted(colourAt(uv+bend)).g,emitted(colourAt(uv+bend*.88)).b);
+  let n=normalize(vec3f(-wet*9.0,1));
+  let glint=pow(max(0.0,dot(reflect(vec3f(0,0,-1),n),normalize(vec3f(-.55,-.4,.9)))),18.0);
+  let under=(1.0-min(paint.a,1.0))*shade(uv);
+  return col+under+cfg.strokeInfo.z*.12*glint*vec3f(.95,.92,.86);
+}
 fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool) -> vec3f {
   let mask = 1.0 - smoothstep(-aa, aa, s.g);
   if (mask <= 0.001) { return base; }
@@ -702,7 +898,7 @@ fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool)
   let uv=(in.uv-.5)*scale+.5;
   let solidSample = sampleSolid(uv);
   let aa = max(fwidth(solidSample.g), 0.0015);
-  if(cfg.flags.y>=7){
+  if(cfg.flags.y>=7 && cfg.flags.y<=9){
     let dims=vec2i(textureDimensions(vel));
     let p=clamp(vec2i(uv*vec2f(dims)),vec2i(0),dims-1);
     var value=cell(pressure,p).x*.045;
@@ -734,7 +930,8 @@ fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool)
     }
     return vec4f(techCol,1);
   }
-  var c=shade(uv);
+  var c=vec3f(0);
+  if(cfg.flags.y>=10){c=colourShade(uv);}else{c=shade(uv);}
 
   if(cfg.flags.y==1){
     let px=1.0/vec2f(textureDimensions(dye));
@@ -761,10 +958,12 @@ fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool)
   c=mix(vec3f(luminance(c)),c,cfg.grading.x)*cfg.grading.y;
   var mapped=max(c,vec3f(0));
   if (cfg.obstacleExtra.y > 0.5) {
-    mapped = compositeSolid(mapped, solidSample, aa, cfg.flags.y == 3, false);
+    mapped = compositeSolid(mapped, solidSample, aa, cfg.flags.y == 3 || cfg.flags.y == 10, false);
   }
   let solidCover = select(0.0, 1.0 - smoothstep(-aa, aa, solidSample.g), cfg.obstacleExtra.y > 0.5);
-  let coverage=max(smoothstep(.0,.13,textureSampleLevel(dye,linearSampler,uv,0).x), solidCover);
+  var inkCover=smoothstep(.0,.13,textureSampleLevel(dye,linearSampler,uv,0).x);
+  if(cfg.flags.y==11){inkCover=max(inkCover,min(1.0,colourAt(uv).a*4.0));}
+  let coverage=max(inkCover, solidCover);
   if(cfg.background.w>0){return vec4f(mapped*coverage,coverage);}
   return vec4f(mapped,1);
 }
@@ -846,10 +1045,42 @@ fn filtered4(t:texture_2d<f32>,uv:vec2f,offset:vec2f)->vec4f {
   let scattering=mix(.40,2.25,exp(-2.2*peak(local.rgb)));
   textureStore(result,id.xy,vec4f(emission*(scattering/total),visibility/total));
 }
+// AgX base contrast curve (Wrensch's polynomial fit of the Blender sigmoid).
+fn agxContrast(x:vec3f)->vec3f{
+  let x2=x*x;let x4=x2*x2;
+  return 15.5*x4*x2-40.14*x4*x+31.96*x4-6.868*x2*x+.4298*x2+.1191*x-.00232;
+}
+fn agx(linear:vec3f)->vec3f{
+  let inset=mat3x3f(vec3f(.842479062253094,.0423282422610123,.0423756549057051),
+                    vec3f(.0784335999999992,.878468636469772,.0784336),
+                    vec3f(.0792237451477643,.0791661274605434,.879142973793104));
+  let outset=mat3x3f(vec3f(1.19687900512017,-.0528968517574562,-.0529716355144438),
+                     vec3f(-.0980208811401368,1.15190312990417,-.0980434501171241),
+                     vec3f(-.0990297440797205,-.0989611768448433,1.15107367264116));
+  let minEv=-12.47393;let maxEv=4.026069;
+  var c=clamp(log2(max(inset*linear,vec3f(1e-10))),vec3f(minEv),vec3f(maxEv));
+  c=agxContrast((c-minEv)/(maxEv-minEv));
+  // "Punchy" look: firmer toe and richer colour than the neutral base.
+  let luma=dot(c,vec3f(.2126,.7152,.0722));
+  c=pow(max(c,vec3f(0)),vec3f(1.35));
+  c=luma+1.4*(c-luma);
+  // Back to linear through the outset, then to display encoding.
+  return pow(clamp(outset*pow(max(c,vec3f(0)),vec3f(2.2)),vec3f(0),vec3f(1)),vec3f(1.0/2.2));
+}
 @fragment fn finishFrame(in:Vertex)->@location(0) vec4f{
   let uv=in.uv;
   let scene=textureSampleLevel(dye,linearSampler,uv,0);
   var c=scene.rgb;
+  if(cfg.render.y>0){
+    // Strong vortices split the light like a thick lens.
+    let scale=min(vec2f(1),vec2f(cfg.look.w/1.6,1.6/cfg.look.w));
+    let simUv=clamp((uv-.5)*scale+.5,vec2f(0),vec2f(1));
+    let spin=abs(textureSampleLevel(pressure,linearSampler,simUv,0).x);
+    let radial=uv-.5;
+    let shift=normalize(radial+vec2f(1e-4))*cfg.render.y*.0065*smoothstep(1.5,24.0,spin);
+    c.r=textureSampleLevel(dye,linearSampler,uv+shift,0).r;
+    c.b=textureSampleLevel(dye,linearSampler,uv-shift,0).b;
+  }
   var light=vec3f(0);
   if(cfg.optics.z>0){
     let shafts=filtered4(vel,uv,.6/vec2f(textureDimensions(vel)));
@@ -857,11 +1088,24 @@ fn filtered4(t:texture_2d<f32>,uv:vec2f,offset:vec2f)->vec4f {
     light+=cfg.optics.z*1.65*shafts.rgb;
   }
   if(cfg.grading.z>0){light+=cfg.grading.z*1.45*textureSampleLevel(aux,linearSampler,uv,0).rgb;}
+  let paperLike=cfg.flags.y==3 || cfg.flags.y==10 || (cfg.flags.y>=7 && cfg.flags.y<=9);
+  if(cfg.render.x>0.5 && !paperLike){
+    // Filmic path: work in linear light and let AgX roll the highlights off.
+    var lin=pow(max(c,vec3f(0)),vec3f(2.2))*1.6+light*.4;
+    if(cfg.background.w<=0){lin+=pow(cfg.background.rgb,vec3f(2.2))*(1.0-min(peak(c),1.0));}
+    var mapped=agx(lin);
+    if(cfg.render.z>1){mapped*=1.0+(cfg.render.z-1.0)*smoothstep(.55,1.0,peak(mapped))*smoothstep(.9,3.0,peak(lin));}
+    if(cfg.background.w>0){return vec4f(mapped,max(scene.a,min(peak(mapped),1.0)));}
+    return vec4f(mapped,1);
+  }
   // Keep the hue of bright filaments as the added light approaches white.
   if(cfg.flags.y==1){c=1.0-exp(-1.6*c);}
+  let over=max(c-vec3f(1),vec3f(0));
   c=clamp(c,vec3f(0),vec3f(1));
   c+=(1.0-c)*(1.0-exp(-light));
-  if(cfg.background.w>0){return vec4f(c,max(scene.a,peak(c)));}
-  if(cfg.flags.y==3 || cfg.flags.y>=7){return vec4f(c,1);}
-  return vec4f(c+(1.0-c)*cfg.background.rgb,1);
+  // HDR displays keep what the SDR curve clips: highlights and light shafts.
+  if(cfg.render.z>1){c+=(cfg.render.z-1.0)*(.35*over+.25*light*smoothstep(.6,1.0,peak(c)));}
+  if(cfg.background.w>0){return vec4f(c,max(scene.a,min(peak(c),1.0)));}
+  if(paperLike){return vec4f(c,1);}
+  return vec4f(c+(1.0-min(c,vec3f(1)))*cfg.background.rgb,1);
 }

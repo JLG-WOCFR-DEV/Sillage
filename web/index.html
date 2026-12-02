@@ -7,7 +7,7 @@
 </head>
 <body>
 <main class="stage" aria-label="Atelier de fluides">
-  <div id="surfaces"><div class="surface"><canvas id="primary" tabindex="0" aria-label="Dessiner dans le fluide. Espace pour la pause."></canvas><span class="case-label" id="caseA" hidden></span></div>
+  <div id="surfaces"><div class="surface"><canvas id="primary" tabindex="0" aria-label="Dessiner dans le fluide. Espace pour la pause."></canvas><span class="case-label" id="caseA" hidden></span><div id="elementMarks" aria-hidden="true"></div></div>
     <div class="surface" id="secondSurface" hidden><canvas id="secondary" tabindex="0" aria-label="Dessiner simultanément dans les deux expériences"></canvas><span class="case-label" id="caseB"></span></div></div>
   <div class="topbar">
     <div class="identity"><i class="mark" aria-hidden="true">∿</i><b>Sillage</b>
@@ -42,13 +42,13 @@
   <aside id="settings" hidden aria-labelledby="inspectorTitle">
     <header><h2 id="inspectorTitle">Réglages</h2><button id="closeSettings" class="close" aria-label="Fermer les réglages">×</button></header>
     <div class="sections" role="group" aria-label="Catégorie de réglages">
-      <button data-section="color" aria-pressed="true">Couleur</button><button data-section="effects" aria-pressed="false">Effets</button><button data-section="fluid" aria-pressed="false">Fluide</button><button data-section="tracers" aria-pressed="false">Particules</button><button data-section="quality" aria-pressed="false">Qualité</button>
+      <button data-section="color" aria-pressed="true">Couleur</button><button data-section="effects" aria-pressed="false">Effets</button><button data-section="fluid" aria-pressed="false">Fluide</button><button data-section="studio" aria-pressed="false">Studio</button><button data-section="tracers" aria-pressed="false">Particules</button><button data-section="quality" aria-pressed="false">Qualité</button>
     </div>
     <div class="panel-scroll">
       <p id="labInfo" hidden></p><div id="stabilityControls" hidden><div id="cellRanges"></div></div>
       <section id="color">
         <fieldset><legend>Visualisation</legend><div class="modes">
-          <button data-mode="0" aria-pressed="true">Pigment</button><button data-mode="1" aria-pressed="false">Néon</button><button data-mode="2" aria-pressed="false">Vitesse</button><button data-mode="3" aria-pressed="false">Papier</button><button data-mode="4" aria-pressed="false">Fumée</button><button data-mode="5" aria-pressed="false">Liquide</button><button data-mode="6" aria-pressed="false">Cosinus</button><button data-mode="7" aria-pressed="false">Divergence</button><button data-mode="8" aria-pressed="false">Pression</button></div></fieldset>
+          <button data-mode="0" aria-pressed="true">Pigment</button><button data-mode="1" aria-pressed="false">Néon</button><button data-mode="2" aria-pressed="false">Vitesse</button><button data-mode="3" aria-pressed="false">Papier</button><button data-mode="4" aria-pressed="false">Fumée</button><button data-mode="5" aria-pressed="false">Liquide</button><button data-mode="6" aria-pressed="false">Cosinus</button><button data-mode="7" aria-pressed="false">Divergence</button><button data-mode="8" aria-pressed="false">Pression</button><button data-mode="10" aria-pressed="false">Aquarelle</button><button data-mode="11" aria-pressed="false">Couleur</button></div></fieldset>
         <label class="form-label" for="palette">Palette</label>
         <select id="palette"><option value="scene">Palette de la scène</option><option value="mineral">Minérale</option><option value="boreal">Boréale</option><option value="ember">Braise</option><option value="orchid">Orchidée</option><option value="graphite">Graphite</option><option value="aero">Aérodynamique</option><option value="custom">Personnalisée</option></select>
         <div id="swatches" aria-label="Modifier les huit couleurs de la palette"></div>
@@ -62,6 +62,10 @@
         <fieldset><legend>Sunrays</legend>
           <label class="switch">Rayons de lumière<input id="raysEnabled" type="checkbox"></label>
           <button id="placeSun" class="glass">Placer le soleil sur la scène</button><div id="rayRanges"></div></fieldset>
+        <fieldset><legend>Rendu</legend>
+          <label class="form-label" for="toneMap">Courbe de tons</label><select id="toneMap"><option value="classic">Classique</option><option value="agx">AgX filmique</option></select>
+          <label class="switch">Sortie HDR étendue<input id="hdr" type="checkbox"></label><p class="effects-note" id="hdrNote"></p>
+          <div id="renderRanges"></div></fieldset>
         <p class="effects-note">Ces effets éclairent le fluide et ses particules dans les vues Pigment, Néon, Vitesse, Fumée, Liquide et Cosinus.</p>
       </section>
       <section id="fluid" hidden>
@@ -81,6 +85,45 @@
         </fieldset>
         <fieldset><legend>Mouvement</legend><div id="motionRanges"></div><label class="switch">Sources animées <input id="auto" type="checkbox" checked></label></fieldset>
         <fieldset><legend>Pinceau</legend><div id="brushRanges"></div><button id="burst" class="glass">Salve de jets</button></fieldset>
+      </section>
+      <section id="studio" hidden>
+        <fieldset><legend>Outils de dessin</legend>
+          <div class="modes tools-grid" role="group" aria-label="Outil de dessin">
+            <button data-tool="fluid" aria-pressed="true">Pinceau</button><button data-tool="comb" aria-pressed="false">Peigne</button><button data-tool="vortex" aria-pressed="false">Vortex</button>
+            <button data-tool="blackhole" aria-pressed="false">Trou noir</button><button data-tool="jet" aria-pressed="false">Jet</button><button data-tool="source" aria-pressed="false">Source</button>
+          </div>
+          <p class="effects-note" id="toolHint"></p>
+          <label class="form-label" for="symmetry">Symétrie</label>
+          <select id="symmetry"><option value="none">Aucune</option><option value="mirror">Miroir</option><option value="r3">Radiale × 3</option><option value="r4">Radiale × 4</option><option value="r6">Radiale × 6</option><option value="r8">Radiale × 8</option><option value="k6">Kaléidoscope × 12</option></select>
+          <div id="studioRanges"></div>
+          <div class="row-buttons"><button id="undoElement" class="glass">Retirer le dernier</button><button id="clearElements" class="glass">Tout retirer</button></div>
+        </fieldset>
+        <fieldset><legend>Couleur transportée</legend>
+          <label class="switch">Teinte cyclique<input id="inkCycle" type="checkbox"></label>
+          <label class="switch">Couleur du pigment<input id="inkColor" type="color"></label>
+          <div class="row-buttons"><button id="loadPhoto" class="glass">Charger une photo</button><button id="clearPhoto" class="glass" disabled>Retirer la photo</button></div>
+          <input id="photoFile" type="file" accept="image/*" hidden>
+          <p class="effects-note">Vues Aquarelle et Couleur. Vous pouvez aussi déposer une image sur la toile.</p>
+          <div id="paintRanges"></div>
+        </fieldset>
+        <fieldset><legend>Son</legend>
+          <div class="row-buttons"><button id="audioFileButton" class="glass">Fichier audio</button><button id="microphone" class="glass">Micro</button><button id="audioStop" class="glass" hidden>Couper</button></div>
+          <input id="audioFile" type="file" accept="audio/*" hidden>
+          <div class="meter" aria-hidden="true"><i id="meterBass"></i><i id="meterMid"></i><i id="meterHigh"></i></div>
+          <p class="effects-note" id="audioStatus">Les basses gonflent les tourbillons, les médiums le débit des jets, les aigus font tourner la palette.</p>
+          <div id="audioRanges"></div><label class="switch">Salves sur les basses<input id="audioBursts" type="checkbox"></label>
+        </fieldset>
+        <fieldset><legend>Gestes enregistrés</legend>
+          <div class="row-buttons"><button id="takeRecord" class="glass">● Enregistrer</button><button id="takePlay" class="glass" disabled>▶ Rejouer</button></div>
+          <div class="row-buttons"><button id="takeExport" class="glass" disabled>Exporter</button><button id="takeImport" class="glass">Importer</button></div>
+          <input id="takeFile" type="file" accept="application/json,.json" hidden>
+          <p class="effects-note" id="takeStatus">Une prise repart d’une scène réinitialisée et rejoue chaque pas de temps à l’identique.</p>
+        </fieldset>
+        <fieldset><legend>Caméra · expérimental</legend>
+          <label class="switch">Flux optique de la webcam<input id="camera" type="checkbox"></label>
+          <div id="cameraRanges"></div>
+          <p class="effects-note" id="cameraStatus">Vos mouvements devant la caméra poussent le fluide. L’image reste sur cet appareil.</p>
+        </fieldset>
       </section>
       <section id="tracers" hidden>
         <label class="form-label" for="particles">Nombre de particules</label>
@@ -122,6 +165,7 @@
       <p>Le solveur, les traceurs et les shaders de Sillage utilisent WebGPU et WGSL. La version Windows utilise <a href="https://github.com/longbridge/nsh" target="_blank" rel="noreferrer">Native Shell</a> avec GPUI Fast et <a href="https://learn.microsoft.com/microsoft-edge/webview2/" target="_blank" rel="noreferrer">Microsoft Edge WebView2</a>. <a href="https://nodejs.org/" target="_blank" rel="noreferrer">Node.js</a> sert la démo en local.</p>
     </div>
   </dialog>
+  <div id="dropHint" hidden>Déposez une image pour la peindre dans le fluide</div>
   <div id="failure" hidden role="alert"></div>
 </main><script type="module" src="app.js"></script>
 </body></html>

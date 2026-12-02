@@ -39,6 +39,21 @@ const ranges={
   ],
   tracerRanges:[["particleSize","Rayon des grains",.4,4,.1,1.25," px"],["trail","Longueur des filés",0,3,.05,0,"×"],["particleOpacity","Opacité",.05,1,.05,.7,"%"],["particleInk","Lien à la densité d’encre",0,1,.05,.55,"%"]],
   solverRanges:[["retention","Mémoire de pression",0,1,.05,1,"%"]],
+  renderRanges:[["fringe","Aberration des tourbillons",0,2,.05,0,"%"],["hdrPeak","Crête HDR",1,6,.1,2.5,"×"]],
+  studioRanges:[
+    ["combTines","Dents du peigne",2,16,1,7,""],
+    ["combSpacing","Écart des dents",.02,.15,.005,.06,"%"],
+    ["elementStrength","Puissance des éléments",0,3,.05,1,"%"]
+  ],
+  paintRanges:[
+    ["wetness","Seuil d’humidité",.02,1,.01,.18,"%"],
+    ["edgeDarkening","Liseré de séchage",0,2,.05,.7,"%"],
+    ["granulation","Granulation du papier",0,1.5,.05,.6,"%"],
+    ["refraction","Réfraction de l’encre",0,3,.05,.8,"%"],
+    ["colourPersistence","Évanescence de la couleur",0,1,.05,.25,"%"]
+  ],
+  audioRanges:[["audioGain","Sensibilité au son",0,3,.05,1,"%"]],
+  cameraRanges:[["cameraGain","Couplage caméra",0,3,.05,1,"%"],["cameraScale","Amplitude du flux",.25,3,.05,1,"×"]],
   brushRanges:[
     ["radius","Rayon du pinceau",1,12,.5,4,"radius"],
     ["force","Force du geste",0,3,.05,1,"%"],
@@ -60,7 +75,8 @@ export function setupSettings(config,onChange,onPresetScene){
     quality:innerWidth<600?"eco":"standard",palette:"scene",auto:true,mode:0,particles:0,particleColor:0,
     grid:320,iterations:0,projection:true,vectors:false,shading:true,background:"#020308",transparent:false,
     bloomEnabled:true,raysEnabled:false,tunnel:false,obstacle:"none",obstacleText:"SILLAGE",tool:"fluid",
-    pressureSolver:"jacobi",advectionScheme:"euler"
+    pressureSolver:"jacobi",advectionScheme:"euler",
+    symmetry:"none",toneMap:"classic",hdr:false,inkCycle:true,inkColor:"#d24a2c",audioBursts:true
   };
   const specs=Object.values(ranges).flat();
   for(const spec of specs) defaults[spec[0]]=spec[5];
@@ -68,12 +84,24 @@ export function setupSettings(config,onChange,onPresetScene){
   function read(key,fallback){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
-  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel"];
+  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts"];
   const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text"],
     pressureSolver:["jacobi","sor","multigrid"],
-    advectionScheme:["euler","rk2","maccormack"]
+    advectionScheme:["euler","rk2","maccormack"],
+    symmetry:["none","mirror","r3","r4","r6","r8","k6"],
+    toneMap:["classic","agx"]
+  };
+  const tools=["fluid","wall","erase","comb","vortex","blackhole","jet","source"];
+  const toolHints={
+    fluid:"Glissez pour pousser et teinter le fluide. Un stylet module la largeur avec la pression et la teinte avec l’inclinaison.",
+    comb:"Le peigne d’ebru tire plusieurs dents parallèles à travers l’encre déjà posée.",
+    vortex:"Cliquez pour poser un vortex permanent. Glissez vers la gauche pour l’inverser, la distance règle sa taille.",
+    blackhole:"Un trou noir tourne et avale l’encre autour de lui. La distance du glissé règle sa taille.",
+    jet:"Glissez dans la direction du jet. Il souffle et teinte en continu.",
+    source:"Glissez dans la direction de la source. Elle diffuse une encre chaude et douce.",
+    wall:"Peignez des murs solides.",erase:"Effacez les murs peints."
   };
   function restore(saved){
     Object.assign(config,defaults);
@@ -89,11 +117,12 @@ export function setupSettings(config,onChange,onPresetScene){
     }
     if(Object.hasOwn(qualityProfiles,saved.quality)) config.quality=saved.quality;
     if(["scene","custom",...Object.keys(palettes)].includes(saved.palette)) config.palette=saved.palette;
-    if([0,1,2,3,4,5,6,7,8].includes(saved.mode)) config.mode=saved.mode;
+    if([0,1,2,3,4,5,6,7,8,10,11].includes(saved.mode)) config.mode=saved.mode;
     for(const key of checks)if(typeof saved[key]==="boolean")config[key]=saved[key];
     for(const [key,allowed] of Object.entries(selects))if(allowed.includes(saved[key]))config[key]=saved[key];
     for(const [key,allowed] of Object.entries(stringSelects))if(allowed.includes(saved[key]))config[key]=saved[key];
-    if(["fluid","wall","erase"].includes(saved.tool)) config.tool=saved.tool;
+    if(tools.includes(saved.tool)) config.tool=saved.tool;
+    if(/^#[0-9a-f]{6}$/i.test(saved.inkColor))config.inkColor=saved.inkColor;
     if(typeof saved.obstacleText==="string" && saved.obstacleText.trim()) config.obstacleText=saved.obstacleText.slice(0,18);
     if(Number.isInteger(saved.particles))config.particles=Math.max(0,Math.min(200000,saved.particles));
     if(/^#[0-9a-f]{6}$/i.test(saved.background))config.background=saved.background;
@@ -139,10 +168,13 @@ export function setupSettings(config,onChange,onPresetScene){
     highlight("quality",config.quality);
     highlight("mode",config.mode);
     highlight("tool",config.tool);
-    document.body.classList.toggle("painting-wall",config.tool!=="fluid");
+    document.body.classList.toggle("painting-wall",config.tool==="wall"||config.tool==="erase");
+    document.body.classList.toggle("placing-elements",["vortex","blackhole","jet","source"].includes(config.tool));
+    el("toolHint").textContent=toolHints[config.tool]??"";
+    el("inkColor").value=config.inkColor;el("inkColor").disabled=config.inkCycle;
     el("filmGroup").hidden=config.mode!==5;
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
-    el("field").textContent=el("experiment").value?"COMPARAISON":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION"][config.mode];
+    el("field").textContent=el("experiment").value?"COMPARAISON":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR"][config.mode];
     const profile=qualityProfiles[config.quality];
     el("qualityInk").textContent=profile.ink.join(" × ");
     el("qualityPressure").textContent=config.pressureSolver==="multigrid"?(config.retention>0?"1 cycle F":"2 cycles F"):(config.iterations||profile.pressure);
@@ -186,6 +218,7 @@ export function setupSettings(config,onChange,onPresetScene){
     button.onclick=()=>{config.tool=button.dataset.tool;sync();save();};
   }
   el("background").oninput=e=>{config.background=e.target.value;onChange();};el("background").onchange=save;
+  el("inkColor").oninput=e=>{config.inkColor=e.target.value;onChange();};el("inkColor").onchange=save;
   function setCount(n){config.particles=Math.trunc(Math.max(0,Math.min(200000,n||0)));sync();save();}
   el("particles").onchange=e=>setCount(e.target.valueAsNumber);
   el("particleSlider").oninput=e=>setCount(e.target.valueAsNumber);
@@ -204,7 +237,7 @@ export function setupSettings(config,onChange,onPresetScene){
     button.onclick=()=>{
       const section=button.dataset.section;
       highlight("section",section);
-      for(const id of ["color","effects","fluid","tracers","quality"]) el(id).hidden=id!==section;
+      for(const id of ["color","effects","fluid","studio","tracers","quality"]) el(id).hidden=id!==section;
       document.querySelector(".panel-scroll").scrollTop=0;
     };
   }

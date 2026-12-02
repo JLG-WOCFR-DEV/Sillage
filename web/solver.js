@@ -1,6 +1,7 @@
 import {makeTracers} from "./particles.js";
 import {makeObstacles, obstacleTypes} from "./obstacles.js";
 import {makePressureSolver} from "./pressure.js";
+import {makeStrokeList, maxStrokes} from "./strokes.js";
 
 const opticsQuality={eco:{width:320,levels:4,samples:24},standard:{width:640,levels:5,samples:48},ultra:{width:960,levels:6,samples:64}};
 export const qualityProfiles = {
@@ -30,20 +31,26 @@ const kernels = {
   seedDye:[0,5,6,7],
   seedVelocity:[0,5,7],
   predictVelocity:[0,1,5,6,7],
-  advectVelocity:[0,1,2,3,5,6,7],
+  advectVelocity:[0,1,2,3,4,5,6,7,8],
   diffuseVelocity:[0,1,3,5,7],
   curlField:[0,1,5,7],
   confine:[0,1,3,5,7],
   predictDye:[0,1,2,5,6,7],
-  advectDye:[0,1,2,3,5,6,7],
-  display:[0,1,2,4,6,7],
+  advectDye:[0,1,2,3,4,5,6,7,8],
+  predictColour:[0,1,2,4,5,6,7],
+  advectColour:[0,1,2,3,4,5,6,7,8],
+  seedColour:[0,3,5,6,7],
+  cameraFlow:[0,2,3,5,6],
+  display:[0,1,2,3,4,6,7],
   prefilterBloom:[0,2,5,6],
   reduceBloom:[2,5,6],
   expandBloom:[0,2,3,5,6],
   lightMask:[0,2,3,5,6,7],
   scatterRays:[0,3,5,6],
-  finishFrame:[0,1,2,3,6]
+  finishFrame:[0,1,2,3,4,6],
+  finishFrameHDR:[0,1,2,3,4,6]
 };
+const renderTargets = {display:"rgba16float", finishFrame:null, finishFrameHDR:"rgba16float"};
 
 export async function makeSolver(canvas, onError) {
   const defaultQuality = (canvas.clientWidth || canvas.width) < 600 ? "eco" : "standard";
@@ -57,6 +64,16 @@ export async function makeSolver(canvas, onError) {
   const context = canvas.getContext("webgpu");
   const format = navigator.gpu.getPreferredCanvasFormat();
   context.configure({device, format, alphaMode:"premultiplied"});
+  let outputHDR = false;
+  // Extended range output: values above 1 reach HDR displays instead of clipping.
+  function configureOutput(hdr) {
+    if (hdr === outputHDR) return;
+    try {
+      context.configure(hdr ? {device, format:"rgba16float", alphaMode:"premultiplied", toneMapping:{mode:"extended"}}
+                            : {device, format, alphaMode:"premultiplied"});
+      outputHDR = hdr;
+    } catch { context.configure({device, format, alphaMode:"premultiplied"}); outputHDR = false; }
+  }
   const response = await fetch("./fluid.wgsl");
   if (!response.ok) throw Error("Chargement du solveur impossible.");
   const shader = device.createShaderModule({code:await response.text()});
@@ -65,9 +82,9 @@ export async function makeSolver(canvas, onError) {
   if (errors.length) throw Error(errors.map(m=>m.lineNum+" · "+m.message).join("\n"));
   const pipelines = {};
   await Promise.all(Object.keys(kernels).map(async name => {
-    pipelines[name] = name === "display" || name === "finishFrame"
+    pipelines[name] = name in renderTargets
       ? await device.createRenderPipelineAsync({label:name,layout:"auto",vertex:{module:shader,entryPoint:"vertex"},
-          fragment:{module:shader,entryPoint:name,targets:[{format:name==="display"?"rgba16float":format}]},primitive:{topology:"triangle-list"}})
+          fragment:{module:shader,entryPoint:name==="finishFrameHDR"?"finishFrame":name,targets:[{format:renderTargets[name]??format}]},primitive:{topology:"triangle-list"}})
       : await device.createComputePipelineAsync({label:name,layout:"auto",compute:{module:shader,entryPoint:name}});
   }));
   const [tracers, obstacles, pressureSolver] = await Promise.all([
@@ -86,20 +103,21 @@ export async function makeSolver(canvas, onError) {
   }
 
   const resources = {
-    settings:{buffer:device.createBuffer({size:528, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})},
+    settings:{buffer:device.createBuffer({size:576, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})},
+    strokes:{buffer:device.createBuffer({label:"gestes et éléments",size:maxStrokes*64, usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST})},
     sampler:device.createSampler({minFilter:"linear",magFilter:"linear"})
   };
   const textures = {};
   function allocate(name,size) {
     textures[name]=device.createTexture({label:name,size,format:"rgba16float",
-      usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+      usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
     resources[name]=textures[name].createView();
   }
   let grid;
   allocate("empty",[1,1]);
   const groups = new Map();
   function bindings(kernel, fields) {
-    const ids = ["settings",fields.v,fields.d,fields.a,fields.p,fields.out,"sampler","solid"];
+    const ids = ["settings",fields.v,fields.d,fields.a,fields.p,fields.out,"sampler","solid","strokes"];
     const key = kernel + "/" + kernels[kernel].map(i=>ids[i]).join("/");
     if (!groups.has(key)) {
       groups.set(key,device.createBindGroup({layout:pipelines[kernel].getBindGroupLayout(0),
@@ -107,7 +125,38 @@ export async function makeSolver(canvas, onError) {
     }
     return groups.get(key);
   }
-  const uniform = new Float32Array(132);
+  const uniform = new Float32Array(144);
+  const strokeList = makeStrokeList();
+  // Transported colour (c0/c1), an optional photo and the camera flow live beside the ink.
+  let colourIdx = 0, colourReady = false, photoPending = false, photoSource = null;
+  let cameraFrame = null, cameraIdx = 0, cameraFresh = false;
+  const camSize = [320,200];
+  function ensureColour(size) {
+    if (colourReady && textures.c0.width === size[0] && textures.c0.height === size[1]) return false;
+    for (const name of ["c0","c1"]) { textures[name]?.destroy(); allocate(name,size); }
+    groups.clear(); colourReady = true; colourIdx = 0;
+    return true;
+  }
+  function setPhoto(source) {
+    photoSource = source;
+    if (!source) { photoPending = false; return; }
+    // Crop to the 16:10 domain so the picture is not stretched.
+    const crop = document.createElement("canvas"); crop.width = 1280; crop.height = 800;
+    const w = source.width || source.videoWidth, h = source.height || source.videoHeight;
+    const scale = Math.max(1280 / w, 800 / h);
+    crop.getContext("2d").drawImage(source, (1280 - w * scale) / 2, (800 - h * scale) / 2, w * scale, h * scale);
+    if (!textures.photo) { allocate("photo",[1280,800]); groups.clear(); }
+    device.queue.copyExternalImageToTexture({source:crop}, {texture:textures.photo}, [1280,800]);
+    photoPending = true;
+  }
+  function setCamera(frame) {
+    cameraFrame = frame;
+    if (!frame) { cameraFresh = false; return; }
+    for (const name of ["cam0","cam1","camFlow"]) if (!textures[name]) { allocate(name,camSize); groups.clear(); }
+    cameraIdx = 1 - cameraIdx;
+    device.queue.copyExternalImageToTexture({source:frame}, {texture:textures["cam"+cameraIdx]}, camSize);
+    cameraFresh = true;
+  }
   let profile, inkWidth, lastColors, lastTunnel = false, lastInflow = 70, lastSolidActive = false;
   function fitTexture(name,size){
     const previous=textures[name];
@@ -129,7 +178,9 @@ export async function makeSolver(canvas, onError) {
     const quality=config.quality ?? defaultQuality;
     const nextProfile=qualityProfiles[quality];
     const optical=opticsQuality[quality];
-    const artistic=config.mode!==3 && config.mode<7;
+    const artistic=![3,7,8,9,10].includes(config.mode);
+    configureOutput(!!config.hdr);
+    const colourActive=config.mode===10 || config.mode===11;
     const bloom=artistic && config.bloomEnabled!==false ? config.bloom??1 : 0;
     const rays=artistic && config.raysEnabled!==false ? config.rays??0 : 0;
     const inkSize=config.inkSize ?? nextProfile.ink;
@@ -139,6 +190,12 @@ export async function makeSolver(canvas, onError) {
       if(profile) {
         replaced=[textures.d0,textures.d1,textures.predict];
         resources.previousInk=resources["d"+ink];
+        if(colourReady){
+          // Keep the colour textures alive until the transfer below has run.
+          textures.keepC0=textures.c0;textures.keepC1=textures.c1;delete textures.c0;delete textures.c1;
+          replaced.push(textures.keepC0,textures.keepC1);
+          resources.previousColour=resources["c"+colourIdx];colourReady=false;
+        }
       }
       for(const name of ["d0","d1","predict"]) allocate(name,inkSize);
       groups.clear();
@@ -208,6 +265,12 @@ export async function makeSolver(canvas, onError) {
     uniform.set([tunnel?1:0, inflow, viscosity, schemeId], 120);
     uniform.set([obsType, obsX, obsY, obsSize], 124);
     uniform.set([obsAngleRad, solidActive?1:0, smokeRake, 0], 128);
+    const strokeCount=strokeList.build(config,time);
+    device.queue.writeBuffer(resources.strokes.buffer,0,strokeList.data,0,Math.max(1,strokeCount)*16);
+    const camera=cameraFrame && config.camera ? (config.cameraGain??1) : 0;
+    uniform.set([strokeCount,colourActive?1:0,config.refraction??.8,config.granulation??.6],132);
+    uniform.set([config.toneMap==="agx"?1:0,config.fringe??0,config.hdr&&outputHDR?(config.hdrPeak??2.5):1,camera],136);
+    uniform.set([config.wetness??.18,config.edgeDarkening??.7,config.colourPersistence??.25,30*(config.cameraScale??1)],140);
     device.queue.writeBuffer(resources.settings.buffer,0,uniform);
 
     const encoder=device.createCommandEncoder();
@@ -237,13 +300,32 @@ export async function makeSolver(canvas, onError) {
       run("seedVelocity",{out:"v0"});
       run("seedDye",{out:"d0"},inkSize);
     }
+    if(colourActive || photoSource){
+      const resized=ensureColour(inkSize);
+      if(resized && resources.previousColour && !reset && !photoPending){
+        run("transferDye",{d:"previousColour",out:"c0"},inkSize);
+      }else if(resized || reset || photoPending){
+        colourIdx=0;
+        if(photoSource){run("seedColour",{a:"photo",out:"c0"},inkSize);photoPending=false;}
+        else{
+          compute.end();
+          encoder.beginRenderPass({colorAttachments:[{view:resources.c0,clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]}).end();
+          compute=encoder.beginComputePass();
+        }
+      }
+    }
+    const flowField=camera>0 && textures.camFlow ? "camFlow" : "empty";
+    if(camera>0 && cameraFresh){
+      run("cameraFlow",{a:"cam"+cameraIdx,d:"cam"+(1-cameraIdx),out:"camFlow"},camSize);
+      cameraFresh=false;
+    }
     const cellLab=config.initial===6;
     if (dt>0 && !cellLab) {
       const next = currentVelocity === "v0" ? "v1" : "v0";
       if (schemeId === 2) {
         run("predictVelocity", {v: currentVelocity, out: "v2"});
       }
-      run("advectVelocity",{v:currentVelocity,d:"d"+ink,a:"v2",out:next});
+      run("advectVelocity",{v:currentVelocity,d:"d"+ink,a:"v2",p:flowField,out:next});
       let velAfterAdv = next;
       // Physical kinematic viscosity (implicit Jacobi with no-slip obstacle walls)
       if (viscosity > 0) {
@@ -309,11 +391,18 @@ export async function makeSolver(canvas, onError) {
     }else if(dt>0){
       const src="d"+ink, dst="d"+(1-ink);
       run("predictDye",{v:currentVelocity,d:src,out:"predict"},inkSize);
-      run("advectDye",{v:currentVelocity,d:src,a:"predict",out:dst},inkSize);
+      run("advectDye",{v:currentVelocity,d:src,a:"predict",p:flowField,out:dst},inkSize);
       if(uniform[57]>0){
         run("diffuseDye",{d:dst,out:src},inkSize);
       }else{
         ink=1-ink;
+      }
+      if(colourActive){
+        // The fresh ink is the water that lets watercolour pigment move.
+        const from="c"+colourIdx,to="c"+(1-colourIdx);
+        run("predictColour",{v:currentVelocity,d:from,p:"d"+ink,out:"predict"},inkSize);
+        run("advectColour",{v:currentVelocity,d:from,a:"predict",p:"d"+ink,out:to},inkSize);
+        colourIdx=1-colourIdx;
       }
     }else if(solidChanged && solidActive){
       // Immediately enforce zero normal velocity and clear pigment inside freshly painted obstacles even while paused.
@@ -336,7 +425,7 @@ export async function makeSolver(canvas, onError) {
     const pass=encoder.beginRenderPass({colorAttachments:[{view:resources.sceneHDR,
       clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]});
     pass.setPipeline(pipelines.display);
-    pass.setBindGroup(0,bindings("display",{v:currentVelocity,d:"d"+ink,p:"p0"}));
+    pass.setBindGroup(0,bindings("display",{v:currentVelocity,d:"d"+ink,a:colourReady?"c"+colourIdx:"empty",p:"p0"}));
     pass.draw(3);
     tracers.draw(pass);
     pass.end();
@@ -379,8 +468,9 @@ export async function makeSolver(canvas, onError) {
     }
     const output=encoder.beginRenderPass({colorAttachments:[{view:context.getCurrentTexture().createView(),
       clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]});
-    output.setPipeline(pipelines.finishFrame);
-    output.setBindGroup(0,bindings("finishFrame",{d:"sceneHDR",a:halo,v:shafts}));
+    const finish=outputHDR?"finishFrameHDR":"finishFrame";
+    output.setPipeline(pipelines[finish]);
+    output.setBindGroup(0,bindings(finish,{d:"sceneHDR",a:halo,v:shafts,p:"curl"}));
     output.draw(3);
     output.end();
     device.queue.submit([encoder.finish()]);
@@ -409,6 +499,8 @@ export async function makeSolver(canvas, onError) {
       for(const texture of replaced) texture.destroy();
       delete resources.previousInk;
       delete resources.previousVelocity;
+      delete resources.previousColour;
+      delete textures.keepC0;delete textures.keepC1;
     }
   }
 
@@ -544,6 +636,9 @@ export async function makeSolver(canvas, onError) {
   return {
     frame,
     inspect,
+    setPhoto,
+    setCamera,
+    hdrCapable: () => typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches,
     getGpuTiming: () => ({ ...gpuTiming }),
     ready: () => device.queue.onSubmittedWorkDone(),
     adapter: adapter.info?.description || adapter.info?.vendor || "WebGPU"

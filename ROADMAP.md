@@ -6,16 +6,20 @@ Le mode Liquide propose un film mince réglable en nanomètres et en intensité.
 
 **H** ouvre et ferme Zen. Sous **Effets → Sunrays**, choisir **Placer le soleil sur la scène**, puis faire glisser la source. Sous **Scène**, **Surprends-moi** combine une variation avec une phase de palette et une intensité de tourbillons. **Réglages → Lien** encode les réglages et la scène dans le fragment de l’adresse. Pour ouvrir un lien localhost sur une autre machine, il faut y servir Sillage à la même adresse. **REC** enregistre les surfaces WebGPU sans les menus. Le second clic télécharge la vidéo au format choisi par MediaRecorder. Le débit d’images dépend du rendu et de l’encodeur.
 
-## Lots suivants
+## Second lot créatif (livré)
 
-| Lot | Dépendance et validation |
-| --- | --- |
-| Instrumentation et gestes | Mesurer les passes avec timestamp-query lorsque le GPU le permet. Remplacer les cinq contacts fixes par un buffer de traits. Tester souris, cinq doigts et salves simultanées dans les deux vues. |
-| Outils de dessin | Ajouter symétries radiales et miroir, peigne d’Ebru, pression et inclinaison du stylet, vortex et sources persistantes. Transformer aussi les vecteurs de vitesse de chaque copie du geste. |
-| Studio VJ | Piloter forces, palette et lumière avec un fichier audio puis un micro autorisé. Enregistrer les gestes horodatés, la graine et les réglages pour le rejeu. Vérifier les permissions dans WebView2. |
-| Couleur transportée | Ajouter une texture couleur pour la photo importée, son advection et sa réfraction. Prototyper séparément le dépôt pigmentaire, le mélange soustractif et le séchage sur papier. |
-| Rendu avancé | Comparer AgX et le rendu actuel sur chaque palette. Évaluer le HDR sur écran compatible et le décalage chromatique piloté par la vorticité. |
-| Expérimental | Flot optique webcam, transparence et fenêtre sans bordure après essai du runtime natif. |
+| Lot | Livré | Vérification |
+| --- | --- | --- |
+| Gestes | Les contacts fixes sont remplacés par un buffer de 256 traits (`web/strokes.js`, binding 8). Geste principal, quatre doigts, salves, copies symétriques, dents du peigne et éléments persistants y partagent un même format. | `qa.mjs pixels` et `test` inchangés : remise à zéro et pause identiques au pixel près. |
+| Outils de dessin | Symétries miroir, radiales × 3, 4, 6, 8 et kaléidoscope × 12, avec rotation des vecteurs de vitesse et inversion du sens de rotation dans les copies miroir. Peigne d’ebru de 2 à 16 dents. Pression du stylet (largeur et charge) et inclinaison (teinte, tourbillon). Vortex, trou noir, jet et source persistants : ils relaxent le flux local vers leur propre champ cible, ce qui les borne quelle que soit leur durée. Le trou noir garde sa rotation et absorbe l’encre, une attraction radiale pure étant annulée par la projection. | `studio-check.mjs` : 6 s d’éléments simultanés, énergie bornée. Placement à la souris dans `studio-ui.mjs`. |
+| Studio VJ | Fichier audio ou micro : les basses gonflent les tourbillons et le halo, les médiums le débit, les aigus la phase de palette. Les attaques de basse déclenchent des salves. Les prises enregistrent chaque pas de temps, les gestes, la symétrie, l’outil, les éléments et la modulation audio. Elles repartent d’une scène réinitialisée et s’exportent en JSON. | Deux rejeux d’une même séquence donnent une différence de 0 pixel. |
+| Couleur transportée | Texture couleur dédiée en absorbance de Beer-Lambert. Les pigments s’additionnent donc en mélange soustractif : jaune et cyan donnent du vert. Une photo déposée sur la toile ou chargée est convertie en absorbance, transportée par MacCormack limité et réfractée canal par canal par la couche d’encre. La vue Aquarelle traite l’encre comme de l’eau. Le papier sec fige le pigment, la granulation suit le grain du papier et un liseré marque le bord des lavis qui sèchent. | Photo : remise à zéro et pause à 0 pixel d’écart. Aquarelle : 0 pixel modifié une fois le lavis sec. |
+| Rendu avancé | Courbe AgX filmique avec le réglage « punchy », sortie HDR étendue (`rgba16float`, `toneMapping: extended`) et aberration chromatique pilotée par la vorticité. | Les deux courbes et l’aberration produisent des images distinctes sans erreur de validation. |
+| Expérimental | Flot optique de Lucas-Kanade (fenêtre 5 × 5) entre deux images miroir de la webcam, en cellules de référence par seconde. Il entraîne le fluide et dépose de l’encre là où l’image bouge. | Une mire qui se déplace vers la droite pousse la vitesse vers la droite. |
+
+### Fenêtre native
+
+Native Shell 0.7.2 expose `<Window>` dans `nsh/desktop`. La fenêtre native masque désormais la barre de titre du système et dessine la sienne avec `TitleBar`. Celle-ci déplace la fenêtre et laisse la place aux boutons du système. Il faut accorder `capabilities.windows` dans `native/nsh.json`. L’attribut `transparent` existe pour la fenêtre, mais le composant `WebView` n’expose ni couleur de fond ni gestion des autorisations. La surface WebView2 reste donc opaque et la transparence de bureau n’est pas réalisable avec cette version. Le micro et la caméra passent par l’invite d’autorisation standard de WebView2. Cette invite n’a pas été testée.
 
 ## Lot réservé à neon · Obstacles solides et soufflerie (livré)
 

@@ -120,3 +120,24 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 .compact-dl{margin:2px 0 10px}.compact-dl div{margin:4px 0}
 #clearWalls{width:100%;min-height:34px;font-size:12px}
 #zen,#share{background:transparent;font-size:12px}
+
+/* Studio */
+.row-buttons{display:flex;gap:5px;margin:0 0 10px}.row-buttons .glass{flex:1;min-height:34px;font-size:12px;padding-inline:6px}
+.row-buttons .glass:disabled{opacity:.45;cursor:default}
+#studio legend{font-size:15px;color:var(--text)}
+#studio .tools-grid{grid-template-columns:repeat(3,1fr)}
+#studio select{margin-bottom:12px}
+#toolHint{min-height:3em;margin:0 0 10px}
+.meter{display:grid;gap:3px;margin:2px 0 8px}.meter i{display:block;height:3px;width:0;border-radius:2px;background:#e4e6d9;transition:width .08s linear}
+.meter i:nth-child(2){background:#9fd8e6}.meter i:nth-child(3){background:#f0b2c8}
+.taking #takeRecord{background:#7a1f24;border-color:#ff8f8f80}
+#elementMarks{position:absolute;inset:0;pointer-events:none;display:none;overflow:hidden}
+.placing-elements #elementMarks{display:block}.zen #elementMarks{display:none}
+#elementMarks i{position:absolute;translate:-50% -50%;border-radius:50%;border:1.5px dashed var(--tint);box-shadow:0 0 0 1px #0007,inset 0 0 0 1px #0005}
+#elementMarks .mark-vortex{animation:element-spin 4s linear infinite}#elementMarks .mark-vortex.reverse{animation-direction:reverse}
+#elementMarks .mark-blackhole{background:radial-gradient(#000d 22%,transparent 64%);animation:element-spin 2.4s linear infinite}
+#elementMarks .mark-jet::after,#elementMarks .mark-source::after{content:"";position:absolute;left:50%;top:50%;width:70%;height:2px;background:var(--tint);box-shadow:0 0 3px #000a;transform-origin:0 50%;rotate:var(--angle)}
+#elementMarks .draft{opacity:.55;animation:none}
+@keyframes element-spin{to{rotate:1turn}}
+.placing-elements canvas{cursor:copy}
+#dropHint{position:absolute;inset:18px;z-index:5;display:grid;place-content:center;border:2px dashed #f2f0e6aa;border-radius:16px;background:#06080cb8;font:clamp(20px,3vw,34px) Georgia,serif;text-align:center;padding:20px;pointer-events:none}
