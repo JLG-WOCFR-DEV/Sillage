@@ -780,6 +780,7 @@ function drawMarks(){
 // Context menu of the selected element: size, strength, direction, colour,
 // reverse, duplicate, delete. It follows the element on the canvas.
 const elementMenu=el("elementMenu");
+let menuAnchor="";
 const toHex=tint=>"#"+tint.map(c=>Math.round(Math.max(0,Math.min(1,c))*255).toString(16).padStart(2,"0")).join("");
 function selectedElement(){return selected?.type==="element"?config.elements[selected.index]??null:null;}
 function updateElement(patch){
@@ -788,7 +789,7 @@ function updateElement(patch){
 }
 function syncElementMenu(){
   const item=selectedElement();
-  if(!item||dragging?.moved||placing||document.body.classList.contains("zen")){elementMenu.hidden=true;return;}
+  if(!item||dragging?.moved||placing||document.body.classList.contains("zen")){elementMenu.hidden=true;menuAnchor="";return;}
   const kind=item.kind,angle=Math.round(Math.atan2(item.axis[1],item.axis[0])*180/Math.PI);
   el("emIcon").setAttribute("href","#i-"+kind);el("emTitle").textContent=elementLabels[kind];
   elementMenu.style.setProperty("--tint",`rgb(${item.tint.map(c=>Math.round(c*255)).join(",")})`);
@@ -798,8 +799,14 @@ function syncElementMenu(){
   el("emAngle").value=angle;el("emAngleOut").textContent=angle+"°";
   el("emColorRow").hidden=kind==="blackhole";el("emColor").value=toHex(item.tint);
   el("emFlip").hidden=kind!=="vortex"&&kind!=="blackhole";
-  elementMenu.hidden=false;
-  const {box}=canvasBox(),[x,y]=screenOf(item.pos),r=Math.max(22,ringOf(item));
+  // The menu is placed when it opens and when its element moves, never while
+  // the size, strength or direction change: the ring may grow under it.
+  const {box}=canvasBox(),[x,y]=screenOf(item.pos);
+  const anchor=[selected.index,Math.round(x),Math.round(y),Math.round(box.width),Math.round(box.height)].join(":");
+  const wasHidden=elementMenu.hidden;elementMenu.hidden=false;
+  if(!wasHidden && anchor===menuAnchor)return;
+  menuAnchor=anchor;
+  const r=Math.max(22,ringOf(item));
   const w=elementMenu.offsetWidth,h=elementMenu.offsetHeight;
   let left=box.left+x+r+16;
   if(left+w>innerWidth-8)left=box.left+x-r-16-w;

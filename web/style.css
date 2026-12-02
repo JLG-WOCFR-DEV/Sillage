@@ -450,7 +450,7 @@ button.monitor:hover,button.monitor:focus-visible{background:#ffffff12}
 @media(max-width:1000px){.lab-banner{top:calc(var(--top) + 52px)}.comparing .case-label{top:132px}}
 
 /* Context menu of an element */
-.element-menu{position:fixed;z-index:3;width:244px;padding:8px 10px 10px;border-radius:14px;color:var(--text);font-size:12.5px;--tint:#8fe3ff}
+.element-menu{position:fixed;z-index:20;width:244px;padding:8px 10px 10px;border-radius:14px;color:var(--text);font-size:12.5px;--tint:#8fe3ff}
 .element-menu header{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 .element-menu header b{flex:1;font-size:13.5px}
 .em-icon{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;border:1.5px solid var(--tint);background:#0d0f16c7}
