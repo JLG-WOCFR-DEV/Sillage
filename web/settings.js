@@ -71,6 +71,12 @@ function formatted(value,unit){
 }
 
 const maxGrains=1048576;
+// Filled track: the slider's position as a CSS variable read by style.css.
+export function paintRange(input){
+  const min=Number(input.min||0),max=Number(input.max||100),value=Number(input.value);
+  input.style.setProperty("--p",((value-min)/(max-min||1)*100).toFixed(2)+"%");
+}
+document.addEventListener("input",e=>{if(e.target.matches?.("input[type=range]"))paintRange(e.target);});
 export function setupSettings(config,onChange,onPresetScene){
   const defaults={
     quality:innerWidth<600?"eco":"standard",palette:"scene",auto:true,mode:0,particles:0,particleColor:0,
@@ -180,17 +186,19 @@ export function setupSettings(config,onChange,onPresetScene){
     el("qualityInk").textContent=profile.ink.join(" × ");
     el("qualityPressure").textContent=config.pressureSolver==="multigrid"?(config.retention>0?"1 cycle F":"2 cycles F"):(config.iterations||profile.pressure);
     updateReynolds();
+    for(const range of document.querySelectorAll("input[type=range]"))paintRange(range);
   }
   for(const [group,controls] of Object.entries(ranges)){
     for(const [key,name,min,max,step,,unit] of controls){
       const row=document.createElement("div");row.className="range";
-      const label=document.createElement("label");label.htmlFor=key;label.textContent=name;
-      const out=document.createElement("output");out.id=key+"Value";out.htmlFor=key;label.append(out);
+      // One compact row: name, slider, value (as in DialKit or Tweakpane).
+      const label=document.createElement("label");label.htmlFor=key;label.textContent=name;label.title=name;
+      const out=document.createElement("output");out.id=key+"Value";out.htmlFor=key;
       const input=document.createElement("input");
       Object.assign(input,{id:key,type:"range",min,max,step});
-      input.oninput=()=>{config[key]=input.valueAsNumber;out.value=formatted(config[key],unit);updateReynolds();onChange();};
+      input.oninput=()=>{config[key]=input.valueAsNumber;out.value=formatted(config[key],unit);paintRange(input);updateReynolds();onChange();};
       input.onchange=save;
-      row.append(label,input);el(group).append(row);
+      row.append(label,input,out);el(group).append(row);
     }
   }
   for(let i=0;i<8;i++){

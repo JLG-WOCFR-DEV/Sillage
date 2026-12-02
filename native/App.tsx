@@ -273,7 +273,6 @@ function App() {
   // Native desktop menu (macOS menu bar + desktop keyboard shortcuts).
   if (desktopAvailable) {
     effect(() => {
-      const isFull = windowMode() === "fullScreen";
       const isTop = alwaysOnTop();
       Menu.setApplicationMenu([
         {
@@ -313,12 +312,8 @@ function App() {
         {
           label: "Fenêtre",
           submenu: [
-            {
-              label: "Plein écran",
-              checked: isFull,
-              shortcut: "mod+shift+f",
-              onSelect: () => void handleCall(undefined, "window.setFullscreen", { enabled: !isFull })
-            },
+            // The system's own full-screen command: F11 on Windows and Linux, ⌃⌘F on macOS.
+            { label: "Plein écran", role: "toggleFullScreen", shortcut: platform.os === "macos" ? "ctrl+cmd+f" : "f11" },
             {
               label: "Toujours au premier plan",
               checked: isTop,

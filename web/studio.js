@@ -153,7 +153,7 @@ export async function startCamera() {
   video.srcObject = stream; video.muted = true; video.playsInline = true;
   await video.play();
   const canvas = document.createElement("canvas"); canvas.width = 320; canvas.height = 200;
-  const context = canvas.getContext("2d");
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   let lastTime = -1;
   return {
     grab() {
@@ -171,11 +171,12 @@ export async function startCamera() {
 
 // Recording settings: H.264 in MP4 first (Media Foundation on Windows, VideoToolbox
 // on macOS encode it in hardware), at a bitrate scaled to the surface.
-export function recordingOptions(width, height, fps = 60) {
+// `quality` scales the bitrate: .55 standard, 1 high, 2 max.
+export function recordingOptions(width, height, fps = 60, quality = 1) {
   const types = ["video/mp4;codecs=avc1.640033", "video/mp4;codecs=avc1.4d0033", "video/mp4;codecs=avc1", "video/mp4",
     "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
   const mimeType = typeof MediaRecorder !== "undefined" ? types.find(t => MediaRecorder.isTypeSupported(t)) ?? "" : "";
-  const videoBitsPerSecond = Math.round(Math.min(80e6, Math.max(8e6, width * height * fps * .14)));
+  const videoBitsPerSecond = Math.round(Math.min(80e6 * quality, Math.max(8e6 * quality, width * height * fps * .14 * quality)));
   return { mimeType, videoBitsPerSecond, extension: mimeType.includes("mp4") ? "mp4" : "webm" };
 }
 // Asks WebCodecs whether a hardware H.264 encoder takes this size at 60 fps.

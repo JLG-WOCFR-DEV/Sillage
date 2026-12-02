@@ -2,6 +2,8 @@ import {experiments, looks, comparisonConfig} from "./experiments.js";
 import { setupSettings } from "./settings.js";
 import { makeSolver, qualityProfiles } from "./solver.js";
 import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera, recordingOptions, probeHardwareVideo } from "./studio.js";
+import { makeCameraHud, hudLayers } from "./camera-hud.js";
+import { paintRange } from "./settings.js";
 import { maxElements, cyclingTint, hexToRgb } from "./strokes.js";
 import { createBridge } from "./bridge.js";
 
@@ -116,21 +118,13 @@ function renderCapabilities(caps){
   el("nativeBackdrop").checked = caps.window.backdrop && caps.window.backdrop !== "none";
   el("backdropLabel").textContent = caps.os === "macos" ? "Vibrance de la barre de titre" : "Matériau Mica de la barre de titre";
   el("shareImage").hidden = !caps.features.shareImage;
-  el("shareImage").textContent = caps.os === "macos" ? "Partager l’image (AirDrop…)" : "Partager l’image";
+  el("shareImage").querySelector("span").textContent = caps.os === "macos" ? "Partager l’image (AirDrop…)" : "Partager l’image";
+  delete el("shareImage").dataset.label;
   el("capVideo").textContent = caps.media?.hardwareVideo ? `${caps.media.hardwareVideo.codec} ${caps.media.hardwareVideo.profile} · matériel` : (caps.features.mediaRecorder ? "logiciel" : "—");
 }
 
 const bridge = createBridge({
-  onAction(action) {
-    if (action === "toggle") toggle();
-    else if (action === "reset") restart();
-    else if (action === "stir") el("stir").click();
-    else if (action === "zen") toggleZen();
-    else if (action === "capture") el("capture").click();
-    else if (action === "copyImage") el("copyImage").click();
-    else if (action === "shareImage") el("shareImage").click();
-    else if (action === "record") el("record").click();
-  },
+  onAction(action) { runAction(action); },
   onCapabilities: renderCapabilities
 });
 window.__sillageCapabilities = () => bridge.getCapabilities();
@@ -167,11 +161,13 @@ function syncDock(){
   for(const b of document.querySelectorAll("[data-symmetry]"))b.setAttribute("aria-pressed",String(b.dataset.symmetry===config.symmetry));
   const radius=config.radius??4;
   el("dockSizeBadge").textContent=String(radius).replace(".",",");
-  el("dockRadius").value=radius;el("dockRadiusValue").value=String(radius).replace(".",",")+" %";
+  el("dockRadius").value=radius;paintRange(el("dockRadius"));el("dockRadiusValue").value=String(radius).replace(".",",")+" %";
   el("dockInkColor").value=config.inkColor??"#d24a2c";el("dockInkColor").disabled=config.inkCycle!==false;
   el("dockHue").setAttribute("aria-pressed",String(config.inkCycle!==false));
   el("dockUndo").hidden=!config.elements?.length;
 }
+document.querySelectorAll("#toolDock [data-tool]").forEach((b,i)=>{b.title+=" ("+(i+1)+")";});
+el("dockSymmetry").title="Symétrie (Y)";el("dockSize").title="Taille du pinceau ([ et ])";el("dockHue").title="Teinte cyclique (I)";
 for(const menu of [el("symmetryMenu"),el("sizeMenu")]){
   // Popovers open beside the dock button that toggles them.
   menu.addEventListener("toggle",e=>{
@@ -281,27 +277,71 @@ function composite(target){
 }
 function newComposite(){const target=document.createElement("canvas");target.width=0;return target;}
 el("record").disabled=!window.MediaRecorder || !canvas.captureStream;
+// Export preferences, kept per browser.
+const exportPrefs={videoQuality:"high",videoFps:"60"};
+try{Object.assign(exportPrefs,JSON.parse(localStorage.getItem("sillage.export.v1"))??{});}catch{}
+function showRecording(){
+  const on=!!recording;
+  el("recIndicator").hidden=!on;
+  el("exportButton").classList.toggle("recording",on);
+  el("recordLabel").textContent=on?"Arrêter l’enregistrement":"Enregistrer une vidéo";
+  el("record").querySelector("use").setAttribute("href",on?"#i-stop":"#i-rec");
+}
+el("recIndicator").onclick=()=>el("record").click();
 el("record").onclick=()=>{
+  if(el("exportMenu").matches(":popover-open"))el("exportMenu").hidePopover();
   if(recording){if(recording.recorder.state==="recording")recording.recorder.stop();return;}
+  const fps=Number(exportPrefs.videoFps)||60,quality={standard:.55,high:1,max:2}[exportPrefs.videoQuality]??1;
   const target=newComposite();composite(target);
-  const stream=target.captureStream(60);
+  const stream=target.captureStream(fps);
   try{
-    const options=recordingOptions(target.width,target.height);
+    const options=recordingOptions(target.width,target.height,fps,quality);
     const recorder=new MediaRecorder(stream,options.mimeType?{mimeType:options.mimeType,videoBitsPerSecond:options.videoBitsPerSecond}:{videoBitsPerSecond:options.videoBitsPerSecond});
     const chunks=[];
     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
     recorder.onstop=()=>{
       stream.getTracks().forEach(track=>track.stop());
-      recording=null;setIcon(el("record"),"rec");el("record").classList.remove("recording");el("record").title="Enregistrer une vidéo";syncHostState();
+      recording=null;showRecording();syncHostState();
       if(!chunks.length)return;
       const link=document.createElement("a");
       link.href=URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType}));
       link.download="Sillage."+ (recorder.mimeType.includes("mp4")?"mp4":"webm");
       link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
     };
-    recorder.start(1000);recording={target,recorder};setIcon(el("record"),"stop","REC");el("record").classList.add("recording");el("record").title="Arrêter l’enregistrement";syncHostState();dirty=true;
+    recorder.start(1000);recording={target,recorder,started:performance.now()};showRecording();syncHostState();dirty=true;
   }catch(error){stream.getTracks().forEach(track=>track.stop());window.alert(error.message);}
 };
+const exportMenu=el("exportMenu");
+exportMenu.addEventListener("toggle",e=>{
+  if(e.newState!=="open")return;
+  const anchor=el("exportButton").getBoundingClientRect();
+  exportMenu.style.right=Math.max(8,innerWidth-anchor.right)+"px";
+  exportMenu.style.bottom=(innerHeight-anchor.top+8)+"px";
+  el("exportTransparent").checked=!!config.transparent;
+  el("exportCodec").textContent=el("capVideo").textContent&&el("capVideo").textContent!=="—"?"· "+el("capVideo").textContent:"";
+  el("exportTakeMenu").disabled=el("takeExport").disabled;
+  for(const seg of exportMenu.querySelectorAll("[data-pref]"))
+    for(const b of seg.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.value===exportPrefs[seg.dataset.pref]));
+});
+for(const seg of exportMenu.querySelectorAll("[data-pref]")){
+  for(const b of seg.querySelectorAll("button"))b.onclick=()=>{
+    exportPrefs[seg.dataset.pref]=b.dataset.value;
+    try{localStorage.setItem("sillage.export.v1",JSON.stringify(exportPrefs));}catch{}
+    for(const other of seg.querySelectorAll("button"))other.setAttribute("aria-pressed",String(other===b));
+  };
+}
+el("exportTransparent").onchange=e=>refreshColors({transparent:e.target.checked});
+el("exportTakeMenu").onclick=()=>{exportMenu.hidePopover();el("takeExport").click();};
+for(const id of ["capture","copyImage","shareImage","share"])el(id).addEventListener("click",()=>{if(exportMenu.matches(":popover-open"))exportMenu.hidePopover();});
+// Shows a short confirmation in a menu item's label, then restores it.
+function flashLabel(button,text){
+  const label=button.querySelector("span");
+  if(!label)return;
+  clearTimeout(button.flashTimer);
+  button.dataset.label??=label.textContent;
+  label.textContent=text;
+  button.flashTimer=setTimeout(()=>{label.textContent=button.dataset.label;},1800);
+}
 function exportFrame(){
   composite(newComposite()).toBlob(blob=>{
     if(!blob)return;
@@ -406,7 +446,6 @@ canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>{
   if(touch){touch.released=true;if(paused)touches.delete(e.pointerId);}
 };
 canvas.onkeydown=e=>{
-  if(e.key===" "){e.preventDefault();toggle();return;}
   const dir={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
   if(!dir||paused)return;
   e.preventDefault();
@@ -546,7 +585,7 @@ el("camera").onchange=async e=>{
   if(e.target.checked){
     try{
       camera=await startCamera();config.camera=true;el("cameraStatus").textContent="Caméra active. Bougez lentement devant l’objectif.";
-      el("cameraView").replaceChildren(camera.canvas);el("cameraMonitor").hidden=false;
+      cameraHud.reset();el("cameraView").replaceChildren(camera.canvas,cameraHud.canvas);el("cameraMonitor").hidden=false;
     }
     catch(error){e.target.checked=false;el("cameraStatus").textContent="Caméra indisponible : "+error.message;}
   }else{
@@ -558,6 +597,22 @@ el("camera").onchange=async e=>{
 
 // Bubble bath (after haxiomic's GPU Fluid Experiments) is a full look: dark smoke, foam grains.
 el("foamPreset").onclick=()=>{el("looks").value="foam";el("looks").dispatchEvent(new Event("change"));};
+// Camera overlay: flow vectors, pressure (divergence), moving shapes, fluid, HUD.
+const cameraHud=makeCameraHud();
+const hudOn=new Set(["vectors","shapes","hud"]);
+try{const saved=JSON.parse(localStorage.getItem("sillage.cameraHud.v1"));if(Array.isArray(saved)){hudOn.clear();saved.filter(k=>hudLayers.includes(k)).forEach(k=>hudOn.add(k));}}catch{}
+function showHudChips(){for(const b of document.querySelectorAll("[data-hud]"))b.setAttribute("aria-pressed",String(hudOn.has(b.dataset.hud)));}
+for(const b of document.querySelectorAll("[data-hud]"))b.onclick=()=>{
+  hudOn.has(b.dataset.hud)?hudOn.delete(b.dataset.hud):hudOn.add(b.dataset.hud);
+  try{localStorage.setItem("sillage.cameraHud.v1",JSON.stringify([...hudOn]));}catch{}
+  showHudChips();
+};
+showHudChips();
+el("cameraExpand").onclick=()=>{
+  const big=el("cameraMonitor").classList.toggle("expanded");
+  el("cameraExpand").querySelector("use").setAttribute("href",big?"#i-shrink":"#i-expand");
+  el("cameraExpand").title=big?"Réduire":"Agrandir";
+};
 el("cameraClose").onclick=()=>{el("camera").checked=false;el("camera").dispatchEvent(new Event("change"));};
 
 // Gesture takes: timestamped inputs, replayed step by step from a reset.
@@ -629,10 +684,29 @@ function showSettings(open){
   if(open && scenes.matches(":popover-open")) scenes.hidePopover();
 }
 el("settingsButton").onclick=()=>showSettings(panel.hidden);
+{
+  const foldKey="sillage.folders.v1";
+  let closed={};try{closed=JSON.parse(localStorage.getItem(foldKey))??{};}catch{}
+  for(const fieldset of panel.querySelectorAll("fieldset")){
+    const legend=fieldset.querySelector(":scope > legend");
+    if(!legend)continue;
+    const id=(fieldset.closest("section")?.id??"panel")+":"+legend.textContent.trim();
+    const head=document.createElement("button");head.type="button";head.className="folder-head";
+    head.innerHTML='<svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>';
+    head.append(legend.textContent.trim());legend.replaceChildren(head);
+    const body=document.createElement("div");body.className="folder-body";
+    body.append(...[...fieldset.childNodes].filter(n=>n!==legend));fieldset.append(body);
+    fieldset.classList.add("folder");
+    const apply=()=>{fieldset.classList.toggle("closed",!!closed[id]);head.setAttribute("aria-expanded",String(!closed[id]));};
+    head.onclick=()=>{closed[id]=!closed[id];apply();try{localStorage.setItem(foldKey,JSON.stringify(closed));}catch{}};
+    apply();
+  }
+}
 el("closeSettings").onclick=()=>{showSettings(false);el("settingsButton").focus();};
 window.addEventListener("keydown",event=>{
-  if(event.key==="Escape" && !credits.open && !panel.hidden) el("closeSettings").click();
+  if(event.key==="Escape" && !credits.open && !panel.hidden && !document.querySelector(":popover-open")) el("closeSettings").click();
 });
+el("shortcutsButton").onclick=()=>{credits.showModal();el("shortcutsTitle").scrollIntoView({block:"start"});};
 function toggleZen(){
   const zen=document.body.classList.toggle("zen");
   el("exitZen").hidden=!zen;
@@ -640,11 +714,111 @@ function toggleZen(){
   else el("settingsButton").focus();
 }
 el("exitZen").onclick=el("zen").onclick=toggleZen;
+// Actions shared by keyboard shortcuts and the native menu. A native accelerator
+// and the WebView may both see the same key: repeats within 250 ms are dropped.
+const lastAction=new Map();
+const toolOrder=["fluid","comb","vortex","blackhole","jet","source","wall","erase"];
+const symmetryOrder=["none","mirror","r3","r4","r6","r8","k6"];
+async function toggleFullscreen(){
+  const caps=bridge.getCapabilities();
+  const full=caps.features.nativeFullscreen?caps.window.mode==="fullScreen":!!document.fullscreenElement;
+  try{await bridge.setFullscreen(!full);}catch{}
+}
+const actions={
+  toggle:()=>toggle(),
+  step:()=>{if(paused)el("step").click();},
+  reset:()=>el("reset").click(),
+  stir:()=>el("stir").click(),
+  zen:()=>toggleZen(),
+  fullscreen:()=>toggleFullscreen(),
+  capture:()=>el("capture").click(),
+  copyImage:()=>{if(!el("copyImage").hidden)el("copyImage").click();},
+  shareImage:()=>{if(!el("shareImage").hidden)el("shareImage").click();},
+  record:()=>{if(!el("record").disabled)el("record").click();},
+  link:()=>el("share").click(),
+  exportMenu:()=>exportMenu.togglePopover(),
+  settings:()=>showSettings(panel.hidden),
+  help:()=>credits.open?credits.close():credits.showModal(),
+  undo:()=>{if(config.elements.length)el("undoElement").click();},
+  smaller:()=>refreshColors({radius:Math.max(1,(config.radius??4)-.5)}),
+  larger:()=>refreshColors({radius:Math.min(12,(config.radius??4)+.5)}),
+  symmetry:()=>refreshColors({symmetry:symmetryOrder[(symmetryOrder.indexOf(config.symmetry)+1)%symmetryOrder.length]}),
+  hue:()=>refreshColors({inkCycle:config.inkCycle===false}),
+};
+function runAction(name){
+  const now=performance.now();
+  if(now-(lastAction.get(name)??-1e9)<250)return;
+  lastAction.set(name,now);
+  actions[name]?.();
+}
+const isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
+// [keys, action, description]. "mod" is ⌘ on macOS and Ctrl elsewhere.
+const shortcuts=[
+  ["space","toggle","Pause / reprendre"],
+  ["arrowright","step","Avancer d’une image en pause"],
+  ["r","reset","Recommencer la scène"],
+  ["b","stir","Brasser le fluide"],
+  ["f11","fullscreen","Plein écran"],["f","fullscreen",null],
+  ["h","zen","Mode Zen (sans interface)"],
+  ["mod+s","capture","Enregistrer l’image PNG"],
+  ["mod+shift+c","copyImage","Copier l’image"],
+  ["mod+shift+s","shareImage","Partager l’image (macOS)"],
+  ["mod+shift+r","record","Démarrer ou arrêter la vidéo"],
+  ["mod+shift+l","link","Copier le lien des réglages"],
+  ["mod+e","exportMenu","Menu Exporter"],
+  ["mod+,","settings","Réglages"],
+  ["mod+z","undo","Retirer le dernier élément"],["backspace","undo",null],
+  ["[","smaller","Pinceau plus petit"],["]","larger","Pinceau plus grand"],
+  ["y","symmetry","Symétrie suivante"],
+  ["i","hue","Teinte cyclique"],
+  ["1-8","tool","Outils : pinceau, peigne, vortex, trou noir, jet, source, mur, gomme"],
+  ["shift+?","help","Aide et raccourcis"],["f1","help",null],
+  ["mod+p","toggle",null],["mod+b","stir",null],["mod+shift+h","zen",null],
+];
+function keyName(e){
+  const parts=[];
+  // AltGr (French and other layouts, for [ ] { }) reports Ctrl+Alt: not a shortcut modifier.
+  const altGraph=e.getModifierState?.("AltGraph");
+  if(!altGraph && (isMac?e.metaKey:e.ctrlKey))parts.push("mod");
+  if(e.shiftKey && e.key.length>1 || e.shiftKey && /[a-z]/i.test(e.key) || e.key==="?")parts.push("shift");
+  const key=e.key===" "?"space":e.key.toLowerCase();
+  parts.push(key);
+  return parts.join("+");
+}
+function formatKeys(keys){
+  return keys.split("+").map(k=>({mod:isMac?"⌘":"Ctrl",shift:isMac?"⇧":"Maj",space:"Espace",arrowright:"→",backspace:"⌫",f11:"F11",f1:"F1"}[k]??k.toUpperCase())).join(isMac?"":" + ");
+}
+for(const kbd of document.querySelectorAll("kbd[data-keys]"))kbd.textContent=formatKeys(kbd.dataset.keys);
+el("shortcutList").replaceChildren(...shortcuts.filter(s=>s[2]).map(([keys,,text])=>{
+  const row=document.createElement("div");const dt=document.createElement("dt");const dd=document.createElement("dd");
+  for(const part of keys==="1-8"?["1 … 8"]:[formatKeys(keys)]){const k=document.createElement("kbd");k.textContent=part;dt.append(k);}
+  dd.textContent=text;row.append(dt,dd);return row;
+}));
 window.addEventListener("keydown",e=>{
-  if(credits.open || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.matches("input,textarea,select"))return;
-  if(e.key.toLowerCase()==="h" || (e.key==="Escape" && document.body.classList.contains("zen")))toggleZen();
-  if(e.key==="Escape")cancelSun();
-  if(e.key==="Backspace" && config.elements.length){e.preventDefault();el("undoElement").click();}
+  if(e.repeat && !["[","]"].includes(e.key))return;
+  if(e.target.matches?.("input:not([type=range]):not([type=checkbox]),textarea,select"))return;
+  if(e.key==="Escape"){
+    cancelSun();
+    if(document.body.classList.contains("zen"))toggleZen();
+    return;
+  }
+  if(credits.open && e.key!=="?" && e.key!=="F1")return;
+  const name=keyName(e);
+  // Digits by physical key, so AZERTY's unshifted & é " ' ( - è _ also work.
+  const digit=/^(Digit|Numpad)([1-8])$/.exec(e.code??"");
+  if(digit && !e.ctrlKey && !e.metaKey && !e.altKey){
+    e.preventDefault();refreshColors({tool:toolOrder[Number(digit[2])-1]});return;
+  }
+  // In the native window, F11 (⌃⌘F on macOS) belongs to the system's full-screen menu item.
+  if(bridge.isNative && (name==="f11" || name==="mod+shift+f"))return;
+  // Ctrl/⌘+R reloads a browser page; only the native window treats it as "restart".
+  if(name==="mod+r" && bridge.isNative){e.preventDefault();runAction("reset");return;}
+  const match=shortcuts.find(([keys])=>keys===name);
+  if(!match)return;
+  // Buttons keep Space and Enter for themselves.
+  if(name==="space" && e.target.matches?.("button,summary,a"))return;
+  e.preventDefault();
+  runAction(match[1]);
 });
 el("surprise").onclick=()=>{
   const keys=Object.keys(looks).filter(k=>k!==appearance);
@@ -657,9 +831,7 @@ el("share").onclick=async()=>{
   url.hash=new URLSearchParams({atelier:JSON.stringify({scene:config.scene,lab:el("experiment").value,values:refreshColors.snapshot()})});
   try{
     const res=await bridge.shareLink({title:"Sillage — "+el("sceneTitle").textContent,text:"Réglages Sillage",url:url.href});
-    const label=el("share").querySelector("span");
-    label.textContent=res?.action==="shared"?"Partagé":"Lien copié";
-    setTimeout(()=>label.textContent="Lien",1800);
+    flashLabel(el("share"),res?.action==="shared"?"Lien partagé":"Lien copié");
   }
   catch{window.prompt("Copier le lien vers ces réglages",url.href);}
 };
@@ -714,7 +886,7 @@ async function tick(now){
       }
       const live=overrides?{...config,...overrides}:config;
       take.capture(live,dt,take.playing?null:audioModulation(config,sound));
-      if(camera){const frame=camera.grab();if(frame)solver.setCamera(frame);}
+      if(camera){const frame=camera.grab();if(frame){solver.setCamera(frame);cameraHud.analyse(frame);}}
       if(sound.active){
         drawSpectrum(dt||1/60);
         el("meterBass").style.width=Math.round(sound.bass*100)+"%";el("meterMid").style.width=Math.round(sound.mid*100)+"%";el("meterHigh").style.width=Math.round(sound.high*100)+"%";
@@ -724,24 +896,17 @@ async function tick(now){
         secondarySolver.frame(comparisonConfig(live,experiment,true),dt,reset);
       }else solver.frame(live,dt,reset);
       if(recording)composite(recording.target);
+      if(camera)cameraHud.draw(hudOn,hudOn.has("fluid")?canvas:null,config.cameraGain??1);
       if(pendingCapture){pendingCapture=false;exportFrame();}
       if(pendingCopyImage){
         pendingCopyImage=false;
-        bridge.copyImage(composite(newComposite())).then(()=>{
-          el("copyImage").textContent="Image copiée";
-          setTimeout(()=>el("copyImage").textContent="Copier l’image (PNG)",1800);
-        }).catch(()=>{
-          el("copyImage").textContent="Copie refusée";
-          setTimeout(()=>el("copyImage").textContent="Copier l’image (PNG)",1800);
-        });
+        bridge.copyImage(composite(newComposite())).then(()=>flashLabel(el("copyImage"),"Image copiée")).catch(()=>flashLabel(el("copyImage"),"Copie refusée"));
       }
       if(pendingShareImage){
         pendingShareImage=false;
-        const label=el("shareImage").textContent;
-        bridge.shareImage(composite(newComposite()),"Sillage — "+el("sceneTitle").textContent).then(result=>{
-          el("shareImage").textContent=result?.action==="shared"?"Image partagée":"Partage annulé";
-        }).catch(()=>{el("shareImage").textContent="Partage impossible";})
-          .finally(()=>setTimeout(()=>el("shareImage").textContent=label,1800));
+        bridge.shareImage(composite(newComposite()),"Sillage — "+el("sceneTitle").textContent)
+          .then(result=>flashLabel(el("shareImage"),result?.action==="shared"?"Image partagée":"Partage annulé"))
+          .catch(()=>flashLabel(el("shareImage"),"Partage impossible"));
       }
       reset=false;stepOnce=false;dirty=false;pulse=false;
       config.brushStart=lastPoint;
@@ -757,6 +922,7 @@ async function tick(now){
         el("qualityGpu").textContent=`${gpu.totalMs.toFixed(2)} ms / ${gpu.pressureMs.toFixed(2)} ms`;
       }
       if(take.playing||take.recording)showTake();
+      if(recording){const t=Math.floor((now-recording.started)/1000);el("recTime").textContent=Math.floor(t/60)+":"+String(t%60).padStart(2,"0");}
       windowStart=now;frames=0;
     }
     requestAnimationFrame(tick);
