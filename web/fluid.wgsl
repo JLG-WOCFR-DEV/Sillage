@@ -30,7 +30,7 @@ struct Settings {
 }
 // Gestures, symmetric copies, comb tines and persistent elements share one list.
 // seg: start.xy end.xy · force: impulse.xy (cells/s) or unit axis, chirality, radius scale
-// style: kind (0 brush, 1 vortex, 2 black hole, 3 jet, 4 source), ink load, hue offset, strength
+// style: kind (0 brush, 1 vortex, 2 black hole, 3 jet, 4 source, 5 eraser), ink load, hue offset, strength
 // tint: transported pigment colour in display space.
 struct Stroke { seg:vec4f, force:vec4f, style:vec4f, tint:vec4f }
 @group(0) @binding(0) var<uniform> cfg: Settings;
@@ -271,8 +271,18 @@ fn jetFalloff(s:Stroke,uv:vec2f)->f32{
 // Velocity change from one stroke or persistent element, in grid cells per second.
 // Gestures add an impulse. Persistent elements relax the local flow toward their
 // own target, which keeps them bounded however long they run.
+// The pen's eraser end lifts pigment along its path (0..1 kept fraction).
+fn eraseFactor(s:Stroke,uv:vec2f,dt:f32)->f32{
+  let q=brushCoordinates(uv,s.seg.xy,s.seg.zw)/s.force.w;
+  return exp(-dt*s.style.w*38.0*exp(-1.1*dot(q,q)));
+}
 fn strokeForce(s:Stroke,uv:vec2f,dt:f32,v:vec2f)->vec2f{
   let kind=u32(s.style.x+.5);
+  if(kind==5u){
+    // Erasing also calms the water under the tip.
+    let q=brushCoordinates(uv,s.seg.xy,s.seg.zw)/s.force.w;
+    return -v*(1.0-exp(-dt*s.style.w*9.0*exp(-1.1*dot(q,q))));
+  }
   if(kind==0u){
     let q=brushCoordinates(uv,s.seg.xy,s.seg.zw)/s.force.w;
     return dt*cfg.dynamics.z*exp(-dot(q,q)*.84)*(6.4*s.force.xy+180.0*s.force.z*vec2f(-q.y,q.x));
@@ -640,6 +650,7 @@ fn sampleDyeAt(t: texture_2d<f32>, p: vec2f) -> vec4f {
     let dose=strokeDose(s,uv,dt);
     let kind=u32(s.style.x+.5);
     if(kind==2u){c*=exp(-dt*s.style.w*7.0*elementFalloff(s,uv));heat*=exp(-dt*s.style.w*7.0*elementFalloff(s,uv));continue;}
+    if(kind==5u){let keep=eraseFactor(s,uv,dt);c*=keep;heat*=keep;continue;}
     if(dose<=0){continue;}
     let ring=select(.6,.5+.5*cos(15.0*length(brushCoordinates(uv,s.seg.xy,s.seg.zw)/s.force.w)),kind==0u);
     heat+=dose*select(1.0,2.2,kind==4u);
@@ -708,6 +719,7 @@ fn paperGrain(uv:vec2f)->f32{
     let s=strokes[i];
     let kind=u32(s.style.x+.5);
     if(kind==2u){c*=exp(-dt*s.style.w*7.0*elementFalloff(s,uv));continue;}
+    if(kind==5u){c*=eraseFactor(s,uv,dt);continue;}
     let dose=strokeDose(s,uv,dt);
     if(dose<=0){continue;}
     c+=dose*.42*settle*vec4f(-log(clamp(s.tint.rgb,vec3f(.025),vec3f(1))),1);

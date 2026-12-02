@@ -1,4 +1,6 @@
 import os from "os";
+import process from "process";
+import { mkdir, writeFile } from "fs/promises";
 import {
   appInfo,
   Clipboard,
@@ -123,6 +125,9 @@ function App() {
         haptics: mobileAvailable,
         nativeShare: nativeShareAvailable(),
         clipboardImage: currentOs !== "android",
+        // The system share sheet takes files on macOS (AirDrop, Messages, Photos);
+        // Windows has no share sheet in this runtime.
+        shareImage: currentOs === "macos" && nativeShareAvailable() && !!process.dataDir,
         reduceMotion: reduceMotion(),
         // Reserved native acceleration hooks (reported honestly until a platform module is linked).
         neuralEngine: false,
@@ -172,6 +177,21 @@ function App() {
           backdrop.set(next);
           pushCapabilities();
           reply(id, true, { backdrop: next });
+          return;
+        }
+        case "share.image": {
+          const dataUrl = typeof args.dataUrl === "string" ? args.dataUrl : "";
+          if (!dataUrl.startsWith("data:image/png;base64,")) throw new Error("Image invalide");
+          const dir = process.dataDir;
+          if (!dir) throw new Error("Dossier de données indisponible");
+          await mkdir(dir, { recursive: true });
+          const binary = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          const path = `${dir}/Sillage.png`;
+          await writeFile(path, bytes);
+          const result = await Share.show({ title: typeof args.title === "string" ? args.title : "Sillage", files: [path] });
+          reply(id, true, result);
           return;
         }
         case "clipboard.writeText": {
@@ -269,6 +289,18 @@ function App() {
           ]
         },
         {
+          label: "Fichier",
+          submenu: [
+            { label: "Enregistrer l’image PNG", shortcut: "mod+s", onSelect: () => sendAction("capture") },
+            { label: "Copier l’image", shortcut: "mod+shift+c", onSelect: () => sendAction("copyImage") },
+            ...(platform.os === "macos" && nativeShareAvailable()
+              ? [{ label: "Partager l’image…", shortcut: "mod+shift+s", onSelect: () => sendAction("shareImage") }]
+              : []),
+            { type: "separator" as const },
+            { label: "Démarrer ou arrêter l’enregistrement vidéo", shortcut: "mod+shift+r", onSelect: () => sendAction("record") }
+          ]
+        },
+        {
           label: "Atelier",
           submenu: [
             { label: paused() ? "Reprendre" : "Mettre en pause", shortcut: "mod+p", onSelect: () => sendAction("toggle") },
@@ -292,6 +324,13 @@ function App() {
               checked: isTop,
               onSelect: () => void handleCall(undefined, "window.setAlwaysOnTop", { enabled: !isTop })
             },
+            ...(platform.os === "windows" || platform.os === "macos"
+              ? [{
+                  label: platform.os === "macos" ? "Barre de titre en vibrance" : "Barre de titre en Mica",
+                  checked: backdrop() !== "none",
+                  onSelect: () => void handleCall(undefined, "window.setBackdrop", { backdrop: backdrop() === "none" ? "window" : "none" })
+                }]
+              : []),
             { type: "separator" },
             { role: "minimize" },
             { role: "close" }
@@ -321,11 +360,11 @@ function App() {
         pushCapabilities();
       }}
     >
-      <View style={{ flex: 1, backgroundColor: "#06080c" }}>
+      <View style={{ flex: 1 }}>
+        {() => (backdrop() === "none" ? <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: "#06080c" }} /> : null)}
         {desktopAvailable && (
           <TitleBar
             style={{
-              backgroundColor: "#0b0d12",
               borderBottomWidth: 1,
               borderColor: "#ffffff1c",
               alignItems: "center",
@@ -333,6 +372,10 @@ function App() {
               paddingLeft: 14
             }}
           >
+            {/* Opaque unless Mica (Windows 11) or vibrancy (macOS) should show through. */}
+            {() => (
+              <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: backdrop() === "none" ? "#0b0d12" : "#0b0d1238" }} />
+            )}
             <Text style={{ color: "#e7e8d8", fontSize: 15 }}>∿</Text>
             <Text style={{ color: "#f7f5f0", fontSize: 13, fontWeight: "600" }}>Sillage</Text>
             <Text style={{ color: "#8f9196", fontSize: 12 }}>

@@ -36,6 +36,26 @@ export function makeAudio() {
     await context.resume();
     Object.assign(state, { active: true, label: "Microphone" });
   }
+  // What the computer plays: Windows captures it through WASAPI loopback, macOS
+  // 14.2+ through ScreenCaptureKit, once the user ticks "share system audio".
+  async function useSystemAudio() {
+    stop();
+    if (!navigator.mediaDevices?.getDisplayMedia) throw Error("capture d’écran indisponible ici");
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: 1, width: 64, height: 64 },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
+      systemAudio: "include", windowAudio: "system", selfBrowserSurface: "exclude", surfaceSwitching: "exclude", monitorTypeSurfaces: "include"
+    });
+    const tracks = stream.getAudioTracks();
+    if (!tracks.length) { stop(); throw Error("aucun son partagé, cochez « Partager l’audio du système »"); }
+    context ??= new AudioContext();
+    source = context.createMediaStreamSource(new MediaStream(tracks));
+    connect(source, false);
+    tracks[0].addEventListener("ended", () => { stop(); onEnded?.(); });
+    await context.resume();
+    Object.assign(state, { active: true, label: "Son du système" });
+  }
+  let onEnded = null;
   function sample(dt) {
     state.onset = false;
     if (!analyser) return state;
@@ -55,7 +75,8 @@ export function makeAudio() {
     average += (bass - average) * (1 - Math.exp(-Math.max(dt, 1 / 120) * 2.2));
     return state;
   }
-  return { useFile, useMicrophone, stop, sample, state };
+  return { useFile, useMicrophone, useSystemAudio, stop, sample, state, set onEnded(fn) { onEnded = fn; },
+    systemAudioAvailable: () => !!navigator.mediaDevices?.getDisplayMedia && !/android|iphone|ipad/i.test(navigator.userAgent) };
 }
 
 // Per-frame parameter changes driven by the music. Returns null when silent.
@@ -87,8 +108,8 @@ export function makeGestureTake() {
       const frame = {
         t: Math.round(performance.now() - started), dt,
         drawing: !!config.drawing, brush: [...config.brush], brushStart: [...(config.brushStart ?? config.brush.slice(0, 2))],
-        contacts: (config.contacts ?? []).map(c => ({ start: [...c.start], end: [...c.end], force: [...c.force], pressure: c.pressure ?? 1, tilt: c.tilt ?? [0, 0] })),
-        pressure: config.pressure ?? 1, tilt: config.tilt ?? [0, 0], tool: config.tool, symmetry: config.symmetry
+        contacts: (config.contacts ?? []).map(c => ({ start: [...c.start], end: [...c.end], force: [...c.force], pressure: c.pressure ?? 1, tilt: c.tilt ?? [0, 0], eraser: !!c.eraser, barrel: !!c.barrel })),
+        pressure: config.pressure ?? 1, tilt: config.tilt ?? [0, 0], eraser: !!config.eraser, barrel: !!config.barrel, tool: config.tool, symmetry: config.symmetry
       };
       if (modulation) frame.modulation = modulation;
       const elements = JSON.stringify(config.elements ?? []);
@@ -132,4 +153,25 @@ export async function startCamera() {
     },
     stop() { stream.getTracks().forEach(track => track.stop()); video.srcObject = null; }
   };
+}
+
+// Recording settings: H.264 in MP4 first (Media Foundation on Windows, VideoToolbox
+// on macOS encode it in hardware), at a bitrate scaled to the surface.
+export function recordingOptions(width, height, fps = 60) {
+  const types = ["video/mp4;codecs=avc1.640033", "video/mp4;codecs=avc1.4d0033", "video/mp4;codecs=avc1", "video/mp4",
+    "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+  const mimeType = typeof MediaRecorder !== "undefined" ? types.find(t => MediaRecorder.isTypeSupported(t)) ?? "" : "";
+  const videoBitsPerSecond = Math.round(Math.min(80e6, Math.max(8e6, width * height * fps * .14)));
+  return { mimeType, videoBitsPerSecond, extension: mimeType.includes("mp4") ? "mp4" : "webm" };
+}
+// Asks WebCodecs whether a hardware H.264 encoder takes this size at 60 fps.
+export async function probeHardwareVideo(width = 1920, height = 1080) {
+  if (typeof VideoEncoder === "undefined") return null;
+  for (const codec of ["avc1.640033", "avc1.4d0033"]) {
+    try {
+      const { supported } = await VideoEncoder.isConfigSupported({ codec, width, height, framerate: 60, bitrate: 20e6, hardwareAcceleration: "prefer-hardware" });
+      if (supported) return { codec: "H.264", profile: codec.startsWith("avc1.64") ? "High" : "Main" };
+    } catch {}
+  }
+  return null;
 }

@@ -56,6 +56,7 @@ export function createBridge({ onAction, onCapabilities } = {}) {
 
   let hostInfo = null;
   let gpuInfo = null;
+  let mediaInfo = { hardwareVideo: null, systemAudio: false };
 
   function buildSnapshot() {
     const os = hostInfo?.os || browser.os;
@@ -88,6 +89,7 @@ export function createBridge({ onAction, onCapabilities } = {}) {
       nativeShare: !!nativeFeatures.nativeShare,
       share: !!(nativeFeatures.nativeShare || typeof navigator.share === "function"),
       clipboardImage: !!(nativeFeatures.clipboardImage || hasWebClipboardImage),
+      shareImage: !!nativeFeatures.shareImage,
       hdr,
       p3Gamut: p3,
       timestampQuery: !!gpuInfo?.timestampQuery,
@@ -142,6 +144,7 @@ export function createBridge({ onAction, onCapabilities } = {}) {
       display,
       gpu: gpuInfo ? { ...gpuInfo, ...gpuClass } : { ...gpuClass },
       features,
+      media: { ...mediaInfo },
       recommendedQuality
     };
   }
@@ -286,6 +289,17 @@ export function createBridge({ onAction, onCapabilities } = {}) {
     return { action: "copied" };
   }
 
+  async function setBackdrop(backdrop) {
+    if (!buildSnapshot().features.backdrop) throw new Error("Matériau système indisponible");
+    return await call("window.setBackdrop", { backdrop });
+  }
+
+  // macOS share sheet (AirDrop, Messages, Photos…) with the PNG as a file.
+  async function shareImage(canvasEl, title) {
+    if (!buildSnapshot().features.shareImage) throw new Error("Partage d’image indisponible");
+    return await call("share.image", { dataUrl: canvasEl.toDataURL("image/png"), title }, 60000);
+  }
+
   function haptic(kind = "selection", style = "light") {
     if (!isNative || !hostInfo?.features?.haptics) return;
     postRaw({ type: "web:call", id: 0, action: kind === "impact" ? "haptics.impact" : "haptics.selection", args: { style } });
@@ -295,6 +309,9 @@ export function createBridge({ onAction, onCapabilities } = {}) {
     isNative,
     getCapabilities: buildSnapshot,
     setGpuCapabilities(info) { gpuInfo = info; emitCapabilities(); },
+    setMediaCapabilities(info) { mediaInfo = { ...mediaInfo, ...info }; emitCapabilities(); },
+    setBackdrop,
+    shareImage,
     sendState,
     call,
     setFullscreen,

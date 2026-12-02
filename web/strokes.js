@@ -68,10 +68,10 @@ export function makeStrokeList() {
     if (config.drawing) {
       const end = config.brush.slice(0, 2);
       gestures.push({ start: config.brushStart ?? end, end, force: config.brush.slice(2, 4),
-        pressure: config.pressure ?? 1, tilt: config.tilt ?? [0, 0], hue: 0 });
+        pressure: config.pressure ?? 1, tilt: config.tilt ?? [0, 0], hue: 0, eraser: !!config.eraser, barrel: !!config.barrel });
     }
     (config.contacts ?? []).forEach((c, i) => gestures.push({ start: c.start, end: c.end, force: c.force,
-      pressure: c.pressure ?? 1, tilt: c.tilt ?? [0, 0], hue: (i + 1) * 2.1 }));
+      pressure: c.pressure ?? 1, tilt: c.tilt ?? [0, 0], hue: (i + 1) * 2.1, eraser: !!c.eraser, barrel: !!c.barrel }));
 
     const comb = config.tool === "comb";
     const tines = comb ? Math.max(2, Math.round(config.combTines ?? 7)) : 1;
@@ -84,7 +84,13 @@ export function makeStrokeList() {
       const radius = (.55 + .8 * pressure) * (comb ? .42 : 1);
       const load = (.45 + .75 * pressure) * (comb ? .3 : 1);
       const hue = g.hue + g.tilt[0] * .035;
-      const swirl = 1 - .7 * tiltAmount;
+      // The pen's barrel button turns the wake the other way.
+      const swirl = (1 - .7 * tiltAmount) * (g.barrel ? -1 : 1);
+      if (g.eraser) {
+        // Windows Ink eraser: wide, no impulse, no ink; lifts pigment and calms the flow.
+        for (const t of transforms) push(mapPoint(g.start, t), mapPoint(g.end, t), [0, 0, 0, 1.6 * (.6 + .6 * pressure)], [5, 0, 0, 1], [1, 1, 1]);
+        continue;
+      }
       let dx = (g.end[0] - g.start[0]) * ASPECT, dy = g.end[1] - g.start[1];
       if (Math.hypot(dx, dy) < 1e-5) { dx = g.force[0]; dy = g.force[1]; }
       const len = Math.hypot(dx, dy) || 1;

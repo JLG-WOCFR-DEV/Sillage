@@ -107,7 +107,7 @@
           <div id="paintRanges"></div>
         </fieldset>
         <fieldset><legend>Son</legend>
-          <div class="row-buttons"><button id="audioFileButton" class="glass">Fichier audio</button><button id="microphone" class="glass">Micro</button><button id="audioStop" class="glass" hidden>Couper</button></div>
+          <div class="row-buttons"><button id="audioFileButton" class="glass">Fichier audio</button><button id="microphone" class="glass">Micro</button><button id="systemAudio" class="glass" title="Faire réagir le fluide à ce que joue l’ordinateur" hidden>Son du système</button><button id="audioStop" class="glass" hidden>Couper</button></div>
           <input id="audioFile" type="file" accept="audio/*" hidden>
           <div class="meter" aria-hidden="true"><i id="meterBass"></i><i id="meterMid"></i><i id="meterHigh"></i></div>
           <p class="effects-note" id="audioStatus">Les basses gonflent les tourbillons, les médiums le débit des jets, les aigus font tourner la palette.</p>
@@ -147,13 +147,16 @@
             <div><dt>GPU WebGPU</dt><dd id="capGpu">—</dd></div>
             <div><dt>Écran</dt><dd id="capDisplay">—</dd></div>
             <div><dt>Profil conseillé</dt><dd id="capRecommended">—</dd></div>
+            <div><dt>Encodage vidéo</dt><dd id="capVideo">—</dd></div>
           </dl>
           <div id="capBadges" class="cap-badges" aria-label="Capacités détectées"></div>
           <div id="nativeWindowControls" hidden>
             <label class="switch" id="fullscreenRow" hidden>Plein écran<input id="nativeFullscreen" type="checkbox"></label>
             <label class="switch" id="alwaysOnTopRow" hidden>Toujours au premier plan<input id="nativeAlwaysOnTop" type="checkbox"></label>
+            <label class="switch" id="backdropRow" hidden><span id="backdropLabel">Matériau système</span><input id="nativeBackdrop" type="checkbox"></label>
           </div>
           <button id="copyImage" class="glass full-btn" hidden>Copier l’image (PNG)</button>
+          <button id="shareImage" class="glass full-btn" hidden>Partager l’image</button>
         </details>
         <details id="userPresets"><summary>Mes préréglages</summary><label class="form-label" for="presetName">Nom du préréglage</label><input id="presetName" maxlength="48" placeholder="Mon préréglage"><button id="savePreset" class="glass" disabled>Enregistrer</button><label class="form-label" for="savedPresets">Rappeler un préréglage</label><select id="savedPresets"></select></details>
       </section>

@@ -1,7 +1,7 @@
 import {experiments, looks, comparisonConfig} from "./experiments.js";
 import { setupSettings } from "./settings.js";
 import { makeSolver, qualityProfiles } from "./solver.js";
-import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera } from "./studio.js";
+import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera, recordingOptions, probeHardwareVideo } from "./studio.js";
 import { maxElements, cyclingTint, hexToRgb } from "./strokes.js";
 import { createBridge } from "./bridge.js";
 
@@ -82,7 +82,11 @@ function renderCapabilities(caps){
     [caps.features.nativeShare, "Partage natif", true],
     [caps.features.clipboardImage, "Copie PNG", caps.features.nativeShell],
     [caps.features.mediaRecorder, "REC", false],
-    [caps.features.touch, `Tactile ×${caps.maxTouchPoints}`, false]
+    [caps.features.touch, `Tactile ×${caps.maxTouchPoints}`, false],
+    [!!caps.media?.hardwareVideo, "Vidéo matérielle", false],
+    [!!caps.media?.systemAudio, "Son du système", false],
+    [caps.features.backdrop, caps.os === "macos" ? "Vibrance" : "Mica", true],
+    [caps.features.shareImage, caps.os === "macos" ? "AirDrop" : "Partage d’image", true]
   ];
   const badges = el("capBadges");
   badges.replaceChildren();
@@ -102,6 +106,13 @@ function renderCapabilities(caps){
   el("nativeFullscreen").checked = caps.window.mode === "fullScreen";
   el("nativeAlwaysOnTop").checked = !!caps.window.alwaysOnTop;
   el("copyImage").hidden = !caps.features.clipboardImage;
+  el("backdropRow").hidden = !caps.features.backdrop;
+  el("nativeWindowControls").hidden = !showFull && !showTop && !caps.features.backdrop;
+  el("nativeBackdrop").checked = caps.window.backdrop && caps.window.backdrop !== "none";
+  el("backdropLabel").textContent = caps.os === "macos" ? "Vibrance de la barre de titre" : "Matériau Mica de la barre de titre";
+  el("shareImage").hidden = !caps.features.shareImage;
+  el("shareImage").textContent = caps.os === "macos" ? "Partager l’image (AirDrop…)" : "Partager l’image";
+  el("capVideo").textContent = caps.media?.hardwareVideo ? `${caps.media.hardwareVideo.codec} ${caps.media.hardwareVideo.profile} · matériel` : (caps.features.mediaRecorder ? "logiciel" : "—");
 }
 
 const bridge = createBridge({
@@ -111,6 +122,9 @@ const bridge = createBridge({
     else if (action === "stir") el("stir").click();
     else if (action === "zen") toggleZen();
     else if (action === "capture") el("capture").click();
+    else if (action === "copyImage") el("copyImage").click();
+    else if (action === "shareImage") el("shareImage").click();
+    else if (action === "record") el("record").click();
   },
   onCapabilities: renderCapabilities
 });
@@ -127,6 +141,14 @@ el("nativeAlwaysOnTop").onchange = async e => {
   try { await bridge.setAlwaysOnTop(wanted); }
   catch { e.target.checked = !wanted; }
 };
+el("nativeBackdrop").onchange = async e => {
+  const wanted = e.target.checked;
+  try { await bridge.setBackdrop(wanted ? "window" : "none"); }
+  catch { e.target.checked = !wanted; }
+};
+el("shareImage").onclick = () => { pendingShareImage = true; dirty = true; };
+let pendingShareImage = false;
+probeHardwareVideo().then(info => bridge.setMediaCapabilities({ hardwareVideo: info, systemAudio: audio.systemAudioAvailable() }));
 let pendingCopyImage = false;
 el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
 const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
@@ -227,7 +249,8 @@ el("record").onclick=()=>{
   const target=newComposite();composite(target);
   const stream=target.captureStream(60);
   try{
-    const recorder=new MediaRecorder(stream);
+    const options=recordingOptions(target.width,target.height);
+    const recorder=new MediaRecorder(stream,options.mimeType?{mimeType:options.mimeType,videoBitsPerSecond:options.videoBitsPerSecond}:{videoBitsPerSecond:options.videoBitsPerSecond});
     const chunks=[];
     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
     recorder.onstop=()=>{
@@ -266,18 +289,37 @@ function position(e){
           ((clip((e.clientY-box.top)/box.height)-.5)*Math.min(1,1.6/aspect))+.5];
 }
 // Only pens report a meaningful pressure; mice and most touch screens send 0.5 or 0.
+// Windows Ink reports the eraser end as button 5 / buttons 32 and the barrel
+// button as buttons 2. macOS Force Touch trackpads report a click's force.
+let forceTouch=null;
 function pen(e){
-  return {pressure:e.pointerType==="pen"?Math.max(.05,e.pressure||0):1, tilt:[e.tiltX||0,e.tiltY||0]};
+  const stylus=e.pointerType==="pen";
+  const pressure=stylus?Math.max(.05,e.pressure||0):forceTouch!==null&&e.pointerType==="mouse"?.45+forceTouch:1;
+  return {pressure,tilt:[e.tiltX||0,e.tiltY||0],eraser:stylus&&(e.button===5||(e.buttons&32)!==0),barrel:stylus&&(e.buttons&2)!==0};
 }
+canvas.addEventListener("webkitmouseforcechanged",e=>{forceTouch=Math.max(0,Math.min(1,(e.webkitForce-1)/2));});
+canvas.addEventListener("webkitmouseforcedown",()=>{bridge.haptic("impact","light");});
+canvas.addEventListener("pointerup",()=>{forceTouch=null;});
+// Pinch on a trackpad (Ctrl+wheel in Chromium and WebView2, gesture events in
+// WebKit) resizes the brush, as it would zoom a canvas in a drawing app.
+function scaleBrush(factor){
+  const radius=Math.round(Math.max(1,Math.min(12,(config.radius??4)*factor))*2)/2;
+  if(radius!==config.radius){refreshColors({radius});drawMarks();}
+}
+canvas.addEventListener("wheel",e=>{if(!e.ctrlKey)return;e.preventDefault();scaleBrush(Math.exp(-e.deltaY*.012));},{passive:false});
+let gestureRadius=null;
+canvas.addEventListener("gesturestart",e=>{e.preventDefault();gestureRadius=config.radius;});
+canvas.addEventListener("gesturechange",e=>{e.preventDefault();if(gestureRadius){const target=gestureRadius*e.scale;scaleBrush(target/config.radius);}});
+canvas.addEventListener("gestureend",e=>{e.preventDefault();gestureRadius=null;});
 function input(point,now){
   const dt=Math.max(0.008,(now-lastInput)/1000);
   const component=(i,cells)=>Math.max(-200,Math.min(200,(point[i]-lastPoint[i])*cells/dt));
   config.brush=[...point,component(0,320),component(1,200)];
   lastInput=now;lastPoint=point;pulse=true;
 }
-let wallPointer=null, wallLast=null;
-function stampWall(start,end){
-  const mode=config.tool==="erase"?-1:1;
+let wallPointer=null, wallLast=null, wallEraser=false;
+function stampWall(start,end,eraser=false){
+  const mode=config.tool==="erase"||eraser?-1:1;
   const radius=Math.max(0.012,(config.radius/100)*0.55);
   config.wallStrokes.push({start,end,radius,mode});
   dirty=true;
@@ -285,10 +327,11 @@ function stampWall(start,end){
 el("clearWalls").onclick=()=>{config.wallStrokes=[];config.wallVersion++;dirty=true;};
 canvas.onpointerdown=e=>{
   if(sunArmed && e.button===0 && sunPointer===null){sunPointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);moveSun(e);return;}
-  if(sunArmed||e.button!==0)return;
+  const penEraser=e.pointerType==="pen"&&e.button===5;
+  if(sunArmed||(e.button!==0&&!penEraser))return;
   if(config.tool==="wall"||config.tool==="erase"){
     wallPointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);
-    wallLast=position(e);stampWall(wallLast,wallLast);return;
+    wallLast=position(e);wallEraser=pen(e).eraser;stampWall(wallLast,wallLast,wallEraser);return;
   }
   if(elementTools.includes(config.tool)){
     const point=position(e);
@@ -308,7 +351,7 @@ canvas.onpointerdown=e=>{
 };
 canvas.onpointermove=e=>{
   if(e.pointerId===sunPointer){moveSun(e);return;}
-  if(e.pointerId===wallPointer){const next=position(e);stampWall(wallLast,next);wallLast=next;return;}
+  if(e.pointerId===wallPointer){const next=position(e);stampWall(wallLast,next,wallEraser);wallLast=next;return;}
   if(placing && e.pointerId===placing.id){placing.end=position(e);drawMarks();return;}
   if(paused)return;
   if(e.pointerId===activePointer){Object.assign(config,pen(e));input(position(e),performance.now());return;}
@@ -434,6 +477,11 @@ el("microphone").onclick=async()=>{
   try{await audio.useMicrophone();showAudio();}catch(error){audio.stop();showAudio("Micro indisponible : "+error.message);}
 };
 el("audioStop").onclick=()=>{audio.stop();showAudio();};
+el("systemAudio").hidden=!audio.systemAudioAvailable();
+el("systemAudio").onclick=async()=>{
+  try{await audio.useSystemAudio();showAudio();}catch(error){audio.stop();showAudio("Son du système indisponible : "+error.message);}
+};
+audio.onEnded=()=>showAudio();
 
 // Webcam optical flow.
 let camera=null;
@@ -596,7 +644,7 @@ async function tick(now){
           if(step.elements)replayElements=step.elements;
           dt=step.dt;
           overrides={drawing:step.drawing,brush:step.brush,brushStart:step.brushStart,contacts:step.contacts,
-            pressure:step.pressure,tilt:step.tilt,tool:step.tool,symmetry:step.symmetry,elements:replayElements??[],...step.modulation};
+            pressure:step.pressure,tilt:step.tilt,eraser:!!step.eraser,barrel:!!step.barrel,tool:step.tool,symmetry:step.symmetry,elements:replayElements??[],...step.modulation};
         }else{replayElements=null;showTake();}
       }
       const live=overrides?{...config,...overrides}:config;
@@ -620,6 +668,14 @@ async function tick(now){
           el("copyImage").textContent="Copie refusée";
           setTimeout(()=>el("copyImage").textContent="Copier l’image (PNG)",1800);
         });
+      }
+      if(pendingShareImage){
+        pendingShareImage=false;
+        const label=el("shareImage").textContent;
+        bridge.shareImage(composite(newComposite()),"Sillage — "+el("sceneTitle").textContent).then(result=>{
+          el("shareImage").textContent=result?.action==="shared"?"Image partagée":"Partage annulé";
+        }).catch(()=>{el("shareImage").textContent="Partage impossible";})
+          .finally(()=>setTimeout(()=>el("shareImage").textContent=label,1800));
       }
       reset=false;stepOnce=false;dirty=false;pulse=false;
       config.brushStart=lastPoint;

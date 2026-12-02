@@ -21,6 +21,19 @@ Le mode Liquide propose un film mince réglable en nanomètres et en intensité.
 
 Native Shell 0.7.2 expose `<Window>` dans `nsh/desktop`. La fenêtre native masque désormais la barre de titre du système et dessine la sienne avec `TitleBar`. Celle-ci déplace la fenêtre et laisse la place aux boutons du système. Il faut accorder `capabilities.windows` dans `native/nsh.json`. L’attribut `transparent` existe pour la fenêtre, mais le composant `WebView` n’expose ni couleur de fond ni gestion des autorisations. La surface WebView2 reste donc opaque et la transparence de bureau n’est pas réalisable avec cette version. Le micro et la caméra passent par l’invite d’autorisation standard de WebView2. Cette invite n’a pas été testée.
 
+### Spécificités Windows et macOS
+
+| Fonction | Windows | macOS | Vérification |
+| --- | --- | --- | --- |
+| Son du système | **Son du système** capte ce que joue l’ordinateur par `getDisplayMedia` avec `systemAudio: "include"`. Chromium et WebView2 utilisent la boucle WASAPI. L’utilisateur coche « Partager l’audio du système ». | Même bouton. Sur macOS 14.2+, Chromium passe par ScreenCaptureKit. Dans WKWebView, l’audio de l’écran n’est pas garanti et le bouton affiche alors une erreur. | Bouton et badge présents dans WebView2. La capture réelle demande un clic et une sélection de l’utilisateur. Elle n’a pas été automatisée. |
+| Vidéo matérielle | **REC** choisit d’abord H.264 High en MP4 (Media Foundation), avec un débit de 8 à 80 Mb/s selon la surface. | Même ordre de préférence : VideoToolbox encode le H.264. | WebView2 : `video/mp4;codecs=avc1.640033` accepté. WebCodecs confirme un encodeur matériel H.264 High 1080p60. |
+| Stylet | Bout gomme Windows Ink (`button 5` / `buttons 32`) : il efface l’encre et calme le flux (trait de type 5 dans `fluid.wgsl`). Sur les murs, il efface les obstacles. Le bouton latéral inverse le sens du tourbillon. | Même code pour les tablettes qui exposent la gomme. | `studio-check.mjs` : un passage de gomme modifie environ 36 000 pixels et baisse la luminance. |
+| Trackpad | Le pincement arrive en Ctrl + molette et règle la taille du pinceau de 1 à 12. | `gesturestart`/`gesturechange` règlent la taille du pinceau. La force du clic Force Touch charge l’encre comme une pression. Un retour haptique marque le clic appuyé. | Windows : code des évènements relu, sans test au trackpad. macOS : non testé. |
+| Matériau de la barre de titre | **Matériau Mica de la barre de titre** (Réglages → Fenêtre ou menu Fenêtre) passe `backdrop: "window"` à la fenêtre. La barre de titre devient alors translucide. | Le même réglage donne la vibrance. | Bascule par le pont natif dans la fenêtre GPUI, capture d’écran vérifiée. |
+| Partage d’image | Pas de feuille de partage dans nsh 0.7.2 sous Windows. Il reste **Copier l’image**. | **Partager l’image (AirDrop…)** écrit le PNG dans `${dataDir}` (`capabilities.fs`), puis ouvre `Share.show`. | macOS : non testé, faute de Mac. Le bouton reste masqué ailleurs. |
+
+Le menu natif gagne aussi un menu **Fichier** : PNG (Ctrl/⌘ S), copie (Ctrl/⌘ ⇧ C), partage sur macOS (⌘ ⇧ S) et enregistrement vidéo (Ctrl/⌘ ⇧ R).
+
 ## Lot réservé à neon · Obstacles solides et soufflerie (livré)
 
 1. **Référence sans obstacle et instrumentation GPU** — Instrumentation matérielle WebGPU `timestamp-query` (calcul, pression, total) et lecture des champs (`solver.inspect()`) sur pas fixe `dt = 1/60 s` :
