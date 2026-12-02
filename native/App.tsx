@@ -305,6 +305,12 @@ function App() {
             { label: paused() ? "Reprendre" : "Mettre en pause", shortcut: "mod+p", onSelect: () => sendAction("toggle") },
             { label: "Brasser le fluide", shortcut: "mod+b", onSelect: () => sendAction("stir") },
             { label: "Recommencer la scène", shortcut: "mod+r", onSelect: () => sendAction("reset") },
+            { label: "Réinitialiser…", onSelect: () => sendAction("resetMenu") },
+            { label: "Outil Déplacer", onSelect: () => sendAction("moveTool") },
+            { type: "separator" },
+            { label: "Réglages créatifs", onSelect: () => sendAction("settings") },
+            { label: "Rendu et calcul", onSelect: () => sendAction("renderPanel") },
+            { label: "Caméra et son", onSelect: () => sendAction("mediaPanel") },
             { type: "separator" },
             { label: "Mode Zen", shortcut: "mod+shift+h", onSelect: () => sendAction("zen") }
           ]

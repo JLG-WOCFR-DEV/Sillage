@@ -1,4 +1,5 @@
 import { palettes, scenePalettes, qualityProfiles } from "./solver.js";
+import { obstacleShapes, obstaclePlacement } from "./obstacles.js";
 
 const el=id=>document.getElementById(id);
 const storageKey="sillage.atelier.settings.v1";
@@ -22,10 +23,12 @@ const ranges={
   ],
   cosineRanges:[["phaseR","Rouge",0,1,.01,.31,"%"],["phaseG","Vert",0,1,.01,.52,"%"],["phaseB","Bleu",0,1,.01,.57,"%"]],
   cellRanges:[["cellDiffusion","Coefficient par pas",.05,.8,.05,.4,""]],
-  tunnelRanges:[
+  flowRanges:[
     ["inflow","Vitesse d’entrée",10,140,2,70," c/s"],
-    ["viscosity","Viscosité ν",0,0.002,0.00001,0,"nu"],
-    ["obstacleSize","Taille de l’obstacle",0.06,0.28,0.005,0.125,"%"],
+    ["viscosity","Viscosité ν",0,0.002,0.00001,0,"nu"]
+  ],
+  modelRanges:[
+    ["obstacleSize","Taille",0.06,0.45,0.005,0.125,"%"],
     ["obstacleAngle","Incidence",-35,35,1,12,"deg"]
   ],
   motionRanges:[
@@ -83,7 +86,8 @@ export function setupSettings(config,onChange,onPresetScene){
     grid:320,iterations:0,projection:true,vectors:false,shading:true,background:"#020308",transparent:false,
     bloomEnabled:true,raysEnabled:false,tunnel:false,obstacle:"none",obstacleText:"SILLAGE",tool:"fluid",
     pressureSolver:"jacobi",advectionScheme:"euler",
-    symmetry:"none",toneMap:"classic",hdr:false,inkCycle:true,inkColor:"#d24a2c",audioBursts:true
+    symmetry:"none",toneMap:"classic",hdr:false,inkCycle:true,inkColor:"#d24a2c",audioBursts:true,
+    smokeRake:true,aeroHud:true,obstacleX:null,obstacleY:null
   };
   const specs=Object.values(ranges).flat();
   for(const spec of specs) defaults[spec[0]]=spec[5];
@@ -91,17 +95,18 @@ export function setupSettings(config,onChange,onPresetScene){
   function read(key,fallback){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
-  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts"];
+  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud"];
   const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4]};
   const stringSelects={
-    obstacle:["none","cylinder","airfoil","text"],
+    obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
     advectionScheme:["euler","rk2","maccormack"],
     symmetry:["none","mirror","r3","r4","r6","r8","k6"],
     toneMap:["classic","agx"]
   };
-  const tools=["fluid","wall","erase","comb","vortex","blackhole","jet","source"];
+  const tools=["move","fluid","wall","erase","comb","vortex","blackhole","jet","source"];
   const toolHints={
+    move:"Saisissez un élément, la maquette de la soufflerie ou le soleil pour le déplacer. Les poignées règlent la taille et la direction. Suppr retire l’élément choisi.",
     fluid:"Glissez pour pousser et teinter le fluide. Un stylet module la largeur avec la pression et la teinte avec l’inclinaison.",
     comb:"Le peigne d’ebru tire plusieurs dents parallèles à travers l’encre déjà posée.",
     vortex:"Cliquez pour poser un vortex permanent. Glissez vers la gauche pour l’inverser, la distance règle sa taille.",
@@ -130,6 +135,7 @@ export function setupSettings(config,onChange,onPresetScene){
     for(const [key,allowed] of Object.entries(stringSelects))if(allowed.includes(saved[key]))config[key]=saved[key];
     if(tools.includes(saved.tool)) config.tool=saved.tool;
     if(/^#[0-9a-f]{6}$/i.test(saved.inkColor))config.inkColor=saved.inkColor;
+    for(const key of ["obstacleX","obstacleY"])if(Number.isFinite(saved[key]))config[key]=Math.max(0,Math.min(1,saved[key]));
     if(typeof saved.obstacleText==="string" && saved.obstacleText.trim()) config.obstacleText=saved.obstacleText.slice(0,18);
     if(Number.isInteger(saved.particles))config.particles=Math.max(0,Math.min(maxGrains,saved.particles));
     if(/^#[0-9a-f]{6}$/i.test(saved.background))config.background=saved.background;
@@ -156,7 +162,9 @@ export function setupSettings(config,onChange,onPresetScene){
     if(!out) return;
     if(!config.tunnel || config.obstacle==="none"){ out.textContent="—"; return; }
     const uPhys = config.inflow / 200;
-    const lenPhys = config.obstacle==="airfoil" ? config.obstacleSize * 2.4 : config.obstacleSize;
+    // Diameter of the cylinder, chord of the wing, length of the other models.
+    const place = obstaclePlacement(config);
+    const lenPhys = config.obstacle==="cylinder" ? config.obstacleSize : config.obstacleSize * place.aspect;
     if(config.viscosity <= 0){ out.textContent="∞ (non visqueux)"; return; }
     const re = Math.round((uPhys * lenPhys) / config.viscosity);
     out.textContent = "Re ≈ " + re.toLocaleString("fr-FR");
@@ -175,7 +183,9 @@ export function setupSettings(config,onChange,onPresetScene){
     highlight("quality",config.quality);
     highlight("mode",config.mode);
     highlight("tool",config.tool);
+    highlight("model",config.obstacle);
     document.body.classList.toggle("painting-wall",config.tool==="wall"||config.tool==="erase");
+    document.body.classList.toggle("moving-elements",config.tool==="move");
     document.body.classList.toggle("placing-elements",["vortex","blackhole","jet","source"].includes(config.tool));
     el("toolHint").textContent=toolHints[config.tool]??"";
     el("inkColor").value=config.inkColor;el("inkColor").disabled=config.inkCycle;
@@ -243,12 +253,14 @@ export function setupSettings(config,onChange,onPresetScene){
     button.append(size);button.onclick=()=>{config.quality=key;sync();save();};
     el("profiles").append(button);
   }
-  for(const button of document.querySelectorAll("[data-section]")){
+  const sectionButtons=[...document.querySelectorAll("[data-section]")];
+  for(const button of sectionButtons){
     button.onclick=()=>{
       const section=button.dataset.section;
       highlight("section",section);
-      for(const id of ["color","effects","fluid","studio","tracers","quality"]) el(id).hidden=id!==section;
+      for(const other of sectionButtons) el(other.dataset.section).hidden=other.dataset.section!==section;
       document.querySelector(".panel-scroll").scrollTop=0;
+      document.dispatchEvent(new CustomEvent("sillage:section",{detail:{section,panel:button.dataset.panel}}));
     };
   }
   const presetsKey="sillage.atelier.presets.v1";
@@ -278,7 +290,6 @@ export function setupSettings(config,onChange,onPresetScene){
     restore(preset.values);el("presetName").value=preset.name;
     el("savePreset").disabled=false;sync();save();
   };
-  el("defaults").onclick=()=>{Object.assign(config,defaults);custom=[...palettes.mineral];sync();save();};
   sync();
   const apply=overrides=>{
     if(overrides){Object.assign(config,overrides);sync();save();}
@@ -286,5 +297,10 @@ export function setupSettings(config,onChange,onPresetScene){
   };
   apply.snapshot=snapshot;
   apply.restore=values=>{restore(values);sync();save();};
+  apply.resetDefaults=()=>{
+    Object.assign(config,defaults);custom=[...palettes.mineral];
+    try{localStorage.removeItem(storageKey);}catch{}
+    sync();save();
+  };
   return apply;
 }

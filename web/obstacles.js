@@ -1,9 +1,10 @@
 // Solid obstacle SDF generator (analytical cylinder & NACA 2415 airfoil,
-// exact 2D EDT for text, and GPU-stamped interactive wall/eraser strokes).
+// exact 2D EDT for text and vehicle silhouettes, and GPU-stamped interactive
+// wall/eraser strokes).
 
 const obstacleShader = `
 struct ObstacleParams {
-  // type (0 none, 1 cylinder, 2 airfoil, 3 text), cx, cy, size (fraction of height)
+  // type (0 none, 1 cylinder, 2 airfoil, 3+ rasterised: text and silhouettes), cx, cy, size (fraction of height)
   shape: vec4f,
   // angleRad, hasTextBase, strokeMode (+1 wall, -1 erase, 0 none), strokeRadius
   extra: vec4f,
@@ -108,7 +109,7 @@ fn buildBase(@builtin(global_invocation_id) id: vec3u) {
     sdf = sdfCylinder(q, toPhys(params.shape.yz), params.shape.w);
   } else if (kind == 2) {
     sdf = sdfAirfoil(q, toPhys(params.shape.yz), params.shape.w, params.extra.x);
-  } else if (kind == 3 && params.extra.y > 0.5) {
+  } else if (kind >= 3 && params.extra.y > 0.5) {
     sdf = textureSampleLevel(srcTex, linSampler, uv, 0).g;
   }
   let isSolid = select(0.0, 1.0, sdf <= 0.0);
@@ -212,25 +213,150 @@ function floatToHalf(val) {
   return sign | (exp << 10) | mant;
 }
 
-function rasterizeTextSdf(text, cx, cy, size, angleRad, w, h) {
+function textFont(size, h) {
+  return Math.max(12, Math.round(h * Math.max(0.10, Math.min(0.45, size * 1.65))));
+}
+function textLabel(text) {
+  return (text || "SILLAGE").trim().slice(0, 18) || "SILLAGE";
+}
+let measureContext = null;
+// Width of the text obstacle as a fraction of the domain width, for its handles.
+function textWidth(text, size) {
+  measureContext ??= document.createElement("canvas").getContext("2d");
+  measureContext.font = `900 ${textFont(size, 200)}px "Inter", "Segoe UI", Arial, sans-serif`;
+  return Math.min(.78, measureContext.measureText(textLabel(text)).width / 320);
+}
+
+// Vehicle and building silhouettes, side view, nose on the left (facing the wind).
+// Coordinates run from 0 to `aspect` across and from 0 (top) to 1 (bottom), in body heights.
+function wheel(ctx, x, y, r) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, 2 * Math.PI); }
+function poly(ctx, points) { ctx.moveTo(...points[0]); for (const q of points.slice(1)) ctx.lineTo(...q); ctx.closePath(); }
+export const obstacleShapes = {
+  car: { label: "Berline", ground: true, clearance: .1, aspect: 3.2, size: .17, reference: "height",
+    draw(ctx) {
+      ctx.moveTo(.06, .86);
+      ctx.quadraticCurveTo(-.02, .78, .01, .6);
+      ctx.quadraticCurveTo(.04, .47, .3, .44);
+      ctx.lineTo(1.0, .4);
+      ctx.quadraticCurveTo(1.12, .38, 1.22, .3);
+      ctx.lineTo(1.55, .05);
+      ctx.quadraticCurveTo(1.6, .02, 1.75, .02);
+      ctx.lineTo(2.2, .03);
+      ctx.quadraticCurveTo(2.35, .04, 2.45, .12);
+      ctx.lineTo(2.82, .36);
+      ctx.lineTo(3.12, .39);
+      ctx.quadraticCurveTo(3.22, .42, 3.2, .62);
+      ctx.lineTo(3.14, .84);
+      ctx.closePath();
+      wheel(ctx, .64, .79, .21); wheel(ctx, 2.6, .79, .21);
+    } },
+  sportscar: { label: "Sportive", ground: true, clearance: .08, aspect: 3.6, size: .13, reference: "height",
+    draw(ctx) {
+      ctx.moveTo(.02, .84);
+      ctx.lineTo(0, .7);
+      ctx.quadraticCurveTo(.1, .58, .5, .5);
+      ctx.lineTo(1.25, .38);
+      ctx.quadraticCurveTo(1.45, .33, 1.6, .2);
+      ctx.lineTo(1.82, .05);
+      ctx.quadraticCurveTo(1.95, .0, 2.2, .02);
+      ctx.quadraticCurveTo(2.7, .1, 3.2, .34);
+      ctx.lineTo(3.3, .22); ctx.lineTo(3.58, .2); ctx.lineTo(3.58, .29); ctx.lineTo(3.38, .4);
+      ctx.lineTo(3.42, .72);
+      ctx.lineTo(3.3, .84);
+      ctx.closePath();
+      wheel(ctx, .72, .78, .22); wheel(ctx, 2.85, .78, .22);
+    } },
+  truck: { label: "Camion", ground: true, clearance: .1, aspect: 4.6, size: .2, reference: "height",
+    draw(ctx) {
+      poly(ctx, [[0, .9], [0, .32], [.06, .22], [.18, .2], [.55, .2], [.72, .06], [.92, .02], [4.6, .02], [4.6, .8], [1.0, .8], [.95, .9]]);
+      for (const x of [.42, 1.35, 3.85, 4.25]) wheel(ctx, x, .89, .11);
+    } },
+  ahmed: { label: "Corps d’Ahmed", ground: true, clearance: .17, aspect: 3.09, size: .17, reference: "height",
+    // Ahmed body (1984): 25° rear slant and 50 mm ground clearance; the stilts are left out in 2D.
+    draw(ctx) {
+      const r = .296, bottom = .852, slantX = 3.09 - .595, slantY = .278;
+      ctx.moveTo(r, 0);
+      ctx.lineTo(slantX, 0);
+      ctx.lineTo(3.09, slantY);
+      ctx.lineTo(3.09, bottom);
+      ctx.lineTo(r, bottom);
+      ctx.arcTo(0, bottom, 0, bottom - r, r);
+      ctx.lineTo(0, r);
+      ctx.arcTo(0, 0, r, 0, r);
+      ctx.closePath();
+    } },
+  airliner: { label: "Avion de ligne", ground: false, aspect: 5.4, size: .19, reference: "length",
+    draw(ctx) {
+      // Fuselage, tail cone and fin, and the wing root seen from the side.
+      ctx.moveTo(0, .66);
+      ctx.quadraticCurveTo(.02, .5, .3, .45);
+      ctx.quadraticCurveTo(.45, .4, .7, .4);
+      ctx.lineTo(4.2, .4);
+      ctx.lineTo(4.62, 0);
+      ctx.lineTo(5.05, 0);
+      ctx.lineTo(5.4, .4);
+      ctx.lineTo(5.4, .5);
+      ctx.lineTo(4.4, .74);
+      ctx.lineTo(.7, .86);
+      ctx.quadraticCurveTo(.12, .86, 0, .66);
+      ctx.closePath();
+      poly(ctx, [[2.0, .82], [3.3, .78], [3.45, .86], [2.1, .9]]);
+    } },
+  rocket: { label: "Fusée", ground: false, aspect: 5, size: .15, reference: "length",
+    draw(ctx) {
+      ctx.moveTo(0, .5);
+      ctx.quadraticCurveTo(.5, .32, 1.3, .32);
+      ctx.lineTo(4.2, .32); ctx.lineTo(4.7, 0); ctx.lineTo(5, 0); ctx.lineTo(4.85, .32);
+      ctx.lineTo(5, .32); ctx.lineTo(5, .68); ctx.lineTo(4.85, .68);
+      ctx.lineTo(5, 1); ctx.lineTo(4.7, 1); ctx.lineTo(4.2, .68);
+      ctx.lineTo(1.3, .68);
+      ctx.quadraticCurveTo(.5, .68, 0, .5);
+      ctx.closePath();
+    } },
+  buildings: { label: "Immeubles", ground: true, clearance: 0, aspect: 3, size: .36, reference: "height",
+    draw(ctx) {
+      for (const [x0, x1, top] of [[0, .38, .5], [.55, .95, 0], [1.15, 1.45, .32], [1.65, 2.25, .14], [2.5, 3, .58]]) {
+        poly(ctx, [[x0, top], [x1, top], [x1, 1.05], [x0, 1.05]]);
+      }
+    } }
+};
+
+// Where an obstacle sits in the domain (UV, y down), and the box its handles show.
+export function obstaclePlacement(config) {
+  const type = config.obstacle ?? "none";
+  const id = obstacleTypes[type] ?? 0;
+  const tunnel = !!config.tunnel;
+  const size = config.obstacleSize ?? 0.125;
+  const shape = obstacleShapes[type] ?? null;
+  const half = size / 2;
+  let halfW = half / 1.6, offset = 0, aspect = 1;
+  if (type === "airfoil") { aspect = 2.4; halfW = size * 2.4 / 3.2; offset = (.5 - .35) * size * 2.4 / 1.6; }
+  else if (type === "text") { halfW = textWidth(config.obstacleText, size) / 2; aspect = halfW * 3.2 / Math.max(size, .01); }
+  else if (shape) { aspect = shape.aspect; halfW = size * shape.aspect / 3.2; }
+  let cx = config.obstacleX, cy = config.obstacleY;
+  if (!Number.isFinite(cx)) {
+    // Ground models start clear of the scene title, in the lower left corner.
+    cx = id === 3 ? (tunnel ? 0.45 : 0.5) : !tunnel ? 0.5 : shape ? Math.max(.25, Math.min(.55, (shape.ground ? .2 : .13) + halfW)) : 0.25;
+  }
+  if (!Number.isFinite(cy)) {
+    // Ground vehicles ride at their clearance (a fraction of the body height,
+    // at least two cells): in 2D, wheels on the floor would seal the underbody.
+    cy = shape?.ground && tunnel ? 1 - half - (shape.clearance ? Math.max(.01, shape.clearance * size) : 0) : tunnel ? 0.495 : 0.5;
+  }
+  const angle = ((config.obstacleAngle ?? 0) * Math.PI) / 180;
+  return { type, id, cx, cy, size, angle, aspect, shape,
+    box: { x0: cx - halfW + offset, x1: cx + halfW + offset, y0: cy - half, y1: cy + half } };
+}
+
+function rasterizeSdf(paint, w, h) {
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.clearRect(0, 0, w, h);
-  const label = (text || "SILLAGE").trim().slice(0, 18) || "SILLAGE";
-  const fontPx = Math.max(12, Math.round(h * Math.max(0.10, Math.min(0.45, size * 1.65))));
   ctx.save();
-  ctx.translate(cx * w, cy * h);
-  ctx.rotate(angleRad);
-  ctx.font = `900 ${fontPx}px "Inter", "Segoe UI", Arial, sans-serif`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  const measured = ctx.measureText(label).width;
-  const maxW = w * 0.78;
-  if (measured > maxW) ctx.scale(maxW / measured, maxW / measured);
   ctx.fillStyle = "#ffffff";
-  ctx.fillText(label, 0, 0);
+  paint(ctx);
   ctx.restore();
   const img = ctx.getImageData(0, 0, w, h).data;
   const INF = 1e9;
@@ -267,7 +393,35 @@ function rasterizeTextSdf(text, cx, cy, size, angleRad, w, h) {
   return packed;
 }
 
-export const obstacleTypes = { none: 0, cylinder: 1, airfoil: 2, text: 3 };
+function rasterizeTextSdf(text, cx, cy, size, angleRad, w, h) {
+  return rasterizeSdf(ctx => {
+    const label = textLabel(text);
+    ctx.translate(cx * w, cy * h);
+    ctx.rotate(angleRad);
+    ctx.font = `900 ${textFont(size, h)}px "Inter", "Segoe UI", Arial, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const measured = ctx.measureText(label).width;
+    const maxW = w * 0.78;
+    if (measured > maxW) ctx.scale(maxW / measured, maxW / measured);
+    ctx.fillText(label, 0, 0);
+  }, w, h);
+}
+
+function rasterizeShapeSdf(shape, cx, cy, size, angleRad, w, h) {
+  return rasterizeSdf(ctx => {
+    const px = size * h;
+    ctx.translate(cx * w, cy * h);
+    ctx.rotate(angleRad);
+    ctx.scale(px, px);
+    ctx.translate(-shape.aspect / 2, -.5);
+    ctx.beginPath();
+    shape.draw(ctx);
+    ctx.fill("nonzero");
+  }, w, h);
+}
+
+export const obstacleTypes = { none: 0, cylinder: 1, airfoil: 2, text: 3, car: 4, sportscar: 5, truck: 6, ahmed: 7, airliner: 8, rocket: 9, buildings: 10 };
 
 export async function makeObstacles(device) {
   const module = device.createShaderModule({ label: "Obstacles SDF", code: obstacleShader });
@@ -345,17 +499,15 @@ export async function makeObstacles(device) {
   function sync(grid, config) {
     const [w, h] = grid;
     const resized = allocate(w, h);
-    const typeName = config.obstacle ?? "none";
-    const typeId = obstacleTypes[typeName] ?? 0;
-    const cx = config.obstacleX ?? (typeId === 3 ? (config.tunnel ? 0.45 : 0.5) : (config.tunnel ? 0.25 : 0.5));
-    const cy = config.obstacleY ?? (config.tunnel ? 0.495 : 0.5);
-    const size = config.obstacleSize ?? 0.125;
-    const angleRad = ((config.obstacleAngle ?? 0) * Math.PI) / 180;
+    const place = obstaclePlacement(config);
+    const typeName = place.type, typeId = place.id;
+    const { cx, cy, size } = place;
+    const angleRad = place.angle;
     const text = config.obstacleText ?? "SILLAGE";
     const strokes = config.wallStrokes ?? [];
     const strokeVersion = config.wallVersion ?? 0;
 
-    const baseKey = `${w}x${h}|${typeId}|${cx.toFixed(4)}|${cy.toFixed(4)}|${size.toFixed(4)}|${angleRad.toFixed(4)}|${typeId === 3 ? text : ""}`;
+    const baseKey = `${w}x${h}|${typeId}|${cx.toFixed(4)}|${cy.toFixed(4)}|${size.toFixed(4)}|${angleRad.toFixed(4)}|${typeId === 3 ? text : typeName}`;
     const active = typeId !== 0 || strokes.length > 0;
 
     const baseChanged = resized || baseKey !== lastKey || strokeVersion !== lastStrokeVersion;
@@ -366,15 +518,16 @@ export async function makeObstacles(device) {
     }
 
     if (baseChanged) {
-      if (typeId === 3) {
-        const tKey = `${w}x${h}|${cx.toFixed(4)}|${cy.toFixed(4)}|${size.toFixed(4)}|${angleRad.toFixed(4)}|${text}`;
+      if (typeId >= 3) {
+        const tKey = `${w}x${h}|${typeName}|${cx.toFixed(4)}|${cy.toFixed(4)}|${size.toFixed(4)}|${angleRad.toFixed(4)}|${text}`;
         if (tKey !== lastTextKey) {
-          const packed = rasterizeTextSdf(text, cx, cy, size, angleRad, w, h);
+          const packed = typeId === 3 ? rasterizeTextSdf(text, cx, cy, size, angleRad, w, h)
+            : rasterizeShapeSdf(place.shape, cx, cy, size, angleRad, w, h);
           device.queue.writeTexture({ texture: textTex }, packed, { bytesPerRow: w * 8 }, [w, h]);
           lastTextKey = tKey;
         }
       }
-      data.set([typeId, cx, cy, size, angleRad, typeId === 3 ? 1 : 0, 0, 0, 0, 0, 0, 0]);
+      data.set([typeId, cx, cy, size, angleRad, typeId >= 3 ? 1 : 0, 0, 0, 0, 0, 0, 0]);
       const enc0 = device.createCommandEncoder();
       dispatch(enc0, buildBase, textView, scratchView, data);
       device.queue.submit([enc0.finish()]);

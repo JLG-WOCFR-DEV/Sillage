@@ -45,6 +45,12 @@ struct Stroke { seg:vec4f, force:vec4f, style:vec4f, tint:vec4f }
 // Binding 4 carries the pressure in display, the camera flow in advectVelocity and
 // advectDye, the vorticity in finishFrame and the water depth in the colour kernels.
 const ASPECT = vec2f(1.6, 1.0);
+// Screen to domain: cover the viewport; the wind tunnel keeps its floor in view
+// and crops the top instead.
+fn viewUv(screen:vec2f)->vec2f{
+  let scale=min(vec2f(1),vec2f(cfg.look.w/1.6,1.6/cfg.look.w));
+  return (screen-.5)*scale+.5+vec2f(0,select(0.0,(1.0-scale.y)*.5,cfg.tunnel.x>.5));
+}
 
 fn cell(t: texture_2d<f32>, p: vec2i) -> vec4f {
   return textureLoad(t, clamp(p, vec2i(0), vec2i(textureDimensions(t))-1), 0);
@@ -906,8 +912,7 @@ fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool)
   return mix(base, solidColor, mask);
 }
 @fragment fn display(in:Vertex)->@location(0) vec4f{
-  let scale=min(vec2f(1),vec2f(cfg.look.w/1.6,1.6/cfg.look.w));
-  let uv=(in.uv-.5)*scale+.5;
+  let uv=viewUv(in.uv);
   let solidSample = sampleSolid(uv);
   let aa = max(fwidth(solidSample.g), 0.0015);
   if(cfg.flags.y>=7 && cfg.flags.y<=9){
@@ -1019,8 +1024,7 @@ fn filtered4(t:texture_2d<f32>,uv:vec2f,offset:vec2f)->vec4f {
   let dims=textureDimensions(result);
   if(any(id.xy>=dims)){return;}
   let uv=(vec2f(id.xy)+.5)/vec2f(dims);
-  let scale=min(vec2f(1),vec2f(cfg.look.w/1.6,1.6/cfg.look.w));
-  let simUv=(uv-.5)*scale+.5;
+  let simUv=viewUv(uv);
   if (cfg.obstacleExtra.y > 0.5 && sampleSolid(simUv).g <= 0.0) {
     textureStore(result, id.xy, vec4f(0.0, 0.0, 0.0, 0.0));
     return;
@@ -1085,8 +1089,7 @@ fn agx(linear:vec3f)->vec3f{
   var c=scene.rgb;
   if(cfg.render.y>0){
     // Strong vortices split the light like a thick lens.
-    let scale=min(vec2f(1),vec2f(cfg.look.w/1.6,1.6/cfg.look.w));
-    let simUv=clamp((uv-.5)*scale+.5,vec2f(0),vec2f(1));
+    let simUv=clamp(viewUv(uv),vec2f(0),vec2f(1));
     let spin=abs(textureSampleLevel(pressure,linearSampler,simUv,0).x);
     let radial=uv-.5;
     let shift=normalize(radial+vec2f(1e-4))*cfg.render.y*.0065*smoothstep(1.5,24.0,spin);

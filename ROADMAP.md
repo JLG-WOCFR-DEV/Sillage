@@ -54,6 +54,24 @@ Le menu natif gagne aussi un menu **Fichier** : PNG (Ctrl/⌘ S), copie (Ctrl/�
 | Exporter | Un menu remplace REC et PNG. Il regroupe l’image (PNG, copie, partage, fond transparent), la vidéo (qualité ×0,55, ×1 ou ×2 du débit, 30 ou 60 i/s, codec détecté) et le partage (lien, prise JSON). Une pastille REC affiche la durée. | `qa.mjs pixels`, `studio-check`, `studio-ui` et `neon-regression` passent. |
 | Réglages repliables | Chaque groupe devient un dossier repliable, dont l’état est mémorisé. Les curseurs tiennent sur une ligne (nom, piste remplie, valeur) et les cases sont des interrupteurs. Les réglages épars sont regroupés : Palette, Fond, Grains, Solveur, Appareil, Préréglages. | 22 dossiers. Aucun débordement à 390 px. |
 
+## Outils déplaçables, panneaux séparés, soufflerie automobile et aéronautique, verre liquide (livré)
+
+| Lot | Livré | Vérification |
+| --- | --- | --- |
+| Éléments reconnaissables | Chaque vortex, trou noir, jet ou source porte sur la toile une pastille avec l’icône de son outil et son nom. Il montre aussi son cercle d’influence (pointillés tournants, sens inversé visible) et une flèche de direction. Survol et sélection les mettent en relief. | `studio-ui` : 3 éléments posés, marques présentes. |
+| Outil Déplacer (V) | Il vient en tête de la barre d’outils, comme la flèche de Photoshop. On glisse un élément, la maquette ou le soleil. La poignée ronde règle le rayon et la direction, la poignée carrée la taille de la maquette. Flèches (Maj : ×5), Suppr, Échap, double-clic pour inverser un vortex. Une maquette de sol lâchée près du sol s’y recolle. | Glisser, poignées et flèches vérifiés au CDP. La boîte de la maquette coïncide avec la silhouette rendue. |
+| Panneaux séparés | Trois boutons et trois panneaux : Réglages créatifs, Rendu et calcul (Effets, Calcul, Appareil), Caméra et son (Son, Caméra). Chaque panneau retient son dernier onglet. Un onglet d’un autre panneau ouvert par raccourci ou par script entraîne son panneau. Menu natif Atelier : Réglages créatifs, Rendu et calcul, Caméra et son, Outil Déplacer, Réinitialiser… | `nsh build` réussi. Toutes les actions du menu natif existent dans `runAction`. |
+| Réinitialiser | Un menu à trois niveaux : tout remettre par défaut, réglages seulement, recommencer la simulation. | Camion et outil Déplacer, puis « Tout » : retour à Soie irisée, pinceau, bandeau masqué, deux clés locales restantes, aucune erreur. |
+| Soufflerie | Onze maquettes rastérisées en SDF exact (Canvas 2D, puis EDT) : berline, sportive, camion, corps d’Ahmed, avion de ligne, fusée, immeubles, en plus du cylindre, de l’aile et du texte. Les véhicules sont posés à leur garde au sol, en fraction de hauteur : berline 0,10, sportive 0,08, camion 0,10, Ahmed 0,17. En soufflerie, la vue garde le sol et recadre le haut. Le bandeau affiche Re, Cx, Cz, St et la courbe de Cz. Les efforts sont intégrés face par face sur la pression de la projection, avec P/ρ = p·h/dt. | Pas fixe de 1/60 s : à 165 Hz, le transport semi-lagrangien diffusait assez pour éteindre l’allée de Kármán. Avec `dt = 1/160`, $v_y$ retombait de ±5 à 0. Cylindre Re 150 en direct : Cx 1,43, St 0,18. Aile à 12° : Cz +0,63. Avion de ligne : Cx 0,18. Strouhal robuste aux pics isolés : médiane sur 3 échantillons et amplitude prise entre les déciles. |
+| Verre liquide | Flou de 18 px, saturation ×1,8, dégradé spéculaire et liseré intérieur sur la barre, le dock, les menus, les panneaux et le bandeau. Un seul filtre par surface. On peut le couper (Appareil → Interface), et il est coupé par défaut avec `prefers-reduced-transparency`. | Soufflerie avec panneau ouvert : 165 i/s, p99 = 12 ms par image, aucune image au-delà de 50 ms. |
+
+Limites :
+- Les coefficients sont des coefficients de pression en 2D, sans frottement visqueux.
+- La portance des véhicules au sol est fortement surestimée, puisque l’air ne peut pas passer sur les côtés des roues (berline : Cz ≈ +3).
+- Cz n’est pas affiché pour une maquette posée sur le sol.
+- En portrait, le recadrage horizontal coupe les maquettes longues.
+- Non vérifié sur macOS et Linux.
+
 ## Lot réservé à neon · Obstacles solides et soufflerie (livré)
 
 1. **Référence sans obstacle et instrumentation GPU** — Instrumentation matérielle WebGPU `timestamp-query` (calcul, pression, total) et lecture des champs (`solver.inspect()`) sur pas fixe `dt = 1/60 s` :

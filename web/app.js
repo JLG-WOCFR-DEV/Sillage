@@ -6,6 +6,7 @@ import { makeCameraHud, hudLayers } from "./camera-hud.js";
 import { paintRange } from "./settings.js";
 import { maxElements, cyclingTint, hexToRgb } from "./strokes.js";
 import { createBridge } from "./bridge.js";
+import { obstaclePlacement, obstacleShapes } from "./obstacles.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
@@ -15,6 +16,16 @@ let paused=false, reset=true, dirty=true, failed=false, solver, activePointer=nu
 let lastInput=0, lastPoint=[0.5,0.5], previous=0, frames=0, windowStart=0;
 let stirring=null, stirCount=0, stepOnce=false, jets=[];
 const touches=new Map();
+// Move tool and element marks: selection, hover and the drag in progress.
+let placing=null, selected=null, hovered=null, hoverKey="", dragging=null, marksQueued=false;
+// Wind-tunnel loads: simulated time and the running coefficients.
+let simClock=0, aeroTick=0, tunnelLag=0;
+const aeroState={cx:null,cz:null,st:null,last:0,samples:[]};
+function queueMarks(){
+  if(marksQueued)return;
+  marksQueued=true;
+  requestAnimationFrame(()=>{marksQueued=false;drawMarks();});
+}
 const secondary=el("secondary");
 let experiment=null, secondarySolver=null, pendingCapture=false, recording=null;
 function setExperiment(next) {
@@ -56,6 +67,7 @@ function showState(){
 function toggle(){paused=!paused; showState(); previous=0;}
 function restart(){
   reset=true;dirty=true;stepOnce=false;jets=[];stirring=null;stirCount=0;pulse=false;
+  simClock=0;resetAero();
   if(experiment?.initial===2){
     stirring={angle:1.55,elapsed:0};
     lastPoint=stirPoint(0,stirring.angle);config.brushStart=lastPoint;
@@ -150,7 +162,7 @@ let pendingShareImage = false;
 probeHardwareVideo().then(info => bridge.setMediaCapabilities({ hardwareVideo: info, systemAudio: audio.systemAudioAvailable() }));
 let pendingCopyImage = false;
 el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
-const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
+const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();queueMarks();},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
 
 // Floating tool dock: tools, symmetry, brush size, ink colour, undo. Tool
 // buttons share [data-tool] with the panel, so settings.js highlights both.
@@ -166,7 +178,6 @@ function syncDock(){
   el("dockHue").setAttribute("aria-pressed",String(config.inkCycle!==false));
   el("dockUndo").hidden=!config.elements?.length;
 }
-document.querySelectorAll("#toolDock [data-tool]").forEach((b,i)=>{b.title+=" ("+(i+1)+")";});
 el("dockSymmetry").title="Symétrie (Y)";el("dockSize").title="Taille du pinceau ([ et ])";el("dockHue").title="Teinte cyclique (I)";
 for(const menu of [el("symmetryMenu"),el("sizeMenu")]){
   // Popovers open beside the dock button that toggles them.
@@ -359,11 +370,10 @@ function moveSun(e){
 function cancelSun(){sunArmed=false;sunPointer=null;document.body.classList.remove("placing-sun");}
 el("placeSun").onclick=()=>{sunArmed=true;showSettings(false);document.body.classList.add("placing-sun");canvas.focus();};
 function position(e){
-  const box=e.currentTarget.getBoundingClientRect();
-  const aspect=box.width/box.height;
+  const box=e.currentTarget.getBoundingClientRect(),v=viewMap(box);
   const clip=x=>Math.max(0,Math.min(1,x));
-  return [((clip((e.clientX-box.left)/box.width)-.5)*Math.min(1,aspect/1.6))+.5,
-          ((clip((e.clientY-box.top)/box.height)-.5)*Math.min(1,1.6/aspect))+.5];
+  return [((clip((e.clientX-box.left)/box.width)-.5)*v.sx)+.5,
+          ((clip((e.clientY-box.top)/box.height)-.5)*v.sy)+.5+v.shift];
 }
 // Only pens report a meaningful pressure; mice and most touch screens send 0.5 or 0.
 // Windows Ink reports the eraser end as button 5 / buttons 32 and the barrel
@@ -406,6 +416,7 @@ canvas.onpointerdown=e=>{
   if(sunArmed && e.button===0 && sunPointer===null){sunPointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);moveSun(e);return;}
   const penEraser=e.pointerType==="pen"&&e.button===5;
   if(sunArmed||(e.button!==0&&!penEraser))return;
+  if(config.tool==="move"){if(e.currentTarget===canvas)beginMove(e);return;}
   if(config.tool==="wall"||config.tool==="erase"){
     wallPointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);
     wallLast=position(e);wallEraser=pen(e).eraser;stampWall(wallLast,wallLast,wallEraser);return;
@@ -428,6 +439,8 @@ canvas.onpointerdown=e=>{
 };
 canvas.onpointermove=e=>{
   if(e.pointerId===sunPointer){moveSun(e);return;}
+  if(dragging && e.pointerId===dragging.id){updateMove(e);return;}
+  if(config.tool==="move"){if(e.currentTarget===canvas)hoverMove(e);return;}
   if(e.pointerId===wallPointer){const next=position(e);stampWall(wallLast,next,wallEraser);wallLast=next;return;}
   if(placing && e.pointerId===placing.id){placing.end=position(e);drawMarks();return;}
   if(paused)return;
@@ -439,6 +452,7 @@ canvas.onpointermove=e=>{
 };
 canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>{
   if(e.pointerId===sunPointer){cancelSun();return;}
+  if(dragging && e.pointerId===dragging.id){endMove();return;}
   if(e.pointerId===wallPointer){wallPointer=null;wallLast=null;return;}
   if(placing && e.pointerId===placing.id){if(e.type==="pointercancel")placing=null;else commitElement();drawMarks();return;}
   if(e.pointerId===activePointer)activePointer=null;
@@ -447,6 +461,7 @@ canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>{
 };
 canvas.onkeydown=e=>{
   const dir={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
+  if(dir && config.tool==="move" && selected){e.preventDefault();e.stopPropagation();nudge(dir,e.shiftKey?.02:.004);return;}
   if(!dir||paused)return;
   e.preventDefault();
   stirring=null;
@@ -477,18 +492,149 @@ function burst(count=4,speed=160){
 el("burst").onclick=()=>{if(paused)toggle();burst();};
 
 // Persistent elements: vortex, black hole, jet and source. A drag sets their
-// direction (jet, source), their size and spin (vortex, black hole).
+// direction (jet, source), their size and spin (vortex, black hole). Each one
+// shows its tool icon on the canvas; the move tool (V) picks them up, as it
+// picks up the wind-tunnel model and the sun.
 const elementTools=["vortex","blackhole","jet","source"];
-let placing=null;
+const elementLabels={vortex:"Vortex",blackhole:"Trou noir",jet:"Jet",source:"Source"};
+const modelLabels={cylinder:"Cylindre",airfoil:"Aile NACA 2415",text:"Texte"};
 const marks=el("elementMarks");
-function screenOf(p){
-  const box=canvas.getBoundingClientRect(),aspect=box.width/box.height;
-  return [((p[0]-.5)/Math.min(1,aspect/1.6)+.5)*box.width,((p[1]-.5)/Math.min(1,1.6/aspect)+.5)*box.height];
+function modelName(){return obstacleShapes[config.obstacle]?.label??modelLabels[config.obstacle]??"Maquette";}
+// Screen to domain: the canvas covers the window, and the wind tunnel anchors
+// the floor at the bottom (the same mapping as viewUv in fluid.wgsl).
+function viewMap(box){
+  const aspect=box.width/box.height,sx=Math.min(1,aspect/1.6),sy=Math.min(1,1.6/aspect);
+  const tunnel=experiment?!!comparisonConfig(config,experiment,false).tunnel:!!config.tunnel;
+  return {sx,sy,shift:tunnel?(1-sy)/2:0};
 }
+function canvasBox(){
+  const box=canvas.getBoundingClientRect();
+  return {box,unit:box.height/Math.min(1,1.6/(box.width/box.height))};
+}
+function screenOf(p){
+  const box=canvas.getBoundingClientRect(),v=viewMap(box);
+  return [((p[0]-.5)/v.sx+.5)*box.width,((p[1]-.5-v.shift)/v.sy+.5)*box.height];
+}
+// Pointer to simulation coordinates, not clamped, so a drag can reach the edges.
+function uvOf(x,y){
+  const box=canvas.getBoundingClientRect(),v=viewMap(box);
+  return [((x-box.left)/box.width-.5)*v.sx+.5,((y-box.top)/box.height-.5)*v.sy+.5+v.shift];
+}
+const brushUnit=()=>Math.max(.01,(config.radius??4)/100);
+function ringOf(item){return item.radius*brushUnit()*canvasBox().unit;}
+function handleOf(item){
+  const [x,y]=screenOf(item.pos),r=Math.max(22,ringOf(item));
+  return [x+item.axis[0]*r,y+item.axis[1]*r];
+}
+function modelActive(){return !!config.tunnel && (config.obstacle??"none")!=="none";}
+function modelRect(){
+  if(!modelActive())return null;
+  const {box}=obstaclePlacement(config),a=screenOf([box.x0,box.y0]),b=screenOf([box.x1,box.y1]);
+  return {left:a[0],top:a[1],right:b[0],bottom:b[1]};
+}
+function hitTest(x,y){
+  const {box}=canvasBox(),lx=x-box.left,ly=y-box.top,near=(p,r)=>Math.hypot(lx-p[0],ly-p[1])<=r;
+  if(selected?.type==="element"){
+    const item=config.elements[selected.index];
+    if(item && near(handleOf(item),12))return {type:"element",index:selected.index,part:"handle"};
+  }
+  const rect=modelRect();
+  if(rect && selected?.type==="model" && near([rect.right,rect.top],12))return {type:"model",part:"handle"};
+  if(config.raysEnabled && near([(config.sunX??.5)*box.width,(config.sunY??.27)*box.height],18))return {type:"sun",part:"center"};
+  for(let i=config.elements.length-1;i>=0;i--){
+    const item=config.elements[i];
+    if(near(screenOf(item.pos),Math.max(16,Math.min(40,ringOf(item)))))return {type:"element",index:i,part:"center"};
+  }
+  if(rect && lx>=rect.left-6 && lx<=rect.right+6 && ly>=rect.top-6 && ly<=rect.bottom+6)return {type:"model",part:"center"};
+  return null;
+}
+function beginMove(e){
+  const hit=hitTest(e.clientX,e.clientY);
+  selected=hit?{type:hit.type,index:hit.index}:null;
+  if(hit){
+    const uv=uvOf(e.clientX,e.clientY);
+    const origin=hit.type==="element"?config.elements[hit.index].pos:hit.type==="model"?(p=>[p.cx,p.cy])(obstaclePlacement(config)):uv;
+    dragging={id:e.pointerId,...hit,offset:[origin[0]-uv[0],origin[1]-uv[1]],moved:false};
+    canvas.setPointerCapture(e.pointerId);
+    if(hit.type==="sun")moveSun(e);
+  }
+  drawMarks();
+}
+function updateMove(e){
+  const uv=uvOf(e.clientX,e.clientY),clip=v=>Math.max(.01,Math.min(.99,v));
+  dragging.moved=true;
+  if(dragging.type==="sun"){moveSun(e);drawMarks();return;}
+  if(dragging.type==="element"){
+    const i=dragging.index,item=config.elements[i];
+    if(!item)return;
+    let next;
+    if(dragging.part==="handle"){
+      const {box,unit}=canvasBox(),[x,y]=screenOf(item.pos);
+      const dx=e.clientX-box.left-x,dy=e.clientY-box.top-y,d=Math.hypot(dx,dy);
+      next={...item,radius:Math.max(1.2,Math.min(7,d/(brushUnit()*unit))),axis:d>4?[dx/d,dy/d]:item.axis};
+    }else next={...item,pos:[clip(uv[0]+dragging.offset[0]),clip(uv[1]+dragging.offset[1])]};
+    config.elements=config.elements.map((x,k)=>k===i?next:x);
+  }else if(dragging.type==="model"){
+    const place=obstaclePlacement(config);
+    if(dragging.part==="handle"){
+      // The top-right corner: grounded models grow from the floor, the others from their centre.
+      const grounded=!Number.isFinite(config.obstacleY) && place.shape?.ground;
+      const size=grounded?place.box.y1-uv[1]:2*(place.cy-uv[1]);
+      config.obstacleSize=Math.max(.06,Math.min(.45,Math.round(size*400)/400));
+    }else{
+      const y=clip(uv[1]+dragging.offset[1]);
+      config.obstacleX=clip(uv[0]+dragging.offset[0]);
+      // Ground models snap back onto the floor.
+      config.obstacleY=place.shape?.ground && y+place.size/2>.965?null:y;
+    }
+  }
+  dirty=true;drawMarks();
+}
+function endMove(){
+  const done=dragging;dragging=null;
+  if(done?.type==="model" && done.moved)refreshColors({obstacleX:config.obstacleX,obstacleY:config.obstacleY,obstacleSize:config.obstacleSize});
+  drawMarks();
+}
+function hoverMove(e){
+  const hit=hitTest(e.clientX,e.clientY);
+  const key=hit?hit.type+":"+(hit.index??"")+":"+hit.part:"";
+  if(key===hoverKey)return;
+  hoverKey=key;hovered=hit;
+  canvas.style.cursor=!hit?"":hit.part==="handle"?(hit.type==="model"?"nesw-resize":"crosshair"):"move";
+  drawMarks();
+}
+function nudge(dir,step){
+  if(selected.type==="element"){
+    const i=selected.index,item=config.elements[i];
+    if(!item)return;
+    const pos=item.pos.map((v,k)=>Math.max(.01,Math.min(.99,v+dir[k]*step*(k===0?1/1.6:1))));
+    config.elements=config.elements.map((x,k)=>k===i?{...x,pos}:x);dirty=true;
+  }else if(selected.type==="model"){
+    const place=obstaclePlacement(config);
+    refreshColors({obstacleX:Math.max(.01,Math.min(.99,place.cx+dir[0]*step/1.6)),obstacleY:Math.max(.01,Math.min(.99,place.cy+dir[1]*step))});
+  }else if(selected.type==="sun"){
+    refreshColors({sunX:Math.max(0,Math.min(1,(config.sunX??.5)+dir[0]*step)),sunY:Math.max(0,Math.min(1,(config.sunY??.27)+dir[1]*step))});
+  }
+  drawMarks();
+}
+function removeElement(){
+  if(selected?.type==="element" && config.elements[selected.index]){
+    config.elements=config.elements.filter((_,k)=>k!==selected.index);selected=null;
+  }else config.elements=config.elements.slice(0,-1);
+  dirty=true;drawMarks();
+}
+// Double-click with the move tool reverses a vortex or a black hole.
+canvas.addEventListener("dblclick",e=>{
+  if(config.tool!=="move")return;
+  const hit=hitTest(e.clientX,e.clientY);
+  if(hit?.type!=="element")return;
+  const i=hit.index;
+  config.elements=config.elements.map((x,k)=>k===i?{...x,spin:-(x.spin??1)}:x);dirty=true;drawMarks();
+});
 function draftElement(){
   const {pos,end}=placing,kind=config.tool;
   const dx=(end[0]-pos[0])*1.6,dy=end[1]-pos[1],dist=Math.hypot(dx,dy);
-  const brush=Math.max(.01,(config.radius??4)/100);
+  const brush=brushUnit();
   const sized=(kind==="vortex"||kind==="blackhole")&&dist>.02;
   return {kind,pos,axis:dist>.01?[dx/dist,dy/dist]:[1,0],spin:kind==="vortex"&&dx<-.01?-1:1,
     radius:sized?Math.max(1.2,Math.min(7,dist/brush)):{vortex:2.2,blackhole:2.6,jet:1.6,source:1.9}[kind],
@@ -501,20 +647,140 @@ function commitElement(){
 }
 function drawMarks(){
   syncDock();
-  const brush=Math.max(.01,(config.radius??4)/100),box=canvas.getBoundingClientRect();
-  const scale=box.height/Math.min(1,1.6/(box.width/box.height));
-  const items=[...config.elements,...(placing?[{...draftElement(),draft:true}]:[])];
-  marks.replaceChildren(...items.map(item=>{
-    const mark=document.createElement("i"),[x,y]=screenOf(item.pos),size=2*item.radius*brush*scale;
-    mark.className="mark-"+item.kind+(item.draft?" draft":"");
-    mark.style.cssText=`left:${x}px;top:${y}px;width:${size}px;height:${size}px;--angle:${Math.atan2(item.axis[1],item.axis[0])}rad;--tint:rgb(${item.tint.map(c=>Math.round(c*255)).join(",")})`;
-    if(item.spin<0)mark.classList.add("reverse");
+  const moving=config.tool==="move";
+  if(!moving){hovered=null;hoverKey="";canvas.style.cursor="";selected=null;}
+  const {box,unit}=canvasBox(),brush=brushUnit();
+  const items=config.elements.map((item,index)=>({...item,index}));
+  if(placing)items.push({...draftElement(),draft:true,index:-1});
+  const nodes=items.map(item=>{
+    const mark=document.createElement("i"),[x,y]=screenOf(item.pos);
+    const isSelected=selected?.type==="element"&&selected.index===item.index;
+    const isHovered=hovered?.type==="element"&&hovered.index===item.index;
+    mark.className="el-mark kind-"+item.kind+(item.draft?" draft":"")+(isSelected?" selected":"")+(isHovered?" hover":"")+((item.spin??1)<0?" reverse":"");
+    mark.style.cssText=`left:${x}px;top:${y}px;--r:${item.radius*brush*unit}px;--angle:${Math.atan2(item.axis[1],item.axis[0])}rad;--tint:rgb(${item.tint.map(c=>Math.round(c*255)).join(",")})`;
+    let html='<span class="el-ring"></span>';
+    if(item.kind==="jet"||item.kind==="source")html+='<span class="el-arrow"></span>';
+    html+=`<span class="el-badge"><svg class="icon"><use href="#i-${item.kind}"/></svg></span>`;
+    if(isSelected||isHovered||item.draft)html+=`<span class="el-label">${elementLabels[item.kind]}</span>`;
+    if(isSelected)html+='<span class="el-handle"></span>';
+    mark.innerHTML=html;
     return mark;
-  }));
+  });
+  const rect=moving||selected?.type==="model"?modelRect():null;
+  if(rect){
+    const frame=document.createElement("div");
+    frame.className="model-box"+(selected?.type==="model"?" selected":"")+(hovered?.type==="model"?" hover":"");
+    frame.style.cssText=`left:${rect.left}px;top:${rect.top}px;width:${rect.right-rect.left}px;height:${rect.bottom-rect.top}px`;
+    frame.innerHTML=`<span class="el-label"><svg class="icon"><use href="#i-wind"/></svg>${modelName()}</span><span class="model-handle"></span>`;
+    nodes.push(frame);
+  }
+  if(moving && config.raysEnabled){
+    const sun=document.createElement("div");
+    sun.className="sun-mark"+(selected?.type==="sun"?" selected":"")+(hovered?.type==="sun"?" hover":"");
+    sun.style.cssText=`left:${(config.sunX??.5)*box.width}px;top:${(config.sunY??.27)*box.height}px`;
+    sun.innerHTML='<svg class="icon"><use href="#i-sun"/></svg>';
+    nodes.push(sun);
+  }
+  marks.replaceChildren(...nodes);
 }
-el("undoElement").onclick=()=>{config.elements=config.elements.slice(0,-1);drawMarks();dirty=true;};
-el("clearElements").onclick=()=>{config.elements=[];drawMarks();dirty=true;};
+el("undoElement").onclick=()=>{selected=null;removeElement();};
+el("clearElements").onclick=()=>{config.elements=[];selected=null;drawMarks();dirty=true;};
 new ResizeObserver(drawMarks).observe(canvas);
+
+// Wind tunnel: models, placement and aerodynamic coefficients.
+function chooseModel(model){
+  if(model!=="none" && !config.tunnel)scenes.querySelector('[data-scene="3"]').click();
+  const shape=obstacleShapes[model];
+  const size=shape?.size??{airfoil:.12,text:.16}[model]??.125;
+  refreshColors({obstacle:model,obstacleX:null,obstacleY:null,obstacleSize:size,obstacleAngle:model==="airfoil"?12:0});
+  selected=null;restart();drawMarks();
+}
+for(const button of document.querySelectorAll("[data-model]"))button.onclick=()=>chooseModel(button.dataset.model);
+el("moveModel").onclick=()=>{
+  refreshColors({tool:"move"});
+  if(modelActive())selected={type:"model"};
+  showSettings(false);canvas.focus();drawMarks();
+};
+el("centerModel").onclick=()=>{refreshColors({obstacleX:null,obstacleY:null});drawMarks();};
+function aeroWanted(){return !!config.tunnel && !experiment && (modelActive() || config.wallStrokes.length>0);}
+function resetAero(){
+  Object.assign(aeroState,{cx:null,cz:null,st:null,last:0,samples:[]});
+}
+// Pressure coefficients from the solver's loads. Wings, airliners and rockets
+// are referred to their length, the other models to their frontal height.
+function updateAero(result,t){
+  if(!result || !(result.dynamic>0) || !aeroWanted())return;
+  const lengthRef=["airfoil","airliner","rocket"].includes(config.obstacle);
+  const ref=lengthRef?result.length:result.height;
+  if(!(ref>0))return;
+  const cx=result.fx/(result.dynamic*ref),cz=-result.fy/(result.dynamic*ref);
+  if(!Number.isFinite(cx)||!Number.isFinite(cz))return;
+  const s=aeroState;
+  s.samples.push({t,cx,cz});
+  while(s.samples.length && s.samples[0].t<t-12)s.samples.shift();
+  // The impulsive start rings for a moment: wait before averaging.
+  if(t>=1.5){
+    const a=s.cx===null?1:1-Math.exp(-Math.max(0,t-s.last)/2);
+    s.cx=s.cx===null?cx:s.cx+(cx-s.cx)*a;
+    s.cz=s.cz===null?cz:s.cz+(cz-s.cz)*a;
+    s.last=t;
+    // Strouhal number from the lift's zero crossings over the last ten seconds.
+    const recent=s.samples.filter(q=>q.t>=Math.max(1.5,t-10));
+    s.st=null;
+    if(recent.length>20){
+      // A three-sample median drops isolated readback spikes; the swing is the
+      // 10–90 % spread, so one outlier can neither make nor hide a wake.
+      const lift=recent.map((q,i)=>{const a=recent[Math.max(0,i-1)].cz,b=q.cz,c=recent[Math.min(recent.length-1,i+1)].cz;return {t:q.t,v:Math.max(Math.min(a,b),Math.min(Math.max(a,b),c))};});
+      const sorted=lift.map(q=>q.v).sort((a,b)=>a-b);
+      const lo=sorted[Math.floor(sorted.length*.1)],hi=sorted[Math.floor(sorted.length*.9)];
+      const mean=(lo+hi)/2,amp=(hi-lo)/2;
+      if(amp>.015){
+        let sign=0;const crossings=[];
+        for(const q of lift){
+          const v=q.v-mean,now=v>amp*.3?1:v<-amp*.3?-1:0;
+          if(now && now!==sign){if(sign)crossings.push(q.t);sign=now;}
+        }
+        if(crossings.length>=4){
+          const f=(crossings.length-1)/2/Math.max(1e-6,crossings.at(-1)-crossings[0]);
+          s.st=f*result.height/result.inflow;
+        }
+      }
+    }
+  }
+  renderAero();
+}
+const aeroGraph=el("aeroGraph"),aeroContext=aeroGraph.getContext("2d");
+function drawAeroGraph(){
+  const w=aeroGraph.width,h=aeroGraph.height,samples=aeroState.samples;
+  aeroContext.clearRect(0,0,w,h);
+  aeroContext.strokeStyle="#ffffff26";aeroContext.lineWidth=1;
+  aeroContext.beginPath();aeroContext.moveTo(0,h/2);aeroContext.lineTo(w,h/2);aeroContext.stroke();
+  if(samples.length<2)return;
+  const end=samples.at(-1).t,span=10;
+  const peak=Math.max(.05,...samples.map(q=>Math.max(Math.abs(q.cz),Math.abs(q.cx)/2)));
+  const line=(key,scale,color,width)=>{
+    aeroContext.strokeStyle=color;aeroContext.lineWidth=width;aeroContext.beginPath();
+    samples.forEach((q,i)=>{const x=w-(end-q.t)/span*w,y=h/2-q[key]*scale/peak*(h/2-4);i?aeroContext.lineTo(x,y):aeroContext.moveTo(x,y);});
+    aeroContext.stroke();
+  };
+  line("cx",.5,"#f0b46c88",1.5);
+  line("cz",1,"#8fe3ff",2);
+}
+function renderAero(){
+  const active=aeroWanted(),s=aeroState;
+  const number=v=>v===null?(active?"…":"—"):v.toLocaleString("fr-FR",{minimumFractionDigits:2,maximumFractionDigits:2});
+  const signed=v=>v===null||v<=0?number(v):"+"+number(v);
+  el("cxValue").textContent=el("aeroCx").textContent=number(s.cx);
+  // A model standing on the floor has no underside: its lift cannot be closed.
+  const onFloor=modelActive() && obstaclePlacement(config).box.y1>.995;
+  el("czValue").textContent=el("aeroCz").textContent=onFloor?"—":signed(s.cz);
+  el("stValue").textContent=el("aeroSt").textContent=s.st?number(s.st):"—";
+  el("aeroRe").textContent=el("reynoldsValue").textContent.replace("Re ≈ ","");
+  el("aeroModel").textContent=modelActive()?modelName():"Murs dessinés";
+  el("aeroSpeed").textContent=(config.inflow??70)+" c/s";
+  el("aeroHud").hidden=!active || config.aeroHud===false;
+  if(!el("aeroHud").hidden)drawAeroGraph();
+}
 
 // Transported colour: a dropped or chosen photo becomes pigment.
 async function usePhoto(file){
@@ -678,12 +944,28 @@ function advanceStir(dt) {
 const panel=el("settings");
 const credits=el("credits");
 el("creditsButton").onclick=()=>credits.showModal();
-function showSettings(open){
-  panel.hidden=!open;
-  el("settingsButton").setAttribute("aria-expanded",String(open));
-  if(open && scenes.matches(":popover-open")) scenes.hidePopover();
+const panelTitles={create:"Réglages",render:"Rendu et calcul",media:"Caméra et son"};
+const lastSection={create:"color",render:"effects",media:"audio"};
+const panelButtons=[...document.querySelectorAll("[data-open-panel]")];
+let openPanel=null;
+// A tab of another panel (a shortcut, a script, the native menu) brings its panel along.
+document.addEventListener("sillage:section",e=>{
+  const {panel:which,section}=e.detail;if(!which)return;
+  lastSection[which]=section;
+  if(!panel.hidden && openPanel!==which)showSettings(true,which);
+});
+function showSettings(open,which=openPanel??"create"){
+  panel.hidden=!open;openPanel=open?which:null;
+  for(const button of panelButtons)button.setAttribute("aria-expanded",String(open && button.dataset.openPanel===which));
+  if(!open)return;
+  panel.dataset.panel=which;
+  el("inspectorTitle").textContent=panelTitles[which];
+  for(const tab of document.querySelectorAll(".sections [data-section]"))tab.hidden=tab.dataset.panel!==which;
+  document.querySelector(`.sections [data-section="${lastSection[which]}"]`)?.click();
+  if(scenes.matches(":popover-open"))scenes.hidePopover();
 }
-el("settingsButton").onclick=()=>showSettings(panel.hidden);
+function togglePanel(which){showSettings(panel.hidden || openPanel!==which,which);}
+for(const button of panelButtons)button.onclick=()=>togglePanel(button.dataset.openPanel);
 {
   const foldKey="sillage.folders.v1";
   let closed={};try{closed=JSON.parse(localStorage.getItem(foldKey))??{};}catch{}
@@ -704,7 +986,7 @@ el("settingsButton").onclick=()=>showSettings(panel.hidden);
 }
 el("closeSettings").onclick=()=>{showSettings(false);el("settingsButton").focus();};
 window.addEventListener("keydown",event=>{
-  if(event.key==="Escape" && !credits.open && !panel.hidden && !document.querySelector(":popover-open")) el("closeSettings").click();
+  if(event.key==="Escape" && !credits.open && !panel.hidden && !document.querySelector(":popover-open") && !selected) el("closeSettings").click();
 });
 el("shortcutsButton").onclick=()=>{credits.showModal();el("shortcutsTitle").scrollIntoView({block:"start"});};
 function toggleZen(){
@@ -718,6 +1000,7 @@ el("exitZen").onclick=el("zen").onclick=toggleZen;
 // and the WebView may both see the same key: repeats within 250 ms are dropped.
 const lastAction=new Map();
 const toolOrder=["fluid","comb","vortex","blackhole","jet","source","wall","erase"];
+document.querySelectorAll("#toolDock [data-tool]").forEach(b=>{const i=toolOrder.indexOf(b.dataset.tool);b.title+=i<0?" (V)":" ("+(i+1)+")";});
 const symmetryOrder=["none","mirror","r3","r4","r6","r8","k6"];
 async function toggleFullscreen(){
   const caps=bridge.getCapabilities();
@@ -737,9 +1020,13 @@ const actions={
   record:()=>{if(!el("record").disabled)el("record").click();},
   link:()=>el("share").click(),
   exportMenu:()=>exportMenu.togglePopover(),
-  settings:()=>showSettings(panel.hidden),
+  settings:()=>togglePanel("create"),
+  renderPanel:()=>togglePanel("render"),
+  mediaPanel:()=>togglePanel("media"),
+  moveTool:()=>refreshColors({tool:"move"}),
+  resetMenu:()=>el("resetMenu").togglePopover(),
   help:()=>credits.open?credits.close():credits.showModal(),
-  undo:()=>{if(config.elements.length)el("undoElement").click();},
+  undo:()=>{if(config.elements.length)removeElement();},
   smaller:()=>refreshColors({radius:Math.max(1,(config.radius??4)-.5)}),
   larger:()=>refreshColors({radius:Math.min(12,(config.radius??4)+.5)}),
   symmetry:()=>refreshColors({symmetry:symmetryOrder[(symmetryOrder.indexOf(config.symmetry)+1)%symmetryOrder.length]}),
@@ -766,8 +1053,12 @@ const shortcuts=[
   ["mod+shift+r","record","Démarrer ou arrêter la vidéo"],
   ["mod+shift+l","link","Copier le lien des réglages"],
   ["mod+e","exportMenu","Menu Exporter"],
-  ["mod+,","settings","Réglages"],
-  ["mod+z","undo","Retirer le dernier élément"],["backspace","undo",null],
+  ["mod+,","settings","Réglages créatifs"],
+  ["g","renderPanel","Rendu et calcul"],
+  ["m","mediaPanel","Caméra et son"],
+  ["mod+shift+backspace","resetMenu","Réinitialiser…"],
+  ["v","moveTool","Outil Déplacer : éléments, maquette, soleil"],
+  ["mod+z","undo","Retirer l’élément choisi, sinon le dernier"],["backspace","undo",null],["delete","undo",null],
   ["[","smaller","Pinceau plus petit"],["]","larger","Pinceau plus grand"],
   ["y","symmetry","Symétrie suivante"],
   ["i","hue","Teinte cyclique"],
@@ -786,7 +1077,7 @@ function keyName(e){
   return parts.join("+");
 }
 function formatKeys(keys){
-  return keys.split("+").map(k=>({mod:isMac?"⌘":"Ctrl",shift:isMac?"⇧":"Maj",space:"Espace",arrowright:"→",backspace:"⌫",f11:"F11",f1:"F1"}[k]??k.toUpperCase())).join(isMac?"":" + ");
+  return keys.split("+").map(k=>({mod:isMac?"⌘":"Ctrl",shift:isMac?"⇧":"Maj",space:"Espace",arrowright:"→",backspace:"⌫",delete:"Suppr",f11:"F11",f1:"F1"}[k]??k.toUpperCase())).join(isMac?"":" + ");
 }
 for(const kbd of document.querySelectorAll("kbd[data-keys]"))kbd.textContent=formatKeys(kbd.dataset.keys);
 el("shortcutList").replaceChildren(...shortcuts.filter(s=>s[2]).map(([keys,,text])=>{
@@ -799,6 +1090,7 @@ window.addEventListener("keydown",e=>{
   if(e.target.matches?.("input:not([type=range]):not([type=checkbox]),textarea,select"))return;
   if(e.key==="Escape"){
     cancelSun();
+    if(selected){selected=null;drawMarks();}
     if(document.body.classList.contains("zen"))toggleZen();
     return;
   }
@@ -820,6 +1112,58 @@ window.addEventListener("keydown",e=>{
   e.preventDefault();
   runAction(match[1]);
 });
+// Reset: everything back to a first launch, the settings only, or the simulation.
+const resetMenu=el("resetMenu");
+let resetAnchor=el("resetAllButton");
+for(const button of document.querySelectorAll('[popovertarget="resetMenu"]'))button.addEventListener("click",()=>{resetAnchor=button;});
+resetMenu.addEventListener("toggle",e=>{
+  if(e.newState!=="open")return;
+  const anchor=(panel.hidden && resetAnchor.id==="defaults"?el("resetAllButton"):resetAnchor).getBoundingClientRect();
+  resetMenu.style.right=Math.max(8,innerWidth-anchor.right)+"px";resetMenu.style.left="auto";
+  if(anchor.top<innerHeight/2){resetMenu.style.top=anchor.bottom+8+"px";resetMenu.style.bottom="auto";}
+  else{resetMenu.style.bottom=innerHeight-anchor.top+8+"px";resetMenu.style.top="auto";}
+});
+function sceneAgain(){
+  if(experiment){el("experiment").dispatchEvent(new Event("change"));return;}
+  scenes.querySelector('[data-scene="'+config.scene+'"]').click();
+}
+el("resetSettingsOnly").onclick=()=>{
+  resetMenu.hidePopover();
+  refreshColors.resetDefaults();appearance=null;baseValues={};el("looks").value="";
+  sceneAgain();drawMarks();
+};
+el("resetSimulation").onclick=()=>{resetMenu.hidePopover();restart();};
+el("resetEverything").onclick=()=>{
+  resetMenu.hidePopover();
+  take.cancel();replayElements=null;
+  if(recording?.recorder.state==="recording")recording.recorder.stop();
+  audio.stop();showAudio();
+  if(camera){el("camera").checked=false;el("camera").dispatchEvent(new Event("change"));}
+  solver?.setPhoto(null);el("clearPhoto").disabled=true;
+  config.elements=[];config.wallStrokes=[];config.wallVersion++;selected=null;hovered=null;
+  cancelSun();
+  if(document.body.classList.contains("zen"))toggleZen();
+  try{for(const key of [navigationKey,"sillage.export.v1","sillage.cameraHud.v1",glassKey])localStorage.removeItem(key);}catch{}
+  Object.assign(exportPrefs,{videoQuality:"high",videoFps:"60"});
+  hudOn.clear();for(const key of ["vectors","shapes","hud"])hudOn.add(key);showHudChips();
+  applyGlass(glassDefault);
+  refreshColors.resetDefaults();
+  appearance=null;baseValues={};el("experiment").value="";setExperiment(null);
+  // The look a new profile starts on.
+  el("looks").value="silk";el("looks").dispatchEvent(new Event("change"));
+  if(paused)toggle();
+  showTake();drawMarks();bridge.haptic("impact","medium");
+};
+// Liquid glass behind the menus, or opaque panels that spare the GPU the blur.
+const glassKey="sillage.glass.v1";
+const glassDefault=!matchMedia("(prefers-reduced-transparency: reduce)").matches;
+function applyGlass(on){document.body.classList.toggle("solid-ui",!on);el("liquidGlass").checked=on;}
+{
+  let on=glassDefault;
+  try{const saved=localStorage.getItem(glassKey);if(saved!==null)on=saved==="1";}catch{}
+  applyGlass(on);
+}
+el("liquidGlass").onchange=e=>{applyGlass(e.target.checked);try{localStorage.setItem(glassKey,e.target.checked?"1":"0");}catch{}};
 el("surprise").onclick=()=>{
   const keys=Object.keys(looks).filter(k=>k!==appearance);
   const look=keys[Math.floor(Math.random()*keys.length)];
@@ -894,7 +1238,23 @@ async function tick(now){
       if(experiment){
         solver.frame(comparisonConfig(live,experiment,false),dt,reset);
         secondarySolver.frame(comparisonConfig(live,experiment,true),dt,reset);
-      }else solver.frame(live,dt,reset);
+      }else{
+        // The wind tunnel steps at a fixed 1/60 s. Semi-Lagrangian transport
+        // diffuses a little at every step, so at 165 Hz the effective Reynolds
+        // number drops and the von Kármán street dies out; a fixed step keeps
+        // the measured coefficients independent of the display rate.
+        if(live.tunnel&&live.obstacle!=="none"&&!take.playing&&dt>0){
+          tunnelLag=Math.min(tunnelLag+dt,3/60);
+          if(tunnelLag>=1/60-1e-4){tunnelLag=Math.max(0,tunnelLag-1/60);dt=1/60;}else dt=0;
+        }else tunnelLag=0;
+        solver.frame(live,dt,reset);
+        simClock+=dt;
+        // Loads at 15 Hz: enough for a wake that sheds about once a second.
+        if(dt>0 && aeroWanted() && ++aeroTick%4===0){
+          const t=simClock;
+          solver.aero()?.then(result=>updateAero(result,t));
+        }
+      }
       if(recording)composite(recording.target);
       if(camera)cameraHud.draw(hudOn,hudOn.has("fluid")?canvas:null,config.cameraGain??1);
       if(pendingCapture){pendingCapture=false;exportFrame();}
@@ -922,6 +1282,7 @@ async function tick(now){
         el("qualityGpu").textContent=`${gpu.totalMs.toFixed(2)} ms / ${gpu.pressureMs.toFixed(2)} ms`;
       }
       if(take.playing||take.recording)showTake();
+      renderAero();
       if(recording){const t=Math.floor((now-recording.started)/1000);el("recTime").textContent=Math.floor(t/60)+":"+String(t%60).padStart(2,"0");}
       windowStart=now;frames=0;
     }

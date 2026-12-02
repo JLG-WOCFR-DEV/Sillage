@@ -123,7 +123,8 @@ struct Sprite { @builtin(position) pos:vec4f, @location(0) uv:vec2f,@location(1)
  let foam=cfg.style.z==4;
  let radius=select(cfg.view.z*(.6+.8*hash(i+79u)),cfg.view.z*.55,foam)*mix(1.0,.25,f32(seg)/3.0);
  let px=(a+b)*.5+(axis*corner.x*(.5*length(delta)+radius)+vec2f(-axis.y,axis.x)*corner.y*radius)*scale/cfg.view.xy;
- let ndc=(px-.5)*vec2f(2,-2)/scale;
+ let shift=vec2f(0,select(0.0,(1.0-scale.y)*.5,cfg.bounds.x>.5));
+ let ndc=(px-.5-shift)*vec2f(2,-2)/scale;
  let u=fract(hash(i+31u)+cfg.style.y)*8.0;let idx=u32(u);
  var color=mix(cfg.colors[idx].rgb,cfg.colors[(idx+1u)%8u].rgb,fract(u));
  if(cfg.style.z==1){color=vec3f(1,.95,.81);}if(cfg.style.z==2){color=vec3f(.13,.16,.22);}

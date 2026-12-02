@@ -29,9 +29,10 @@ L’onglet **Studio** des réglages regroupe les outils de création.
 
 | Outil | Usage |
 | --- | --- |
+| Déplacer (V) | Saisit un élément, la maquette de la soufflerie ou le soleil. Les poignées règlent le rayon et la direction d’un élément ou la taille de la maquette. Les flèches déplacent l’objet choisi (Maj pour aller plus vite), Suppr le retire, un double-clic inverse un vortex. Une maquette posée au sol y revient d’elle-même |
 | Pinceau, Peigne | Le pinceau pousse et teinte le fluide. Avec un stylet, la pression règle la largeur et la charge, et l’inclinaison décale la teinte. Le bout gomme efface l’encre et calme le flux, et le bouton latéral inverse le tourbillon. Un pincement au trackpad règle la taille du pinceau. Le peigne d’ebru tire de 2 à 16 dents parallèles |
 | Symétrie | Miroir, radiale × 3, 4, 6 ou 8 et kaléidoscope × 12. Chaque copie reçoit la vitesse du geste tournée avec elle |
-| Vortex, Trou noir, Jet, Source | Cliquer pose un élément permanent. Glisser règle la taille et le sens d’un vortex, ou la direction d’un jet et d’une source. Le trou noir avale l’encre. Retour arrière retire le dernier élément |
+| Vortex, Trou noir, Jet, Source | Cliquer pose un élément permanent. Glisser règle la taille et le sens d’un vortex, ou la direction d’un jet et d’une source. Le trou noir avale l’encre. Sur la toile, chaque élément montre son icône, son nom, son cercle d’influence et une flèche pour sa direction. Retour arrière retire l’élément choisi, sinon le dernier |
 | Couleur transportée | Les vues **Aquarelle** et **Couleur** transportent une vraie couleur. Les pigments se mélangent par absorption, comme des encres. Une image déposée sur la toile devient de la peinture que le fluide emporte et que l’encre réfracte |
 | Son | Un fichier audio, le micro ou, sur Windows et macOS, le son du système module les tourbillons, le débit, la lumière et la palette. Les attaques de basse peuvent lancer des salves. Pendant l’écoute, un spectre de 40 bandes s’affiche au-dessus des commandes |
 | Gestes enregistrés | **Enregistrer** repart d’une scène réinitialisée et note chaque pas de temps. **Rejouer** reproduit le même fluide à l’identique. Une prise s’exporte et s’importe en JSON |
@@ -44,6 +45,14 @@ La barre d’outils à gauche de la toile donne accès au pinceau, au peigne, au
 Un nouveau profil démarre sur **Soie irisée**. Le nom de la scène en bas à gauche donne accès aux trois scènes et aux variations **Poussière boréale**, **Soie irisée**, **Encre sur papier** et **Plasma spectral**. Le bouton **Laboratoire** en haut de la fenêtre ouvre directement les expériences. **Scène libre** permet de revenir à l’atelier.
 
 Sur Windows et macOS, **REC** produit du MP4 H.264 encodé par le matériel quand il est disponible. La fenêtre native propose aussi une barre de titre en Mica ou en vibrance. Sur macOS, elle partage l’image par AirDrop. Le détail et l’état des vérifications sont dans [ROADMAP.md](ROADMAP.md#spécificités-windows-et-macos).
+
+### Soufflerie
+
+L’onglet **Soufflerie** des réglages créatifs propose onze maquettes : cylindre, aile NACA 2415, berline, sportive, camion, corps d’Ahmed, avion de ligne, fusée, immeubles et texte. Choisir une maquette ouvre la scène Soufflerie. Les véhicules roulent à leur garde au sol. Quand la fenêtre est plus large que le domaine, la vue garde le sol et recadre le haut. **Écoulement** règle la vitesse, la viscosité et les filets de fumée, et propose quatre vues : fumée, vitesse, pression et néon.
+
+Un bandeau au-dessus de la toile affiche la maquette, la vitesse, Re, Cx, Cz, le nombre de Strouhal et la courbe de Cz sur 12 s. Les coefficients sont mesurés sur la pression que la projection vient de résoudre, intégrée face par face sur le contour solide, puis moyennés sur 2 s. Ils sont rapportés à la hauteur frontale, ou à la longueur pour l’aile, l’avion et la fusée. Le Strouhal vient des passages à zéro de la portance. Pour que ces valeurs ne dépendent pas de l’écran, la soufflerie avance par pas fixes de 1/60 s. Cylindre à Re 150 : Cx ≈ 1,4 et St ≈ 0,18, contre 0,184 pour la référence de Williamson.
+
+Ce sont des coefficients de pression en 2D. Le frottement visqueux n’est pas compté. Sous un véhicule, l’air ne peut pas contourner les roues par les côtés, donc la portance au sol est fortement surestimée. Une maquette posée sur le sol, comme les immeubles, n’a pas de face inférieure : Cz n’est pas affiché.
 
 ### Laboratoire
 
@@ -62,16 +71,31 @@ Les deux vues partagent l’état initial, l’horloge et tous les gestes. Dessi
 
 ### Réglages en surimpression
 
+Trois boutons de la barre du haut ouvrent trois panneaux :
+- **Réglages créatifs** : Couleur, Fluide, Soufflerie, Studio, Particules.
+- **Rendu et calcul** (G) : Effets, Calcul, Appareil.
+- **Caméra et son** (M) : Son, Caméra.
+
+Le bouton orange **Réinitialiser** (Ctrl/⌘ + Maj + Retour arrière) propose trois niveaux :
+- **Tout remettre par défaut** arrête le son, la caméra et l’enregistrement, retire les éléments, les murs et la photo, puis revient à Soie irisée. Les préréglages personnels restent.
+- **Réglages seulement** garde la scène, les éléments et les murs.
+- **Recommencer la simulation** relance la scène sans rien changer.
+
+Les menus et panneaux ont un fond en verre liquide : flou et saturation de l’arrière-plan, reflet sur le bord. C’est un seul `backdrop-filter` par surface. **Rendu et calcul → Appareil → Interface** le remplace par un fond opaque. Le fond est opaque par défaut si le système demande moins de transparence.
+
 | Onglet | Commandes |
 | --- | --- |
 | Couleur | Onze visualisations, dont Aquarelle et Couleur, cinq palettes et huit couleurs éditables, phases RVB du cosinus, cycle de couleurs, saturation, luminosité, éclairage, fond et transparence |
 | Effets | Bloom multi-échelle avec seuil progressif, intensité et étendue. Sunrays avec source mobile, intensité, longueur, atténuation et ombre portée par le pigment. Courbe de tons classique ou AgX filmique, sortie HDR étendue et aberration chromatique des tourbillons |
-| Studio | Outils de dessin, symétrie, éléments persistants, couleur transportée et photo, son, prises de gestes et caméra |
+| Soufflerie | Maquettes, taille et incidence, position, vitesse d’entrée, viscosité, filets de fumée, vues, mesures et murs dessinés |
+| Studio | Outils de dessin, symétrie, éléments persistants, couleur transportée et photo, prises de gestes et préréglages personnels |
+| Son, Caméra | Source audio, sensibilité et salves. Webcam, gain et couches du HUD |
 | Fluide | Vitesse du temps, tourbillons, débit, sources animées, diffusion, dissipation du pigment, amortissement de la vitesse, poussée thermique, refroidissement et pinceau |
 | Particules | Nombre entier de **0 à 200 000 par vue**, rayon, couleur, opacité, lien à la densité d’encre et longueur des filés. Le champ numérique accepte une valeur exacte et le curseur avance par milliers |
-| Qualité | Trois profils, grille de vitesse de 64 × 40 à 512 × 320, itérations et mémoire de pression, projection, vecteurs et préréglages personnels |
+| Calcul | Trois profils, grille de vitesse de 64 × 40 à 512 × 320, solveur et itérations de pression, mémoire de pression, transport de la vitesse, projection et vecteurs |
+| Appareil | Adaptateur GPU, fonctions du système et fond des menus |
 
-Les réglages et la scène sont mémorisés dans le profil local. **Qualité → Mes préréglages** conserve plusieurs configurations nommées. Les comparaisons imposent les paramètres nécessaires au phénomène choisi.
+Les réglages et la scène sont mémorisés dans le profil local. **Studio → Mes préréglages** conserve plusieurs configurations nommées. Les comparaisons imposent les paramètres nécessaires au phénomène choisi.
 
 ## Calcul
 

@@ -1,5 +1,5 @@
 import {makeTracers} from "./particles.js";
-import {makeObstacles, obstacleTypes} from "./obstacles.js";
+import {makeObstacles, obstaclePlacement} from "./obstacles.js";
 import {makePressureSolver} from "./pressure.js";
 import {makeStrokeList, maxStrokes} from "./strokes.js";
 
@@ -172,7 +172,7 @@ export async function makeSolver(canvas, onError) {
     });
     lastColors=colors;
   }
-  let ink = 0, time = 0, diffusionClock=0, currentVelocity="v0";
+  let ink = 0, time = 0, diffusionClock=0, currentVelocity="v0", projectedDt=0;
 
   function frame(config, dt, reset) {
     const quality=config.quality ?? defaultQuality;
@@ -228,19 +228,18 @@ export async function makeSolver(canvas, onError) {
     const inflow = config.inflow ?? 70;
     const viscosity = config.viscosity ?? 0;
     const schemeId = advectionSchemes[config.advectionScheme ?? "euler"] ?? 0;
-    const obsType = obstacleTypes[config.obstacle ?? "none"] ?? 0;
-    const obsX = config.obstacleX ?? (obsType === 3 ? (tunnel ? 0.45 : 0.5) : (tunnel ? 0.25 : 0.5));
-    const obsY = config.obstacleY ?? (tunnel ? 0.495 : 0.5);
-    const obsSize = config.obstacleSize ?? 0.125;
-    const obsAngleRad = ((config.obstacleAngle ?? 0) * Math.PI) / 180;
+    const place = obstaclePlacement(config);
+    const obsType = place.id, obsX = place.cx, obsY = place.cy, obsSize = place.size, obsAngleRad = place.angle;
     const smokeRake = config.smokeRake === false ? 0 : 1;
     const solverMode = config.pressureSolver ?? "jacobi";
     const retention = config.retention ?? 1;
     lastTunnel = tunnel; lastInflow = inflow; lastSolidActive = solidActive;
+    if (solidChanged) solidVersion++;
 
     pressureSolver.prepareFrame(grid, tunnel, inflow, retention, solverMode, solidChanged);
 
     time = reset ? 0 : time + dt;
+    projectedDt = dt > 0 && config.initial !== 6 && config.projection !== false ? dt : 0;
     uniform.set([dt,time,config.curl,config.radius/100,...config.brush,config.scene,config.mode,+config.auto,+config.drawing]);
     uniform.set(config.brushStart ?? config.brush.slice(0,2),12);
     uniform[14]=(config.phase ?? 0)/360;
@@ -504,6 +503,46 @@ export async function makeSolver(canvas, onError) {
     }
   }
 
+  // Aerodynamic loads on the solids of the wind tunnel, from the pressure the
+  // last projection solved. The projection subtracts the raw difference of p
+  // between faces, so the kinematic pressure is P/rho = p*h/dt (velocities in
+  // reference cells per second, h the cell size in reference cells). The force
+  // on the body sums P*h over every fluid face that touches a solid. Viscous
+  // friction is left out: these are pressure coefficients.
+  let solidVersion = 0, aeroSolid = null, aeroSolidVersion = -1, aeroBusy = false;
+  function aero() {
+    if (aeroBusy || !lastTunnel || !lastSolidActive || !(projectedDt > 0) || !textures.p0) return null;
+    aeroBusy = true;
+    const dt = projectedDt, inflow = lastInflow;
+    // Both copies are queued now, right after the frame that produced them.
+    const pressureRead = readTextureRGBA16(textures.p0);
+    const solidRead = aeroSolidVersion === solidVersion && aeroSolid ? Promise.resolve(aeroSolid) : readTextureRGBA16(obstacles.getTexture());
+    const version = solidVersion;
+    return Promise.all([pressureRead, solidRead]).then(([pressure, solid]) => {
+      aeroSolid = solid; aeroSolidVersion = version;
+      const { w, h, strideHalf: sp, raw: pr } = pressure;
+      if (solid.w !== w || solid.h !== h) return null;
+      const { strideHalf: ss, raw: sr } = solid;
+      const cell = 200 / h;
+      const solidAt = (x, y) => x >= 0 && y >= 0 && x < w && y < h && sr[y * ss + x * 4] > 0.5;
+      let fx = 0, fy = 0, rowsHit = 0, x0 = w, x1 = -1;
+      const rows = new Uint8Array(h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (solidAt(x, y)) { rows[y] = 1; if (x < x0) x0 = x; if (x > x1) x1 = x; continue; }
+          const load = pr[y * sp + x * 4] * cell / dt * cell;
+          if (solidAt(x + 1, y)) fx += load;
+          if (solidAt(x - 1, y)) fx -= load;
+          if (solidAt(x, y + 1)) fy += load;
+          if (solidAt(x, y - 1)) fy -= load;
+        }
+      }
+      for (let y = 0; y < h; y++) rowsHit += rows[y];
+      const dynamic = .5 * inflow * inflow;
+      return { fx, fy, height: rowsHit * cell, length: Math.max(0, x1 - x0 + 1) * cell, dynamic, inflow, grid: [w, h] };
+    }).catch(() => null).finally(() => { aeroBusy = false; });
+  }
+
   // Quantitative GPU field readback for CFD verification & telemetry.
   async function readTextureRGBA16(tex) {
     const w = tex.width, h = tex.height;
@@ -636,6 +675,7 @@ export async function makeSolver(canvas, onError) {
   return {
     frame,
     inspect,
+    aero,
     setPhoto,
     setCamera,
     hdrCapable: () => typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches,
