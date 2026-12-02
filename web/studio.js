@@ -121,7 +121,7 @@ export function makeGestureTake() {
       const frame = {
         t: Math.round(performance.now() - started), dt,
         drawing: !!config.drawing, brush: [...config.brush], brushStart: [...(config.brushStart ?? config.brush.slice(0, 2))],
-        contacts: (config.contacts ?? []).map(c => ({ start: [...c.start], end: [...c.end], force: [...c.force], pressure: c.pressure ?? 1, tilt: c.tilt ?? [0, 0], eraser: !!c.eraser, barrel: !!c.barrel })),
+        contacts: (config.contacts ?? []).map(c => ({ start: [...c.start], end: [...c.end], force: [...c.force], ...(Number.isFinite(c.hue) ? { hue: c.hue } : {}), pressure: c.pressure ?? 1, tilt: c.tilt ?? [0, 0], eraser: !!c.eraser, barrel: !!c.barrel })),
         pressure: config.pressure ?? 1, tilt: config.tilt ?? [0, 0], eraser: !!config.eraser, barrel: !!config.barrel, tool: config.tool, symmetry: config.symmetry
       };
       if (modulation) frame.modulation = modulation;

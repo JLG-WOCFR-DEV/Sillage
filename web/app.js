@@ -19,7 +19,9 @@ const touches=new Map();
 // Move tool and element marks: selection, hover and the drag in progress.
 let placing=null, selected=null, hovered=null, hoverKey="", dragging=null, marksQueued=false;
 // Wind-tunnel loads: simulated time and the running coefficients.
-let simClock=0, aeroTick=0, tunnelLag=0;
+let simClock=0, aeroTick=0, tunnelLag=0, waveClock=0, waveNext=.2, waves=[], waveCount=0;
+// Undo history (see commitEdit): states before, current and undone.
+const edits={past:[],future:[],current:null,pending:null};
 let appearance=null, baseValues={};
 const aeroState={cx:null,cz:null,st:null,last:0,samples:[]};
 function queueMarks(){
@@ -59,16 +61,15 @@ function setIcon(button,icon,text=""){
 }
 function showState(){
   el("state").textContent=paused?"EN PAUSE":"EN DIRECT";
-  setIcon(el("pause"),paused?"play":"pause");
-  el("pause").setAttribute("aria-label",paused?"Reprendre":"Mettre en pause");
-  el("pause").title=paused?"Reprendre (Espace)":"Pause (Espace)";
+  el("play").setAttribute("aria-pressed",String(!paused));
+  el("pause").setAttribute("aria-pressed",String(paused));
   document.body.classList.toggle("paused",paused);el("step").hidden=!paused;
   syncHostState();
 }
 function toggle(){paused=!paused; showState(); previous=0;}
 function restart(){
   reset=true;dirty=true;stepOnce=false;jets=[];stirring=null;stirCount=0;pulse=false;
-  simClock=0;resetAero();
+  simClock=0;resetAero();waveClock=0;waveNext=.2;waves=[];waveCount=0;
   // Looks that start on black open with a volley of splats, like the classic WebGL demo.
   const opening=!experiment && appearance && looks[appearance]?.burst;
   if(opening)burst(opening,190);
@@ -78,6 +79,7 @@ function restart(){
   }
 }
 el("pause").onclick=toggle;
+el("play").onclick=()=>{if(paused)toggle();};
 el("reset").onclick=restart;
 el("step").onclick=()=>{if(paused){stepOnce=true;dirty=true;}};
 
@@ -166,7 +168,7 @@ let pendingShareImage = false;
 probeHardwareVideo().then(info => bridge.setMediaCapabilities({ hardwareVideo: info, systemAudio: audio.systemAudioAvailable() }));
 let pendingCopyImage = false;
 el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
-const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();queueMarks();},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
+const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
 
 // Floating tool dock: tools, symmetry, brush size, ink colour, undo. Tool
 // buttons share [data-tool] with the panel, so settings.js highlights both.
@@ -180,7 +182,6 @@ function syncDock(){
   el("dockRadius").value=radius;paintRange(el("dockRadius"));el("dockRadiusValue").value=String(radius).replace(".",",")+" %";
   el("dockInkColor").value=config.inkColor??"#d24a2c";el("dockInkColor").disabled=config.inkCycle!==false;
   el("dockHue").setAttribute("aria-pressed",String(config.inkCycle!==false));
-  el("dockUndo").hidden=!config.elements?.length;
 }
 el("dockSymmetry").title="Symétrie (Y)";el("dockSize").title="Taille du pinceau ([ et ])";el("dockHue").title="Teinte cyclique (I)";
 for(const menu of [el("symmetryMenu"),el("sizeMenu")]){
@@ -196,7 +197,7 @@ for(const button of document.querySelectorAll("[data-symmetry]"))button.onclick=
 el("dockRadius").oninput=e=>refreshColors({radius:e.target.valueAsNumber});
 el("dockInkColor").oninput=e=>refreshColors({inkColor:e.target.value});
 el("dockHue").onclick=()=>refreshColors({inkCycle:config.inkCycle===false});
-el("dockUndo").onclick=()=>el("undoElement").click();
+el("dockUndo").onclick=()=>undoEdit();
 syncDock();
 const scenes=el("scenes");
 const navigationKey="sillage.atelier.scene.v1";
@@ -225,13 +226,13 @@ function placePopover(menu,anchor=popoverAnchors.get(menu)){
 }
 for(const button of document.querySelectorAll("[popovertarget]")){
   const menu=el(button.getAttribute("popovertarget"));
-  if(!menu || menu.id==="exportMenu")continue;
+  if(!menu)continue;
   button.addEventListener("click",()=>{popoverAnchors.set(menu,button);});
   menu.addEventListener("toggle",e=>{if(e.newState==="open")placePopover(menu);});
 }
 el("sceneButton").dataset.align="start";
 // Keyboard shortcuts open them from their usual button.
-popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));
+popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));popoverAnchors.set(el("exportMenu"),el("exportButton"));popoverAnchors.set(el("perfMenu"),el("perfButton"));
 // Physics each scene starts from; a variation applies its own values on top.
 function sceneBase(scene){
   return scene===3
@@ -247,7 +248,7 @@ for(const button of scenes.querySelectorAll("[data-scene]")){
     for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed",String(choice===button));
     syncGallery();if(scenes.matches(":popover-open"))scenes.hidePopover();
     refreshColors(sceneBase(config.scene));
-    rememberView();syncHostState();bridge.haptic("selection");restart();
+    rememberView();syncHostState();bridge.haptic("selection");restart();forgetEdits();
   };
 }
 for(const [key,item] of Object.entries(looks)){
@@ -315,7 +316,7 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
     if(id==="looks"){
       el("experiment").value="";setExperiment(null);
       leaveLook();
-      const {name,scene,blurb,burst:splats,wander,...own}=item;
+      const {name,scene,blurb,burst:splats,wander,waves:swell,...own}=item;
       const style={...sceneBase(scene),...own};
       baseValues=Object.fromEntries(Object.keys(style).map(key=>[key,config[key]]));
       appearance=select.value;
@@ -328,7 +329,7 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
     }
     syncGallery();
     if(scenes.matches(":popover-open"))scenes.hidePopover();
-    rememberView();restart();
+    rememberView();restart();forgetEdits();
     if(id==="looks" && item.burst && paused)toggle();
   };
 }
@@ -402,9 +403,6 @@ el("record").onclick=()=>{
 const exportMenu=el("exportMenu");
 exportMenu.addEventListener("toggle",e=>{
   if(e.newState!=="open")return;
-  const anchor=el("exportButton").getBoundingClientRect();
-  exportMenu.style.right=Math.max(8,innerWidth-anchor.right)+"px";
-  exportMenu.style.bottom=(innerHeight-anchor.top+8)+"px";
   el("exportTransparent").checked=!!config.transparent;
   el("exportCodec").textContent=el("capVideo").textContent&&el("capVideo").textContent!=="—"?"· "+el("capVideo").textContent:"";
   el("exportTakeMenu").disabled=el("takeExport").disabled;
@@ -777,7 +775,7 @@ function drawMarks(){
     nodes.push(sun);
   }
   marks.replaceChildren(...nodes);
-  syncElementMenu();
+  syncElementMenu();syncElementSummary();
 }
 // Context menu of the selected element: size, strength, direction, colour,
 // reverse, duplicate, delete. It follows the element on the canvas.
@@ -823,6 +821,13 @@ el("emDelete").onclick=()=>removeElement();
 el("emClose").onclick=()=>{selected=null;drawMarks();};
 for(const input of elementMenu.querySelectorAll("input"))input.addEventListener("change",()=>canvas.focus({preventScroll:true}));
 el("undoElement").onclick=()=>{selected=null;removeElement();};
+function syncElementSummary(){
+  const counts={};for(const item of config.elements)counts[item.kind]=(counts[item.kind]??0)+1;
+  const plural={vortex:"vortex",blackhole:"trous noirs",jet:"jets",source:"sources"};
+  const parts=Object.entries(counts).map(([kind,n])=>n+" "+(n>1?plural[kind]:elementLabels[kind].toLowerCase()));
+  el("elementSummary").textContent="Éléments posés (vortex, trous noirs, jets, sources) : "+(parts.join(", ")||"aucun");
+  el("undoElement").disabled=el("clearElements").disabled=!config.elements.length;
+}
 el("clearElements").onclick=()=>{config.elements=[];selected=null;drawMarks();dirty=true;};
 new ResizeObserver(drawMarks).observe(canvas);
 
@@ -1093,6 +1098,135 @@ function advanceWander(dt){
   config.brushStart=lastPoint;lastPoint=next;
 }
 const orb=el("orb");
+// "Choc des vagues": at a steady beat, two swells leave opposite sides and
+// meet near the middle. Each swell is a front of short jets that set off
+// together, like a row of splats; they merge into one sheet of ink whose tips
+// roll up before the head-on collision. Small lags and offsets keep the
+// collision from being symmetric. Each side has its own colour, chosen
+// against the clock of the cycling ink: warm from one side, cool from the other.
+const waveJets=5,waveColours=[[.02,.53],[.9,.42],[.11,.6],[.8,.33]];
+
+function wavesActive(){return !!(appearance && looks[appearance]?.waves) && !experiment && !take.playing && !paused;}
+function launchWaves(){
+  const center=.5+(Math.random()-.5)*.12,band=.3+.1*Math.random(),speed=400+60*Math.random();
+  const colours=waveColours[waveCount++%waveColours.length];
+  waves=[];
+  for(const side of [-1,1]){
+    const tint=colours[side<0?0:1]+(Math.random()-.5)*.05,lag=side<0?0:.1*Math.random(),tilt=(Math.random()-.5)*.25;
+    for(let k=0;k<waveJets;k++){
+      const f=k/(waveJets-1)-.5,y=center+band*f+(Math.random()-.5)*.03;
+      // The front bows a little: the middle leaves first.
+      waves.push({at:[side<0?.04:.96,y],force:[-side*speed*(1-.25*f*f),speed*tilt*f],tint,age:-lag-.08*Math.abs(f)-.03*Math.random()});
+    }
+  }
+}
+function advanceWaves(dt){
+  if(!wavesActive()||dt<=0)return;
+  waveClock+=dt;
+  if(waveClock>=waveNext){launchWaves();waveNext=waveClock+3.4+1.2*Math.random();}
+  for(const wave of waves){
+    wave.age+=dt;
+    if(wave.age<0||wave.age>.3)continue;
+    const end=wave.at.map((v,i)=>v+wave.force[i]*dt/[320,200][i]);
+    config.contacts.push({start:wave.at,end,force:wave.force,hue:(wave.tint-.045*simClock)/.16});wave.at=end;
+  }
+  waves=waves.filter(wave=>wave.age<=.3);
+}
+// Undo and redo: settings, placed elements and painted walls. The state is
+// sampled a few times a second; a change that has held for one sample becomes
+// a step, so a slider drag or a wall stroke counts once. Display and
+// performance choices (tool, speed, arrows, quality) are not steps.
+const viewKeys=["tool","speed","vectors","quality","grid","iterations","hdr"];
+function editState(){
+  const values=refreshColors.snapshot();for(const key of viewKeys)delete values[key];
+  return JSON.stringify({values,elements:config.elements,walls:config.wallStrokes});
+}
+function syncEdits(){
+  el("undo").disabled=!edits.past.length;el("redo").disabled=!edits.future.length;
+  el("dockUndo").hidden=!edits.past.length;
+}
+// force: commit now (before an undo); settled: the caller knows the change is over.
+function commitEdit(force=false,settled=false){
+  if(!force && (activePointer!==null||wallPointer!==null||dragging||placing))return;
+  const now=editState();
+  if(edits.current===null){edits.current=now;return;}
+  if(now===edits.current){edits.pending=null;return;}
+  if(!force && !settled && now!==edits.pending){edits.pending=now;return;}
+  edits.past.push(edits.current);if(edits.past.length>100)edits.past.shift();
+  edits.future=[];edits.current=now;edits.pending=null;syncEdits();
+}
+function applyEdit(state){
+  const saved=JSON.parse(state),values={...saved.values};
+  for(const key of viewKeys)values[key]=config[key];
+  refreshColors.restore(values);
+  config.elements=saved.elements;config.wallStrokes=saved.walls;config.wallVersion++;
+  selected=null;hovered=null;dirty=true;drawMarks();
+  edits.current=editState();edits.pending=null;syncEdits();
+}
+function undoEdit(){
+  commitEdit(true);if(!edits.past.length)return;
+  edits.future.push(edits.current);applyEdit(edits.past.pop());
+}
+function redoEdit(){
+  if(!edits.future.length)return;
+  edits.past.push(edits.current);applyEdit(edits.future.pop());
+}
+function forgetEdits(){edits.past=[];edits.future=[];edits.current=editState();edits.pending=null;syncEdits();}
+// Settings changes are committed once they have rested for a moment, even when
+// the animation loop is idle (hidden window).
+let editTimer=0;
+function queueEdit(){clearTimeout(editTimer);editTimer=setTimeout(()=>commitEdit(false,true),400);}
+el("undo").onclick=()=>undoEdit();
+el("redo").onclick=()=>redoEdit();
+// Speed of time: a log slider from ×¼ to ×2 that clicks into ×½, ×1 and ×2.
+const speedSteps=[.25,.5,1,2];
+function setSpeed(value,commit=true){
+  const input=el("speed");
+  input.value=Math.max(.25,Math.min(2,value));input.dispatchEvent(new Event("input"));
+  if(commit)input.dispatchEvent(new Event("change"));
+}
+el("speedDial").oninput=e=>{
+  let v=e.target.valueAsNumber;
+  for(const snap of [-1,0,1])if(Math.abs(v-snap)<.1){v=snap;e.target.value=snap;}
+  setSpeed(2**v,false);
+};
+el("speedDial").onchange=()=>el("speed").dispatchEvent(new Event("change"));
+el("speedOut").onclick=()=>setSpeed([.5,1,2].find(x=>x>config.speed+1e-3)??.5);
+el("speedOut").ondblclick=e=>e.preventDefault();
+el("vectorsButton").onclick=()=>refreshColors({vectors:!config.vectors});
+// Render options behind the FPS counter, mirrored from the "Rendu et calcul"
+// panel so that both stay in step.
+const perfMenu=el("perfMenu");
+for(const [key,profile] of Object.entries(qualityProfiles)){
+  const button=document.createElement("button");
+  button.dataset.quality=key;button.setAttribute("aria-pressed",String(config.quality===key));
+  button.innerHTML=`<b>${profile.label}</b><small>${profile.ink.join(" × ")}</small>`;
+  button.onclick=()=>refreshColors({quality:key});
+  el("perfProfiles").append(button);
+}
+for(const proxy of perfMenu.querySelectorAll("[data-proxy]")){
+  const source=el(proxy.dataset.proxy);
+  proxy.innerHTML=source.innerHTML;
+  proxy.onchange=()=>{source.value=proxy.value;source.dispatchEvent(new Event("change"));};
+}
+el("perfMore").onclick=()=>{
+  perfMenu.hidePopover();showSettings(true,"render");
+  document.querySelector('.sections [data-section="quality"]')?.click();
+};
+function syncBar(){
+  const speed=config.speed??1,dial=el("speedDial");
+  if(document.activeElement!==dial)dial.value=Math.log2(speed);
+  paintRange(dial);
+  const label="×"+String(Math.round(speed*100)/100).replace(".",",");
+  el("speedOut").textContent=label;dial.setAttribute("aria-valuetext",label);
+  el("speedOut").classList.toggle("off",Math.abs(speed-1)>1e-3);
+  el("vectorsButton").setAttribute("aria-pressed",String(!!config.vectors));
+  el("perfProfile").textContent=qualityProfiles[config.quality]?.label??"";
+  for(const proxy of el("perfMenu").querySelectorAll("[data-proxy]"))proxy.value=el(proxy.dataset.proxy).value;
+}
+syncBar();syncEdits();
+// The scene title on the left yields to the centred bar.
+new ResizeObserver(([entry])=>document.querySelector(".bottom").style.setProperty("--pb-half",Math.ceil(entry.contentRect.width/2)+"px")).observe(document.querySelector(".playback"));
 function syncOrb(){
   const on=!!(appearance && looks[appearance]?.wander) && !experiment;
   if(orb.hidden===on)orb.hidden=!on;
@@ -1196,7 +1330,13 @@ const actions={
   presets:()=>{popoverAnchors.set(scenes,el("presetButton"));scenes.togglePopover();},
   lab:()=>{popoverAnchors.set(el("labMenu"),el("labButton"));el("labMenu").togglePopover();},
   help:()=>credits.open?credits.close():credits.showModal(),
-  undo:()=>{if(config.elements.length)removeElement();},
+  undo:()=>undoEdit(),
+  redo:()=>redoEdit(),
+  removeElement:()=>{if(config.elements.length)removeElement();},
+  vectors:()=>el("vectorsButton").click(),
+  slower:()=>setSpeed(speedSteps[Math.max(0,speedSteps.findIndex(x=>x>=config.speed-1e-3)-1)]),
+  faster:()=>setSpeed(speedSteps.find(x=>x>config.speed+1e-3)??2),
+  perfMenu:()=>el("perfMenu").togglePopover(),
   smaller:()=>refreshColors({radius:Math.max(1,(config.radius??4)-.5)}),
   larger:()=>refreshColors({radius:Math.min(12,(config.radius??4)+.5)}),
   symmetry:()=>refreshColors({symmetry:symmetryOrder[(symmetryOrder.indexOf(config.symmetry)+1)%symmetryOrder.length]}),
@@ -1230,7 +1370,11 @@ const shortcuts=[
   ["m","mediaPanel","Caméra et son"],
   ["mod+shift+backspace","resetMenu","Réinitialiser…"],
   ["v","moveTool","Outil Déplacer : éléments, maquette, soleil"],
-  ["mod+z","undo","Retirer l’élément choisi, sinon le dernier"],["backspace","undo",null],["delete","undo",null],
+  ["mod+z","undo","Annuler"],["mod+shift+z","redo","Rétablir"],["mod+y","redo",null],
+  ["delete","removeElement","Supprimer l’élément choisi, sinon le dernier posé"],["backspace","removeElement",null],
+  ["a","vectors","Flèches de direction du courant"],
+  ["-","slower","Ralentir le temps"],["+","faster","Accélérer le temps"],["=","faster",null],["shift++","faster",null],
+  ["mod+shift+g","perfMenu","Rendu et performances (compteur IPS)"],
   ["[","smaller","Pinceau plus petit"],["]","larger","Pinceau plus grand"],
   ["y","symmetry","Symétrie suivante"],
   ["i","hue","Teinte cyclique"],
@@ -1316,7 +1460,7 @@ el("resetEverything").onclick=()=>{
   // The look a new profile starts on.
   el("looks").value="silk";el("looks").dispatchEvent(new Event("change"));
   if(paused)toggle();
-  showTake();drawMarks();bridge.haptic("impact","medium");
+  showTake();drawMarks();forgetEdits();bridge.haptic("impact","medium");
 };
 // Liquid glass behind the menus, or opaque panels that spare the GPU the blur.
 const glassKey="sillage.glass.v1";
@@ -1368,9 +1512,11 @@ function failure(message){
   document.querySelectorAll("button:not(#creditsButton, #credits button),input,select").forEach(control=>control.disabled=true);
   window.nsh?.postMessage("Erreur WebGPU");
 }
+let lastEditCheck=0;
 async function tick(now){
   if(failed)return;
   try{
+    if(now-lastEditCheck>280){lastEditCheck=now;commitEdit();}
     if(experiment&&!secondarySolver)secondarySolver=await makeSolver(secondary,failure);
     if(!paused||dirty||reset||take.playing){
       let dt=reset?0:stepOnce?1/60:paused?0:Math.min((now-(previous||now-16.67))/1000,1/30)*config.speed;
@@ -1379,7 +1525,7 @@ async function tick(now){
       if(now-lastInput>70){config.brush[2]=0;config.brush[3]=0;}
       config.contacts=[...touches.values()];
       for(const touch of config.contacts)if(now-touch.at>70)touch.force=[0,0];
-      advanceJets(dt);advanceStir(dt);advanceWander(dt);
+      advanceJets(dt);advanceStir(dt);advanceWander(dt);advanceWaves(dt);
       const sound=audio.sample(dt);
       if(sound.onset && config.audioBursts && dt>0 && !take.playing)burst(2+Math.round(3*sound.bass),120+160*sound.bass);
       let overrides=audioModulation(config,sound);
@@ -1442,10 +1588,12 @@ async function tick(now){
     if(!paused)frames++;
     if(now-windowStart>=800){
       el("fps").textContent=paused?"— IPS":Math.round(frames*1000/(now-windowStart))+" IPS";
+      el("perfFps").textContent=paused?"pause":String(Math.round(frames*1000/(now-windowStart)));
       const gpu=solver.getGpuTiming?.();
       if(gpu?.supported && gpu.samples>0){
         el("qualityGpu").textContent=`${gpu.totalMs.toFixed(2)} ms / ${gpu.pressureMs.toFixed(2)} ms`;
-      }
+        el("perfGpu").textContent=`${gpu.totalMs.toFixed(2)} ms`;
+      }else if(!gpu?.supported)el("perfGpu").textContent="non mesuré";
       if(take.playing||take.recording)showTake();
       renderAero();
       if(recording){const t=Math.floor((now-recording.started)/1000);el("recTime").textContent=Math.floor(t/60)+":"+String(t%60).padStart(2,"0");}
@@ -1456,7 +1604,7 @@ async function tick(now){
 }
 try{
   solver=await makeSolver(canvas,failure);
-  document.querySelector(".engine").title=solver.adapter;
+  document.querySelector(".engine").title=solver.adapter;el("perfAdapter").textContent=solver.adapter;
   bridge.setGpuCapabilities(solver.gpuInfo);
   el("hdrNote").textContent=solver.hdrCapable()?"Écran HDR détecté : les hautes lumières dépassent le blanc SDR.":"Aucun écran HDR détecté : la sortie reste identique en SDR.";
   showTake();drawMarks();

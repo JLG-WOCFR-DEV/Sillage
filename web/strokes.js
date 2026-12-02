@@ -71,7 +71,7 @@ export function makeStrokeList() {
         pressure: config.pressure ?? 1, tilt: config.tilt ?? [0, 0], hue: 0, eraser: !!config.eraser, barrel: !!config.barrel });
     }
     (config.contacts ?? []).forEach((c, i) => gestures.push({ start: c.start, end: c.end, force: c.force,
-      pressure: c.pressure ?? 1, tilt: c.tilt ?? [0, 0], hue: (i + 1) * 2.1, eraser: !!c.eraser, barrel: !!c.barrel }));
+      pressure: c.pressure ?? 1, tilt: c.tilt ?? [0, 0], hue: c.hue ?? (i + 1) * 2.1, eraser: !!c.eraser, barrel: !!c.barrel }));
 
     const comb = config.tool === "comb";
     const tines = comb ? Math.max(2, Math.round(config.combTines ?? 7)) : 1;

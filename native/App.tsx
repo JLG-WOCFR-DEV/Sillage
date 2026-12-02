@@ -300,11 +300,24 @@ function App() {
           ]
         },
         {
+          // Ctrl/⌘ + Z stays with the page, so that text fields keep their own undo.
+          label: "Édition",
+          submenu: [
+            { label: "Annuler", onSelect: () => sendAction("undo") },
+            { label: "Rétablir", onSelect: () => sendAction("redo") },
+            { type: "separator" as const },
+            { label: "Supprimer l’élément choisi", onSelect: () => sendAction("removeElement") }
+          ]
+        },
+        {
           label: "Atelier",
           submenu: [
             { label: paused() ? "Reprendre" : "Mettre en pause", shortcut: "mod+p", onSelect: () => sendAction("toggle") },
             { label: "Brasser le fluide", shortcut: "mod+b", onSelect: () => sendAction("stir") },
             { label: "Recommencer la scène", shortcut: "mod+r", onSelect: () => sendAction("reset") },
+            { label: "Ralentir le temps", onSelect: () => sendAction("slower") },
+            { label: "Accélérer le temps", onSelect: () => sendAction("faster") },
+            { label: "Flèches de direction", onSelect: () => sendAction("vectors") },
             { label: "Réinitialiser…", onSelect: () => sendAction("resetMenu") },
             { label: "Outil Déplacer", onSelect: () => sendAction("moveTool") },
             { type: "separator" },
@@ -313,6 +326,7 @@ function App() {
             { type: "separator" },
             { label: "Réglages créatifs", onSelect: () => sendAction("settings") },
             { label: "Rendu et calcul", onSelect: () => sendAction("renderPanel") },
+            { label: "Rendu et performances (compteur IPS)…", onSelect: () => sendAction("perfMenu") },
             { label: "Caméra et son", onSelect: () => sendAction("mediaPanel") },
             { type: "separator" },
             { label: "Mode Zen", shortcut: "mod+shift+h", onSelect: () => sendAction("zen") }

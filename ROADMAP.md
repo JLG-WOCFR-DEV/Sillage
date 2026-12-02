@@ -54,6 +54,18 @@ Le menu natif gagne aussi un menu **Fichier** : PNG (Ctrl/⌘ S), copie (Ctrl/�
 | Exporter | Un menu remplace REC et PNG. Il regroupe l’image (PNG, copie, partage, fond transparent), la vidéo (qualité ×0,55, ×1 ou ×2 du débit, 30 ou 60 i/s, codec détecté) et le partage (lien, prise JSON). Une pastille REC affiche la durée. | `qa.mjs pixels`, `studio-check`, `studio-ui` et `neon-regression` passent. |
 | Réglages repliables | Chaque groupe devient un dossier repliable, dont l’état est mémorisé. Les curseurs tiennent sur une ligne (nom, piste remplie, valeur) et les cases sont des interrupteurs. Les réglages épars sont regroupés : Palette, Fond, Grains, Solveur, Appareil, Préréglages. | 22 dossiers. Aucun débordement à 390 px. |
 
+## Barre de lecture, historique, compteur IPS et choc des vagues (livré)
+
+| Lot | Livré | Vérification |
+| --- | --- | --- |
+| Choc des vagues | Nouvelle variation : à intervalle de 3,4 à 4,6 s, deux fronts de cinq jets courts partent des bords opposés et se percutent au centre. Chaque côté garde sa couleur : la teinte du contact (`hue`, nouveau champ facultatif transmis par `strokes.js` et enregistré par le studio) est calculée contre l’horloge du cycle d’encre. Vue Couleur, palette Houles, `colourPersistence: 1` pour que la couleur s’estompe avec l’encre. | Série de captures sur 20 s à 165 IPS : choc au centre, puis retour au noir entre deux houles. Vignette rendue au moment du choc. |
+| Barre du bas | Au centre : Annuler, Rétablir, Recommencer, Lecture (vert), Pause (rouge), vitesse du temps (×¼ à ×2, aimantée sur ×½, ×1, ×2), flèches de direction, Brasser, Réinitialiser…. Le titre de la scène se tronque pour laisser la place à la barre ; sous 1 000 px, la barre passe sur sa propre ligne. | CDP : pause → `#pause` rouge, lecture → `#play` vert ; vitesse ×0,5 → ×1 → ×2 ; flèches ON/OFF. Captures à 1 384, 1 584 et 390 px. |
+| Historique | Annuler et Rétablir couvrent les réglages, les éléments posés et les murs. L’état est échantillonné ; un réglage stable 0,4 s devient une étape, même fenêtre masquée. L’outil, la vitesse, les flèches et la qualité en sont exclus. Changer de scène ou de variation vide l’historique. Suppr et Retour arrière retirent l’élément choisi. | CDP : tourbillons 40 → 16, Annuler → 40, Rétablir → 16. Tout effacer, Annuler → l’élément revient. |
+| Compteur IPS | Le compteur ouvre un menu Rendu et calcul : profils, grille, pression, itérations, transport de la vitesse et temps GPU, reliés aux réglages du panneau. « EN DIRECT » n’est plus affiché (le texte reste pour les lecteurs d’écran). | CDP : profil Éco puis Équilibrée, grille 128 puis 320 via le menu. |
+| Exporter | Une icône seule en haut à droite ; le menu s’ouvre en dessous. | Position du menu sous le bouton, dans la fenêtre. |
+| Éléments | Le panneau Studio compte les éléments posés et nomme clairement ses boutons : Supprimer le dernier posé, Supprimer tous les éléments. | Capture du panneau. |
+| Natif | Menu Édition (Annuler, Rétablir, Supprimer l’élément choisi) ; Atelier gagne Ralentir, Accélérer, Flèches de direction et Rendu et performances. Ctrl/⌘ + Z reste à la page pour ne pas voler l’annulation des champs texte. | `nsh build` réussi. `qa pixels`, `studio-check`, `studio-ui`, `neon-regression` et `bridge-check` passent. |
+
 ## Préréglages illustrés, laboratoire on/off, menu des éléments (livré)
 
 | Lot | Livré | Vérification |

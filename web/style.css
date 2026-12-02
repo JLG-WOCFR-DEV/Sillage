@@ -388,11 +388,49 @@ body.solid-ui .glass:hover{background:#2c2d34}
 
 /* Playback, centred at the bottom */
 .playback{position:absolute;left:50%;bottom:0;translate:-50% 0;display:flex;gap:6px;pointer-events:auto}
-.stage .playback #pause{width:48px;background:#e7e8d8;color:#16171b;border-color:#fff;backdrop-filter:none}
-.stage .playback #pause:hover{background:#fff}
+.playback{gap:8px;align-items:center}
+.pb-group{display:flex;gap:4px}
+/* Play is green while the fluid runs, pause red while it is held. */
+.stage .playback :is(#play,#pause){backdrop-filter:none}
+.stage .playback #play[aria-pressed=true]{background:#2fcf6f;border-color:#8dffb8;color:#04230f;box-shadow:0 0 16px #2fcf6f55}
+.stage .playback #pause[aria-pressed=true]{background:#f0444c;border-color:#ff9da1;color:#fff;box-shadow:0 0 16px #f0444c55}
+.stage .playback :is(#play,#pause)[aria-pressed=true]:hover{filter:brightness(1.08)}
+.playback .glass:disabled{opacity:.38;cursor:default}
+#vectorsButton[aria-pressed=true]{border-color:#fff3a7a8;color:#fff3a7;box-shadow:0 0 0 1px #fff3a740}
+.speed-dial{gap:6px;padding:0 4px 0 10px}
+.speed-dial .icon{width:16px;height:16px;color:#c9ccc4}
+.speed-dial input{width:104px}
+.speed-out{min-width:44px;height:30px;padding:0 6px;border-radius:7px;background:none;font:600 12px var(--mono);color:var(--text)}
+.speed-out:hover{background:#ffffff14}.speed-out.off{color:#ffd166}
+#stir{gap:7px}
 #resetAllButton{gap:7px}#resetAllButton .icon{color:#ffc79a}
-@media(max-width:1100px){#resetAllButton .label{display:none}#resetAllButton{width:40px;padding:0}}
-@media(max-width:620px){.playback{position:static;translate:none;order:2}.bottom{flex-direction:row;flex-wrap:wrap;align-items:end}.scene-menu{flex-basis:100%}.transport{margin-left:auto;order:3}}
+@media(max-width:1440px){.playback :is(#stir,#resetAllButton) .label{display:none}.playback :is(#stir,#resetAllButton){width:40px;padding:0}}
+/* The scene title gives way to the centred bar (its half width comes from app.js). */
+@media(min-width:1001px){.scene-menu{min-width:0;max-width:calc(50% - var(--pb-half,330px) - 16px)}#sceneButton{max-width:100%}#sceneTitle{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:clamp(26px,2.7vw,50px)}}
+@media(max-width:1000px){.playback{position:static;translate:none;order:2;flex-wrap:wrap}.bottom{flex-direction:row;flex-wrap:wrap;align-items:end}.scene-menu{flex-basis:100%}}
+@media(max-width:480px){.playback{gap:5px}.pb-group{gap:3px}.playback .glass.square{width:36px}.speed-dial input{width:72px}.speed-dial .icon{display:none}.speed-dial{padding-left:8px}}
+
+/* FPS counter: a button that opens the render options */
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+button.monitor{min-height:28px;padding-block:0;padding-right:6px;border-top:0;border-right:0;border-bottom:0;border-radius:0 7px 7px 0;background:none;color:var(--text);cursor:pointer}
+button.monitor:hover,button.monitor:focus-visible{background:#ffffff12}
+.monitor .perf-profile{padding:2px 5px;border-radius:4px;background:#ffffff14;color:#c9ccc4;letter-spacing:.3px}
+.monitor .chevron{width:11px;height:11px;opacity:.65}
+@media(max-width:700px){.monitor .perf-profile{display:none}}
+.perf-menu{width:min(340px,calc(100vw - 24px))}
+.perf-head{display:flex;align-items:center;gap:12px;padding:8px 8px 10px;border-bottom:1px solid #ffffff1c;margin-bottom:4px}
+.perf-head>div{flex:1;min-width:0}.perf-head b{display:block;font-size:14px}
+.perf-head small{display:block;margin-top:3px;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.perf-stats{display:flex;gap:12px;margin:0}.perf-stats div{display:block;text-align:right}.perf-stats :is(dt,dd){display:block}
+.perf-stats dt{font:9px var(--mono);letter-spacing:1px;color:#9fa1a6}.perf-stats dd{margin:2px 0 0;font:600 12px var(--mono);white-space:nowrap}
+.perf-profiles{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;padding:2px 6px 8px}
+.perf-profiles button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:7px 4px;border-radius:8px;background:#ffffff0d;border:1px solid #ffffff1a;font-size:13px}
+.perf-profiles button small{font:10px var(--mono);color:#9fa1a6}
+.perf-profiles button[aria-pressed=true]{background:#fff3a71f;border-color:#fff3a7a8;color:#fff3a7}
+.perf-fields{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px;padding:0 6px 8px}
+.perf-fields h3{grid-column:1/-1;margin-inline:2px}
+.perf-fields label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted)}
+.perf-fields select{width:100%}
 
 /* Laboratory menu and banner */
 .lab-menu{width:min(380px,calc(100vw - 24px));max-height:min(74dvh,640px);overflow:auto}
@@ -442,3 +480,20 @@ body.solid-ui .element-menu{background:#16171d;border:1px solid #ffffff24}
 .orb{position:absolute;z-index:0;translate:-50% -50%;border-radius:50%;pointer-events:none;
   background:radial-gradient(circle at 66% 30%,#fff7e0 0 3.5%,#ffd9a0 5%,transparent 9%),radial-gradient(circle at 38% 32%,#8ea4cc 0,#3a4a70 28%,#141b30 62%,#05070d 100%);
   box-shadow:0 0 0 1.5px #7fd8ff66,0 0 18px #6fd0ff40,inset 0 -6px 14px #000d,inset 3px 4px 10px #b8ccf033,0 10px 26px #000c}
+/* Narrow windows: the top bar keeps every button on one line. */
+button.monitor{white-space:nowrap}
+@media(max-width:1000px){.playback{flex:1 1 100%;justify-content:center}}
+@media(max-width:480px){
+  .lab-state{font-size:0;width:8px;height:8px;min-width:0;padding:0;border-radius:50%}
+  .top-actions .glass.square{width:34px}.top-actions .top-menu{padding-inline:8px}
+  button.monitor .chevron{display:none}button.monitor{padding-right:4px}
+}
+@media(max-width:480px){
+  .topbar{gap:4px}.top-actions{gap:4px}
+  .top-actions #exportButton,.top-actions #creditsButton{width:30px}
+  .panel-switch :is(#settingsButton,#renderButton,#mediaButton){width:30px}
+  .top-actions #presetButton{width:32px;padding:0}
+  .top-actions #labButton{position:relative;width:34px;padding:0}
+  #labButton .lab-state{position:absolute;top:5px;right:5px}
+}
+.row-buttons.stacked{flex-direction:column}.row-buttons.stacked .glass{flex:none;width:100%;justify-content:flex-start;padding-inline:10px}
