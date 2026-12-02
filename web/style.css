@@ -147,3 +147,69 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 .cap-badges span{font:10px var(--mono);padding:3px 6px;border-radius:5px;background:#262832;border:1px solid #ffffff1c;color:#dce0d7}
 .cap-badges span.native{background:#233329;border-color:#88d6a255;color:#c9f2d5}
 .full-btn{width:100%;min-height:34px;font-size:12px;margin:4px 0 6px}
+
+/* Icons */
+.sprite{position:absolute;width:0;height:0;overflow:hidden}
+.icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.glass.square,.light.square{width:40px;padding:0}
+#creditsButton{width:40px}
+.lab-shortcut{gap:4px;padding-inline:10px}.lab-shortcut::after{content:none}.lab-shortcut .chevron{width:14px;height:14px;opacity:.7}
+#record .icon{color:#ff6b6b}#record.recording{background:#7a1f24;border-color:#ff8f8f80;width:auto;padding:0 12px;gap:6px;font:11px var(--mono)}#record.recording .icon{color:#fff}
+#stir{gap:7px}#stir .icon{width:20px;height:20px}
+@media(max-width:900px){.lab-shortcut .label{display:none}}
+@media(max-width:465px){#stir .label{display:none}#stir{width:40px;padding:0}}
+
+/* Section tabs: icons, with the active tab's name */
+.sections{display:flex}
+.sections button{display:flex;align-items:center;justify-content:center;gap:6px;flex:0 0 38px;min-height:32px;padding:0}
+.sections button span{display:none}
+.sections button[aria-pressed=true]{flex:1}.sections button[aria-pressed=true] span{display:inline}
+.sections button:not([aria-pressed=true]):hover{background:#ffffff12}
+
+/* Tool tiles in the panel */
+.tiles button{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 2px 6px;font-size:11px}
+.tiles .icon{width:20px;height:20px}
+.row-buttons .glass{gap:5px}.row-buttons .icon{width:15px;height:15px}
+#takeRecord .icon{color:#ff6b6b}.taking #takeRecord .icon{color:#fff}
+.full-btn{gap:7px}
+
+#settings footer button{display:inline-flex;align-items:center;gap:5px;background:none;font-size:12px;color:#c5c6c7;padding:4px 2px}
+#settings footer button:hover{color:#fff}#settings footer .icon{width:15px;height:15px}
+
+/* Floating tool dock */
+.dock{position:absolute;z-index:1;left:max(var(--pad),env(safe-area-inset-left));top:50%;translate:0 -50%;display:flex;flex-direction:column;gap:2px;padding:5px;border-radius:12px;background:var(--glass);border:1px solid var(--line);box-shadow:0 3px 22px #0003;backdrop-filter:blur(16px);max-height:calc(100% - 230px);overflow:auto;scrollbar-width:none}
+.dock button,.dock label{position:relative;display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:8px;background:none;cursor:pointer}
+.dock button:hover{background:#ffffff14}
+.dock button[aria-pressed=true]{background:#e7e8d8;color:#16171b}
+.dock hr{width:24px;margin:3px auto;border:0;border-top:1px solid var(--line)}
+.dock b{position:absolute;right:2px;bottom:1px;font:9px var(--mono);color:#d9dccf;pointer-events:none}
+.dock b:empty{display:none}
+#dockInk input{width:22px;height:22px;padding:0;border:0;background:none;cursor:pointer}
+#dockInk input::-webkit-color-swatch-wrapper{padding:0}#dockInk input::-webkit-color-swatch{border:2px solid #fff6;border-radius:50%}
+#dockInk input:disabled{opacity:.35;cursor:default}
+#dockHue[aria-pressed=true]{background:conic-gradient(from 90deg,#ff5d5d,#ffd35d,#7bff8a,#5dd8ff,#9d6bff,#ff5dc8,#ff5d5d);color:#111}
+.dock-menu{margin:0;inset:auto;position:fixed;padding:6px;border-radius:11px;background:var(--glass);border:1px solid var(--line);color:var(--text);backdrop-filter:blur(16px);box-shadow:0 6px 28px #0006;min-width:190px}
+.dock-menu button{display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px;border-radius:6px;background:none;font-size:13px;text-align:left}
+.dock-menu button b{width:24px;text-align:center;font:12px var(--mono);color:#d9dccf}
+.dock-menu button:hover,.dock-menu button[aria-pressed=true]{background:#39393f}
+#sizeMenu{padding:12px 14px;width:230px}#sizeMenu label{display:flex;justify-content:space-between;font-size:13px}#sizeMenu output{font:11px var(--mono);color:#c9ccc9}
+#sizeMenu p{margin:0;font-size:11px;color:var(--muted);line-height:1.4}
+
+/* Camera and spectrum monitors */
+#monitors{position:absolute;z-index:1;right:max(var(--pad),env(safe-area-inset-right));bottom:calc(var(--bottom) + 52px);display:flex;flex-direction:column;gap:8px;width:clamp(160px,17vw,220px);pointer-events:none}
+.monitor-card{margin:0;border-radius:11px;overflow:hidden;background:var(--glass);border:1px solid var(--line);box-shadow:0 3px 22px #0004;backdrop-filter:blur(16px);pointer-events:auto}
+.monitor-card figcaption{display:flex;align-items:center;gap:6px;padding:5px 4px 5px 9px;font:10px var(--mono);letter-spacing:.4px;color:#d6d8cf}
+.monitor-card figcaption span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.monitor-card figcaption .icon{width:13px;height:13px}
+.monitor-card .close{display:grid;place-items:center;width:22px;height:22px;padding:0;border-radius:5px}.monitor-card .close:hover{background:#ffffff1a}
+#cameraView canvas{display:block;width:100%;height:auto;aspect-ratio:16/10;cursor:default}
+#spectrum{display:block;width:100%;height:48px;cursor:default}
+.zen .dock,.zen #monitors{display:none}
+@media(max-width:620px){.dock{top:auto;bottom:auto;top:calc(var(--top) + 54px);translate:none;max-height:calc(100% - var(--top) - 260px);padding:3px}.dock button,.dock label{width:34px;height:34px}#monitors{bottom:auto;top:calc(var(--top) + 54px);width:150px}}
+#stir .label{font-size:13px}
+/* Keep the monitors beside the settings panel when it is open. */
+body:has(#settings:not([hidden])) #monitors{right:calc(max(var(--pad),env(safe-area-inset-right)) + min(326px,100% - var(--pad)*2) + 10px)}
+@media(max-width:820px){body:has(#settings:not([hidden])) #monitors{display:none}}
+.row-buttons{flex-wrap:wrap}.row-buttons .glass{flex:1 1 0;min-width:0;white-space:nowrap}
+.panel-scroll{overflow-x:hidden}
+.dock button[aria-pressed=true] b{color:#16171b}

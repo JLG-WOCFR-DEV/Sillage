@@ -7,7 +7,7 @@ export function makeAudio() {
   const state = { bass: 0, mid: 0, high: 0, level: 0, onset: false, active: false, label: "" };
   function connect(node, audible) {
     analyser = context.createAnalyser();
-    analyser.fftSize = 1024; analyser.smoothingTimeConstant = .5;
+    analyser.fftSize = 4096; analyser.smoothingTimeConstant = .5;
     node.connect(analyser);
     if (audible) analyser.connect(context.destination);
     bins = new Uint8Array(analyser.frequencyBinCount);
@@ -75,7 +75,20 @@ export function makeAudio() {
     average += (bass - average) * (1 - Math.exp(-Math.max(dt, 1 / 120) * 2.2));
     return state;
   }
-  return { useFile, useMicrophone, useSystemAudio, stop, sample, state, set onEnded(fn) { onEnded = fn; },
+  // Log-spaced bar heights (0–1) from 30 Hz to 16 kHz, for the spectrum display.
+  function spectrum(count) {
+    const out = new Float32Array(count);
+    if (!analyser) return out;
+    const hz = context.sampleRate / analyser.fftSize;
+    for (let k = 0; k < count; k++) {
+      const low = 40 * Math.pow(16000 / 40, k / count), high = 40 * Math.pow(16000 / 40, (k + 1) / count);
+      let peak = 0;
+      for (let i = Math.max(1, Math.floor(low / hz)); i <= Math.min(bins.length - 1, Math.ceil(high / hz)); i++) peak = Math.max(peak, bins[i]);
+      out[k] = peak / 255;
+    }
+    return out;
+  }
+  return { useFile, useMicrophone, useSystemAudio, stop, sample, spectrum, state, set onEnded(fn) { onEnded = fn; },
     systemAudioAvailable: () => !!navigator.mediaDevices?.getDisplayMedia && !/android|iphone|ipad/i.test(navigator.userAgent) };
 }
 
@@ -151,7 +164,8 @@ export async function startCamera() {
       context.drawImage(video, (320 - w * s) / 2, (200 - h * s) / 2, w * s, h * s);
       return canvas;
     },
-    stop() { stream.getTracks().forEach(track => track.stop()); video.srcObject = null; }
+    canvas,
+    stop() { stream.getTracks().forEach(track => track.stop()); video.srcObject = null; canvas.remove(); }
   };
 }
 

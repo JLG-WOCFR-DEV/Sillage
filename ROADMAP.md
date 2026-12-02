@@ -34,6 +34,16 @@ Native Shell 0.7.2 expose `<Window>` dans `nsh/desktop`. La fenêtre native masq
 
 Le menu natif gagne aussi un menu **Fichier** : PNG (Ctrl/⌘ S), copie (Ctrl/⌘ ⇧ C), partage sur macOS (⌘ ⇧ S) et enregistrement vidéo (Ctrl/⌘ ⇧ R).
 
+## Interface compacte et moniteurs (livré)
+
+| Lot | Livré | Vérification |
+| --- | --- | --- |
+| Icônes | Jeu d’icônes SVG en ligne (`<symbol>` dans `index.html`). Laboratoire, Réglages, REC, PNG, pas à pas, recommencer et pause deviennent des boutons carrés à infobulle. Les onglets des réglages n’affichent que leur icône, sauf l’onglet actif. Les tuiles d’outils, les boutons du son et des prises, et le pied du panneau reçoivent aussi des icônes. | `studio-ui.mjs`, `qa.mjs mobile` : aucun débordement à 390 px. |
+| Barre d’outils | Dock vertical sur la toile : pinceau, peigne, vortex, trou noir, jet, source, mur et gomme. Il propose aussi un menu de symétrie avec un badge (×3, ×6…), un réglage de taille, la couleur du pigment, la teinte cyclique et l’annulation du dernier élément. Les boutons partagent `data-tool` avec le panneau, qui reste synchronisé. | Choisir ×6 dans le menu change la symétrie du panneau et le badge du dock. |
+| Fenêtre caméra | L’image 320 × 200 que lit le flot optique s’affiche en miroir dans une carte au-dessus des commandes. La carte se décale quand les réglages sont ouverts. | Chrome avec caméra simulée : la mire s’affiche et le flux pousse le fluide. |
+| Spectre audio | 40 bandes logarithmiques de 40 Hz à 16 kHz avec crêtes retombantes. Les basses sont chaudes, les médiums cyan, les aigus roses. La FFT passe à 4096 points, soit 11 Hz par case. | Accord synthétique de test : basses, médiums et aigus apparaissent séparément. |
+| Bain moussant | Mode de traceurs 4 : grains passifs posés sur une grille régulière, sans fin de vie, en mélange additif, colorés du violet au bleu azur puis au blanc selon la vitesse. Le buffer passe de 200 000 à 1 048 576 traceurs seulement à la demande. La variation **Bain moussant** l’associe à la vue Fumée et à une encre atténuée. | 1 048 576 grains à 165 i/s sur RTX. Les tests `pixels`, `studio-check` et `neon-regression` passent. |
+
 ## Lot réservé à neon · Obstacles solides et soufflerie (livré)
 
 1. **Référence sans obstacle et instrumentation GPU** — Instrumentation matérielle WebGPU `timestamp-query` (calcul, pression, total) et lecture des champs (`solver.inspect()`) sur pas fixe `dt = 1/60 s` :

@@ -70,6 +70,7 @@ function formatted(value,unit){
   return value.toLocaleString("fr-FR")+unit;
 }
 
+const maxGrains=1048576;
 export function setupSettings(config,onChange,onPresetScene){
   const defaults={
     quality:innerWidth<600?"eco":"standard",palette:"scene",auto:true,mode:0,particles:0,particleColor:0,
@@ -85,7 +86,7 @@ export function setupSettings(config,onChange,onPresetScene){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
   const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts"];
-  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3]};
+  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text"],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -124,7 +125,7 @@ export function setupSettings(config,onChange,onPresetScene){
     if(tools.includes(saved.tool)) config.tool=saved.tool;
     if(/^#[0-9a-f]{6}$/i.test(saved.inkColor))config.inkColor=saved.inkColor;
     if(typeof saved.obstacleText==="string" && saved.obstacleText.trim()) config.obstacleText=saved.obstacleText.slice(0,18);
-    if(Number.isInteger(saved.particles))config.particles=Math.max(0,Math.min(200000,saved.particles));
+    if(Number.isInteger(saved.particles))config.particles=Math.max(0,Math.min(maxGrains,saved.particles));
     if(/^#[0-9a-f]{6}$/i.test(saved.background))config.background=saved.background;
     if(Array.isArray(saved.custom)&&saved.custom.length===8&&saved.custom.every(c=>/^#[0-9a-f]{6}$/i.test(c))) custom=saved.custom;
   }
@@ -219,7 +220,8 @@ export function setupSettings(config,onChange,onPresetScene){
   }
   el("background").oninput=e=>{config.background=e.target.value;onChange();};el("background").onchange=save;
   el("inkColor").oninput=e=>{config.inkColor=e.target.value;onChange();};el("inkColor").onchange=save;
-  function setCount(n){config.particles=Math.trunc(Math.max(0,Math.min(200000,n||0)));sync();save();}
+  function setCount(n){config.particles=Math.trunc(Math.max(0,Math.min(maxGrains,n||0)));sync();save();}
+
   el("particles").onchange=e=>setCount(e.target.valueAsNumber);
   el("particleSlider").oninput=e=>setCount(e.target.valueAsNumber);
   for(const b of document.querySelectorAll("[data-count]"))b.onclick=()=>setCount(Number(b.dataset.count));

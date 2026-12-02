@@ -31,9 +31,11 @@ L’onglet **Studio** des réglages regroupe les outils de création.
 | Symétrie | Miroir, radiale × 3, 4, 6 ou 8 et kaléidoscope × 12. Chaque copie reçoit la vitesse du geste tournée avec elle |
 | Vortex, Trou noir, Jet, Source | Cliquer pose un élément permanent. Glisser règle la taille et le sens d’un vortex, ou la direction d’un jet et d’une source. Le trou noir avale l’encre. Retour arrière retire le dernier élément |
 | Couleur transportée | Les vues **Aquarelle** et **Couleur** transportent une vraie couleur. Les pigments se mélangent par absorption, comme des encres. Une image déposée sur la toile devient de la peinture que le fluide emporte et que l’encre réfracte |
-| Son | Un fichier audio, le micro ou, sur Windows et macOS, le son du système module les tourbillons, le débit, la lumière et la palette. Les attaques de basse peuvent lancer des salves |
+| Son | Un fichier audio, le micro ou, sur Windows et macOS, le son du système module les tourbillons, le débit, la lumière et la palette. Les attaques de basse peuvent lancer des salves. Pendant l’écoute, un spectre de 40 bandes s’affiche au-dessus des commandes |
 | Gestes enregistrés | **Enregistrer** repart d’une scène réinitialisée et note chaque pas de temps. **Rejouer** reproduit le même fluide à l’identique. Une prise s’exporte et s’importe en JSON |
-| Caméra | Expérimental. Le flot optique de la webcam pousse le fluide. L’image reste sur l’appareil |
+| Caméra | Expérimental. Le flot optique de la webcam pousse le fluide. Une petite fenêtre montre l’image analysée, en miroir. L’image reste sur l’appareil |
+
+La barre d’outils à gauche de la toile donne accès au pinceau, au peigne, aux éléments, aux murs, à la symétrie, à la taille du pinceau, à la couleur du pigment et à la teinte cyclique, sans ouvrir les réglages. La variation **Bain moussant**, inspirée de GPU Fluid Experiments de haxiomic, lâche un million de grains sur une grille régulière. Le courant les serre en filaments de mousse violette et cyan.
 
 Un nouveau profil démarre sur **Soie irisée**. Le nom de la scène en bas à gauche donne accès aux trois scènes et aux variations **Poussière boréale**, **Soie irisée**, **Encre sur papier** et **Plasma spectral**. Le bouton **Laboratoire** en haut de la fenêtre ouvre directement les expériences. **Scène libre** permet de revenir à l’atelier.
 

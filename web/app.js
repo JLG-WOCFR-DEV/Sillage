@@ -39,10 +39,15 @@ function syncHostState(){
     recording: !!recording
   });
 }
+// Swaps a button's icon (and optional visible text) from the SVG sprite.
+function setIcon(button,icon,text=""){
+  button.innerHTML='<svg class="icon" aria-hidden="true"><use href="#i-'+icon+'"/></svg>'+(text?"<span>"+text+"</span>":"");
+}
 function showState(){
   el("state").textContent=paused?"EN PAUSE":"EN DIRECT";
-  el("pause").textContent=paused?"▶  Reprendre":"Ⅱ   Pause";
+  setIcon(el("pause"),paused?"play":"pause");
   el("pause").setAttribute("aria-label",paused?"Reprendre":"Mettre en pause");
+  el("pause").title=paused?"Reprendre (Espace)":"Pause (Espace)";
   document.body.classList.toggle("paused",paused);el("step").hidden=!paused;
   syncHostState();
 }
@@ -151,7 +156,37 @@ let pendingShareImage = false;
 probeHardwareVideo().then(info => bridge.setMediaCapabilities({ hardwareVideo: info, systemAudio: audio.systemAudioAvailable() }));
 let pendingCopyImage = false;
 el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
-const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
+const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
+
+// Floating tool dock: tools, symmetry, brush size, ink colour, undo. Tool
+// buttons share [data-tool] with the panel, so settings.js highlights both.
+function syncDock(){
+  const symmetryBadges={none:"",mirror:"⇋",r3:"×3",r4:"×4",r6:"×6",r8:"×8",k6:"✳"};
+  el("dockSymmetryBadge").textContent=symmetryBadges[config.symmetry]??"";
+  el("dockSymmetry").setAttribute("aria-pressed",String(config.symmetry!=="none"));
+  for(const b of document.querySelectorAll("[data-symmetry]"))b.setAttribute("aria-pressed",String(b.dataset.symmetry===config.symmetry));
+  const radius=config.radius??4;
+  el("dockSizeBadge").textContent=String(radius).replace(".",",");
+  el("dockRadius").value=radius;el("dockRadiusValue").value=String(radius).replace(".",",")+" %";
+  el("dockInkColor").value=config.inkColor??"#d24a2c";el("dockInkColor").disabled=config.inkCycle!==false;
+  el("dockHue").setAttribute("aria-pressed",String(config.inkCycle!==false));
+  el("dockUndo").hidden=!config.elements?.length;
+}
+for(const menu of [el("symmetryMenu"),el("sizeMenu")]){
+  // Popovers open beside the dock button that toggles them.
+  menu.addEventListener("toggle",e=>{
+    if(e.newState!=="open")return;
+    const anchor=document.querySelector(`[popovertarget="${menu.id}"]`).getBoundingClientRect();
+    const top=Math.min(anchor.top,innerHeight-menu.offsetHeight-8);
+    menu.style.left=anchor.right+8+"px";menu.style.top=Math.max(8,top)+"px";
+  });
+}
+for(const button of document.querySelectorAll("[data-symmetry]"))button.onclick=()=>{refreshColors({symmetry:button.dataset.symmetry});el("symmetryMenu").hidePopover();};
+el("dockRadius").oninput=e=>refreshColors({radius:e.target.valueAsNumber});
+el("dockInkColor").oninput=e=>refreshColors({inkColor:e.target.value});
+el("dockHue").onclick=()=>refreshColors({inkCycle:config.inkCycle===false});
+el("dockUndo").onclick=()=>el("undoElement").click();
+syncDock();
 const scenes=el("scenes");
 const navigationKey="sillage.atelier.scene.v1";
 let appearance=null, baseValues={};
@@ -205,6 +240,8 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
       const {name,scene,...style}=item;
       baseValues=Object.fromEntries(Object.keys(style).map(key=>[key,config[key]]));
       appearance=select.value;
+      // A million foam grains is too much for the economy profile.
+      if(select.value==="foam" && config.quality==="eco")style.particles=262144;
       refreshColors({...style,scene,buoyancy:scene===2?37:0});
     }else{
       leaveLook();el("looks").value="";setExperiment(item);refreshColors({});
@@ -255,14 +292,14 @@ el("record").onclick=()=>{
     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
     recorder.onstop=()=>{
       stream.getTracks().forEach(track=>track.stop());
-      recording=null;el("record").textContent="REC";syncHostState();
+      recording=null;setIcon(el("record"),"rec");el("record").classList.remove("recording");el("record").title="Enregistrer une vidéo";syncHostState();
       if(!chunks.length)return;
       const link=document.createElement("a");
       link.href=URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType}));
       link.download="Sillage."+ (recorder.mimeType.includes("mp4")?"mp4":"webm");
       link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
     };
-    recorder.start(1000);recording={target,recorder};el("record").textContent="■ REC";syncHostState();dirty=true;
+    recorder.start(1000);recording={target,recorder};setIcon(el("record"),"stop","REC");el("record").classList.add("recording");el("record").title="Arrêter l’enregistrement";syncHostState();dirty=true;
   }catch(error){stream.getTracks().forEach(track=>track.stop());window.alert(error.message);}
 };
 function exportFrame(){
@@ -424,6 +461,7 @@ function commitElement(){
   config.elements=[...config.elements,element].slice(-maxElements);dirty=true;
 }
 function drawMarks(){
+  syncDock();
   const brush=Math.max(.01,(config.radius??4)/100),box=canvas.getBoundingClientRect();
   const scale=box.height/Math.min(1,1.6/(box.width/box.height));
   const items=[...config.elements,...(placing?[{...draftElement(),draft:true}]:[])];
@@ -466,6 +504,8 @@ window.addEventListener("drop",e=>{
 const audio=makeAudio();
 function showAudio(message){
   el("audioStop").hidden=!audio.state.active;
+  el("audioMonitor").hidden=!audio.state.active;
+  el("audioMonitorLabel").textContent=audio.state.label||"Son";
   el("audioStatus").textContent=message ?? (audio.state.active?"À l’écoute · "+audio.state.label:"Les basses gonflent les tourbillons, les médiums le débit des jets, les aigus font tourner la palette.");
 }
 el("audioFileButton").onclick=()=>el("audioFile").click();
@@ -476,7 +516,24 @@ el("audioFile").onchange=async e=>{
 el("microphone").onclick=async()=>{
   try{await audio.useMicrophone();showAudio();}catch(error){audio.stop();showAudio("Micro indisponible : "+error.message);}
 };
-el("audioStop").onclick=()=>{audio.stop();showAudio();};
+el("audioStop").onclick=el("audioClose").onclick=()=>{audio.stop();showAudio();};
+// Spectrum: 40 log-spaced bars, bass warm, mids cyan, highs pink, with falling peaks.
+const spectrumCanvas=el("spectrum"),spectrumContext=spectrumCanvas.getContext("2d");
+const spectrumPeaks=new Float32Array(40);
+function drawSpectrum(dt){
+  const bars=audio.spectrum(40),w=spectrumCanvas.width,h=spectrumCanvas.height,gap=3,bw=(w-gap*39)/40;
+  spectrumContext.clearRect(0,0,w,h);
+  for(let k=0;k<40;k++){
+    const v=Math.pow(bars[k],1.4);
+    spectrumPeaks[k]=Math.max(v,spectrumPeaks[k]-dt*.9);
+    const t=k/39,hue=t<.3?18+60*t:t<.7?190:320+20*(t-.7)/.3;
+    const x=k*(bw+gap),bh=Math.max(2,v*(h-6));
+    spectrumContext.fillStyle=`hsl(${hue} 85% ${52+20*v}%)`;
+    spectrumContext.fillRect(x,h-bh,bw,bh);
+    spectrumContext.fillStyle="#f2f0e6cc";
+    spectrumContext.fillRect(x,h-4-spectrumPeaks[k]*(h-6),bw,2);
+  }
+}
 el("systemAudio").hidden=!audio.systemAudioAvailable();
 el("systemAudio").onclick=async()=>{
   try{await audio.useSystemAudio();showAudio();}catch(error){audio.stop();showAudio("Son du système indisponible : "+error.message);}
@@ -487,21 +544,28 @@ audio.onEnded=()=>showAudio();
 let camera=null;
 el("camera").onchange=async e=>{
   if(e.target.checked){
-    try{camera=await startCamera();config.camera=true;el("cameraStatus").textContent="Caméra active. Bougez lentement devant l’objectif.";}
+    try{
+      camera=await startCamera();config.camera=true;el("cameraStatus").textContent="Caméra active. Bougez lentement devant l’objectif.";
+      el("cameraView").replaceChildren(camera.canvas);el("cameraMonitor").hidden=false;
+    }
     catch(error){e.target.checked=false;el("cameraStatus").textContent="Caméra indisponible : "+error.message;}
   }else{
-    camera?.stop();camera=null;config.camera=false;solver?.setCamera(null);
+    camera?.stop();camera=null;config.camera=false;solver?.setCamera(null);el("cameraMonitor").hidden=true;
     el("cameraStatus").textContent="Vos mouvements devant la caméra poussent le fluide. L’image reste sur cet appareil.";
   }
   dirty=true;
 };
 
+// Bubble bath (after haxiomic's GPU Fluid Experiments) is a full look: dark smoke, foam grains.
+el("foamPreset").onclick=()=>{el("looks").value="foam";el("looks").dispatchEvent(new Event("change"));};
+el("cameraClose").onclick=()=>{el("camera").checked=false;el("camera").dispatchEvent(new Event("change"));};
+
 // Gesture takes: timestamped inputs, replayed step by step from a reset.
 const take=makeGestureTake();
 let lastTake=null, replayElements=null;
 function showTake(){
-  el("takeRecord").textContent=take.recording?"■ Arrêter":"● Enregistrer";
-  el("takePlay").textContent=take.playing?"■ Arrêter":"▶ Rejouer";
+  setIcon(el("takeRecord"),take.recording?"stop":"rec",take.recording?"Arrêter":"Enregistrer");
+  setIcon(el("takePlay"),take.playing?"stop":"play",take.playing?"Arrêter":"Rejouer");
   el("takePlay").disabled=!lastTake && !take.playing;el("takeExport").disabled=!lastTake;
   document.body.classList.toggle("taking",take.recording);
   const frames=lastTake?.frames??[];
@@ -593,8 +657,9 @@ el("share").onclick=async()=>{
   url.hash=new URLSearchParams({atelier:JSON.stringify({scene:config.scene,lab:el("experiment").value,values:refreshColors.snapshot()})});
   try{
     const res=await bridge.shareLink({title:"Sillage — "+el("sceneTitle").textContent,text:"Réglages Sillage",url:url.href});
-    el("share").textContent=res?.action==="shared"?"Partagé":"Lien copié";
-    setTimeout(()=>el("share").textContent="Lien",1800);
+    const label=el("share").querySelector("span");
+    label.textContent=res?.action==="shared"?"Partagé":"Lien copié";
+    setTimeout(()=>label.textContent="Lien",1800);
   }
   catch{window.prompt("Copier le lien vers ces réglages",url.href);}
 };
@@ -651,6 +716,7 @@ async function tick(now){
       take.capture(live,dt,take.playing?null:audioModulation(config,sound));
       if(camera){const frame=camera.grab();if(frame)solver.setCamera(frame);}
       if(sound.active){
+        drawSpectrum(dt||1/60);
         el("meterBass").style.width=Math.round(sound.bass*100)+"%";el("meterMid").style.width=Math.round(sound.mid*100)+"%";el("meterHigh").style.width=Math.round(sound.high*100)+"%";
       }
       if(experiment){

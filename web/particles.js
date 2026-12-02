@@ -1,10 +1,12 @@
-export const maxParticles=200000;
+export const maxParticles=1048576;
+// Below this the buffer stays small; the foam look asks for up to a million grains.
+const baseCapacity=200000;
 
 const shaderCode=`
 struct Params {
   time:vec4f, // step, sim time, active count, first index to initialize
   view:vec4f, // viewport pixels, marker radius in pixels, trail duration
-  style:vec4f, // opacity, palette phase, coloring mode, density masking
+  style:vec4f, // opacity, palette phase, coloring mode (4 = foam), density masking
   bounds:vec4f, // tunnel (0/1), solidActive (0/1), inflow (ref-cells/s), solidEdited (0/1)
   colors:array<vec4f,8>,
 }
@@ -55,8 +57,18 @@ fn spawnFluidPos(seed:u32, atInlet:bool)->vec2f{
  if(needsInit){
    let atInlet=tunnel && i<u32(cfg.time.w);
    t.pos=spawnFluidPos(seed,atInlet);
+   t.life=7.0+15.0*hash(seed+813u);
+   // Foam: grains start on an even lattice and never expire, so the flow
+   // gathers them into filaments and leaves bubble-like voids between them.
+   if(cfg.style.z==4 && !atInlet){
+     let n=u32(cfg.time.z);let cols=u32(ceil(sqrt(f32(n)*1.6)));let rows=(n+cols-1u)/cols;
+     let jitter=vec2f(hash(i*3u+7u),hash(i*3u+11u))-.5;
+     let lattice=(vec2f(f32(i%cols),f32(i/cols))+.5+.35*jitter)/vec2f(f32(cols),f32(rows));
+     if(!hasSolid || sampleSolid(lattice).g>margin){t.pos=lattice;}
+     t.life=1e9;
+   }
    for(var k=0;k<4;k++){t.history[k]=t.pos;}
-   t.clock=0;t.life=7.0+15.0*hash(seed+813u);
+   t.clock=0;
  }else if(dt>0){
    t.clock+=dt;t.life-=dt;
    if(t.clock>=max(.015,cfg.view.w*.10)){
@@ -67,7 +79,7 @@ fn spawnFluidPos(seed:u32, atInlet:bool)->vec2f{
    if(tunnel && nextPos.x>=0.996){
      t.pos=spawnFluidPos(seed+517u,true);
      for(var k=0;k<4;k++){t.history[k]=t.pos;}
-     t.clock=0;t.life=7.0+15.0*hash(seed+813u);
+     t.clock=0;t.life=select(7.0+15.0*hash(seed+813u),1e9,cfg.style.z==4);
    }else{
      t.pos=clamp(nextPos,vec2f(.0005),vec2f(.9995));
    }
@@ -108,14 +120,21 @@ struct Sprite { @builtin(position) pos:vec4f, @location(0) uv:vec2f,@location(1)
  if(cfg.view.w>0){b=t.history[seg];if(seg>0u){a=t.history[seg-1u];}}
  let delta=(a-b)*cfg.view.xy/scale;
  let axis=select(vec2f(1,0),delta/max(length(delta),.00001),length(delta)>.001);
- let radius=cfg.view.z*(.6+.8*hash(i+79u))*mix(1.0,.25,f32(seg)/3.0);
+ let foam=cfg.style.z==4;
+ let radius=select(cfg.view.z*(.6+.8*hash(i+79u)),cfg.view.z*.55,foam)*mix(1.0,.25,f32(seg)/3.0);
  let px=(a+b)*.5+(axis*corner.x*(.5*length(delta)+radius)+vec2f(-axis.y,axis.x)*corner.y*radius)*scale/cfg.view.xy;
  let ndc=(px-.5)*vec2f(2,-2)/scale;
  let u=fract(hash(i+31u)+cfg.style.y)*8.0;let idx=u32(u);
  var color=mix(cfg.colors[idx].rgb,cfg.colors[(idx+1u)%8u].rgb,fract(u));
  if(cfg.style.z==1){color=vec3f(1,.95,.81);}if(cfg.style.z==2){color=vec3f(.13,.16,.22);}
  if(cfg.style.z==3){let heat=smoothstep(.02,.42,t.speed);color=mix(vec3f(.55,.025,.002),vec3f(3.2,1.35,.14),heat);}
- let fade=(1.0-f32(seg)*.23)*mix(1.0,smoothstep(.02,.84,t.ink),cfg.style.w);
+ if(foam){
+   // Soap foam: slow grains glow violet, fast ones turn azure, the fastest froth white.
+   let x=smoothstep(.0,.34,t.speed);
+   color=mix(vec3f(.17,.03,.21),vec3f(.06,.46,1.0),x)+vec3f(.8,.93,1.0)*x*x*x*.35;
+   color*=.8+.4*hash(i+5u);
+ }
+ let fade=(1.0-f32(seg)*.23)*select(mix(1.0,smoothstep(.02,.84,t.ink),cfg.style.w),1.0,foam);
  return Sprite(vec4f(ndc,0,1),corner,vec4f(color,cfg.style.x*fade*min(t.life*4.0,1.0)));
 }
 @fragment fn paint(s:Sprite)->@location(0) vec4f{
@@ -144,20 +163,26 @@ export async function makeTracers(device,format) {
   const params=device.createBuffer({size:192,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const sampler=device.createSampler({minFilter:"linear",magFilter:"linear"});
   const data=new Float32Array(48);
-  let buffer,renderGroups=new Map(),groups=new WeakMap(),count=0,vertices=6,lastSolid=null;
+  let buffer,renderGroups=new Map(),groups=new WeakMap(),count=0,vertices=6,lastSolid=null,capacity=0,lastFoam=false;
   function update(pass,velocity,ink,solidView,config,dt,time,reset,canvas,colors,solidActive,solidChanged){
-    const previous=count;
+    let previous=count;
     count=Math.min(maxParticles,Math.max(0,Math.floor(config.particles??0)));
     if(!count)return;
-    if(!buffer){
-      buffer=device.createBuffer({label:"positions et historique des traceurs",size:maxParticles*56,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+    // The foam lattice depends on the count: rebuild it whenever either changes.
+    const foam=config.particleColor===4;
+    if(foam!==lastFoam||(foam&&count!==previous)){previous=0;lastFoam=foam;}
+    if(!buffer||count>capacity){
+      // The old buffer may still be referenced by this frame's encoder: let GC reclaim it.
+      previous=0;renderGroups=new Map();groups=new WeakMap();
+      capacity=count>baseCapacity?maxParticles:baseCapacity;
+      buffer=device.createBuffer({label:"positions et historique des traceurs",size:capacity*56,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
       for(const pipeline of [render,embers]){
         renderGroups.set(pipeline,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
           {binding:0,resource:{buffer:params}},{binding:4,resource:{buffer}}]}));
       }
     }
     if(solidView!==lastSolid){groups=new WeakMap();lastSolid=solidView;}
-    activePipeline=config.particleColor===3?embers:render;
+    activePipeline=config.particleColor===3||foam?embers:render;
     const trail=config.trail??0;
     vertices=trail>0?24:6;
     data.set([dt,time,count,reset?0:previous,canvas.width,canvas.height,(config.particleSize??1.25)*canvas.width/(canvas.clientWidth||canvas.width),
@@ -165,7 +190,7 @@ export async function makeTracers(device,format) {
       config.tunnel?1:0,solidActive?1:0,config.inflow??70,solidChanged?1:0]);
     data.set(colors,16);
     device.queue.writeBuffer(params,0,data);
-    if(dt===0&&!reset&&!solidChanged&&count<=previous)return;
+    if(dt===0&&!reset&&!solidChanged&&count<=previous&&previous>0)return;
     if(!groups.has(velocity))groups.set(velocity,new WeakMap());
     const inkGroups=groups.get(velocity);
     if(!inkGroups.has(ink))inkGroups.set(ink,device.createBindGroup({layout:compute.getBindGroupLayout(0),entries:[
