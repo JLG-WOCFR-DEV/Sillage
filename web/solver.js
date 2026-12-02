@@ -15,7 +15,11 @@ export const palettes = {
   ember:["#080212","#420531","#a6072b","#fa260e","#ff820e","#ffde66","#ff853d","#570e29"],
   orchid:["#140d29","#3a1980","#8b46b6","#ff82c0","#ffd8c1","#ffae72","#b84782","#401439"],
   graphite:["#08090d","#262b36","#4b5261","#8994a0","#e7e8e4","#c4bdab","#746e66","#34302d"],
-  aero:["#040a18","#0b3b75","#00a3e8","#6cf5ff","#ffde73","#ff6b2b","#d11d53","#160a2e"]
+  aero:["#040a18","#0b3b75","#00a3e8","#6cf5ff","#ffde73","#ff6b2b","#d11d53","#160a2e"],
+  // The bath bomb colours (Twilight, Sex Bomb, Big Blue, Think Pink, Avobath, Buttercup).
+  bathbomb:["#05040b","#3b1f5e","#d84778","#fb8d9b","#e8a5cf","#fdd967","#8cb766","#24afbe"],
+  // Full-saturation hues on black, for the splat look.
+  spectrum:["#000000","#3a00ff","#00b3ff","#00ffa8","#d4ff00","#ff9500","#ff0055","#c800ff"]
 };
 export const scenePalettes = ["mineral","boreal","ember","aero"];
 

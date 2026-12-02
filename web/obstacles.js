@@ -421,6 +421,94 @@ function rasterizeShapeSdf(shape, cx, cy, size, angleRad, w, h) {
   }, w, h);
 }
 
+// Thumbnails of the models for the interface, drawn from the same profiles as
+// the solid: a lit silhouette, the ground for road vehicles and streamlines
+// bending around the body. Cached as data URLs.
+const previewCache = new Map();
+function nacaPath(ctx) {
+  const m = .02, p = .4, t = .15, n = 48, up = [], lo = [];
+  for (let i = 0; i <= n; i++) {
+    const x = (1 - Math.cos(Math.PI * i / n)) / 2;
+    const yt = 5 * t * (.2969 * Math.sqrt(x) - .126 * x - .3516 * x * x + .2843 * x ** 3 - .1036 * x ** 4);
+    const yc = x < p ? m / (p * p) * (2 * p * x - x * x) : m / ((1 - p) ** 2) * (1 - 2 * p + 2 * p * x - x * x);
+    up.push([x, -(yc + yt)]); lo.push([x, -(yc - yt)]);
+  }
+  ctx.moveTo(...up[0]);
+  for (const q of up.slice(1)) ctx.lineTo(...q);
+  for (const q of lo.reverse()) ctx.lineTo(...q);
+  ctx.closePath();
+}
+export function modelPreview(type, w = 132, h = 66) {
+  const key = type + w + "x" + h;
+  if (previewCache.has(key)) return previewCache.get(key);
+  const dpr = 2, canvas = document.createElement("canvas");
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const shape = obstacleShapes[type];
+  // Body box in pixels: width = aspect × height, fitted to the frame.
+  const aspect = shape?.aspect ?? (type === "airfoil" ? 1 / .22 : type === "text" ? 2.2 : 1);
+  const ground = !!shape?.ground;
+  const bodyH = Math.min(h * (ground ? .6 : .56), w * .74 / aspect), bodyW = bodyH * aspect;
+  const floorY = h - 9;
+  const cx = w / 2, cy = ground ? floorY - (shape.clearance ?? 0) * bodyH - bodyH / 2 : h / 2;
+  const x0 = cx - bodyW / 2, y0 = cy - bodyH / 2;
+
+  // Streamlines, pushed away from the body and settling downstream.
+  ctx.lineCap = "round";
+  const lines = ground ? [.16, .3, .44, .58] : [.14, .28, .42, .58, .72, .86];
+  for (const f of lines) {
+    const base = f * (ground ? floorY : h);
+    const away = base < cy ? -1 : 1, dist = Math.abs(base - cy);
+    const lift = type === "none" ? 0 : Math.max(0, bodyH * .62 - dist * .45) * away;
+    const grad = ctx.createLinearGradient(0, 0, w, 0);
+    grad.addColorStop(0, "rgba(120,220,255,0)"); grad.addColorStop(.18, "rgba(120,220,255,.55)");
+    grad.addColorStop(.8, "rgba(120,220,255,.4)"); grad.addColorStop(1, "rgba(120,220,255,0)");
+    ctx.strokeStyle = grad; ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    for (let x = 0; x <= w; x += 2) {
+      const u = (x - cx) / (bodyW * .62 + 6);
+      const y = base + lift * Math.exp(-u * u) * (u > 0 ? .75 : 1);
+      if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  if (ground) {
+    ctx.fillStyle = "rgba(255,255,255,.06)"; ctx.fillRect(0, floorY, w, h - floorY);
+    ctx.strokeStyle = "rgba(255,255,255,.45)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(4, floorY + .5); ctx.lineTo(w - 4, floorY + .5); ctx.stroke();
+    ctx.setLineDash([5, 4]); ctx.strokeStyle = "rgba(255,255,255,.18)";
+    ctx.beginPath(); ctx.moveTo(4, floorY + 4.5); ctx.lineTo(w - 4, floorY + 4.5); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (type === "none") { previewCache.set(key, canvas.toDataURL()); return previewCache.get(key); }
+
+  // The body: brushed-metal gradient, a cool rim light and a soft glow.
+  ctx.save();
+  ctx.beginPath();
+  if (shape) { ctx.translate(x0, y0); ctx.scale(bodyH, bodyH); shape.draw(ctx); }
+  else if (type === "cylinder") ctx.arc(cx, cy, bodyH / 2, 0, 2 * Math.PI);
+  else if (type === "airfoil") { ctx.translate(x0, cy); ctx.rotate(-.12); ctx.scale(bodyW, bodyW); nacaPath(ctx); }
+  ctx.restore();
+  const body = ctx.createLinearGradient(0, y0, 0, y0 + bodyH);
+  body.addColorStop(0, "#f7f9ff"); body.addColorStop(.45, "#c9d0df"); body.addColorStop(1, "#6f788d");
+  if (type === "text") {
+    ctx.font = `900 ${bodyH * 1.05}px "Inter", "Segoe UI", Arial, sans-serif`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.shadowColor = "rgba(110,210,255,.55)"; ctx.shadowBlur = 8;
+    ctx.fillStyle = body; ctx.fillText("Aa", cx, cy + 1);
+  } else {
+    ctx.shadowColor = "rgba(110,210,255,.5)"; ctx.shadowBlur = 8;
+    ctx.fillStyle = body; ctx.fill("nonzero");
+    ctx.shadowBlur = 0;
+    const rim = ctx.createLinearGradient(0, y0, 0, y0 + bodyH);
+    rim.addColorStop(0, "rgba(255,255,255,.95)"); rim.addColorStop(1, "rgba(150,210,255,.25)");
+    ctx.strokeStyle = rim; ctx.lineWidth = 1; ctx.stroke();
+  }
+  const url = canvas.toDataURL();
+  previewCache.set(key, url);
+  return url;
+}
+
 export const obstacleTypes = { none: 0, cylinder: 1, airfoil: 2, text: 3, car: 4, sportscar: 5, truck: 6, ahmed: 7, airliner: 8, rocket: 9, buildings: 10 };
 
 export async function makeObstacles(device) {

@@ -49,10 +49,14 @@ export function comparisonConfig(config, experiment, right) {
 }
 
 export const looks={
-  dust:{name:"Poussière boréale", scene:1,mode:4,palette:"boreal",particles:90000,particleSize:1.2,trail:1.25,particleOpacity:.78,particleInk:.9,bloomEnabled:true,raysEnabled:true,rays:.35,bloom:1.1},
-  silk:{name:"Soie irisée",scene:0,mode:5,palette:"orchid",particles:0,bloomEnabled:true,raysEnabled:true,rays:.38,bloom:.85},
-  paper:{name:"Encre sur papier",scene:2,mode:3,palette:"graphite",particles:0,raysEnabled:false,bloomEnabled:false},
-  foam:{name:"Bain moussant",scene:0,mode:4,palette:"boreal",particles:1048576,particleColor:4,particleSize:.9,trail:0,particleOpacity:.55,particleInk:0,deposit:.45,bloomEnabled:true,bloom:.75,raysEnabled:false},
-  plasma:{name:"Plasma spectral",scene:0,mode:6,palette:"scene",particles:36000,particleSize:1.4,trail:2.4,particleOpacity:.68,particleInk:.95,bloomEnabled:true,raysEnabled:true,rays:.6,bloom:1.4},
-  karman:{name:"Soufflerie Kármán",scene:3,mode:0,palette:"aero",tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,pressureSolver:"multigrid",advectionScheme:"maccormack",particles:20000,particleColor:1,particleSize:1.0,trail:1.1,particleOpacity:.55,particleInk:.35,bloomEnabled:true,bloom:.85,raysEnabled:false}
+  dust:{name:"Poussière boréale",blurb:"Grains dans les nappes",scene:1,mode:4,palette:"boreal",particles:90000,particleSize:1.2,trail:1.25,particleOpacity:.78,particleInk:.9,bloomEnabled:true,raysEnabled:true,rays:.35,bloom:1.1},
+  silk:{name:"Soie irisée",blurb:"Reflets et rayons",scene:0,mode:5,palette:"orchid",particles:0,bloomEnabled:true,raysEnabled:true,rays:.38,bloom:.85},
+  paper:{name:"Encre sur papier",blurb:"Encre de Chine",scene:2,mode:3,palette:"graphite",particles:0,raysEnabled:false,bloomEnabled:false},
+  foam:{name:"Bain moussant",blurb:"Un million de grains",scene:0,mode:4,palette:"boreal",particles:1048576,particleColor:4,particleSize:.9,trail:0,particleOpacity:.55,particleInk:0,deposit:.45,bloomEnabled:true,bloom:.75,raysEnabled:false},
+  bathbomb:{name:"Bombe de bain",blurb:"Encres pastel et mousse",scene:0,mode:0,palette:"bathbomb",background:"#000000",particles:1048576,particleColor:4,particleSize:.8,trail:0,particleOpacity:.42,particleInk:0,deposit:1.25,decay:.03,curl:4,drag:.1,bloomEnabled:false,raysEnabled:false},
+  splash:{name:"Éclaboussures",blurb:"Couleurs vives, relief, halo",burst:14,scene:0,initial:2,mode:11,inkCycle:true,background:"#000000",palette:"spectrum",curl:30,drag:.2,decay:.12,force:1.6,deposit:1.6,shading:true,particles:0,bloomEnabled:true,bloom:.8,threshold:.6,raysEnabled:true,rays:1},
+  plasma:{name:"Plasma spectral",blurb:"Cosinus et filés",scene:0,mode:6,palette:"scene",particles:36000,particleSize:1.4,trail:2.4,particleOpacity:.68,particleInk:.95,bloomEnabled:true,raysEnabled:true,rays:.6,bloom:1.4},
+  lava:{name:"Coulée de lave",blurb:"Panaches et braises",scene:2,mode:0,palette:"ember",particles:60000,particleColor:3,particleSize:1.3,trail:1.4,particleOpacity:.7,particleInk:.8,bloomEnabled:true,bloom:1.3,raysEnabled:true,rays:.45},
+  aurora:{name:"Aurore",blurb:"Contours néon boréaux",scene:1,mode:1,palette:"boreal",particles:0,bloomEnabled:true,bloom:1.5,raysEnabled:true,rays:.5},
+  karman:{name:"Soufflerie Kármán",blurb:"Allée de tourbillons",scene:3,mode:0,palette:"aero",tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,pressureSolver:"multigrid",advectionScheme:"maccormack",particles:20000,particleColor:1,particleSize:1.0,trail:1.1,particleOpacity:.55,particleInk:.35,bloomEnabled:true,bloom:.85,raysEnabled:false}
 };

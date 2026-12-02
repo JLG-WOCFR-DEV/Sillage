@@ -6,7 +6,7 @@ import { makeCameraHud, hudLayers } from "./camera-hud.js";
 import { paintRange } from "./settings.js";
 import { maxElements, cyclingTint, hexToRgb } from "./strokes.js";
 import { createBridge } from "./bridge.js";
-import { obstaclePlacement, obstacleShapes } from "./obstacles.js";
+import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
@@ -20,6 +20,7 @@ const touches=new Map();
 let placing=null, selected=null, hovered=null, hoverKey="", dragging=null, marksQueued=false;
 // Wind-tunnel loads: simulated time and the running coefficients.
 let simClock=0, aeroTick=0, tunnelLag=0;
+let appearance=null, baseValues={};
 const aeroState={cx:null,cz:null,st:null,last:0,samples:[]};
 function queueMarks(){
   if(marksQueued)return;
@@ -33,7 +34,7 @@ function setExperiment(next) {
   document.body.classList.toggle("comparing",!!next);
   el("secondSurface").hidden=!next;el("caseA").hidden=!next;
   el("labInfo").hidden=!next;el("stabilityControls").hidden=next!==experiments.stability;
-  el("labShortcut").value=Object.keys(experiments).find(key=>experiments[key]===next)??"";
+  syncLab();
   if(next){
     el("labInfo").textContent="Comparaison synchronisée · "+next.a+" / "+next.b+". Le phénomène fixe ses paramètres dans chaque vue.";
     el("caseA").textContent=next.a;el("caseB").textContent=next.b;
@@ -68,6 +69,9 @@ function toggle(){paused=!paused; showState(); previous=0;}
 function restart(){
   reset=true;dirty=true;stepOnce=false;jets=[];stirring=null;stirCount=0;pulse=false;
   simClock=0;resetAero();
+  // Looks that start on black open with a volley of splats, like the classic WebGL demo.
+  const opening=!experiment && appearance && looks[appearance]?.burst;
+  if(opening)burst(opening,190);
   if(experiment?.initial===2){
     stirring={angle:1.55,elapsed:0};
     lastPoint=stirPoint(0,stirring.angle);config.brushStart=lastPoint;
@@ -196,7 +200,7 @@ el("dockUndo").onclick=()=>el("undoElement").click();
 syncDock();
 const scenes=el("scenes");
 const navigationKey="sillage.atelier.scene.v1";
-let appearance=null, baseValues={};
+
 function rememberView(){
   try{localStorage.setItem(navigationKey,JSON.stringify({scene:config.scene,look:appearance,experiment:el("experiment").value,baseValues}));}catch{}
 }
@@ -208,18 +212,34 @@ function leaveLook(){
   }
   appearance=null;baseValues={};
 }
-function placeScenes(){
-  const anchor=el("sceneButton").getBoundingClientRect();
-  scenes.style.left=anchor.left+"px";
-  scenes.style.bottom=(innerHeight-anchor.top+6)+"px";
+// Opens a popover next to the button that called it: below a button in the top
+// half of the window, above one in the bottom half, kept inside the window.
+const popoverAnchors=new Map();
+function placePopover(menu,anchor=popoverAnchors.get(menu)){
+  if(!anchor)return;
+  const r=anchor.getBoundingClientRect(),w=menu.offsetWidth||320;
+  const center=anchor.dataset.align==="start"?r.left+w/2:r.left+r.width/2;
+  menu.style.left=Math.round(Math.max(8,Math.min(innerWidth-w-8,center-w/2)))+"px";menu.style.right="auto";
+  if(r.top<innerHeight/2){menu.style.top=Math.round(r.bottom+8)+"px";menu.style.bottom="auto";}
+  else{menu.style.bottom=Math.round(innerHeight-r.top+8)+"px";menu.style.top="auto";}
 }
-el("sceneButton").addEventListener("click",()=>{showSettings(false);placeScenes();});
+for(const button of document.querySelectorAll("[popovertarget]")){
+  const menu=el(button.getAttribute("popovertarget"));
+  if(!menu || menu.id==="exportMenu")continue;
+  button.addEventListener("click",()=>{popoverAnchors.set(menu,button);});
+  menu.addEventListener("toggle",e=>{if(e.newState==="open")placePopover(menu);});
+}
+el("sceneButton").dataset.align="start";
+// Keyboard shortcuts open them from their usual button.
+popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));
+function placeScenes(){placePopover(scenes);}
+for(const id of ["sceneButton","presetButton"])el(id).addEventListener("click",()=>showSettings(false));
 for(const button of scenes.querySelectorAll("[data-scene]")){
   button.onclick=()=>{
     leaveLook();setExperiment(null);el("looks").value="";el("experiment").value="";
     config.scene=Number(button.dataset.scene);el("sceneTitle").textContent=button.dataset.name;
-    for(const choice of scenes.querySelectorAll("button"))choice.setAttribute("aria-pressed",String(choice===button));
-    scenes.hidePopover();
+    for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed",String(choice===button));
+    syncGallery();if(scenes.matches(":popover-open"))scenes.hidePopover();
     if(config.scene===3){
       refreshColors({tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack"});
     }else{
@@ -228,32 +248,85 @@ for(const button of scenes.querySelectorAll("[data-scene]")){
     rememberView();syncHostState();bridge.haptic("selection");restart();
   };
 }
-for(const [key,item] of Object.entries(experiments))el("labShortcut").add(new Option(item.name,key));
-el("labShortcut").onchange=e=>{
-  if(!e.target.value){scenes.querySelector('[data-scene="'+config.scene+'"]').click();return;}
-  el("experiment").value=e.target.value;el("experiment").dispatchEvent(new Event("change"));
-};
+for(const [key,item] of Object.entries(looks)){
+  const card=document.createElement("button");
+  card.dataset.look=key;card.setAttribute("aria-pressed","false");
+  card.innerHTML=`<img src="presets/${key}.webp" alt="" loading="lazy"><span>${item.name}<small>${item.blurb??""}</small></span>`;
+  card.onclick=()=>{el("looks").value=key;el("looks").dispatchEvent(new Event("change"));};
+  el("lookGrid").append(card);
+}
+function syncGallery(){
+  const look=el("looks").value;
+  for(const card of el("lookGrid").children)card.setAttribute("aria-pressed",String(card.dataset.look===look));
+}
+// Laboratory: an explicit on/off switch, a list of phenomena and a banner on
+// the canvas while it runs, with a button to leave.
+const labGroups=[
+  ["Bases du solveur",["grid","add","diffusion","stability","advection","self","projection","residual","pressure","resolution","curl","heat"]],
+  ["Rendu",["palette","bloomStudy","raysStudy","neon"]],
+  ["Soufflerie",["karman","airfoil","pressureSolvers","velAdvection"]],
+];
+let lastLab="karman";
+try{lastLab=localStorage.getItem("sillage.lab.v1")||lastLab;}catch{}
+for(const [title,keys] of labGroups){
+  const group=document.createElement("section");group.className="menu-group";
+  group.innerHTML=`<h3>${title}</h3>`;
+  for(const key of keys){
+    const item=experiments[key];if(!item)continue;
+    const button=document.createElement("button");
+    button.className="menu-item lab-item";button.dataset.lab=key;button.setAttribute("aria-pressed","false");
+    button.innerHTML=`<i class="lab-dot" aria-hidden="true"></i><span>${item.name}<small>${item.a} ↔ ${item.b}</small></span>`;
+    button.onclick=()=>{labOn(key);el("labMenu").hidePopover();};
+    group.append(button);
+  }
+  el("labList").append(group);
+}
+function labKey(){return Object.keys(experiments).find(key=>experiments[key]===experiment)??"";}
+function labOn(key=lastLab){
+  if(!Object.hasOwn(experiments,key))key="karman";
+  lastLab=key;try{localStorage.setItem("sillage.lab.v1",key);}catch{}
+  el("experiment").value=key;el("experiment").dispatchEvent(new Event("change"));
+}
+function labOff(){
+  if(!experiment)return;
+  scenes.querySelector('[data-scene="'+config.scene+'"]').click();
+}
+function syncLab(){
+  const key=labKey(),on=!!key;
+  el("labState").textContent=on?"ON":"OFF";
+  el("labButton").classList.toggle("active",on);
+  el("labButton").setAttribute("aria-label","Laboratoire comparatif, "+(on?"activé":"désactivé"));
+  el("labToggle").checked=on;el("labToggleText").textContent=on?"Activé":"Désactivé";
+  for(const item of el("labList").querySelectorAll("[data-lab]"))item.setAttribute("aria-pressed",String(item.dataset.lab===key));
+  el("labBanner").hidden=!on;
+  if(on)el("labBannerName").textContent=experiments[key].name;
+}
+el("labToggle").onchange=e=>{if(e.target.checked)labOn();else labOff();};
+el("labQuit").onclick=()=>labOff();
 for(const [id,items] of [["looks",looks],["experiment",experiments]]){
   const select=el(id);
   for(const [key,item] of Object.entries(items))select.add(new Option(item.name,key));
   select.onchange=()=>{
     if(!select.value)return;
     const item=items[select.value];
-    for(const choice of scenes.querySelectorAll("button"))choice.setAttribute("aria-pressed","false");
     el("sceneTitle").textContent=item.name;
     if(id==="looks"){
       el("experiment").value="";setExperiment(null);
       leaveLook();
-      const {name,scene,...style}=item;
+      const {name,scene,blurb,burst:splats,...style}=item;
       baseValues=Object.fromEntries(Object.keys(style).map(key=>[key,config[key]]));
       appearance=select.value;
       // A million foam grains is too much for the economy profile.
-      if(select.value==="foam" && config.quality==="eco")style.particles=262144;
+      if(["foam","bathbomb"].includes(select.value) && config.quality==="eco")style.particles=262144;
       refreshColors({...style,scene,buoyancy:scene===2?37:0});
+      for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed","false");
     }else{
       leaveLook();el("looks").value="";setExperiment(item);refreshColors({});
     }
-    scenes.hidePopover();rememberView();restart();
+    syncGallery();
+    if(scenes.matches(":popover-open"))scenes.hidePopover();
+    rememberView();restart();
+    if(id==="looks" && item.burst && paused)toggle();
   };
 }
 try{
@@ -267,7 +340,8 @@ try{
     appearance=look;baseValues=saved.baseValues??{};
     el("looks").value=look??"";el("experiment").value=lab??"";
     const button=scenes.querySelector('[data-scene="'+config.scene+'"]');
-    for(const choice of scenes.querySelectorAll("button"))choice.setAttribute("aria-pressed",String(!look && !lab && choice===button));
+    for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed",String(!look && !lab && choice===button));
+    syncGallery();
     el("sceneTitle").textContent=lab?experiments[lab].name:look?looks[look].name:button.dataset.name;
     setExperiment(lab?experiments[lab]:null);refreshColors({});restart();
   }
@@ -417,6 +491,11 @@ canvas.onpointerdown=e=>{
   const penEraser=e.pointerType==="pen"&&e.button===5;
   if(sunArmed||(e.button!==0&&!penEraser))return;
   if(config.tool==="move"){if(e.currentTarget===canvas)beginMove(e);return;}
+  if(e.currentTarget===canvas && !penEraser){
+    const hit=hitTest(e.clientX,e.clientY,true);
+    if(hit){beginMove(e,hit);return;}
+    if(selected){selected=null;drawMarks();}
+  }
   if(config.tool==="wall"||config.tool==="erase"){
     wallPointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);
     wallLast=position(e);wallEraser=pen(e).eraser;stampWall(wallLast,wallLast,wallEraser);return;
@@ -441,6 +520,7 @@ canvas.onpointermove=e=>{
   if(e.pointerId===sunPointer){moveSun(e);return;}
   if(dragging && e.pointerId===dragging.id){updateMove(e);return;}
   if(config.tool==="move"){if(e.currentTarget===canvas)hoverMove(e);return;}
+  if(e.currentTarget===canvas && e.buttons===0 && activePointer===null && !placing && wallPointer===null)hoverMove(e,true);
   if(e.pointerId===wallPointer){const next=position(e);stampWall(wallLast,next,wallEraser);wallLast=next;return;}
   if(placing && e.pointerId===placing.id){placing.end=position(e);drawMarks();return;}
   if(paused)return;
@@ -461,7 +541,7 @@ canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>{
 };
 canvas.onkeydown=e=>{
   const dir={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];
-  if(dir && config.tool==="move" && selected){e.preventDefault();e.stopPropagation();nudge(dir,e.shiftKey?.02:.004);return;}
+  if(dir && selected && (config.tool==="move"||selected.type==="element")){e.preventDefault();e.stopPropagation();nudge(dir,e.shiftKey?.02:.004);return;}
   if(!dir||paused)return;
   e.preventDefault();
   stirring=null;
@@ -532,11 +612,17 @@ function modelRect(){
   const {box}=obstaclePlacement(config),a=screenOf([box.x0,box.y0]),b=screenOf([box.x1,box.y1]);
   return {left:a[0],top:a[1],right:b[0],bottom:b[1]};
 }
-function hitTest(x,y){
+// With the move tool, everything can be picked up; with the other tools
+// (strict), only an element's icon or the handle of the selected one.
+function hitTest(x,y,strict=false){
   const {box}=canvasBox(),lx=x-box.left,ly=y-box.top,near=(p,r)=>Math.hypot(lx-p[0],ly-p[1])<=r;
   if(selected?.type==="element"){
     const item=config.elements[selected.index];
     if(item && near(handleOf(item),12))return {type:"element",index:selected.index,part:"handle"};
+  }
+  if(strict){
+    for(let i=config.elements.length-1;i>=0;i--)if(near(screenOf(config.elements[i].pos),17))return {type:"element",index:i,part:"center"};
+    return null;
   }
   const rect=modelRect();
   if(rect && selected?.type==="model" && near([rect.right,rect.top],12))return {type:"model",part:"handle"};
@@ -548,8 +634,7 @@ function hitTest(x,y){
   if(rect && lx>=rect.left-6 && lx<=rect.right+6 && ly>=rect.top-6 && ly<=rect.bottom+6)return {type:"model",part:"center"};
   return null;
 }
-function beginMove(e){
-  const hit=hitTest(e.clientX,e.clientY);
+function beginMove(e,hit=hitTest(e.clientX,e.clientY)){
   selected=hit?{type:hit.type,index:hit.index}:null;
   if(hit){
     const uv=uvOf(e.clientX,e.clientY);
@@ -595,8 +680,8 @@ function endMove(){
   if(done?.type==="model" && done.moved)refreshColors({obstacleX:config.obstacleX,obstacleY:config.obstacleY,obstacleSize:config.obstacleSize});
   drawMarks();
 }
-function hoverMove(e){
-  const hit=hitTest(e.clientX,e.clientY);
+function hoverMove(e,strict=false){
+  const hit=hitTest(e.clientX,e.clientY,strict);
   const key=hit?hit.type+":"+(hit.index??"")+":"+hit.part:"";
   if(key===hoverKey)return;
   hoverKey=key;hovered=hit;
@@ -625,11 +710,15 @@ function removeElement(){
 }
 // Double-click with the move tool reverses a vortex or a black hole.
 canvas.addEventListener("dblclick",e=>{
-  if(config.tool!=="move")return;
-  const hit=hitTest(e.clientX,e.clientY);
+  const hit=hitTest(e.clientX,e.clientY,config.tool!=="move");
   if(hit?.type!=="element")return;
   const i=hit.index;
   config.elements=config.elements.map((x,k)=>k===i?{...x,spin:-(x.spin??1)}:x);dirty=true;drawMarks();
+});
+canvas.addEventListener("contextmenu",e=>{
+  const hit=hitTest(e.clientX,e.clientY,config.tool!=="move");
+  if(hit?.type!=="element")return;
+  e.preventDefault();selected={type:"element",index:hit.index};drawMarks();
 });
 function draftElement(){
   const {pos,end}=placing,kind=config.tool;
@@ -648,7 +737,10 @@ function commitElement(){
 function drawMarks(){
   syncDock();
   const moving=config.tool==="move";
-  if(!moving){hovered=null;hoverKey="";canvas.style.cursor="";selected=null;}
+  if(!moving){
+    if(hovered && hovered.type!=="element"){hovered=null;hoverKey="";canvas.style.cursor="";}
+    if(selected && selected.type!=="element")selected=null;
+  }
   const {box,unit}=canvasBox(),brush=brushUnit();
   const items=config.elements.map((item,index)=>({...item,index}));
   if(placing)items.push({...draftElement(),draft:true,index:-1});
@@ -671,7 +763,7 @@ function drawMarks(){
     const frame=document.createElement("div");
     frame.className="model-box"+(selected?.type==="model"?" selected":"")+(hovered?.type==="model"?" hover":"");
     frame.style.cssText=`left:${rect.left}px;top:${rect.top}px;width:${rect.right-rect.left}px;height:${rect.bottom-rect.top}px`;
-    frame.innerHTML=`<span class="el-label"><svg class="icon"><use href="#i-wind"/></svg>${modelName()}</span><span class="model-handle"></span>`;
+    frame.innerHTML=`<span class="el-label"><img class="model-mini" src="${modelPreview(config.obstacle,48,24)}" alt="">${modelName()}</span><span class="model-handle"></span>`;
     nodes.push(frame);
   }
   if(moving && config.raysEnabled){
@@ -682,7 +774,51 @@ function drawMarks(){
     nodes.push(sun);
   }
   marks.replaceChildren(...nodes);
+  syncElementMenu();
 }
+// Context menu of the selected element: size, strength, direction, colour,
+// reverse, duplicate, delete. It follows the element on the canvas.
+const elementMenu=el("elementMenu");
+const toHex=tint=>"#"+tint.map(c=>Math.round(Math.max(0,Math.min(1,c))*255).toString(16).padStart(2,"0")).join("");
+function selectedElement(){return selected?.type==="element"?config.elements[selected.index]??null:null;}
+function updateElement(patch){
+  const i=selected.index;
+  config.elements=config.elements.map((x,k)=>k===i?{...x,...patch}:x);dirty=true;drawMarks();
+}
+function syncElementMenu(){
+  const item=selectedElement();
+  if(!item||dragging?.moved||placing||document.body.classList.contains("zen")){elementMenu.hidden=true;return;}
+  const kind=item.kind,angle=Math.round(Math.atan2(item.axis[1],item.axis[0])*180/Math.PI);
+  el("emIcon").setAttribute("href","#i-"+kind);el("emTitle").textContent=elementLabels[kind];
+  elementMenu.style.setProperty("--tint",`rgb(${item.tint.map(c=>Math.round(c*255)).join(",")})`);
+  el("emRadius").value=item.radius;el("emRadiusOut").textContent=item.radius.toFixed(1);
+  el("emStrength").value=item.strength??1;el("emStrengthOut").textContent="×"+(item.strength??1).toFixed(2);
+  el("emAngleRow").hidden=kind!=="jet"&&kind!=="source";
+  el("emAngle").value=angle;el("emAngleOut").textContent=angle+"°";
+  el("emColorRow").hidden=kind==="blackhole";el("emColor").value=toHex(item.tint);
+  el("emFlip").hidden=kind!=="vortex"&&kind!=="blackhole";
+  elementMenu.hidden=false;
+  const {box}=canvasBox(),[x,y]=screenOf(item.pos),r=Math.max(22,ringOf(item));
+  const w=elementMenu.offsetWidth,h=elementMenu.offsetHeight;
+  let left=box.left+x+r+16;
+  if(left+w>innerWidth-8)left=box.left+x-r-16-w;
+  elementMenu.style.left=Math.round(Math.max(8,left))+"px";
+  elementMenu.style.top=Math.round(Math.max(8,Math.min(innerHeight-h-8,box.top+y-h/2)))+"px";
+}
+el("emRadius").oninput=e=>updateElement({radius:Number(e.target.value)});
+el("emStrength").oninput=e=>updateElement({strength:Number(e.target.value)});
+el("emAngle").oninput=e=>{const a=Number(e.target.value)*Math.PI/180;updateElement({axis:[Math.cos(a),Math.sin(a)]});};
+el("emColor").oninput=e=>updateElement({tint:hexToRgb(e.target.value)});
+el("emFlip").onclick=()=>updateElement({spin:-(selectedElement().spin??1)});
+el("emDuplicate").onclick=()=>{
+  const item=selectedElement();if(!item)return;
+  const copy={...item,pos:[Math.min(.97,item.pos[0]+.05),Math.min(.97,item.pos[1]+.05)]};
+  config.elements=[...config.elements,copy].slice(-maxElements);
+  selected={type:"element",index:config.elements.length-1};dirty=true;drawMarks();
+};
+el("emDelete").onclick=()=>removeElement();
+el("emClose").onclick=()=>{selected=null;drawMarks();};
+for(const input of elementMenu.querySelectorAll("input"))input.addEventListener("change",()=>canvas.focus({preventScroll:true}));
 el("undoElement").onclick=()=>{selected=null;removeElement();};
 el("clearElements").onclick=()=>{config.elements=[];selected=null;drawMarks();dirty=true;};
 new ResizeObserver(drawMarks).observe(canvas);
@@ -695,7 +831,12 @@ function chooseModel(model){
   refreshColors({obstacle:model,obstacleX:null,obstacleY:null,obstacleSize:size,obstacleAngle:model==="airfoil"?12:0});
   selected=null;restart();drawMarks();
 }
-for(const button of document.querySelectorAll("[data-model]"))button.onclick=()=>chooseModel(button.dataset.model);
+for(const button of document.querySelectorAll("[data-model]")){
+  button.onclick=()=>chooseModel(button.dataset.model);
+  // A rendered profile of the model replaces the line icon.
+  const img=document.createElement("img");img.className="model-thumb";img.alt="";img.src=modelPreview(button.dataset.model);
+  button.querySelector("svg")?.replaceWith(img);
+}
 el("moveModel").onclick=()=>{
   refreshColors({tool:"move"});
   if(modelActive())selected={type:"model"};
@@ -777,6 +918,8 @@ function renderAero(){
   el("stValue").textContent=el("aeroSt").textContent=s.st?number(s.st):"—";
   el("aeroRe").textContent=el("reynoldsValue").textContent.replace("Re ≈ ","");
   el("aeroModel").textContent=modelActive()?modelName():"Murs dessinés";
+  const thumb=modelActive()?modelPreview(config.obstacle,48,24):"";
+  if(el("aeroThumb").dataset.model!==(thumb?config.obstacle:"")){el("aeroThumb").dataset.model=thumb?config.obstacle:"";el("aeroThumb").src=thumb;el("aeroThumb").hidden=!thumb;}
   el("aeroSpeed").textContent=(config.inflow??70)+" c/s";
   el("aeroHud").hidden=!active || config.aeroHud===false;
   if(!el("aeroHud").hidden)drawAeroGraph();
@@ -1025,6 +1168,8 @@ const actions={
   mediaPanel:()=>togglePanel("media"),
   moveTool:()=>refreshColors({tool:"move"}),
   resetMenu:()=>el("resetMenu").togglePopover(),
+  presets:()=>{popoverAnchors.set(scenes,el("presetButton"));scenes.togglePopover();},
+  lab:()=>{popoverAnchors.set(el("labMenu"),el("labButton"));el("labMenu").togglePopover();},
   help:()=>credits.open?credits.close():credits.showModal(),
   undo:()=>{if(config.elements.length)removeElement();},
   smaller:()=>refreshColors({radius:Math.max(1,(config.radius??4)-.5)}),
@@ -1054,6 +1199,8 @@ const shortcuts=[
   ["mod+shift+l","link","Copier le lien des réglages"],
   ["mod+e","exportMenu","Menu Exporter"],
   ["mod+,","settings","Réglages créatifs"],
+  ["p","presets","Préréglages : scènes et variations"],
+  ["l","lab","Laboratoire comparatif"],
   ["g","renderPanel","Rendu et calcul"],
   ["m","mediaPanel","Caméra et son"],
   ["mod+shift+backspace","resetMenu","Réinitialiser…"],
@@ -1114,15 +1261,7 @@ window.addEventListener("keydown",e=>{
 });
 // Reset: everything back to a first launch, the settings only, or the simulation.
 const resetMenu=el("resetMenu");
-let resetAnchor=el("resetAllButton");
-for(const button of document.querySelectorAll('[popovertarget="resetMenu"]'))button.addEventListener("click",()=>{resetAnchor=button;});
-resetMenu.addEventListener("toggle",e=>{
-  if(e.newState!=="open")return;
-  const anchor=(panel.hidden && resetAnchor.id==="defaults"?el("resetAllButton"):resetAnchor).getBoundingClientRect();
-  resetMenu.style.right=Math.max(8,innerWidth-anchor.right)+"px";resetMenu.style.left="auto";
-  if(anchor.top<innerHeight/2){resetMenu.style.top=anchor.bottom+8+"px";resetMenu.style.bottom="auto";}
-  else{resetMenu.style.bottom=innerHeight-anchor.top+8+"px";resetMenu.style.top="auto";}
-});
+
 function sceneAgain(){
   if(experiment){el("experiment").dispatchEvent(new Event("change"));return;}
   scenes.querySelector('[data-scene="'+config.scene+'"]').click();

@@ -54,6 +54,16 @@ Le menu natif gagne aussi un menu **Fichier** : PNG (Ctrl/⌘ S), copie (Ctrl/�
 | Exporter | Un menu remplace REC et PNG. Il regroupe l’image (PNG, copie, partage, fond transparent), la vidéo (qualité ×0,55, ×1 ou ×2 du débit, 30 ou 60 i/s, codec détecté) et le partage (lien, prise JSON). Une pastille REC affiche la durée. | `qa.mjs pixels`, `studio-check`, `studio-ui` et `neon-regression` passent. |
 | Réglages repliables | Chaque groupe devient un dossier repliable, dont l’état est mémorisé. Les curseurs tiennent sur une ligne (nom, piste remplie, valeur) et les cases sont des interrupteurs. Les réglages épars sont regroupés : Palette, Fond, Grains, Solveur, Appareil, Préréglages. | 22 dossiers. Aucun débordement à 390 px. |
 
+## Préréglages illustrés, laboratoire on/off, menu des éléments (livré)
+
+| Lot | Livré | Vérification |
+| --- | --- | --- |
+| Préréglages | Le bouton Préréglages (P) se place à gauche de Laboratoire. Il ouvre une galerie : 4 scènes et 10 variations avec vignettes WebP rendues par le moteur (`web/presets/`, servies par une route stricte `/presets/<nom>.webp`). Nouvelles variations : Bombe de bain (palette des bombes de bain, un million de grains), Éclaboussures (départ noir `initial: 2` et volée de 14 éclaboussures relancée à chaque redémarrage), Coulée de lave, Aurore. | Galerie à 1424 px et 390 px. Les vignettes s’affichent. Aucun débordement. |
+| Laboratoire | Voyant ON/OFF, interrupteur et liste groupée, bandeau « Laboratoire · phénomène · Quitter ». Le dernier phénomène est mémorisé. | Activer, Quitter : retour à la scène, OFF. `neon-regression` passe. |
+| Éléments | Avec n’importe quel outil, un clic sur l’icône sélectionne l’élément au lieu d’en créer un. Il s’ouvre un menu contextuel (taille, force, direction, couleur, inverser, dupliquer, supprimer), aussi au clic droit. Glisser déplace, les flèches décalent. | CDP : trou noir posé, puis clic au pinceau : 1 élément, menu ouvert. Glisser, dupliquer, supprimer et clic droit fonctionnent. |
+| Soufflerie | Les vignettes des maquettes sont dessinées à partir des profils du solide : métal brossé, liseré, route et lignes de courant. Elles remplacent les icônes au trait dans le panneau, le cadre de la maquette et le bandeau des mesures. | Capture du panneau. |
+| Lecture | Recommencer, Pause et Réinitialiser… sont centrés en bas. Le menu natif Atelier gagne Préréglages… et Laboratoire comparatif…. | `nsh build` réussi. `studio-check`, `studio-ui`, `qa pixels`, `neon-regression` et `bridge-check` passent. |
+
 ## Outils déplaçables, panneaux séparés, soufflerie automobile et aéronautique, verre liquide (livré)
 
 | Lot | Livré | Vérification |

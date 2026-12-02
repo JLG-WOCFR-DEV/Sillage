@@ -11,8 +11,10 @@ const files = new Map([
 const server=createServer(async(req,res)=>{
   const path=req.url.split("?")[0];
   if(path==="/health"){res.writeHead(200,{"Content-Type":"text/plain"});res.end("sillage-webgpu-v1");return;}
-  if(!files.has(path)){res.writeHead(404);res.end();return;}
-  const [file,type]=files.get(path);
+  // Preset thumbnails: web/presets/<lowercase name>.webp, nothing else.
+  const preset=/^\/presets\/([a-z0-9]+)\.webp$/.exec(path);
+  if(!files.has(path) && !preset){res.writeHead(404);res.end();return;}
+  const [file,type]=preset?["presets/"+preset[1]+".webp","image/webp"]:files.get(path);
   try{
     const body=await readFile(new URL("./web/"+file,import.meta.url));
     res.writeHead(200,{"Content-Type":type.startsWith("text/")?type+"; charset=utf-8":type,"Cache-Control":"no-store"});res.end(body);

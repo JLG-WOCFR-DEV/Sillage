@@ -32,7 +32,7 @@ L’onglet **Studio** des réglages regroupe les outils de création.
 | Déplacer (V) | Saisit un élément, la maquette de la soufflerie ou le soleil. Les poignées règlent le rayon et la direction d’un élément ou la taille de la maquette. Les flèches déplacent l’objet choisi (Maj pour aller plus vite), Suppr le retire, un double-clic inverse un vortex. Une maquette posée au sol y revient d’elle-même |
 | Pinceau, Peigne | Le pinceau pousse et teinte le fluide. Avec un stylet, la pression règle la largeur et la charge, et l’inclinaison décale la teinte. Le bout gomme efface l’encre et calme le flux, et le bouton latéral inverse le tourbillon. Un pincement au trackpad règle la taille du pinceau. Le peigne d’ebru tire de 2 à 16 dents parallèles |
 | Symétrie | Miroir, radiale × 3, 4, 6 ou 8 et kaléidoscope × 12. Chaque copie reçoit la vitesse du geste tournée avec elle |
-| Vortex, Trou noir, Jet, Source | Cliquer pose un élément permanent. Glisser règle la taille et le sens d’un vortex, ou la direction d’un jet et d’une source. Le trou noir avale l’encre. Sur la toile, chaque élément montre son icône, son nom, son cercle d’influence et une flèche pour sa direction. Retour arrière retire l’élément choisi, sinon le dernier |
+| Vortex, Trou noir, Jet, Source | Cliquer pose un élément permanent. Glisser règle la taille et le sens d’un vortex, ou la direction d’un jet et d’une source. Le trou noir avale l’encre. Sur la toile, chaque élément montre son icône, son nom, son cercle d’influence et une flèche pour sa direction. Quel que soit l’outil, cliquer sur l’icône d’un élément le sélectionne au lieu d’en créer un autre. On le glisse pour le déplacer, et les flèches le décalent. Son menu contextuel, qui s’ouvre aussi au clic droit, règle la taille, la force, la direction et la couleur. Il propose aussi Inverser, Dupliquer et Supprimer. Retour arrière retire l’élément choisi, sinon le dernier |
 | Couleur transportée | Les vues **Aquarelle** et **Couleur** transportent une vraie couleur. Les pigments se mélangent par absorption, comme des encres. Une image déposée sur la toile devient de la peinture que le fluide emporte et que l’encre réfracte |
 | Son | Un fichier audio, le micro ou, sur Windows et macOS, le son du système module les tourbillons, le débit, la lumière et la palette. Les attaques de basse peuvent lancer des salves. Pendant l’écoute, un spectre de 40 bandes s’affiche au-dessus des commandes |
 | Gestes enregistrés | **Enregistrer** repart d’une scène réinitialisée et note chaque pas de temps. **Rejouer** reproduit le même fluide à l’identique. Une prise s’exporte et s’importe en JSON |
@@ -42,7 +42,21 @@ Le bouton **Exporter** regroupe l’image PNG, la copie, le partage, la vidéo a
 
 La barre d’outils à gauche de la toile donne accès au pinceau, au peigne, aux éléments, aux murs, à la symétrie, à la taille du pinceau, à la couleur du pigment et à la teinte cyclique, sans ouvrir les réglages. La variation **Bain moussant**, inspirée de GPU Fluid Experiments de haxiomic, lâche un million de grains sur une grille régulière. Le courant les serre en filaments de mousse violette et cyan.
 
-Un nouveau profil démarre sur **Soie irisée**. Le nom de la scène en bas à gauche donne accès aux trois scènes et aux variations **Poussière boréale**, **Soie irisée**, **Encre sur papier** et **Plasma spectral**. Le bouton **Laboratoire** en haut de la fenêtre ouvre directement les expériences. **Scène libre** permet de revenir à l’atelier.
+Un nouveau profil démarre sur **Soie irisée**. Le bouton **Préréglages** (P), en haut à droite, ouvre une galerie illustrée : les quatre scènes, puis dix variations. Chaque vignette est rendue par le moteur.
+
+| Variation | Inspiration |
+| --- | --- |
+| Poussière boréale, Soie irisée, Encre sur papier, Plasma spectral, Aurore, Coulée de lave | Variations maison |
+| Bain moussant | Un million de grains, d’après GPU Fluid Experiments de haxiomic |
+| Bombe de bain | Encres pastel aux couleurs des bombes de bain et un million de grains de mousse colorés par la vitesse, d’après [BathBombFluidDynamics](https://ollyc2015.github.io/BathBombFluidDynamics/) |
+| Éclaboussures | Fond noir, volée d’éclaboussures au départ, confinement 30, relief, halo et rayons, d’après la [WebGL Fluid Simulation](https://paveldogreat.github.io/WebGL-Fluid-Simulation/) de Pavel Dobryakov |
+| Soufflerie Kármán | Allée de tourbillons derrière un cylindre |
+
+Le bouton **Laboratoire** (L) affiche un voyant **ON**/**OFF** :
+- son menu a un interrupteur et la liste des phénomènes, groupés par thème ;
+- pendant une comparaison, un bandeau vert en haut de la toile rappelle le phénomène et propose **Quitter**.
+
+**Recommencer**, **Pause** et **Réinitialiser…** sont au centre, en bas.
 
 Sur Windows et macOS, **REC** produit du MP4 H.264 encodé par le matériel quand il est disponible. La fenêtre native propose aussi une barre de titre en Mica ou en vibrance. Sur macOS, elle partage l’image par AirDrop. Le détail et l’état des vérifications sont dans [ROADMAP.md](ROADMAP.md#spécificités-windows-et-macos).
 
