@@ -11,6 +11,8 @@ Démo interactive de fluides 2D inspirée de [l’article de Volodymyr Shcherbiu
 
 Les deux lanceurs utilisent Node.js et partagent le serveur local. Le lanceur natif cible Windows x64 et télécharge, si nécessaire, les deux archives officielles de [Native Shell](https://github.com/longbridge/nsh/releases/tag/v0.7.2). Il vérifie leurs empreintes SHA-256 avant extraction. WebView2 et un pilote graphique prenant en charge WebGPU sont requis pour la fenêtre native.
 
+Sur toutes les plateformes, `node launch.mjs web` ouvre la version navigateur et `node launch.mjs native` ouvre la fenêtre native. La fenêtre native fonctionne sous Windows, macOS (Apple Silicon ou Intel) et Linux (x86_64 ou arm64). Le lanceur choisit les archives nsh 0.7.2 de la plateforme, vérifie leurs empreintes, les range dans `.runtime/` et arrête le serveur qu’il a démarré quand la fenêtre se ferme. Sous Linux, l’hôte natif demande GTK 4.14 ou plus récent. `NSH=/chemin/vers/nsh` utilise un nsh déjà installé et `SILLAGE_NSH_TARGET` change l’hôte, `gpui` par défaut. Dans T3 Code, le projet propose deux scripts : **Sillage · Web**, avec aperçu intégré, et **Sillage · Natif**.
+
 Pour lancer uniquement le serveur, exécuter `node serve.mjs` depuis ce dossier. Le contenu de `web/` peut aussi être servi directement par un hébergement statique HTTPS.
 
 ## Commandes
