@@ -414,9 +414,10 @@ body.solid-ui .glass:hover{background:#2c2d34}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 button.monitor{min-height:28px;padding-block:0;padding-right:6px;border-top:0;border-right:0;border-bottom:0;border-radius:0 7px 7px 0;background:none;color:var(--text);cursor:pointer}
 button.monitor:hover,button.monitor:focus-visible{background:#ffffff12}
-.monitor .perf-profile{padding:2px 5px;border-radius:4px;background:#ffffff14;color:#c9ccc4;letter-spacing:.3px}
+.identity .perf-profile{min-height:24px;margin-left:2px;padding:0 7px;border-radius:5px;background:#ffffff14;border:1px solid transparent;color:#c9ccc4;font:10px var(--mono);letter-spacing:.3px;cursor:pointer}
+.identity .perf-profile:hover,.identity .perf-profile:focus-visible{background:#fff3a71f;border-color:#fff3a780;color:#fff3a7}
 .monitor .chevron{width:11px;height:11px;opacity:.65}
-@media(max-width:700px){.monitor .perf-profile{display:none}}
+
 .perf-menu{width:min(340px,calc(100vw - 24px))}
 .perf-head{display:flex;align-items:center;gap:12px;padding:8px 8px 10px;border-bottom:1px solid #ffffff1c;margin-bottom:4px}
 .perf-head>div{flex:1;min-width:0}.perf-head b{display:block;font-size:14px}
@@ -497,3 +498,23 @@ button.monitor{white-space:nowrap}
   #labButton .lab-state{position:absolute;top:5px;right:5px}
 }
 .row-buttons.stacked{flex-direction:column}.row-buttons.stacked .glass{flex:none;width:100%;justify-content:flex-start;padding-inline:10px}
+
+/* Logo with the presets right below it */
+.topbar{align-items:flex-start}
+.brand{display:flex;flex-direction:column;align-items:flex-start;gap:6px;pointer-events:none}
+.brand>*{pointer-events:auto}
+.brand #presetButton .label{display:inline}
+.dock{top:calc(50% + (var(--top) + 8px)/2);max-height:calc(100% - var(--top) - 200px);overflow-y:auto;scrollbar-width:none}
+@media(max-width:620px){.dock{top:calc(var(--top) + 102px);max-height:calc(100% - var(--top) - 300px)}}
+@media(max-width:480px){.identity .perf-profile,#fps .unit{display:none}}
+/* View mode menu */
+.view-menu{width:min(230px,calc(100vw - 24px))}
+.view-menu .menu-item[aria-pressed=true]{background:#fff3a71f;color:#fff3a7}
+/* Current tool, beside the dock */
+.tool-badge{position:fixed;z-index:2;translate:0 -50%;padding:4px 9px;border-radius:999px;background:#14151bd9;border:1px solid var(--line);font:600 11px var(--mono);letter-spacing:.3px;color:#e9ebe3;white-space:nowrap;pointer-events:none;box-shadow:0 3px 14px #0005}
+.tool-badge[hidden],.zen .tool-badge{display:none}
+@media(max-width:480px){
+  .panel-switch{padding:0 1px}.panel-switch :is(#settingsButton,#renderButton,#mediaButton){width:28px}
+  .top-actions #viewButton{width:32px;padding:0}.top-actions #viewButton .label{display:none}
+}
+@media(max-width:480px){.top-actions{gap:3px}.top-actions #exportButton,.top-actions #creditsButton{width:28px}.topbar{gap:3px}}

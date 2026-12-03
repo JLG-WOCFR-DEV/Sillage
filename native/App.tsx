@@ -315,6 +315,8 @@ function App() {
             { label: paused() ? "Reprendre" : "Mettre en pause", shortcut: "mod+p", onSelect: () => sendAction("toggle") },
             { label: "Brasser le fluide", shortcut: "mod+b", onSelect: () => sendAction("stir") },
             { label: "Recommencer la scène", shortcut: "mod+r", onSelect: () => sendAction("reset") },
+            { label: "Avancer d’une image", onSelect: () => sendAction("step") },
+            { label: "Reculer d’une image", onSelect: () => sendAction("stepBack") },
             { label: "Ralentir le temps", onSelect: () => sendAction("slower") },
             { label: "Accélérer le temps", onSelect: () => sendAction("faster") },
             { label: "Flèches de direction", onSelect: () => sendAction("vectors") },

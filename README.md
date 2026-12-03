@@ -40,9 +40,9 @@ L’onglet **Studio** des réglages regroupe les outils de création.
 
 Le bouton **Exporter** (icône ↓, en haut à droite) regroupe l’image PNG, la copie, le partage, la vidéo avec sa qualité et sa cadence, le lien des réglages et la prise de gestes. Pendant l’enregistrement, une pastille rouge affiche la durée et arrête la vidéo. Les réglages sont rangés en dossiers repliables. Chaque curseur tient sur une ligne, avec son nom, sa piste et sa valeur. **?** ou **F1** affiche tous les raccourcis : Espace, F11, H, Ctrl/⌘ + S, Ctrl/⌘ + Maj + R, Ctrl/⌘ + E, Ctrl/⌘ + Z et Ctrl/⌘ + Maj + Z, A pour les flèches, − et + pour la vitesse, [ et ], 1 à 8 pour les outils…
 
-La barre d’outils à gauche de la toile donne accès au pinceau, au peigne, aux éléments, aux murs, à la symétrie, à la taille du pinceau, à la couleur du pigment et à la teinte cyclique, sans ouvrir les réglages. La variation **Bain moussant**, inspirée de GPU Fluid Experiments de haxiomic, lâche un million de grains sur une grille régulière. Le courant les serre en filaments de mousse violette et cyan.
+La barre d’outils à gauche de la toile affiche en permanence l’outil actif (et la symétrie) dans une pastille à sa droite. Elle donne accès au pinceau, au peigne, aux éléments, aux murs, à la symétrie, à la taille du pinceau, à la couleur du pigment et à la teinte cyclique, sans ouvrir les réglages. La variation **Bain moussant**, inspirée de GPU Fluid Experiments de haxiomic, lâche un million de grains sur une grille régulière. Le courant les serre en filaments de mousse violette et cyan.
 
-Un nouveau profil démarre sur **Soie irisée**. Le bouton **Préréglages** (P), en haut à droite, ouvre une galerie illustrée : les quatre scènes, puis douze variations. Chaque vignette est rendue par le moteur.
+Un nouveau profil démarre sur **Soie irisée**. Le bouton **Préréglages** (P), juste sous le logo Sillage, ouvre une galerie illustrée : les quatre scènes, puis douze variations. Chaque vignette est rendue par le moteur.
 
 | Variation | Inspiration |
 | --- | --- |
@@ -60,12 +60,13 @@ Le bouton **Laboratoire** (L) affiche un voyant **ON**/**OFF** :
 
 La barre du bas, au centre, regroupe :
 - **Annuler** et **Rétablir** (Ctrl/⌘ + Z, Ctrl/⌘ + Maj + Z ou Ctrl/⌘ + Y) : réglages, éléments posés et murs peints. Un réglage compte comme une étape quand il reste stable un instant, si bien qu’un glissé de curseur s’annule d’un coup. L’outil, la vitesse, les flèches et la qualité n’entrent pas dans l’historique. Changer de scène ou de variation repart d’un historique vide ;
+- **Reculer d’une image** (←) et **Avancer d’une image** (→), toujours affichés ; ils mettent en pause si besoin. Pendant l’animation, le solveur garde une copie GPU de l’encre, de la couleur, de la vitesse et de la pression toutes les 1/30 s, et avant chaque pas manuel, dans un budget de 160 Mo : environ 9 images en vue Couleur et 18 en vue Pigment au profil Équilibrée. Avancer de six images puis reculer de six redonne l’image de départ au pixel près. Les grains et l’essaim ne reculent pas ; changer de grille ou de profil vide cette mémoire, et le laboratoire ne l’utilise pas ;
 - **Recommencer**, **Lecture** (vert pendant l’animation) et **Pause** (rouge quand le fluide est suspendu) ;
 - la **vitesse du temps**, un curseur de ×¼ à ×2 qui s’aimante sur ×½, ×1 et ×2. Un clic sur la valeur passe à ×½, ×1 puis ×2 ;
 - les **flèches de direction** du courant (A) ;
 - **Brasser** et **Réinitialiser…**.
 
-Le compteur d’IPS, à côté du nom, ouvre le menu **Rendu et calcul** : profil de précision (Éco, Équilibrée, Ultra), grille de vitesse, solveur de pression, itérations, transport de la vitesse et temps GPU. Les mêmes réglages restent dans le panneau Rendu (G).
+À côté du compteur d’IPS, la pastille du profil (Éco, Équilibrée, Ultra) passe au profil suivant d’un clic. Le bouton **Visualisation** (icône œil), à gauche de Laboratoire, affiche le mode de rendu courant et permet d’en changer. Le compteur d’IPS ouvre le menu **Rendu et calcul** : profil de précision (Éco, Équilibrée, Ultra), grille de vitesse, solveur de pression, itérations, transport de la vitesse et temps GPU. Les mêmes réglages restent dans le panneau Rendu (G).
 
 Sur Windows et macOS, **REC** produit du MP4 H.264 encodé par le matériel quand il est disponible. La fenêtre native propose aussi une barre de titre en Mica ou en vibrance. Sur macOS, elle partage l’image par AirDrop. Le détail et l’état des vérifications sont dans [ROADMAP.md](ROADMAP.md#spécificités-windows-et-macos).
 

@@ -185,6 +185,56 @@ export async function makeSolver(canvas, onError) {
   }
   let ink = 0, time = 0, diffusionClock=0, currentVelocity="v0", projectedDt=0;
 
+  // Step back: GPU copies of the transported state (ink, colour, velocity and
+  // pressure) taken before simulated steps, as many as fit in the budget. The
+  // grains and the swarm are not part of it: they keep their positions.
+  const history=[], historyPool=[], historyBudget=160*2**20;
+  function historyFields(){
+    const fields={ink:"d"+ink,velocity:currentVelocity,pressure:"p0"};
+    if(colourReady)fields.colour="c"+colourIdx;
+    return fields;
+  }
+  function historyKey(fields){return Object.keys(fields).map(k=>k+textures[fields[k]].width+"x"+textures[fields[k]].height).join("|");}
+  function dropEntry(entry){for(const t of Object.values(entry.textures))t.destroy();}
+  function clearHistory(){for(const entry of [...history,...historyPool])dropEntry(entry);history.length=0;historyPool.length=0;}
+  function snapshot(meta={}){
+    if(!profile||!grid)return false;
+    const fields=historyFields();
+    if(Object.values(fields).some(name=>!textures[name]))return false;
+    const key=historyKey(fields);
+    if(history.length && history.at(-1).key!==key)clearHistory();
+    const bytes=Object.values(fields).reduce((sum,name)=>sum+textures[name].width*textures[name].height*8,0);
+    const capacity=Math.max(4,Math.min(90,Math.floor(historyBudget/bytes)));
+    let entry=history.length>=capacity?history.shift():historyPool.pop();
+    if(entry && entry.key!==key){dropEntry(entry);entry=null;}
+    if(!entry){
+      entry={key,textures:{}};
+      for(const [field,name] of Object.entries(fields)){
+        entry.textures[field]=device.createTexture({label:"historique "+field,size:[textures[name].width,textures[name].height],format:"rgba16float",usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
+      }
+    }
+    const encoder=device.createCommandEncoder();
+    for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:textures[name]},{texture:entry.textures[field]},[textures[name].width,textures[name].height]);
+    device.queue.submit([encoder.finish()]);
+    Object.assign(entry,{time,diffusionClock,meta});
+    history.push(entry);
+    return true;
+  }
+  // Puts back the most recent copy and returns its metadata, or null.
+  function stepBack(){
+    const entry=history.pop();
+    if(!entry)return null;
+    const fields=historyFields();
+    if(historyKey(fields)!==entry.key){clearHistory();dropEntry(entry);return null;}
+    const encoder=device.createCommandEncoder();
+    for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:entry.textures[field]},{texture:textures[name]},[textures[name].width,textures[name].height]);
+    device.queue.submit([encoder.finish()]);
+    time=entry.time;diffusionClock=entry.diffusionClock;
+    pressureSolver.invalidateCache();
+    historyPool.push(entry);
+    return entry.meta;
+  }
+
   function frame(config, dt, reset) {
     const quality=config.quality ?? defaultQuality;
     const nextProfile=qualityProfiles[quality];
@@ -689,6 +739,10 @@ export async function makeSolver(canvas, onError) {
 
   return {
     frame,
+    snapshot,
+    stepBack,
+    clearHistory,
+    historySize: () => history.length,
     inspect,
     aero,
     setPhoto,

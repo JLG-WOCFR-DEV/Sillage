@@ -54,6 +54,15 @@ Le menu natif gagne aussi un menu **Fichier** : PNG (Ctrl/⌘ S), copie (Ctrl/�
 | Exporter | Un menu remplace REC et PNG. Il regroupe l’image (PNG, copie, partage, fond transparent), la vidéo (qualité ×0,55, ×1 ou ×2 du débit, 30 ou 60 i/s, codec détecté) et le partage (lien, prise JSON). Une pastille REC affiche la durée. | `qa.mjs pixels`, `studio-check`, `studio-ui` et `neon-regression` passent. |
 | Réglages repliables | Chaque groupe devient un dossier repliable, dont l’état est mémorisé. Les curseurs tiennent sur une ligne (nom, piste remplie, valeur) et les cases sont des interrupteurs. Les réglages épars sont regroupés : Palette, Fond, Grains, Solveur, Appareil, Préréglages. | 22 dossiers. Aucun débordement à 390 px. |
 
+## Retour arrière, visualisation et outil toujours visibles (livré)
+
+| Lot | Livré | Vérification |
+| --- | --- | --- |
+| Retour arrière | `solver.snapshot()` copie l’encre, la couleur, la vitesse et la pression dans des textures GPU (anneau dans 160 Mo, 4 à 90 entrées selon la résolution), toutes les 1/30 s et avant chaque pas manuel. `solver.stepBack()` les remet en place avec l’horloge du solveur. Boutons Reculer et Avancer toujours visibles, touches ← et →, menu natif. | Captures CDP : 6 pas en avant puis 6 en arrière, écart moyen 0,0 avec l’image de départ (14,7 après les pas en avant). |
+| Barre du haut | Préréglages sous le logo, bouton Visualisation (mode courant, menu des vues) à gauche de Laboratoire, pastille de profil cliquable qui fait tourner Éco → Équilibrée → Ultra. | CDP : libellé juste pour Encre sur papier, Éclaboussures, Soufflerie, Soie ; profil Ultra puis retour. Mobile 390 px sans débordement. |
+| Dock | Pastille de l’outil actif et de la symétrie à droite du dock ; le bouton Annuler du dock est retiré (il est dans la barre du bas). | Captures bureau et mobile. |
+| Curseurs du menu d’élément | Leur remplissage suit la valeur (il restait à 50 % par défaut). | `--p` = 65,5 % pour une taille de 5 sur 1,2–7. |
+
 ## Barre de lecture, historique, compteur IPS et choc des vagues (livré)
 
 | Lot | Livré | Vérification |

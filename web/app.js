@@ -65,13 +65,13 @@ function showState(){
   el("state").textContent=paused?"EN PAUSE":"EN DIRECT";
   el("play").setAttribute("aria-pressed",String(!paused));
   el("pause").setAttribute("aria-pressed",String(paused));
-  document.body.classList.toggle("paused",paused);el("step").hidden=!paused;
+  document.body.classList.toggle("paused",paused);syncStepBack();
   syncHostState();
 }
 function toggle(){paused=!paused; showState(); previous=0;}
 function restart(){
   reset=true;dirty=true;stepOnce=false;jets=[];stirring=null;stirCount=0;pulse=false;
-  simClock=0;resetAero();waveClock=0;waveNext=.2;waves=[];waveCount=0;
+  simClock=0;lastSnapshot=-1;solver?.clearHistory?.();resetAero();waveClock=0;waveNext=.2;waves=[];waveCount=0;
   // Looks that start on black open with a volley of splats, like the classic WebGL demo.
   const opening=!experiment && appearance && looks[appearance]?.burst;
   if(opening)burst(opening,190);
@@ -83,7 +83,23 @@ function restart(){
 el("pause").onclick=toggle;
 el("play").onclick=()=>{if(paused)toggle();};
 el("reset").onclick=restart;
-el("step").onclick=()=>{if(paused){stepOnce=true;dirty=true;}};
+// Step forward: pauses if needed, then advances 1/60 s.
+el("step").onclick=()=>{if(!paused)toggle();stepOnce=true;dirty=true;};
+// Step back: puts back the state the solver kept before the last simulated
+// step (see solver.snapshot), as far as its memory budget goes.
+let lastSnapshot=-1;
+function syncStepBack(){
+  const button=el("stepBack"),count=experiment||!solver?.historySize?0:solver.historySize();
+  button.disabled=!count;
+  button.title=count?`Reculer d’une image (←) · ${count} en mémoire`:"Reculer d’une image (←) · rien en mémoire";
+}
+el("stepBack").onclick=()=>{
+  if(experiment||!solver)return;
+  if(!paused)toggle();
+  const meta=solver.stepBack();
+  if(meta){simClock=meta.simClock??simClock;waveClock=meta.waveClock??waveClock;lastSnapshot=simClock;dirty=true;}
+  syncStepBack();
+};
 
 function renderCapabilities(caps){
   el("capRuntime").textContent = caps.runtimeLabel;
@@ -199,7 +215,6 @@ for(const button of document.querySelectorAll("[data-symmetry]"))button.onclick=
 el("dockRadius").oninput=e=>refreshColors({radius:e.target.valueAsNumber});
 el("dockInkColor").oninput=e=>refreshColors({inkColor:e.target.value});
 el("dockHue").onclick=()=>refreshColors({inkCycle:config.inkCycle===false});
-el("dockUndo").onclick=()=>undoEdit();
 syncDock();
 const scenes=el("scenes");
 const navigationKey="sillage.atelier.scene.v1";
@@ -234,7 +249,7 @@ for(const button of document.querySelectorAll("[popovertarget]")){
 }
 el("sceneButton").dataset.align="start";
 // Keyboard shortcuts open them from their usual button.
-popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));popoverAnchors.set(el("exportMenu"),el("exportButton"));popoverAnchors.set(el("perfMenu"),el("perfButton"));
+popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));popoverAnchors.set(el("exportMenu"),el("exportButton"));popoverAnchors.set(el("perfMenu"),el("perfButton"));popoverAnchors.set(el("viewMenu"),el("viewButton"));
 // Physics each scene starts from; a variation applies its own values on top.
 function sceneBase(scene){
   return scene===3
@@ -802,6 +817,7 @@ function syncElementMenu(){
   el("emAngle").value=angle;el("emAngleOut").textContent=angle+"°";
   el("emColorRow").hidden=kind==="blackhole";el("emColor").value=toHex(item.tint);
   el("emFlip").hidden=kind!=="vortex"&&kind!=="blackhole";
+  for(const id of ["emRadius","emStrength","emAngle"])paintRange(el(id));
   // The menu is placed when it opens and when its element moves, never while
   // the size, strength or direction change: the ring may grow under it.
   const {box}=canvasBox(),[x,y]=screenOf(item.pos);
@@ -1152,7 +1168,6 @@ function editState(){
 }
 function syncEdits(){
   el("undo").disabled=!edits.past.length;el("redo").disabled=!edits.future.length;
-  el("dockUndo").hidden=!edits.past.length;
 }
 // force: commit now (before an undo); settled: the caller knows the change is over.
 function commitEdit(force=false,settled=false){
@@ -1231,7 +1246,38 @@ function syncBar(){
   el("vectorsButton").setAttribute("aria-pressed",String(!!config.vectors));
   el("perfProfile").textContent=qualityProfiles[config.quality]?.label??"";
   for(const proxy of el("perfMenu").querySelectorAll("[data-proxy]"))proxy.value=el(proxy.dataset.proxy).value;
+  const view=document.querySelector((config.tunnel?".view-modes ":"#viewList ")+`[data-mode="${config.mode}"]`)??document.querySelector(`#viewList [data-mode="${config.mode}"]`);
+  el("viewLabel").textContent=view?.textContent.trim()||"Vue";
+  syncToolBadge();
 }
+// The calculation profile in the counter: a click moves to the next one.
+el("perfProfile").onclick=()=>{
+  const order=Object.keys(qualityProfiles);
+  refreshColors({quality:order[(order.indexOf(config.quality)+1)%order.length]});
+};
+// View modes, always reachable from the top bar.
+{
+  const seen=new Set();
+  for(const source of document.querySelectorAll("#settings [data-mode]:not(.view-modes [data-mode])")){
+    const mode=source.dataset.mode;if(seen.has(mode))continue;seen.add(mode);
+    const item=document.createElement("button");
+    item.className="menu-item";item.dataset.mode=mode;item.setAttribute("aria-pressed",String(Number(mode)===config.mode));
+    item.innerHTML=`<span>${source.textContent.trim()}</span>`;
+    item.onclick=()=>{refreshColors({mode:Number(mode)});el("viewMenu").hidePopover();};
+    el("viewList").append(item);
+  }
+}
+// The current tool and symmetry, always shown beside the dock.
+function syncToolBadge(){
+  const badge=el("toolBadge"),button=document.querySelector(`#toolDock [data-tool="${config.tool}"]`);
+  if(!button||!button.offsetParent){badge.hidden=true;return;}
+  const symmetry=config.symmetry&&config.symmetry!=="none"?document.querySelector(`[data-symmetry="${config.symmetry}"]`)?.lastChild?.textContent:"";
+  badge.textContent=button.title.replace(/\s*\(.*\)$/,"")+(symmetry?" · "+symmetry:"");
+  badge.hidden=false;
+  const r=button.getBoundingClientRect(),dock=el("toolDock").getBoundingClientRect();
+  badge.style.left=Math.round(dock.right+8)+"px";badge.style.top=Math.round(r.top+r.height/2)+"px";
+}
+addEventListener("resize",syncToolBadge);
 syncBar();syncEdits();
 // The scene title on the left yields to the centred bar.
 new ResizeObserver(([entry])=>document.querySelector(".bottom").style.setProperty("--pb-half",Math.ceil(entry.contentRect.width/2)+"px")).observe(document.querySelector(".playback"));
@@ -1319,7 +1365,8 @@ async function toggleFullscreen(){
 }
 const actions={
   toggle:()=>toggle(),
-  step:()=>{if(paused)el("step").click();},
+  step:()=>el("step").click(),
+  stepBack:()=>{if(!el("stepBack").disabled)el("stepBack").click();},
   reset:()=>el("reset").click(),
   stir:()=>el("stir").click(),
   zen:()=>toggleZen(),
@@ -1360,7 +1407,8 @@ const isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
 // [keys, action, description]. "mod" is ⌘ on macOS and Ctrl elsewhere.
 const shortcuts=[
   ["space","toggle","Pause / reprendre"],
-  ["arrowright","step","Avancer d’une image en pause"],
+  ["arrowright","step","Avancer d’une image (met en pause)"],
+  ["arrowleft","stepBack","Reculer d’une image"],
   ["r","reset","Recommencer la scène"],
   ["b","stir","Brasser le fluide"],
   ["f11","fullscreen","Plein écran"],["f","fullscreen",null],
@@ -1565,6 +1613,11 @@ async function tick(now){
           tunnelLag=Math.min(tunnelLag+dt,3/60);
           if(tunnelLag>=1/60-1e-4){tunnelLag=Math.max(0,tunnelLag-1/60);dt=1/60;}else dt=0;
         }else tunnelLag=0;
+        // Keeps the state before simulated steps for the step-back button:
+        // every step taken by hand, otherwise one every 1/30 s.
+        if(dt>0 && !reset && !take.playing && (stepOnce || simClock-lastSnapshot>=1/30-1e-6)){
+          if(solver.snapshot({simClock,waveClock}))lastSnapshot=simClock;
+        }
         solver.frame(live,dt,reset);
         simClock+=dt;
         // Loads at 15 Hz: enough for a wake that sheds about once a second.
@@ -1595,7 +1648,7 @@ async function tick(now){
     previous=now;
     if(!paused)frames++;
     if(now-windowStart>=800){
-      el("fps").textContent=paused?"— IPS":Math.round(frames*1000/(now-windowStart))+" IPS";
+      el("fps").innerHTML=(paused?"—":Math.round(frames*1000/(now-windowStart)))+'<span class="unit"> IPS</span>';
       el("perfFps").textContent=paused?"pause":String(Math.round(frames*1000/(now-windowStart)));
       const gpu=solver.getGpuTiming?.();
       if(gpu?.supported && gpu.samples>0){
@@ -1603,6 +1656,7 @@ async function tick(now){
         el("perfGpu").textContent=`${gpu.totalMs.toFixed(2)} ms`;
       }else if(!gpu?.supported)el("perfGpu").textContent="non mesuré";
       if(take.playing||take.recording)showTake();
+      syncStepBack();
       renderAero();
       if(recording){const t=Math.floor((now-recording.started)/1000);el("recTime").textContent=Math.floor(t/60)+":"+String(t%60).padStart(2,"0");}
       windowStart=now;frames=0;
