@@ -257,7 +257,7 @@ el("sceneButton").dataset.align="start";
 popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));popoverAnchors.set(el("exportMenu"),el("exportButton"));popoverAnchors.set(el("perfMenu"),el("perfButton"));popoverAnchors.set(el("viewMenu"),el("viewButton"));popoverAnchors.set(el("profileMenu"),el("perfProfile"));popoverAnchors.set(el("deviceMenu"),el("deviceButton"));popoverAnchors.set(el("mediaMenu"),el("mediaButton"));
 // Physics each scene starts from; a variation applies its own values on top.
 function sceneBase(scene){
-  const coupledOff={initial:0,swarm:false,rdEnabled:false,physarum:false,mpmEnabled:false,petalsEnabled:false};
+  const coupledOff={initial:0,swarm:false,rdEnabled:false,physarum:false,mpmEnabled:false,petalsEnabled:false,pourEnabled:false};
   return scene===3
     ?{tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack",...coupledOff}
     :{tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler",...coupledOff};
@@ -1110,6 +1110,11 @@ el("swarmLogoFile").onchange=e=>{useSwarmLogo(e.target.files[0]);e.target.value=
 el("mpmDrop").onclick=()=>{
   if(!config.mpmEnabled)refreshColors({mpmEnabled:true});
   solver?.dropMpmWave?.(0.5,0.28);
+  dirty=true;
+};
+el("pourReset").onclick=()=>{
+  if(!config.pourEnabled)refreshColors({pourEnabled:true});
+  solver?.resetPour?.();
   dirty=true;
 };
 el("loadPhoto").onclick=()=>el("photoFile").click();

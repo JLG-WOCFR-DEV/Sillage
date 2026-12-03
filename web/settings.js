@@ -103,6 +103,15 @@ const ranges={
     ["petalSpin","Rotation tourbillons",0,3,.05,1.2,"×"]
   ],
   autoVjRanges:[["vjIntensity","Intensité VJ",.2,2,.05,1,"×"]],
+  pourRanges:[
+    ["pourSilicone","Silicone (cellules)",0,1.5,.05,.7,"%"],
+    ["pourTension","Tension capillaire",0,2.5,.05,1,"×"],
+    ["pourRelief","Relief 2,5D",0,2.5,.05,1.2,"×"],
+    ["pourMica","Paillettes mica",0,1.5,.05,.35,"%"],
+    ["pourSpin","Tournette",-2,2,.05,0,"×"],
+    ["pourTiltX","Inclinaison X",-1.5,1.5,.05,0,""],
+    ["pourTiltY","Inclinaison Y",-1.5,1.5,.05,0,""]
+  ],
   solverRanges:[["retention","Mémoire de pression",0,1,.05,1,"%"]],
   renderRanges:[["fringe","Aberration des tourbillons",0,2,.05,0,"%"],["hdrPeak","Crête HDR",1,6,.1,2.5,"×"]],
   studioRanges:[
@@ -156,6 +165,7 @@ export function setupSettings(config,onChange,onPresetScene){
     mpmEnabled:false,mpmMaterial:0,mpmCount:65536,
     physarum:false,physarumCount:262144,
     petalsEnabled:false,petalShape:0,
+    pourEnabled:false,pourMode:0,pourFinish:0,pourTool:0,pourVariant:0,
     autoVj:false,vjAutoScene:true,vjAutoPalette:true,vjAutoSymmetry:true,vjAutoBursts:true,
     schlierenSource:0,licTint:0,licAnimate:true,causticsSource:0,ferroPreset:0
   };
@@ -165,8 +175,8 @@ export function setupSettings(config,onChange,onPresetScene){
   function read(key,fallback){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
-  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","rdEnabled","mpmEnabled","physarum","petalsEnabled","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3],mpmCount:[32768,65536,131072],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3]};
+  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
+  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3],mpmCount:[32768,65536,131072],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -280,8 +290,9 @@ export function setupSettings(config,onChange,onPresetScene){
     el("mpmControls").hidden=!config.mpmEnabled;
     el("physarumControls").hidden=!config.physarum;
     el("petalsControls").hidden=!config.petalsEnabled;
+    el("pourControls").hidden=!config.pourEnabled;
     el("autoVjControls").hidden=!config.autoVj;
-    el("field").textContent=el("experiment").value?"COMPARAISON":config.swarm?"ESSAIM 2,5D":config.mpmEnabled?"MLS-MPM":config.physarum?"PHYSARUM":config.rdEnabled?"TURING":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR","SCHLIEREN","LIC","CAUSTIQUES","FERROFLUIDE","COMBUSTION"][config.mode];
+    el("field").textContent=el("experiment").value?"COMPARAISON":config.pourEnabled?["COULÉE 2,5D","MARBRURE EBRU","ENCRE TURING"][config.pourMode??0]:config.swarm?"ESSAIM 2,5D":config.mpmEnabled?"MLS-MPM":config.physarum?"PHYSARUM":config.rdEnabled?"TURING":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR","SCHLIEREN","LIC","CAUSTIQUES","FERROFLUIDE","COMBUSTION"][config.mode];
     const profile=qualityProfiles[config.quality];
     el("qualityInk").textContent=profile.ink.join(" × ");
     el("qualityPressure").textContent=config.pressureSolver==="multigrid"?(config.retention>0?"1 cycle F":"2 cycles F"):(config.iterations||profile.pressure);

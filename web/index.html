@@ -169,6 +169,19 @@
             <button id="mpmDrop" class="glass full-btn" type="button">Verser une vague</button>
           </div>
         </fieldset>
+        <fieldset id="pourFolder"><legend>Coulée &amp; Marbrure</legend>
+          <label class="switch">Activer la coulée 2,5D<input id="pourEnabled" type="checkbox"></label>
+          <div id="pourControls" hidden>
+            <label class="form-label" for="pourMode">Moteur</label>
+            <select id="pourMode"><option value="0">Coulée cellulaire</option><option value="1">Marbrure Ebru</option><option value="2">Encre Turing</option></select>
+            <label class="form-label" for="pourFinish">Finition 2,5D</label>
+            <select id="pourFinish"><option value="0">Vernis résine épaisse</option><option value="1">Membrane métal / gel 3D</option><option value="2">Argile craquelée</option></select>
+            <label class="form-label" for="pourTool">Outil de coulée</label>
+            <select id="pourTool"><option value="0">Verser (Flip Cup)</option><option value="1">Raclette (Swipe)</option><option value="2">Chalumeau (Torch)</option><option value="3">Souffle (Dutch Pour)</option><option value="4">Tournette centrifuge</option><option value="5">Inclinaison gravitaire</option></select>
+            <div id="pourRanges"></div>
+            <button id="pourReset" class="glass full-btn" type="button">Nouvelle coulée</button>
+          </div>
+        </fieldset>
       </section>
       <section id="aero" hidden>
         <fieldset><legend>Maquette</legend>

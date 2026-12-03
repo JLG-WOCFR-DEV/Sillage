@@ -1,0 +1,1109 @@
+// Phase 5 — Cellular Acrylic Pouring, 2.5D PBR Surfaces, Diffusion-Free Ebru Reference Map & Glossy Turing Ink Bridge (WebGPU).
+// Naga 30 / wgpu 30 & Dawn WGSL compatible:
+//   - Zero WGSL reserved keywords (target, meta, active, self, in, out, type, ref, filter, move, set, mod, shared, smooth, pass, static)
+//   - Zero textureSample inside non-uniform control flow (always textureSampleLevel(..., 0.0))
+//   - Strict 16-byte uniform alignment (PourParams = 384 bytes, 24 vec4f)
+//   - Strictly lazy allocation (0 ms / 0 MB when pourEnabled is false)
+
+const qualitySpecs = {
+  eco:      { size: [512, 320], ebruSize: [512, 320], substeps: 2 },
+  standard: { size: [640, 400], ebruSize: [640, 400], substeps: 2 },
+  ultra:    { size: [960, 600], ebruSize: [960, 600], substeps: 2 }
+};
+
+const MAX_EBRU_DROPS = 128;
+const FORCE_W = 320;
+const FORCE_H = 200;
+
+const defaultPalette = new Float32Array([
+  0.02, 0.03, 0.09, 0,
+  0.05, 0.16, 0.52, 0,
+  0.04, 0.56, 0.84, 0,
+  0.42, 0.92, 0.86, 0,
+  0.96, 0.78, 0.28, 0,
+  0.95, 0.36, 0.14, 0,
+  0.62, 0.08, 0.22, 0,
+  0.10, 0.04, 0.16, 0
+]);
+
+const pourShader = `
+struct PourParams {
+  gridCfg: vec4f,   // dt, time, pourMode (0=cell,1=ebru,2=turing), pourFinish (0=resin,1=metalGel,2=clay)
+  cahnCfg: vec4f,   // mobility, eps2, tension, siliconeGain
+  buoyCfg: vec4f,   // tiltX, tiltY, spinRate, pourTool (0=flip,1=swipe,2=torch,3=dutch,4=spin,5=tilt)
+  optCfg:  vec4f,   // sunX, sunY, reliefScale, micaGain
+  viewCfg: vec4f,   // canvasAspect, tunnelShift, exposure, saturation
+  ctrlCfg: vec4f,   // strokeCount, solidEnabled, dropCount, seedVariant
+  ebruCfg: vec4f,   // stretchLimit, bubbleGain, veilDarkness, substepDt
+  extraCfg: vec4f,  // phaseShift, reserve1, reserve2, reserve3
+  colors: array<vec4f, 8>,
+}
+
+struct Stroke {
+  seg: vec4f,
+  force: vec4f,
+  style: vec4f,
+  tint: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> cfg: PourParams;
+@group(0) @binding(1) var velTex: texture_2d<f32>;
+@group(0) @binding(2) var solidTex: texture_2d<f32>;
+@group(0) @binding(3) var linSampler: sampler;
+@group(0) @binding(4) var<storage, read> strokes: array<Stroke>;
+@group(0) @binding(5) var phaseSrc: texture_2d<f32>;
+@group(0) @binding(6) var baseSrc: texture_2d<f32>;
+@group(0) @binding(7) var veilSrc: texture_2d<f32>;
+@group(0) @binding(8) var phaseDst: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(9) var baseDst: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(10) var veilDst: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(11) var heightTex: texture_2d<f32>;
+@group(0) @binding(12) var psiSrc: texture_2d<f32>;
+@group(0) @binding(13) var psiDst: texture_storage_2d<rg32float, write>;
+@group(0) @binding(14) var<storage, read> ebruDrops: array<vec4f>;
+@group(0) @binding(15) var rdTex: texture_2d<f32>;
+
+const ASPECT: vec2f = vec2f(1.6, 1.0);
+const TAU: f32 = 6.28318530718;
+
+fn hash21(p: vec2f) -> f32 {
+  var q = fract(p * vec2f(123.34, 456.21));
+  q += dot(q, q + 45.32);
+  return fract(q.x * q.y);
+}
+
+fn hash22(p: vec2f) -> vec2f {
+  let a = hash21(p);
+  let b = hash21(p + vec2f(17.13, 31.71));
+  return vec2f(a, b);
+}
+
+fn valueNoise(p: vec2f) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = hash21(i);
+  let b = hash21(i + vec2f(1.0, 0.0));
+  let c = hash21(i + vec2f(0.0, 1.0));
+  let d = hash21(i + vec2f(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn fbm(p: vec2f) -> f32 {
+  var sum = 0.0;
+  var amp = 0.5;
+  var q = p;
+  for (var k = 0; k < 4; k++) {
+    sum += amp * valueNoise(q);
+    q = q * 2.04 + vec2f(13.7, 7.3);
+    amp *= 0.5;
+  }
+  return sum;
+}
+
+fn samplePalette(phaseVal: f32) -> vec3f {
+  let u = fract(phaseVal) * 8.0;
+  let i0 = u32(u) & 7u;
+  let i1 = (i0 + 1u) & 7u;
+  let frac = fract(u);
+  let w = frac * frac * (3.0 - 2.0 * frac);
+  return mix(cfg.colors[i0].rgb, cfg.colors[i1].rgb, w);
+}
+
+// Kubelka-Munk opaque pigment mixing: prevents muddy gray when blending complementary paints.
+fn rgbToKS(rgb: vec3f) -> vec3f {
+  let r = clamp(rgb, vec3f(0.015), vec3f(0.992));
+  let omr = 1.0 - r;
+  return (omr * omr) / (2.0 * r);
+}
+
+fn ksToRgb(ks: vec3f) -> vec3f {
+  let k = max(ks, vec3f(0.0));
+  return clamp(1.0 + k - sqrt(k * k + 2.0 * k), vec3f(0.0), vec3f(1.0));
+}
+
+fn mixKubelkaMunk(c0: vec3f, c1: vec3f, t: f32) -> vec3f {
+  let ks = mix(rgbToKS(c0), rgbToKS(c1), clamp(t, 0.0, 1.0));
+  return ksToRgb(ks);
+}
+
+fn sampleVel(uv: vec2f) -> vec2f {
+  let dims = vec2f(textureDimensions(velTex));
+  let halfCell = 0.5 / dims;
+  let q = clamp(uv, vec2f(0.0), vec2f(1.0));
+  return vec2f(
+    textureSampleLevel(velTex, linSampler, q - vec2f(halfCell.x, 0.0), 0.0).x,
+    textureSampleLevel(velTex, linSampler, q - vec2f(0.0, halfCell.y), 0.0).y
+  ) / vec2f(320.0, 200.0);
+}
+
+fn isSolidAt(uv: vec2f) -> bool {
+  if (cfg.ctrlCfg.y < 0.5) { return false; }
+  return textureSampleLevel(solidTex, linSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0).x > 0.5;
+}
+
+fn distToSegment(p: vec2f, a: vec2f, b: vec2f) -> f32 {
+  let pa = (p - a) * ASPECT;
+  let ba = (b - a) * ASPECT;
+  let denom = max(dot(ba, ba), 1e-6);
+  let h = clamp(dot(pa, ba) / denom, 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+fn mapViewUv(screenUv: vec2f) -> vec2f {
+  let aspect = cfg.viewCfg.x;
+  let sx = min(1.0, aspect / 1.6);
+  let sy = min(1.0, 1.6 / aspect);
+  return vec2f((screenUv.x - 0.5) * sx + 0.5, (screenUv.y - 0.5) * sy + 0.5 + cfg.viewCfg.y);
+}
+
+// Voronoi cellular distance (f1, edgeDist) for multi-scale clay micro-crackle.
+fn voronoiEdge(p: vec2f) -> vec2f {
+  let n = floor(p);
+  let f = fract(p);
+  var md1 = 8.0;
+  var md2 = 8.0;
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      let g = vec2f(f32(dx), f32(dy));
+      let o = hash22(n + g);
+      let r = g + o - f;
+      let d = dot(r, r);
+      if (d < md1) {
+        md2 = md1;
+        md1 = d;
+      } else if (d < md2) {
+        md2 = d;
+      }
+    }
+  }
+  let d1 = sqrt(md1);
+  let d2 = sqrt(md2);
+  return vec2f(d1, d2 - d1);
+}
+
+// ============================================================================
+// 1. SEED CELLULAR POUR (5.1)
+// ============================================================================
+@compute @workgroup_size(8, 8)
+fn seedPour(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(phaseDst);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let q = (uv - 0.5) * ASPECT;
+  let r = length(q);
+  let ang = atan2(q.y, q.x);
+  let variant = u32(cfg.ctrlCfg.w + 0.5);
+
+  let warp = vec2f(fbm(q * 3.8 + vec2f(1.2, 4.1)), fbm(q * 3.8 + vec2f(7.4, 2.3))) - 0.5;
+  let qw = q + warp * 0.22;
+  let rw = length(qw);
+
+  // Rich concentric flip-cup strata for opaque base layer.
+  let band = fract(rw * 3.6 + 0.14 * sin(ang * 3.0) + 0.25 * fbm(qw * 5.2));
+  var baseCol = samplePalette(band * 0.85 + 0.08);
+  var veilCol = mix(samplePalette(0.02), vec3f(0.04, 0.04, 0.06), cfg.ebruCfg.z);
+  if (variant == 2u) {
+    // Gold & Cobalt: deep cobalt base, metallic gold cell-activator veil.
+    baseCol = mixKubelkaMunk(vec3f(0.03, 0.14, 0.48), samplePalette(0.18 + 0.32 * band), 0.55);
+    veilCol = vec3f(0.95, 0.74, 0.26);
+  } else if (variant == 4u) {
+    // Black Lava: incandescent magma base under dark obsidian crust veil.
+    baseCol = samplePalette(0.42 + 0.45 * band);
+    veilCol = vec3f(0.04, 0.03, 0.04);
+  } else if (variant == 5u) {
+    // Gel & Chrome 3D: vibrant translucent gel under polished silver/chrome walls.
+    baseCol = samplePalette(0.24 + 0.58 * band);
+    veilCol = vec3f(0.86, 0.90, 0.96);
+  } else if (variant == 6u) {
+    // Cracked Clay: terracotta / ochre mineral tones.
+    baseCol = mixKubelkaMunk(vec3f(0.58, 0.24, 0.13), vec3f(0.84, 0.56, 0.34), band);
+    veilCol = vec3f(0.26, 0.14, 0.09);
+  }
+
+  // Initial cellular nucleation: organic silicone droplets break through the veil!
+  let cellField = fbm(qw * 11.5 + vec2f(3.1, 8.7));
+  let microField = fbm(qw * 24.0 + vec2f(9.2, 1.5));
+  let radialVeil = smoothstep(0.06, 0.72, rw);
+  let silRaw = clamp((cellField * 0.65 + microField * 0.35 - 0.34) * 2.4 * cfg.cahnCfg.w, 0.0, 1.0);
+  // phi = 0 inside open cells (showing vivid base), phi = 1 on cell-activator walls/lacing.
+  let rawPhi = clamp(0.52 + 0.38 * sin(rw * 15.0 + cellField * 6.0) - 0.65 * silRaw + 0.18 * radialVeil, 0.02, 0.98);
+  let phi = select(rawPhi, 1.0 - smoothstep(0.12, 0.36, voronoiEdge(qw * 7.5).y), variant == 6u);
+  let thick = clamp(0.45 + 0.45 * (1.0 - smoothstep(0.1, 0.85, r)) + 0.25 * cellField, 0.15, 1.25);
+  let mica = clamp(smoothstep(0.48, 0.82, fbm(qw * 9.0 + vec2f(4.5, 6.2))) * (0.4 + 0.9 * cfg.optCfg.w), 0.0, 1.0);
+
+  textureStore(phaseDst, id.xy, vec4f(phi, silRaw, thick, 0.0));
+  textureStore(baseDst, id.xy, vec4f(baseCol, mica));
+  textureStore(veilDst, id.xy, vec4f(veilCol, 0.85));
+}
+
+// ============================================================================
+// 2. ADVECT POUR & APPLY 6 POURING TOOLS (5.1)
+// ============================================================================
+@compute @workgroup_size(8, 8)
+fn advectPour(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(phaseDst);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let dt = cfg.gridCfg.x;
+  let t = cfg.gridCfg.y;
+
+  // RK2 semi-Lagrangian advection by Sillage MAC velocity field.
+  let v0 = sampleVel(uv);
+  let midUv = clamp(uv - 0.5 * dt * v0, vec2f(0.001), vec2f(0.999));
+  let vMid = sampleVel(midUv);
+  let backUv = select(clamp(uv - dt * vMid, vec2f(0.001), vec2f(0.999)), uv, isSolidAt(uv));
+
+  var ph = textureSampleLevel(phaseSrc, linSampler, backUv, 0.0);
+  var bs = textureSampleLevel(baseSrc, linSampler, backUv, 0.0);
+  var vl = textureSampleLevel(veilSrc, linSampler, backUv, 0.0);
+
+  let toolKind = u32(cfg.buoyCfg.w + 0.5);
+  let strokeCount = u32(cfg.ctrlCfg.x);
+  for (var i = 0u; i < strokeCount; i++) {
+    let st = strokes[i];
+    let skind = u32(st.style.x + 0.5);
+    let rad = max(0.018, st.force.w * 0.042);
+    let d = distToSegment(uv, st.seg.xy, st.seg.zw);
+    if (d < rad * 2.6) {
+      let fall = exp(-(d * d) / max(rad * rad * 0.55, 1e-5));
+      let str = clamp(st.style.w, 0.2, 3.0);
+      if (skind == 5u) {
+        // Eraser clears veil back to deep base.
+        ph.x = mix(ph.x, 0.05, fall * 0.6);
+      } else if (toolKind == 0u) {
+        // Flip Cup / Verser: concentric pigment rings + silicone oil + activator veil rim.
+        let ring = 0.5 + 0.5 * sin(d / max(rad * 0.26, 1e-4) - t * 4.0);
+        let paintCol = mixKubelkaMunk(st.tint.rgb, samplePalette(st.style.z / TAU + 0.25 * ring), 0.45);
+        bs = vec4f(mixKubelkaMunk(bs.rgb, paintCol, fall * 0.65), max(bs.a, fall * cfg.optCfg.w));
+        ph.y = clamp(ph.y + fall * (0.45 * ring) * cfg.cahnCfg.w, 0.0, 1.0);
+        ph.z = clamp(ph.z + fall * 0.28 * str, 0.15, 1.5);
+        ph.x = mix(ph.x, select(0.15, 0.88, ring > 0.55), fall * 0.55);
+      } else if (toolKind == 1u) {
+        // Swipe Card / Raclette: stretches thin activator veil across deep pigments -> triggers lacing!
+        let swipeFall = exp(-(d * d) / max(rad * rad * 1.4, 1e-5));
+        ph.x = mix(ph.x, 0.68, swipeFall * 0.48);
+        ph.y = clamp(ph.y + swipeFall * 0.35 * cfg.cahnCfg.w, 0.0, 1.0);
+        vl = vec4f(mix(vl.rgb, st.tint.rgb, swipeFall * 0.25), clamp(vl.a + swipeFall * 0.2, 0.0, 1.0));
+        bs.a = clamp(bs.a + swipeFall * 0.35 * cfg.optCfg.w, 0.0, 1.0);
+      } else if (toolKind == 2u) {
+        // Torch / Chalumeau: thermal pulse bursts silicone oil into crisp micro-cells!
+        let nCell = hash21(floor(uv * 110.0) + vec2f(floor(t * 4.0), 1.0));
+        let pop = smoothstep(0.55, 0.92, nCell) * fall;
+        ph.y = clamp(ph.y + fall * 0.55 * cfg.cahnCfg.w, 0.0, 1.0);
+        ph.x = mix(ph.x, 0.02, pop * 0.85);
+        vl.a = clamp(vl.a - pop * 0.35, 0.1, 1.0);
+      } else if (toolKind == 3u) {
+        // Dutch Pour / Souffle: thins veil & exposes vivid base petals outward.
+        ph.z = max(0.12, ph.z - fall * 0.18);
+        ph.x = mix(ph.x, 0.12, fall * 0.42);
+        bs.rgb = mixKubelkaMunk(bs.rgb, st.tint.rgb, fall * 0.25);
+      } else {
+        // Spin Table / Tilt: subtle pigment refresh on touch.
+        bs.rgb = mixKubelkaMunk(bs.rgb, st.tint.rgb, fall * 0.30);
+        ph.z = clamp(ph.z + fall * 0.12, 0.15, 1.5);
+      }
+    }
+  }
+
+  textureStore(phaseDst, id.xy, ph);
+  textureStore(baseDst, id.xy, bs);
+  textureStore(veilDst, id.xy, vl);
+}
+
+// ============================================================================
+// 3. CAHN-HILLIARD CHEMICAL POTENTIAL & CONSERVATIVE PHASE STEP (5.1)
+// ============================================================================
+@compute @workgroup_size(8, 8)
+fn computeChemPot(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(phaseDst);
+  if (any(id.xy >= dims)) { return; }
+  let p = vec2i(id.xy);
+  let maxP = vec2i(dims) - vec2i(1);
+  let c = textureLoad(phaseSrc, p, 0);
+  let l = textureLoad(phaseSrc, clamp(p + vec2i(-1, 0), vec2i(0), maxP), 0).x;
+  let r = textureLoad(phaseSrc, clamp(p + vec2i( 1, 0), vec2i(0), maxP), 0).x;
+  let t = textureLoad(phaseSrc, clamp(p + vec2i( 0,-1), vec2i(0), maxP), 0).x;
+  let b = textureLoad(phaseSrc, clamp(p + vec2i( 0, 1), vec2i(0), maxP), 0).x;
+  let lapPhi = (l + r + t + b - 4.0 * c.x);
+
+  let phi = clamp(c.x, 0.0, 1.0);
+  let sil = clamp(c.y, 0.0, 1.0);
+  // Double-well derivative f'(phi) = phi*(phi - 1)*(2*phi - 1)
+  let df = phi * (phi - 1.0) * (2.0 * phi - 1.0);
+  let eps2 = cfg.cahnCfg.y;
+  let mu = df - eps2 * lapPhi - 0.18 * sil * cfg.cahnCfg.w;
+  textureStore(phaseDst, id.xy, vec4f(phi, sil, c.z, mu));
+}
+
+@compute @workgroup_size(8, 8)
+fn stepCahnHilliard(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(phaseDst);
+  if (any(id.xy >= dims)) { return; }
+  let p = vec2i(id.xy);
+  let maxP = vec2i(dims) - vec2i(1);
+  let c = textureLoad(phaseSrc, p, 0);
+  let l = textureLoad(phaseSrc, clamp(p + vec2i(-1, 0), vec2i(0), maxP), 0);
+  let r = textureLoad(phaseSrc, clamp(p + vec2i( 1, 0), vec2i(0), maxP), 0);
+  let t = textureLoad(phaseSrc, clamp(p + vec2i( 0,-1), vec2i(0), maxP), 0);
+  let b = textureLoad(phaseSrc, clamp(p + vec2i( 0, 1), vec2i(0), maxP), 0);
+
+  let lapMu = (l.a + r.a + t.a + b.a - 4.0 * c.a);
+  let mob = cfg.cahnCfg.x * (0.45 + 1.35 * c.y);
+  let dtSub = cfg.ebruCfg.w;
+  let silBreak = 0.22 * c.y * cfg.cahnCfg.w * c.x * (1.0 - c.x);
+  let nextPhi = clamp(c.x + clamp(dtSub * (mob * lapMu - silBreak), -0.08, 0.08), 0.0, 1.0);
+  let nextSil = clamp(c.y + dtSub * 0.18 * (l.y + r.y + t.y + b.y - 4.0 * c.y), 0.0, 1.0);
+  let nextThick = clamp(c.z + dtSub * 0.08 * (l.z + r.z + t.z + b.z - 4.0 * c.z), 0.12, 1.5);
+  textureStore(phaseDst, id.xy, vec4f(nextPhi, nextSil, nextThick, c.a));
+}
+
+// ============================================================================
+// 4. BIDIRECTIONAL CAPILLARY + RAYLEIGH-TAYLOR + SPIN FORCE (320x200) (5.1)
+// ============================================================================
+@compute @workgroup_size(8, 8)
+fn computePourForce(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(phaseDst);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  if (isSolidAt(uv)) {
+    textureStore(phaseDst, id.xy, vec4f(0.0));
+    return;
+  }
+
+  var forceVec = vec2f(0.0);
+  let pourMode = u32(cfg.gridCfg.z + 0.5);
+
+  // Spin Table centrifugal + Coriolis force (active in both cellular & Ebru modes!).
+  let omega = cfg.buoyCfg.z;
+  if (abs(omega) > 0.01) {
+    let q = (uv - 0.5) * ASPECT;
+    let tang = vec2f(-q.y, q.x);
+    forceVec += q * (omega * omega * 0.45) + tang * (omega * 0.85);
+  }
+
+  // Gravity Tilt buoyancy (Rayleigh-Taylor density contrast between veil & base).
+  let tilt = cfg.buoyCfg.xy;
+  if (pourMode == 0u) {
+    let texel = 1.0 / vec2f(dims);
+    let c = textureSampleLevel(phaseSrc, linSampler, uv, 0.0);
+    let l = textureSampleLevel(phaseSrc, linSampler, clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x;
+    let r = textureSampleLevel(phaseSrc, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x;
+    let t = textureSampleLevel(phaseSrc, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x;
+    let b = textureSampleLevel(phaseSrc, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x;
+    let gradPhi = vec2f(r - l, b - t) * 0.5;
+    let lapPhi = (l + r + t + b - 4.0 * c.x);
+    // Regularized capillary force sigma * kappa * grad(phi)
+    let sigma = cfg.cahnCfg.z;
+    forceVec += gradPhi * (lapPhi * sigma * 6.0);
+    let densityContrast = (c.x - 0.5) * 1.4 + 0.6 * c.y;
+    forceVec += tilt * (0.9 + densityContrast) * 1.8;
+  } else {
+    forceVec += tilt * 1.4;
+  }
+
+  // Dutch Pour radial blow from active strokes when toolKind == 3
+  let toolKind = u32(cfg.buoyCfg.w + 0.5);
+  if (toolKind == 3u) {
+    let strokeCount = u32(cfg.ctrlCfg.x);
+    for (var i = 0u; i < strokeCount; i++) {
+      let st = strokes[i];
+      let dVec = (uv - st.seg.zw) * ASPECT;
+      let dist = length(dVec);
+      let rad = max(0.04, st.force.w * 0.075);
+      if (dist > 1e-4 && dist < rad * 3.0) {
+        let w = exp(-(dist * dist) / (rad * rad)) * clamp(st.style.w, 0.3, 3.0);
+        forceVec += (dVec / dist) * (w * 2.4);
+      }
+    }
+  }
+
+  // Soft radial tanh saturation guarantees bounded kinetic energy.
+  let mag = length(forceVec);
+  let clamped = select(vec2f(0.0), forceVec * (tanh(mag * 0.55) / max(mag * 0.55, 1e-5)), mag > 1e-5);
+  textureStore(phaseDst, id.xy, vec4f(clamped, 0.0, 0.0));
+}
+
+// ============================================================================
+// 5. 2.5D PHYSICAL HEIGHT & 8-DIR AO RECONSTRUCTION (5.2)
+// ============================================================================
+fn evalPourHeightAt(uv: vec2f, texel: vec2f) -> f32 {
+  let c = textureSampleLevel(phaseSrc, linSampler, uv, 0.0);
+  let l = textureSampleLevel(phaseSrc, linSampler, clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x;
+  let r = textureSampleLevel(phaseSrc, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x;
+  let t = textureSampleLevel(phaseSrc, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x;
+  let b = textureSampleLevel(phaseSrc, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x;
+  let gradMag = length(vec2f(r - l, b - t));
+  // Capillary ridge crest on phase walls + domed meniscus inside open cells + film thickness.
+  let ridge = smoothstep(0.03, 0.35, gradMag) * 0.42;
+  let wall = smoothstep(0.25, 0.78, c.x) * 0.48;
+  let meniscus = (1.0 - c.x) * (0.18 + 0.22 * smoothstep(0.0, 0.65, c.z));
+  return wall + ridge + meniscus;
+}
+
+@compute @workgroup_size(8, 8)
+fn buildPourHeight(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(phaseDst);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let texel = 1.0 / vec2f(dims);
+
+  let hC = evalPourHeightAt(uv, texel);
+  let hL = evalPourHeightAt(clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), texel);
+  let hR = evalPourHeightAt(clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), texel);
+  let hT = evalPourHeightAt(clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), texel);
+  let hB = evalPourHeightAt(clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), texel);
+
+  let slope = 7.5 * max(cfg.optCfg.z, 0.05);
+  let gx = (hR - hL) * slope;
+  let gy = (hB - hT) * slope;
+
+  // 8-direction radial local ambient occlusion around alveoli crests.
+  var occ = 0.0;
+  for (var k = 0; k < 8; k++) {
+    let a = f32(k) * (TAU / 8.0);
+    let off = vec2f(cos(a), sin(a)) * texel * 3.5;
+    let hN = evalPourHeightAt(clamp(uv + off, vec2f(0.0), vec2f(1.0)), texel);
+    occ += clamp((hN - hC) * 2.4, 0.0, 1.0);
+  }
+  let ao = clamp(1.0 - (occ / 8.0) * 1.45, 0.18, 1.0);
+  textureStore(phaseDst, id.xy, vec4f(hC, gx, gy, ao));
+}
+
+// ============================================================================
+// 6. EBRU DIFFUSION-FREE REFERENCE MAP (rg32float) (5.3)
+// ============================================================================
+@compute @workgroup_size(8, 8)
+fn seedEbruPsi(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(psiDst);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  // Apply pre-seeded analytical area-preserving marbling drops onto identity coordinates!
+  var psi = uv;
+  let nDrops = min(u32(cfg.ctrlCfg.z + 0.5), 128u);
+  for (var k = 0u; k < nDrops; k++) {
+    let dr = ebruDrops[k];
+    let diff = (psi - dr.xy) * ASPECT;
+    let d2 = dot(diff, diff);
+    let r2 = dr.z * dr.z;
+    if (d2 > r2) {
+      let scale = sqrt(max(1.0 - r2 / d2, 0.0));
+      psi = dr.xy + (diff * scale) / ASPECT;
+    }
+  }
+  textureStore(psiDst, id.xy, vec4f(psi, 0.0, 0.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn advectEbruPsi(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(psiDst);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let dt = cfg.gridCfg.x;
+
+  // RK2 advection of 32-bit material coordinates psi(x, t) -> zero color diffusion!
+  let v0 = sampleVel(uv);
+  let midUv = clamp(uv - 0.5 * dt * v0, vec2f(0.001), vec2f(0.999));
+  let vMid = sampleVel(midUv);
+  let backUv = select(clamp(uv - dt * vMid, vec2f(0.001), vec2f(0.999)), uv, isSolidAt(uv));
+
+  // Manual bilinear fetch on non-filterable rg32float texture!
+  let fPos = backUv * vec2f(dims) - 0.5;
+  let i0 = clamp(vec2i(floor(fPos)), vec2i(0), vec2i(dims) - vec2i(1));
+  let i1 = min(i0 + vec2i(1), vec2i(dims) - vec2i(1));
+  let fr = clamp(fPos - vec2f(i0), vec2f(0.0), vec2f(1.0));
+  let p00 = textureLoad(psiSrc, i0, 0).xy;
+  let p10 = textureLoad(psiSrc, vec2i(i1.x, i0.y), 0).xy;
+  let p01 = textureLoad(psiSrc, vec2i(i0.x, i1.y), 0).xy;
+  let p11 = textureLoad(psiSrc, i1, 0).xy;
+  let psi = mix(mix(p00, p10, fr.x), mix(p01, p11, fr.x), fr.y);
+
+  textureStore(psiDst, id.xy, vec4f(psi, 0.0, 0.0));
+}
+
+// ============================================================================
+// 7. FULLSCREEN 2.5D PBR RENDER (Cellular / Ebru / Turing Ink Bridge) (5.2–5.4)
+// ============================================================================
+struct VSOut {
+  @builtin(position) pos: vec4f,
+  @location(0) uv: vec2f,
+}
+
+@vertex
+fn vertPour(@builtin(vertex_index) idx: u32) -> VSOut {
+  let pts = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  let p = pts[idx];
+  return VSOut(vec4f(p, 0.0, 1.0), vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5));
+}
+
+fn syntheticStudioEnv(rDir: vec3f) -> vec3f {
+  let up = clamp(rDir.z * 0.5 + 0.5, 0.0, 1.0);
+  let softbox = smoothstep(0.58, 0.96, rDir.z) * 1.45;
+  let horizon = exp(-abs(rDir.y) * 5.0) * 0.55;
+  let rimL = pow(max(dot(rDir, normalize(vec3f(-0.75, -0.35, 0.55))), 0.0), 6.0) * 0.85;
+  let rimR = pow(max(dot(rDir, normalize(vec3f( 0.72,  0.42, 0.55))), 0.0), 6.0) * 0.85;
+  let colA = samplePalette(0.28);
+  let colB = samplePalette(0.68);
+  return vec3f(0.10, 0.11, 0.14) * up + vec3f(1.0, 0.98, 0.95) * (softbox + horizon) + colA * rimL + colB * rimR;
+}
+
+fn ggxSpec(n: vec3f, l: vec3f, v: vec3f, rough: f32) -> f32 {
+  let h = normalize(l + v);
+  let ndh = max(dot(n, h), 0.0);
+  let a = max(rough * rough, 0.002);
+  let a2 = a * a;
+  let denom = ndh * ndh * (a2 - 1.0) + 1.0;
+  return a2 / (3.14159265 * denom * denom + 1e-5);
+}
+
+fn evalEbruStrata(psi: vec2f, aaBase: f32) -> vec3f {
+  // Concentric high-frequency Turkish marbling rings evaluated analytically in material space!
+  let nDrops = min(u32(cfg.ctrlCfg.z + 0.5), 128u);
+  let q = (psi - 0.5) * ASPECT;
+  let baseWave = fract(length(q) * 4.5 + 0.35 * sin(q.x * 9.0) * cos(q.y * 9.0));
+  var col = samplePalette(baseWave);
+  // Evaluate sharp analytical concentric bands around each drop center.
+  let aa = max(aaBase * 1.25, 0.0014);
+  for (var k = 0u; k < nDrops; k++) {
+    let dr = ebruDrops[k];
+    let dist = length((psi - dr.xy) * ASPECT);
+    let inside = 1.0 - smoothstep(dr.z - aa, dr.z + aa, dist);
+    let ringBand = fract((dist / max(dr.z, 0.01)) * 3.0);
+    let dropCol = samplePalette(dr.w + 0.12 * ringBand);
+    col = mix(col, dropCol, inside);
+  }
+  return col;
+}
+
+@fragment
+fn fragPour(s: VSOut) -> @location(0) vec4f {
+  let uv = mapViewUv(s.uv);
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
+    return vec4f(0.0);
+  }
+  let pourMode = u32(cfg.gridCfg.z + 0.5);
+  let finish = u32(cfg.gridCfg.w + 0.5);
+
+  let sunUv = mapViewUv(cfg.optCfg.xy);
+  let lightDir = normalize(vec3f((sunUv - uv) * ASPECT, 0.58));
+  let viewDir = vec3f(0.0, 0.0, 1.0);
+
+  // --- MODE 1: DIFFUSION-FREE EBRU MARBLING (REFERENCE MAP) ---
+  if (pourMode == 1u) {
+    let pDims = vec2f(textureDimensions(psiSrc));
+    let fPos = clamp(uv, vec2f(0.0), vec2f(1.0)) * pDims - 0.5;
+    let i0 = clamp(vec2i(floor(fPos)), vec2i(0), vec2i(pDims) - vec2i(1));
+    let i1 = min(i0 + vec2i(1), vec2i(pDims) - vec2i(1));
+    let fr = clamp(fPos - vec2f(i0), vec2f(0.0), vec2f(1.0));
+    let p00 = textureLoad(psiSrc, i0, 0).xy;
+    let p10 = textureLoad(psiSrc, vec2i(i1.x, i0.y), 0).xy;
+    let p01 = textureLoad(psiSrc, vec2i(i0.x, i1.y), 0).xy;
+    let p11 = textureLoad(psiSrc, i1, 0).xy;
+    let psi = mix(mix(p00, p10, fr.x), mix(p01, p11, fr.x), fr.y);
+    let aaBase = max(length((p10 - p00) * ASPECT), length((p01 - p00) * ASPECT)) * 0.65;
+    var col = evalEbruStrata(psi, aaBase);
+    // Subtle liquid surface sheen from velocity gradient.
+    let vLocal = sampleVel(uv);
+    let nEbru = normalize(vec3f(-vLocal.x * 2.2 * cfg.optCfg.z, -vLocal.y * 2.2 * cfg.optCfg.z, 1.0));
+    let spec = ggxSpec(nEbru, lightDir, viewDir, 0.14) * 0.24;
+    let ndl = clamp(dot(nEbru, lightDir) * 0.4 + 0.6, 0.0, 1.0);
+    col = col * (0.85 + 0.25 * ndl) + vec3f(1.0, 0.98, 0.95) * spec;
+    let luma = dot(col, vec3f(0.24, 0.57, 0.19));
+    col = max(mix(vec3f(luma), col, cfg.viewCfg.w) * cfg.viewCfg.z, vec3f(0.0));
+    return vec4f(col, 1.0);
+  }
+
+  // --- MODE 2: GLOSSY TURING INK BRIDGE (REUSES PHASE 3.1 rdTex!) ---
+  if (pourMode == 2u) {
+    let rdDims = vec2f(textureDimensions(rdTex));
+    let stepUv = 1.0 / max(rdDims, vec2f(1.0));
+    let rdC = textureSampleLevel(rdTex, linSampler, uv, 0.0);
+    let vL = textureSampleLevel(rdTex, linSampler, clamp(uv - vec2f(stepUv.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).z;
+    let vR = textureSampleLevel(rdTex, linSampler, clamp(uv + vec2f(stepUv.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).z;
+    let vT = textureSampleLevel(rdTex, linSampler, clamp(uv - vec2f(0.0, stepUv.y), vec2f(0.0), vec2f(1.0)), 0.0).z;
+    let vB = textureSampleLevel(rdTex, linSampler, clamp(uv + vec2f(0.0, stepUv.y), vec2f(0.0), vec2f(1.0)), 0.0).z;
+    let vs = rdC.z;
+    let inkMask = smoothstep(0.04, 0.22, vs);
+
+    let slope = 12.0 * max(cfg.optCfg.z, 0.2);
+    var nTuring = normalize(vec3f(-(vR - vL) * slope, -(vB - vT) * slope, 1.0));
+    // Interstitial micro-bubbles along V ~ 0.22 isocontour!
+    let isoBand = exp(-pow((vs - 0.22) * 14.0, 2.0));
+    let bubCell = voronoiEdge(uv * vec2f(95.0, 60.0));
+    let bubble = smoothstep(0.28, 0.06, bubCell.x) * isoBand * cfg.ebruCfg.y;
+    nTuring = normalize(nTuring + vec3f(sin(bubCell.x * 20.0) * bubble * 0.45, cos(bubCell.x * 20.0) * bubble * 0.45, 0.0));
+
+    let bgPaper = mix(samplePalette(0.0), vec3f(0.02, 0.025, 0.045), 0.72);
+    let inkDeep = mixKubelkaMunk(samplePalette(0.15), samplePalette(0.55), smoothstep(0.12, 0.48, vs));
+    let inkCrest = samplePalette(0.75);
+    var albedo = mix(bgPaper, mix(inkDeep, inkCrest, smoothstep(0.32, 0.65, vs) * 0.45), inkMask);
+    albedo = mix(albedo, vec3f(0.95, 0.97, 1.0), bubble * 0.35);
+
+    let refl = reflect(-viewDir, nTuring);
+    let env = syntheticStudioEnv(refl);
+    let ndv = max(dot(nTuring, viewDir), 0.0);
+    let fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+    let ndl = clamp(dot(nTuring, lightDir) * 0.65 + 0.35, 0.0, 1.0);
+    let spec = ggxSpec(nTuring, lightDir, viewDir, 0.06) * (0.45 + 0.55 * inkMask + 0.6 * bubble);
+    var col = albedo * (0.28 + 0.82 * ndl) + env * (fres * (0.35 + 0.65 * inkMask)) + vec3f(1.0, 0.97, 0.92) * (spec * 0.42);
+    let luma = dot(col, vec3f(0.24, 0.57, 0.19));
+    col = max(mix(vec3f(luma), col, cfg.viewCfg.w) * cfg.viewCfg.z, vec3f(0.0));
+    return vec4f(col, 1.0);
+  }
+
+  // --- MODE 0: CELLULAR ACRYLIC POURING + 3 PBR FINISHES (5.1 + 5.2) ---
+  let hData = textureSampleLevel(heightTex, linSampler, uv, 0.0);
+  let ph = textureSampleLevel(phaseSrc, linSampler, uv, 0.0);
+  let vl = textureSampleLevel(veilSrc, linSampler, uv, 0.0);
+
+  // 2-layer optical parallax offset between pierced veil and deep pigment underlayer!
+  let parallaxOff = -vec2f(hData.y, hData.z) * (0.0022 * (1.0 - ph.x) * cfg.optCfg.z);
+  let bs = textureSampleLevel(baseSrc, linSampler, clamp(uv + parallaxOff, vec2f(0.0), vec2f(1.0)), 0.0);
+
+  var nSurf = normalize(vec3f(-hData.y, -hData.z, 1.0));
+  var ao = hData.a;
+  let veilMask = smoothstep(0.32, 0.68, ph.x);
+  let variant = u32(cfg.ctrlCfg.w + 0.5);
+  var albedo = select(
+    mixKubelkaMunk(bs.rgb, vl.rgb, veilMask * clamp(vl.a, 0.0, 1.0)),
+    mix(bs.rgb, vl.rgb, veilMask * clamp(vl.a, 0.0, 1.0)),
+    variant == 2u
+  );
+
+  // Shear-aligned directional mica sparkle following local velocity!
+  let vFlow = sampleVel(uv);
+  let flowDir = normalize(vFlow + vec2f(1e-4, 0.0));
+  let flakeCoord = vec2f(dot(uv * ASPECT, flowDir) * 140.0, dot(uv * ASPECT, vec2f(-flowDir.y, flowDir.x)) * 260.0);
+  let flakeHash = hash21(floor(flakeCoord));
+  let micaMask = smoothstep(0.76, 0.98, flakeHash) * bs.a * cfg.optCfg.w;
+
+  var col = vec3f(0.0);
+  if (finish == 0u) {
+    // Finish 0: Thick Glossy Resin Clearcoat
+    let refl = reflect(-viewDir, nSurf);
+    let env = syntheticStudioEnv(refl);
+    let ndv = max(dot(nSurf, viewDir), 0.0);
+    let fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+    let ndl = clamp(dot(nSurf, lightDir) * 0.62 + 0.38, 0.0, 1.0);
+    let clearSpec = ggxSpec(nSurf, lightDir, viewDir, 0.06);
+    col = albedo * (0.26 + 0.84 * ndl) * ao
+        + env * (fres * 0.72) * ao
+        + vec3f(1.0, 0.98, 0.95) * (clearSpec * 0.34)
+        + mix(albedo, vec3f(1.0, 0.92, 0.75), 0.65) * (micaMask * 1.45);
+  } else if (finish == 1u) {
+    // Finish 1: 3D Metallic Membrane / Translucent Gel
+    let refl = reflect(-viewDir, nSurf);
+    let env = syntheticStudioEnv(refl);
+    let ndv = max(dot(nSurf, viewDir), 0.0);
+    let ndl = clamp(dot(nSurf, lightDir) * 0.65 + 0.35, 0.0, 1.0);
+    let metalF0 = mix(vec3f(0.06), clamp(vl.rgb * 1.15 + vec3f(0.12), vec3f(0.45), vec3f(0.98)), veilMask);
+    let fres = metalF0 + (1.0 - metalF0) * pow(1.0 - ndv, 5.0);
+    let spec = ggxSpec(nSurf, lightDir, viewDir, mix(0.18, 0.09, veilMask));
+    let gelCol = bs.rgb * (0.35 + 0.85 * ndl) * (0.4 + 0.6 * ao) + env * 0.25;
+    let metalCol = env * fres * (0.55 + 0.45 * ao) + metalF0 * (spec * 0.42);
+    col = mix(gelCol, metalCol, veilMask) + vec3f(1.0, 0.96, 0.90) * (micaMask * 1.2);
+  } else {
+    // Finish 2: Matte Cracked Clay / Terracotta with Multi-Scale Voronoi Micro-Crackle!
+    let vor1 = voronoiEdge(uv * ASPECT * 18.0 + vec2f(ph.x * 1.5, ph.z));
+    let vor2 = voronoiEdge(uv * ASPECT * 44.0 + vec2f(3.7, 8.2));
+    let crack1 = 1.0 - smoothstep(0.015, 0.075, vor1.y);
+    let crack2 = (1.0 - smoothstep(0.01, 0.055, vor2.y)) * 0.55;
+    let crack = clamp(max(crack1, crack2) * (0.55 + 0.55 * ph.x), 0.0, 1.0);
+    ao = ao * (1.0 - 0.72 * crack);
+    nSurf = normalize(nSurf + vec3f((vor1.x - 0.5) * crack * 2.2, (vor2.x - 0.5) * crack * 2.2, 0.0));
+    let ndl = clamp(dot(nSurf, lightDir) * 0.72 + 0.28, 0.0, 1.0);
+    let matteSpec = ggxSpec(nSurf, lightDir, viewDir, 0.78) * 0.08;
+    let clayAlbedo = mix(albedo, albedo * 0.22, crack);
+    col = clayAlbedo * (0.28 + 0.92 * ndl) * ao + vec3f(1.0, 0.92, 0.84) * matteSpec + vec3f(0.95, 0.82, 0.65) * (micaMask * 0.55);
+  }
+
+  let luma = dot(col, vec3f(0.24, 0.57, 0.19));
+  col = max(mix(vec3f(luma), col, cfg.viewCfg.w) * cfg.viewCfg.z, vec3f(0.0));
+  return vec4f(col, 1.0);
+}
+`;
+
+function writeShiftedPalette(dst, offset, src, phaseTurns) {
+  const palette = (src && src.length >= 32) ? src : defaultPalette;
+  const shift = ((phaseTurns % 1) + 1) % 1;
+  if (shift < 1e-5 || shift > 1 - 1e-5) {
+    for (let i = 0; i < 32; i++) dst[offset + i] = palette[i];
+    return;
+  }
+  for (let k = 0; k < 8; k++) {
+    const pos = ((k / 8 + shift) % 1) * 8;
+    const i0 = Math.floor(pos) & 7;
+    const i1 = (i0 + 1) & 7;
+    const t = pos - Math.floor(pos);
+    const s = t * t * (3 - 2 * t);
+    const o0 = i0 * 4, o1 = i1 * 4, d = offset + k * 4;
+    dst[d]     = palette[o0]     + (palette[o1]     - palette[o0])     * s;
+    dst[d + 1] = palette[o0 + 1] + (palette[o1 + 1] - palette[o0 + 1]) * s;
+    dst[d + 2] = palette[o0 + 2] + (palette[o1 + 2] - palette[o0 + 2]) * s;
+    dst[d + 3] = 0;
+  }
+}
+
+function buildInitialEbruDrops() {
+  const drops = new Float32Array(MAX_EBRU_DROPS * 4);
+  const count = 24;
+  for (let i = 0; i < count; i++) {
+    const t = i / count;
+    const ang = i * 2.3999632; // golden angle
+    const rad = 0.04 + 0.34 * Math.sqrt(t);
+    drops[i * 4 + 0] = 0.5 + (Math.cos(ang) * rad) / 1.6;
+    drops[i * 4 + 1] = 0.5 + Math.sin(ang) * rad;
+    drops[i * 4 + 2] = 0.055 + 0.065 * (1 - t);
+    drops[i * 4 + 3] = (i * 0.17) % 1;
+  }
+  return { drops, count };
+}
+
+export async function makePour(device, format = "rgba16float") {
+  const module = device.createShaderModule({ label: "Coulée 2.5D & Marbrure Ebru", code: pourShader });
+  const diag = await module.getCompilationInfo();
+  const errs = diag.messages.filter(m => m.type === "error");
+  if (errs.length) throw Error("pour.wgsl: " + errs.map(e => `${e.lineNum} · ${e.message}`).join("\n"));
+
+  const [
+    seedPipe, advectPipe, chemPotPipe, cahnPipe, forcePipe, heightPipe,
+    seedPsiPipe, advectPsiPipe, drawPipe
+  ] = await Promise.all([
+    device.createComputePipelineAsync({ label: "seedPour", layout: "auto", compute: { module, entryPoint: "seedPour" } }),
+    device.createComputePipelineAsync({ label: "advectPour", layout: "auto", compute: { module, entryPoint: "advectPour" } }),
+    device.createComputePipelineAsync({ label: "computeChemPot", layout: "auto", compute: { module, entryPoint: "computeChemPot" } }),
+    device.createComputePipelineAsync({ label: "stepCahnHilliard", layout: "auto", compute: { module, entryPoint: "stepCahnHilliard" } }),
+    device.createComputePipelineAsync({ label: "computePourForce", layout: "auto", compute: { module, entryPoint: "computePourForce" } }),
+    device.createComputePipelineAsync({ label: "buildPourHeight", layout: "auto", compute: { module, entryPoint: "buildPourHeight" } }),
+    device.createComputePipelineAsync({ label: "seedEbruPsi", layout: "auto", compute: { module, entryPoint: "seedEbruPsi" } }),
+    device.createComputePipelineAsync({ label: "advectEbruPsi", layout: "auto", compute: { module, entryPoint: "advectEbruPsi" } }),
+    device.createRenderPipelineAsync({
+      label: "drawPour",
+      layout: "auto",
+      vertex: { module, entryPoint: "vertPour" },
+      fragment: {
+        module,
+        entryPoint: "fragPour",
+        targets: [{
+          format,
+          blend: {
+            color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
+            alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }
+          }
+        }]
+      },
+      primitive: { topology: "triangle-list" }
+    })
+  ]);
+
+  const sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
+  const paramBuf = device.createBuffer({ size: 384, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const paramData = new Float32Array(96);
+
+  // Lazy resources
+  let allocated = false;
+  let curSize = [0, 0];
+  let phaseTex = [], baseTex = [], veilTex = [], heightTex = null, forceTex = null, psiTex = [], dummyTex = null;
+  let phaseViews = [], baseViews = [], veilViews = [], heightView = null, forceView = null, psiViews = [], dummyView = null;
+  let dropBuf = null;
+  let dropCount = 0;
+  let idx = 0, psiIdx = 0;
+  let active = false;
+  let needSeed = true;
+  let lastMode = -1;
+  let lastVariant = -1;
+  let lastRdView = null;
+  let lastVelView = null;
+
+  let seedBg = null, heightBgs = [], chemBgs = [], cahnBgs = [], seedPsiBg = null;
+  let advectBgCache = new Map(), forceBgCache = new Map(), advectPsiCache = new Map(), drawBgCache = new Map();
+
+  function allocTex(label, size, texFormat) {
+    return device.createTexture({
+      label,
+      size,
+      format: texFormat,
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+    });
+  }
+
+  function destroyResources() {
+    for (const t of [...phaseTex, ...baseTex, ...veilTex, ...psiTex, heightTex, forceTex, dummyTex]) t?.destroy();
+    phaseTex = []; baseTex = []; veilTex = []; psiTex = [];
+    heightTex = null; forceTex = null; dummyTex = null;
+    advectBgCache.clear(); forceBgCache.clear(); advectPsiCache.clear(); drawBgCache.clear();
+    allocated = false;
+  }
+
+  function ensureResources(size) {
+    if (allocated && curSize[0] === size[0] && curSize[1] === size[1]) return false;
+    destroyResources();
+    curSize = [...size];
+    phaseTex = [allocTex("pourPhase0", size, "rgba16float"), allocTex("pourPhase1", size, "rgba16float")];
+    baseTex  = [allocTex("pourBase0",  size, "rgba16float"), allocTex("pourBase1",  size, "rgba16float")];
+    veilTex  = [allocTex("pourVeil0",  size, "rgba16float"), allocTex("pourVeil1",  size, "rgba16float")];
+    heightTex = allocTex("pourHeight", size, "rgba16float");
+    forceTex  = allocTex("pourForce",  [FORCE_W, FORCE_H], "rgba16float");
+    psiTex   = [allocTex("ebruPsi0",   size, "rg32float"), allocTex("ebruPsi1", size, "rg32float")];
+    dummyTex = allocTex("pourDummy",   [1, 1], "rgba16float");
+
+    phaseViews = phaseTex.map(t => t.createView());
+    baseViews  = baseTex.map(t => t.createView());
+    veilViews  = veilTex.map(t => t.createView());
+    heightView = heightTex.createView();
+    forceView  = forceTex.createView();
+    psiViews   = psiTex.map(t => t.createView());
+    dummyView  = dummyTex.createView();
+
+    if (!dropBuf) {
+      dropBuf = device.createBuffer({ label: "ebruDrops", size: MAX_EBRU_DROPS * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const init = buildInitialEbruDrops();
+      dropCount = init.count;
+      device.queue.writeBuffer(dropBuf, 0, init.drops);
+    }
+
+    seedBg = device.createBindGroup({
+      layout: seedPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramBuf } },
+        { binding: 8, resource: phaseViews[0] },
+        { binding: 9, resource: baseViews[0] },
+        { binding: 10, resource: veilViews[0] }
+      ]
+    });
+    chemBgs = [0, 1].map(i => device.createBindGroup({
+      layout: chemPotPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramBuf } },
+        { binding: 5, resource: phaseViews[i] },
+        { binding: 8, resource: phaseViews[1 - i] }
+      ]
+    }));
+    cahnBgs = [0, 1].map(i => device.createBindGroup({
+      layout: cahnPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramBuf } },
+        { binding: 5, resource: phaseViews[i] },
+        { binding: 8, resource: phaseViews[1 - i] }
+      ]
+    }));
+    heightBgs = [0, 1].map(i => device.createBindGroup({
+      layout: heightPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramBuf } },
+        { binding: 3, resource: sampler },
+        { binding: 5, resource: phaseViews[i] },
+        { binding: 8, resource: heightView }
+      ]
+    }));
+    seedPsiBg = device.createBindGroup({
+      layout: seedPsiPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramBuf } },
+        { binding: 13, resource: psiViews[0] },
+        { binding: 14, resource: { buffer: dropBuf } }
+      ]
+    });
+
+    idx = 0; psiIdx = 0; needSeed = true;
+    allocated = true;
+    return true;
+  }
+
+  function resetPour() { needSeed = true; }
+
+  function update(pass, velocityView, solidView, strokesBuffer, strokeCount, rdView, config, dt, time, reset, canvas, colors, solidActive) {
+    if (!config.pourEnabled) {
+      active = false;
+      return;
+    }
+    const qSpec = qualitySpecs[config.quality] ?? qualitySpecs.standard;
+    ensureResources(qSpec.size);
+    active = true;
+    if (lastVelView !== velocityView) {
+      advectBgCache.clear(); forceBgCache.clear(); advectPsiCache.clear(); drawBgCache.clear();
+      lastVelView = velocityView;
+    }
+
+    const pourMode = Math.max(0, Math.min(2, Math.trunc(config.pourMode ?? 0)));
+    const pourFinish = Math.max(0, Math.min(2, Math.trunc(config.pourFinish ?? 0)));
+    const pourTool = Math.max(0, Math.min(5, Math.trunc(config.pourTool ?? 0)));
+    const variant = Math.max(0, Math.min(6, Math.trunc(config.pourVariant ?? 0)));
+    if (reset || pourMode !== lastMode || variant !== lastVariant) {
+      needSeed = true;
+      lastMode = pourMode;
+      lastVariant = variant;
+    }
+
+    const aspect = canvas.width / Math.max(1, canvas.height);
+    const sy = Math.min(1, 1.6 / aspect);
+    const tunnelShift = config.tunnel ? (1 - sy) / 2 : 0;
+    const substeps = qSpec.substeps;
+    const dtClamped = Math.min(Math.max(dt, 0), 1 / 30);
+    const subDt = dtClamped > 0 ? Math.min(0.18, dtClamped * 9.0 / substeps) : 0;
+
+    paramData.set([
+      dtClamped, time, pourMode, pourFinish,
+      0.24, 0.28, config.pourTension ?? 1.0, config.pourSilicone ?? 0.7,
+      config.pourTiltX ?? 0.0, config.pourTiltY ?? 0.0, config.pourSpin ?? 0.0, pourTool,
+      config.sunX ?? 0.72, config.sunY ?? 0.24, config.pourRelief ?? 1.2, config.pourMica ?? 0.35,
+      aspect, tunnelShift, config.exposure ?? 1.0, config.saturation ?? 1.0,
+      strokeCount ?? 0, solidActive ? 1 : 0, dropCount, variant,
+      24.0, config.pourBubbles ?? 0.85, config.pourVeilDark ?? 0.85, subDt,
+      (config.phase ?? 0) / 360, 0, 0, 0
+    ]);
+    writeShiftedPalette(paramData, 32, colors, (config.phase ?? 0) / 360);
+    device.queue.writeBuffer(paramBuf, 0, paramData);
+
+    const [w, h] = curSize;
+    const wgX = Math.ceil(w / 8), wgY = Math.ceil(h / 8);
+
+    if (pourMode === 0) {
+      if (needSeed) {
+        idx = 0;
+        pass.setPipeline(seedPipe);
+        pass.setBindGroup(0, seedBg);
+        pass.dispatchWorkgroups(wgX, wgY);
+        needSeed = false;
+      } else if (dtClamped > 0) {
+        const aKey = `${idx}`;
+        if (lastVelView !== velocityView) { advectBgCache.clear(); forceBgCache.clear(); advectPsiCache.clear(); drawBgCache.clear(); lastVelView = velocityView; }
+        let advBg = advectBgCache.get(aKey);
+        if (!advBg) {
+          advBg = device.createBindGroup({
+            layout: advectPipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: paramBuf } },
+              { binding: 1, resource: velocityView },
+              { binding: 2, resource: solidView },
+              { binding: 3, resource: sampler },
+              { binding: 4, resource: { buffer: strokesBuffer } },
+              { binding: 5, resource: phaseViews[idx] },
+              { binding: 6, resource: baseViews[idx] },
+              { binding: 7, resource: veilViews[idx] },
+              { binding: 8, resource: phaseViews[1 - idx] },
+              { binding: 9, resource: baseViews[1 - idx] },
+              { binding: 10, resource: veilViews[1 - idx] }
+            ]
+          });
+          advectBgCache.set(aKey, advBg);
+        }
+        pass.setPipeline(advectPipe);
+        pass.setBindGroup(0, advBg);
+        pass.dispatchWorkgroups(wgX, wgY);
+        idx = 1 - idx;
+
+        // 2 stabilized Cahn-Hilliard substeps (ping-pong phaseTex)
+        for (let s = 0; s < substeps; s++) {
+          pass.setPipeline(chemPotPipe);
+          pass.setBindGroup(0, chemBgs[idx]);
+          pass.dispatchWorkgroups(wgX, wgY);
+          idx = 1 - idx;
+
+          pass.setPipeline(cahnPipe);
+          pass.setBindGroup(0, cahnBgs[idx]);
+          pass.dispatchWorkgroups(wgX, wgY);
+          idx = 1 - idx;
+        }
+      }
+
+      // Compute capillary + RT + spin + Dutch Pour force grid (320x200)
+      const fKey = `${idx}`;
+      let fBg = forceBgCache.get(fKey);
+      if (!fBg) {
+        fBg = device.createBindGroup({
+          layout: forcePipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: paramBuf } },
+            { binding: 2, resource: solidView },
+            { binding: 3, resource: sampler },
+            { binding: 4, resource: { buffer: strokesBuffer } },
+            { binding: 5, resource: phaseViews[idx] },
+            { binding: 8, resource: forceView }
+          ]
+        });
+        forceBgCache.set(fKey, fBg);
+      }
+      pass.setPipeline(forcePipe);
+      pass.setBindGroup(0, fBg);
+      pass.dispatchWorkgroups(Math.ceil(FORCE_W / 8), Math.ceil(FORCE_H / 8));
+
+      // Reconstruct 2.5D height + 8-dir AO
+      pass.setPipeline(heightPipe);
+      pass.setBindGroup(0, heightBgs[idx]);
+      pass.dispatchWorkgroups(wgX, wgY);
+    } else if (pourMode === 1) {
+      if (needSeed) {
+        psiIdx = 0;
+        pass.setPipeline(seedPsiPipe);
+        pass.setBindGroup(0, seedPsiBg);
+        pass.dispatchWorkgroups(wgX, wgY);
+        needSeed = false;
+      } else if (dtClamped > 0) {
+        if (lastVelView !== velocityView) { advectBgCache.clear(); forceBgCache.clear(); advectPsiCache.clear(); drawBgCache.clear(); lastVelView = velocityView; }
+        const pKey = `${psiIdx}`;
+        let pBg = advectPsiCache.get(pKey);
+        if (!pBg) {
+          pBg = device.createBindGroup({
+            layout: advectPsiPipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: paramBuf } },
+              { binding: 1, resource: velocityView },
+              { binding: 2, resource: solidView },
+              { binding: 3, resource: sampler },
+              { binding: 12, resource: psiViews[psiIdx] },
+              { binding: 13, resource: psiViews[1 - psiIdx] }
+            ]
+          });
+          advectPsiCache.set(pKey, pBg);
+        }
+        pass.setPipeline(advectPsiPipe);
+        pass.setBindGroup(0, pBg);
+        pass.dispatchWorkgroups(wgX, wgY);
+        psiIdx = 1 - psiIdx;
+      }
+    } else {
+      // Mode 2: Glossy Turing Ink Bridge (reads rdView directly!)
+      needSeed = false;
+      if (lastVelView !== velocityView) { drawBgCache.clear(); lastVelView = velocityView; }
+    }
+
+    const effRdView = rdView || dummyView;
+    if (lastRdView !== effRdView) { drawBgCache.clear(); lastRdView = effRdView; }
+  }
+
+  function draw(pass) {
+    if (!active || !allocated) return;
+    const dKey = `${idx}:${psiIdx}`;
+    let bg = drawBgCache.get(dKey);
+    if (!bg) {
+      bg = device.createBindGroup({
+        layout: drawPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramBuf } },
+          { binding: 1, resource: lastVelView },
+          { binding: 3, resource: sampler },
+          { binding: 5, resource: phaseViews[idx] },
+          { binding: 6, resource: baseViews[idx] },
+          { binding: 7, resource: veilViews[idx] },
+          { binding: 11, resource: heightView },
+          { binding: 12, resource: psiViews[psiIdx] },
+          { binding: 14, resource: { buffer: dropBuf } },
+          { binding: 15, resource: lastRdView || dummyView }
+        ]
+      });
+      drawBgCache.set(dKey, bg);
+    }
+    pass.setPipeline(drawPipe);
+    pass.setBindGroup(0, bg);
+    pass.draw(3);
+  }
+
+  return {
+    update,
+    draw,
+    resetPour,
+    getForceView: () => (active && allocated ? forceView : null),
+    isActive: () => active
+  };
+}

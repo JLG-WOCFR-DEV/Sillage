@@ -800,5 +800,9 @@ export async function makeReactionDiffusion(device, format = "rgba16float") {
     return enabled && !!rdTex[0];
   }
 
-  return { update, draw, isActive };
+  function getOutputView() {
+    return enabled && rdViews[ping] ? rdViews[ping] : null;
+  }
+
+  return { update, draw, isActive, getOutputView };
 }

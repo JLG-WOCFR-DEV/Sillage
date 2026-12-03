@@ -7,6 +7,7 @@ import {makeReactionDiffusion} from "./reaction-diffusion.js";
 import {makePhysarum} from "./physarum.js";
 import {makeMpm} from "./mpm.js";
 import {makePetals} from "./petals.js";
+import {makePour} from "./pour.js";
 
 const opticsQuality={eco:{width:320,levels:4,samples:24},standard:{width:640,levels:5,samples:48},ultra:{width:960,levels:6,samples:64}};
 export const qualityProfiles = {
@@ -110,7 +111,7 @@ export async function makeSolver(canvas, onError) {
           fragment:{module:shader,entryPoint:name==="finishFrameHDR"?"finishFrame":name,targets:[{format:renderTargets[name]??format}]},primitive:{topology:"triangle-list"}})
       : await device.createComputePipelineAsync({label:name,layout:"auto",compute:{module:shader,entryPoint:name}});
   }));
-  const [tracers, swarm, obstacles, pressureSolver, rd, physarum, mpm, petals] = await Promise.all([
+  const [tracers, swarm, obstacles, pressureSolver, rd, physarum, mpm, petals, pour] = await Promise.all([
     makeTracers(device,"rgba16float"),
     makeSwarm(device,"rgba16float"),
     makeObstacles(device),
@@ -118,7 +119,8 @@ export async function makeSolver(canvas, onError) {
     makeReactionDiffusion(device,"rgba16float"),
     makePhysarum(device,"rgba16float"),
     makeMpm(device,"rgba16float"),
-    makePetals(device,"rgba16float")
+    makePetals(device,"rgba16float"),
+    makePour(device,"rgba16float")
   ]);
 
   // Hardware GPU timestamp-query instrumentation (6 timestamps: pre-pressure, pressure, post-pressure/dye).
@@ -267,7 +269,7 @@ export async function makeSolver(canvas, onError) {
     const nextProfile=qualityProfiles[quality];
     const optical=opticsQuality[quality];
     const schlierenMono=config.mode===12 && ((config.palette ?? "scene")==="scene" || config.palette==="graphite");
-    const artistic=(![3,7,8,9,10].includes(config.mode) && !schlierenMono) || !!config.swarm || !!config.rdEnabled || !!config.physarum || !!config.mpmEnabled || !!config.petalsEnabled;
+    const artistic=(![3,7,8,9,10].includes(config.mode) && !schlierenMono) || !!config.swarm || !!config.rdEnabled || !!config.physarum || !!config.mpmEnabled || !!config.petalsEnabled || !!config.pourEnabled;
     configureOutput(!!config.hdr);
     const colourActive=config.mode===10 || config.mode===11;
     const bloom=artistic && config.bloomEnabled!==false ? config.bloom??1 : 0;
@@ -502,6 +504,18 @@ export async function makeSolver(canvas, onError) {
           currentVelocity = nextVel;
         }
       }
+      if (pour.isActive()) {
+        const pForce = pour.getForceView();
+        if (pForce) {
+          if (resources.pourForce !== pForce) {
+            resources.pourForce = pForce;
+            groups.clear();
+          }
+          const nextVel = currentVelocity === "v0" ? "v1" : "v0";
+          run("applyExternalForce", {v: currentVelocity, x: "pourForce", out: nextVel});
+          currentVelocity = nextVel;
+        }
+      }
     }
     compute.end();
 
@@ -595,10 +609,13 @@ export async function makeSolver(canvas, onError) {
     const paletteSlice = uniform.subarray(24,56);
     tracers.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive,solidChanged);
     swarm.update(compute,resources[currentVelocity],config,dt,time,reset,canvas,paletteSlice,cameraFrame ? resources["cam"+cameraIdx] : null,frameCameraFresh);
-    rd.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    const turingBridge = !!config.pourEnabled && (config.pourMode ?? 0) === 2;
+    const rdCfg = turingBridge ? { ...config, rdEnabled: true } : config;
+    rd.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,rdCfg,dt,time,reset,canvas,paletteSlice,solidActive);
     physarum.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
     mpm.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
     petals.update(compute,resources[currentVelocity],resources.curl,resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    pour.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,rd.getOutputView(),config,dt,time,reset,canvas,paletteSlice,solidActive);
     compute.end();
 
     if (recordTs) {
@@ -609,7 +626,7 @@ export async function makeSolver(canvas, onError) {
     fitTexture("sceneHDR",[canvas.width,canvas.height]);
     const pass=encoder.beginRenderPass({colorAttachments:[{view:resources.sceneHDR,
       clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]});
-    if(!swarm.isActive() || config.vectors || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive()){
+    if((!swarm.isActive() && !pour.isActive()) || config.vectors || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive()){
       let displayAux = colourReady ? "c" + colourIdx : "empty";
       let displayExtra = "empty";
       if (config.mode === 13 && licReady) displayExtra = "licNoise";
@@ -623,7 +640,8 @@ export async function makeSolver(canvas, onError) {
       pass.setBindGroup(0,bindings("display",{v:currentVelocity,d:"d"+ink,a:displayAux,p:"p0",x:displayExtra}));
       pass.draw(3);
     }
-    rd.draw(pass);
+    if (!turingBridge) rd.draw(pass);
+    pour.draw(pass);
     physarum.draw(pass);
     mpm.draw(pass);
     swarm.draw(pass);
@@ -886,6 +904,7 @@ export async function makeSolver(canvas, onError) {
     setCamera,
     dropMpmWave: (x, y) => mpm.dropWave(x, y),
     setSwarmLogo: (source, maskMode) => swarm.setLogo?.(source, maskMode),
+    resetPour: () => pour.resetPour(),
     hdrCapable: () => typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches,
     getGpuTiming: () => ({ ...gpuTiming }),
     ready: () => device.queue.onSubmittedWorkDone(),
