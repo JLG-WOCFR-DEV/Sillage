@@ -44,11 +44,12 @@ export function comparisonConfig(config, experiment, right) {
     decay:0.017,curl:3,diffusion:0,buoyancy:0,vectors:false,projection:true,
     transport:true,selfAdvection:true,tunnel:false,obstacle:"none",viscosity:0,
     pressureSolver:"jacobi",advectionScheme:"euler",wallStrokes:[],wallVersion:0,
-    elements:[],symmetry:"none",camera:false,
+    elements:[],symmetry:"none",camera:false,swarm:false,
     ...experiment[right?"right":"left"]};
 }
 
 export const looks={
+  swarm:{name:"Essaim · Étoile",blurb:"Étoile 2,5D auto-ombrée",scene:0,mode:0,swarm:true,palette:"crimson",toneMap:"agx",background:"#020105",auto:false,deposit:0,curl:12,drag:.42,force:2.0,radius:6.0,sunX:.74,sunY:.24,bloomEnabled:true,bloom:.52,threshold:.70,raysEnabled:false,particles:0,particleSize:1.05,particleOpacity:.62,swarmStarSize:.175,swarmElasticity:1,swarmShadow:1.15,swarmDof:.75,swarmBlur:1.5,swarmCount:262144},
   dust:{name:"Poussière boréale",blurb:"Grains dans les nappes",scene:1,mode:4,palette:"boreal",particles:90000,particleSize:1.2,trail:1.25,particleOpacity:.78,particleInk:.9,bloomEnabled:true,raysEnabled:true,rays:.35,bloom:1.1},
   silk:{name:"Soie irisée",blurb:"Reflets et rayons",scene:0,mode:5,palette:"orchid",particles:0,bloomEnabled:true,raysEnabled:true,rays:.38,bloom:.85},
   paper:{name:"Encre sur papier",blurb:"Encre de Chine",scene:2,mode:3,palette:"graphite",particles:0,raysEnabled:false,bloomEnabled:false},

@@ -22,6 +22,8 @@ let placing=null, selected=null, hovered=null, hoverKey="", dragging=null, marks
 let simClock=0, aeroTick=0, tunnelLag=0, waveClock=0, waveNext=.2, waves=[], waveCount=0;
 // Undo history (see commitEdit): states before, current and undone.
 const edits={past:[],future:[],current:null,pending:null};
+const viewKeys=["tool","speed","vectors","quality","grid","iterations","hdr"];
+let editTimer=0;
 let appearance=null, baseValues={};
 const aeroState={cx:null,cz:null,st:null,last:0,samples:[]};
 function queueMarks(){
@@ -236,8 +238,8 @@ popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),e
 // Physics each scene starts from; a variation applies its own values on top.
 function sceneBase(scene){
   return scene===3
-    ?{tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack"}
-    :{tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler"};
+    ?{tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack",swarm:false}
+    :{tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler",swarm:false};
 }
 function placeScenes(){placePopover(scenes);}
 for(const id of ["sceneButton","presetButton"])el(id).addEventListener("click",()=>showSettings(false));
@@ -322,6 +324,7 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
       appearance=select.value;
       // A million foam grains is too much for the economy profile.
       if(["foam","bathbomb"].includes(select.value) && config.quality==="eco")style.particles=262144;
+      if(select.value==="swarm" && config.quality==="eco")style.swarmCount=131072;
       refreshColors({...style,scene});
       for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed","false");
     }else{
@@ -627,7 +630,7 @@ function hitTest(x,y,strict=false){
   }
   const rect=modelRect();
   if(rect && selected?.type==="model" && near([rect.right,rect.top],12))return {type:"model",part:"handle"};
-  if(config.raysEnabled && near([(config.sunX??.5)*box.width,(config.sunY??.27)*box.height],18))return {type:"sun",part:"center"};
+  if((config.raysEnabled || config.swarm) && near([(config.sunX??.5)*box.width,(config.sunY??.27)*box.height],18))return {type:"sun",part:"center"};
   for(let i=config.elements.length-1;i>=0;i--){
     const item=config.elements[i];
     if(near(screenOf(item.pos),Math.max(16,Math.min(40,ringOf(item)))))return {type:"element",index:i,part:"center"};
@@ -767,7 +770,7 @@ function drawMarks(){
     frame.innerHTML=`<span class="el-label"><img class="model-mini" src="${modelPreview(config.obstacle,48,24)}" alt="">${modelName()}</span><span class="model-handle"></span>`;
     nodes.push(frame);
   }
-  if(moving && config.raysEnabled){
+  if(moving && (config.raysEnabled || config.swarm)){
     const sun=document.createElement("div");
     sun.className="sun-mark"+(selected?.type==="sun"?" selected":"")+(hovered?.type==="sun"?" hover":"");
     sun.style.cssText=`left:${(config.sunX??.5)*box.width}px;top:${(config.sunY??.27)*box.height}px`;
@@ -1143,7 +1146,6 @@ function advanceWaves(dt){
 // sampled a few times a second; a change that has held for one sample becomes
 // a step, so a slider drag or a wall stroke counts once. Display and
 // performance choices (tool, speed, arrows, quality) are not steps.
-const viewKeys=["tool","speed","vectors","quality","grid","iterations","hdr"];
 function editState(){
   const values=refreshColors.snapshot();for(const key of viewKeys)delete values[key];
   return JSON.stringify({values,elements:config.elements,walls:config.wallStrokes});
@@ -1181,7 +1183,6 @@ function redoEdit(){
 function forgetEdits(){edits.past=[];edits.future=[];edits.current=editState();edits.pending=null;syncEdits();}
 // Settings changes are committed once they have rested for a moment, even when
 // the animation loop is idle (hidden window).
-let editTimer=0;
 function queueEdit(){clearTimeout(editTimer);editTimer=setTimeout(()=>commitEdit(false,true),400);}
 el("undo").onclick=()=>undoEdit();
 el("redo").onclick=()=>redoEdit();

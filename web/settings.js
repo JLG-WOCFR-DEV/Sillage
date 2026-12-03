@@ -41,6 +41,13 @@ const ranges={
     ["decay","Dissipation de l’encre",0,.3,.005,.065,"/s"]
   ],
   tracerRanges:[["particleSize","Rayon des grains",.4,4,.1,1.25," px"],["trail","Longueur des filés",0,3,.05,0,"×"],["particleOpacity","Opacité",.05,1,.05,.7,"%"],["particleInk","Lien à la densité d’encre",0,1,.05,.55,"%"]],
+  swarmRanges:[
+    ["swarmStarSize","Taille de l’étoile",.10,.26,.005,.175,"%"],
+    ["swarmElasticity","Rappel élastique",.2,2.2,.05,1,"×"],
+    ["swarmShadow","Auto-ombrage",0,2.2,.05,1.15,"×"],
+    ["swarmDof","Flou macro",0,1.6,.05,.75,"%"],
+    ["swarmBlur","Filé cinétique",0,2.6,.05,1.5,"×"]
+  ],
   solverRanges:[["retention","Mémoire de pression",0,1,.05,1,"%"]],
   renderRanges:[["fringe","Aberration des tourbillons",0,2,.05,0,"%"],["hdrPeak","Crête HDR",1,6,.1,2.5,"×"]],
   studioRanges:[
@@ -87,7 +94,7 @@ export function setupSettings(config,onChange,onPresetScene){
     bloomEnabled:true,raysEnabled:false,tunnel:false,obstacle:"none",obstacleText:"SILLAGE",tool:"fluid",
     pressureSolver:"jacobi",advectionScheme:"euler",
     symmetry:"none",toneMap:"classic",hdr:false,inkCycle:true,inkColor:"#d24a2c",audioBursts:true,
-    smokeRake:true,aeroHud:true,obstacleX:null,obstacleY:null
+    smokeRake:true,aeroHud:true,obstacleX:null,obstacleY:null,swarm:false,swarmCount:262144
   };
   const specs=Object.values(ranges).flat();
   for(const spec of specs) defaults[spec[0]]=spec[5];
@@ -95,8 +102,8 @@ export function setupSettings(config,onChange,onPresetScene){
   function read(key,fallback){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
-  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud"];
-  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4]};
+  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm"];
+  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -191,7 +198,8 @@ export function setupSettings(config,onChange,onPresetScene){
     el("inkColor").value=config.inkColor;el("inkColor").disabled=config.inkCycle;
     el("filmGroup").hidden=config.mode!==5;
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
-    el("field").textContent=el("experiment").value?"COMPARAISON":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR"][config.mode];
+    el("swarmControls").hidden=!config.swarm;
+    el("field").textContent=el("experiment").value?"COMPARAISON":config.swarm?"ESSAIM 2,5D":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR"][config.mode];
     const profile=qualityProfiles[config.quality];
     el("qualityInk").textContent=profile.ink.join(" × ");
     el("qualityPressure").textContent=config.pressureSolver==="multigrid"?(config.retention>0?"1 cycle F":"2 cycles F"):(config.iterations||profile.pressure);

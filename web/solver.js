@@ -1,4 +1,5 @@
 import {makeTracers} from "./particles.js";
+import {makeSwarm} from "./swarm.js";
 import {makeObstacles, obstaclePlacement} from "./obstacles.js";
 import {makePressureSolver} from "./pressure.js";
 import {makeStrokeList, maxStrokes} from "./strokes.js";
@@ -22,7 +23,9 @@ export const palettes = {
   spectrum:["#000000","#3a00ff","#00b3ff","#00ffa8","#d4ff00","#ff9500","#ff0055","#c800ff"],
   // Ink drop: jade, lagoon, ultramarine, violet, magenta, copper and gold.
   orb:["#0f7a4c","#2fe0a0","#3fd6d0","#3a78e0","#6a3fd8","#d24ab8","#e8743a","#f2c46a"],
-  tide:["#3fd8ff","#1f8cf0","#2f5ce0","#5a4fe0","#c04fd0","#ff6a5a","#ff9a3c","#ffd166"]
+  tide:["#3fd8ff","#1f8cf0","#2f5ce0","#5a4fe0","#c04fd0","#ff6a5a","#ff9a3c","#ffd166"],
+  // Crimson velvet volumetric swarm: obsidian-plum crevices, ruby midtones, peach-rose scatter, ivory highlights.
+  crimson:["#12030d","#520724","#a61142","#e22f68","#ff6e94","#ffa17c","#ffd4c0","#fff4ee"]
 };
 export const scenePalettes = ["mineral","boreal","ember","aero"];
 
@@ -94,8 +97,9 @@ export async function makeSolver(canvas, onError) {
           fragment:{module:shader,entryPoint:name==="finishFrameHDR"?"finishFrame":name,targets:[{format:renderTargets[name]??format}]},primitive:{topology:"triangle-list"}})
       : await device.createComputePipelineAsync({label:name,layout:"auto",compute:{module:shader,entryPoint:name}});
   }));
-  const [tracers, obstacles, pressureSolver] = await Promise.all([
+  const [tracers, swarm, obstacles, pressureSolver] = await Promise.all([
     makeTracers(device,"rgba16float"),
+    makeSwarm(device,"rgba16float"),
     makeObstacles(device),
     makePressureSolver(device)
   ]);
@@ -185,11 +189,11 @@ export async function makeSolver(canvas, onError) {
     const quality=config.quality ?? defaultQuality;
     const nextProfile=qualityProfiles[quality];
     const optical=opticsQuality[quality];
-    const artistic=![3,7,8,9,10].includes(config.mode);
+    const artistic=![3,7,8,9,10].includes(config.mode) || !!config.swarm;
     configureOutput(!!config.hdr);
     const colourActive=config.mode===10 || config.mode===11;
     const bloom=artistic && config.bloomEnabled!==false ? config.bloom??1 : 0;
-    const rays=artistic && config.raysEnabled!==false ? config.rays??0 : 0;
+    const rays=artistic && !config.swarm && config.raysEnabled!==false ? config.rays??0 : 0;
     const inkSize=config.inkSize ?? nextProfile.ink;
     let replaced=[];
     const copyInk=!!profile && inkWidth!==inkSize[0] && !reset;
@@ -420,6 +424,7 @@ export async function makeSolver(canvas, onError) {
       ink=1-ink;
     }
     tracers.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,uniform.subarray(24,56),solidActive,solidChanged);
+    swarm.update(compute,resources[currentVelocity],config,dt,time,reset,canvas,uniform.subarray(24,56));
     compute.end();
 
     if (recordTs) {
@@ -430,9 +435,12 @@ export async function makeSolver(canvas, onError) {
     fitTexture("sceneHDR",[canvas.width,canvas.height]);
     const pass=encoder.beginRenderPass({colorAttachments:[{view:resources.sceneHDR,
       clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]});
-    pass.setPipeline(pipelines.display);
-    pass.setBindGroup(0,bindings("display",{v:currentVelocity,d:"d"+ink,a:colourReady?"c"+colourIdx:"empty",p:"p0"}));
-    pass.draw(3);
+    if(!swarm.isActive() || config.vectors || solidActive){
+      pass.setPipeline(pipelines.display);
+      pass.setBindGroup(0,bindings("display",{v:currentVelocity,d:"d"+ink,a:colourReady?"c"+colourIdx:"empty",p:"p0"}));
+      pass.draw(3);
+    }
+    swarm.draw(pass);
     tracers.draw(pass);
     pass.end();
 

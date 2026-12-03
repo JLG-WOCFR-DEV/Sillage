@@ -63,7 +63,7 @@
         <fieldset><legend>Visualisation</legend><div class="modes">
           <button data-mode="0" aria-pressed="true">Pigment</button><button data-mode="1" aria-pressed="false">Néon</button><button data-mode="2" aria-pressed="false">Vitesse</button><button data-mode="3" aria-pressed="false">Papier</button><button data-mode="4" aria-pressed="false">Fumée</button><button data-mode="5" aria-pressed="false">Liquide</button><button data-mode="6" aria-pressed="false">Cosinus</button><button data-mode="7" aria-pressed="false">Divergence</button><button data-mode="8" aria-pressed="false">Pression</button><button data-mode="10" aria-pressed="false">Aquarelle</button><button data-mode="11" aria-pressed="false">Couleur</button></div></fieldset>
         <fieldset><legend>Palette</legend><label class="form-label" for="palette">Palette</label>
-        <select id="palette"><option value="scene">Palette de la scène</option><option value="mineral">Minérale</option><option value="boreal">Boréale</option><option value="ember">Braise</option><option value="orchid">Orchidée</option><option value="graphite">Graphite</option><option value="aero">Aérodynamique</option><option value="bathbomb">Bombe de bain</option><option value="spectrum">Spectre vif</option><option value="tide">Houles</option><option value="orb">Bille d’encre</option><option value="custom">Personnalisée</option></select>
+        <select id="palette"><option value="scene">Palette de la scène</option><option value="mineral">Minérale</option><option value="boreal">Boréale</option><option value="ember">Braise</option><option value="orchid">Orchidée</option><option value="graphite">Graphite</option><option value="aero">Aérodynamique</option><option value="bathbomb">Bombe de bain</option><option value="spectrum">Spectre vif</option><option value="tide">Houles</option><option value="orb">Bille d’encre</option><option value="crimson">Velours cramoisi</option><option value="custom">Personnalisée</option></select>
         <div id="swatches" aria-label="Modifier les huit couleurs de la palette"></div>
         <fieldset id="filmGroup" hidden><legend>Film nacré</legend><div id="filmRanges"></div></fieldset><fieldset id="cosineGroup" hidden><legend>Phases de la palette cosinus</legend><div id="cosineRanges"></div></fieldset><div id="colorRanges"></div><label class="switch">Relief éclairé<input id="shading" type="checkbox"></label></fieldset>
         <fieldset><legend>Fond</legend><label class="switch">Couleur de fond<input id="background" type="color"></label><label class="switch">Fond transparent<input id="transparent" type="checkbox"></label></fieldset>
@@ -142,6 +142,15 @@
         <fieldset id="userPresets"><legend>Mes préréglages</legend><label class="form-label" for="presetName">Nom du préréglage</label><input id="presetName" maxlength="48" placeholder="Mon préréglage"><button id="savePreset" class="glass" disabled>Enregistrer</button><label class="form-label" for="savedPresets">Rappeler un préréglage</label><select id="savedPresets"></select></fieldset>
       </section>
       <section id="tracers" hidden>
+        <fieldset><legend>Essaim 2,5D · Étoile</legend>
+          <label class="switch">Activer l’essaim étoile<input id="swarm" type="checkbox"></label>
+          <div id="swarmControls" hidden>
+            <label class="form-label" for="swarmCount">Nombre de grains</label>
+            <select id="swarmCount"><option value="131072">131 k (léger)</option><option value="262144">262 k (standard)</option><option value="524288">524 k (dense)</option><option value="1048576">1 M (ultra)</option></select>
+            <div id="swarmRanges"></div>
+            <p class="effects-note">Étoile 4 branches et couronne auto-ombrées par lancer de rayons volumétrique. Déplacez le soleil avec l’outil Déplacer (V) pour faire tourner les ombres.</p>
+          </div>
+        </fieldset>
         <fieldset><legend>Grains</legend><label class="form-label" for="particles">Nombre de particules</label>
         <input id="particles" type="number" min="0" max="1048576" step="1" inputmode="numeric">
         <input id="particleSlider" type="range" min="0" max="1048576" step="4096" aria-label="Régler le nombre de particules">
