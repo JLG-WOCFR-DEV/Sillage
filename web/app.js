@@ -720,9 +720,14 @@ function modelName(){return obstacleShapes[config.obstacle]?.label??modelLabels[
 // Screen to domain: the canvas covers the window, and the wind tunnel anchors
 // the floor at the bottom (the same mapping as viewUv in fluid.wgsl).
 function viewMap(box){
-  const aspect=box.width/box.height,sx=Math.min(1,aspect/1.6),sy=Math.min(1,1.6/aspect);
+  const aspect=box.width/Math.max(1,box.height);
+  if(!experiment && config.swarm){
+    return {sx:aspect>1.6?aspect/1.6:1,sy:aspect<1.6?1.6/aspect:1,shift:0};
+  }
+  const sx=Math.min(1,aspect/1.6),sy=Math.min(1,1.6/aspect);
   const tunnel=experiment?!!comparisonConfig(config,experiment,false).tunnel:!!config.tunnel;
-  return {sx,sy,shift:tunnel?(1-sy)/2:0};
+  const anchorFloor=tunnel||(!experiment && !!config.mpmEnabled);
+  return {sx,sy,shift:anchorFloor?(1-sy)/2:0};
 }
 function canvasBox(){
   const box=canvas.getBoundingClientRect();
@@ -1109,7 +1114,9 @@ el("swarmLogoBtn").onclick=()=>el("swarmLogoFile").click();
 el("swarmLogoFile").onchange=e=>{useSwarmLogo(e.target.files[0]);e.target.value="";};
 el("mpmDrop").onclick=()=>{
   if(!config.mpmEnabled)refreshColors({mpmEnabled:true});
-  solver?.dropMpmWave?.(0.5,0.28);
+  const aspect=canvas.width/Math.max(1,canvas.height);
+  const visTop=Math.max(0,1-Math.min(1,1.6/Math.max(aspect,0.1)));
+  solver?.dropMpmWave?.(0.5,visTop+(1-visTop)*0.28);
   dirty=true;
 };
 el("pourReset").onclick=()=>{

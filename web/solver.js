@@ -376,6 +376,8 @@ export async function makeSolver(canvas, onError) {
     if (schlierenMono) extraFlag |= 8;
     if (config.mode === 13 && config.licAnimate !== false) extraFlag |= 16;
     if (config.mode === 14 && causticsTex !== "empty") extraFlag |= 32;
+    if (tunnel || config.mpmEnabled) extraFlag |= 64;
+    extraFlag |= ((Math.trunc(config.obstacleShader ?? 0) & 7) << 7);
     uniform.set([obsAngleRad, solidActive?1:0, smokeRake, extraFlag], 128);
     const strokeCount=strokeList.build(config,time);
     device.queue.writeBuffer(resources.strokes.buffer,0,strokeList.data,0,Math.max(1,strokeCount)*16);

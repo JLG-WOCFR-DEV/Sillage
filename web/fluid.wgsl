@@ -53,7 +53,8 @@ const ASPECT = vec2f(1.6, 1.0);
 // and crops the top instead.
 fn viewUv(screen:vec2f)->vec2f{
   let scale=min(vec2f(1),vec2f(cfg.look.w/1.6,1.6/cfg.look.w));
-  return (screen-.5)*scale+.5+vec2f(0,select(0.0,(1.0-scale.y)*.5,cfg.tunnel.x>.5));
+  let anchorFloor = (cfg.tunnel.x > 0.5) || ((u32(cfg.obstacleExtra.w) & 64u) != 0u);
+  return (screen-.5)*scale+.5+vec2f(0,select(0.0,(1.0-scale.y)*.5,anchorFloor));
 }
 
 fn cell(t: texture_2d<f32>, p: vec2i) -> vec4f {
@@ -1602,29 +1603,138 @@ fn combustShade(uv: vec2f) -> vec3f {
   let ground = cfg.background.rgb * (0.35 + 0.65 * sunTrans);
   return ground * tau + smokeScatter * (1.0 - tau) + (flameEmit + premix) * mix(0.28, 1.0, tau);
 }
-fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool) -> vec3f {
-  let mask = 1.0 - smoothstep(-aa, aa, s.g);
-  if (mask <= 0.001) { return base; }
-  let n = normalize(select(vec2f(0.0, -1.0), s.ba, length(s.ba) > 1e-4));
-  let lightDir = normalize(vec2f(-0.55, -0.83));
-  let lit = 0.5 + 0.5 * dot(n, lightDir);
-  let rim = exp(-abs(s.g) / max(aa * 2.2, 0.003));
-  var body = vec3f(0.09, 0.105, 0.13) + lit * vec3f(0.075, 0.085, 0.105);
-  var edgeCol = mix(vec3f(0.32, 0.38, 0.48), vec3f(0.86, 0.90, 0.96), lit);
-  if (isLightBg) {
-    body = vec3f(0.14, 0.145, 0.16) + lit * vec3f(0.06, 0.06, 0.07);
-    edgeCol = vec3f(0.34, 0.34, 0.36);
-  } else if (isTech) {
-    body = vec3f(0.11, 0.12, 0.14);
-    edgeCol = vec3f(0.58, 0.64, 0.72);
+// High-definition obstacle SDF & smooth normal (exact analytical for cylinder/airfoil, 5-tap smoothed for EDT/walls).
+fn evalCrispSolid(uv: vec2f, sBase: vec4f) -> vec3f {
+  let texel = 1.0 / max(vec2f(textureDimensions(solid)), vec2f(1.0));
+  let sL = sampleSolid(uv - vec2f(texel.x * 0.65, 0.0)).g;
+  let sR = sampleSolid(uv + vec2f(texel.x * 0.65, 0.0)).g;
+  let sT = sampleSolid(uv - vec2f(0.0, texel.y * 0.65)).g;
+  let sB = sampleSolid(uv + vec2f(0.0, texel.y * 0.65)).g;
+  var sdf = sBase.g * 0.48 + (sL + sR + sT + sB) * 0.13;
+  var n2 = vec2f((sR - sL) / max(texel.x * 1.3 * 1.6, 1e-4), (sB - sT) / max(texel.y * 1.3, 1e-4));
+  let nLen = length(n2);
+  n2 = select(select(vec2f(0.0, -1.0), sBase.ba, length(sBase.ba) > 1e-4), n2 / nLen, nLen > 1e-4);
+
+  let obsId = u32(cfg.obstacle.x + 0.5);
+  if (obsId == 1u) {
+    // Exact analytical cylinder SDF (infinite resolution, zero jaggedness!)
+    let dVec = (uv - cfg.obstacle.yz) * ASPECT;
+    let dist = length(dVec);
+    let r = max(cfg.obstacle.w * 0.5, 0.01);
+    let cylSdf = dist - r;
+    if (cylSdf < sdf + 0.008) {
+      sdf = min(sdf, cylSdf);
+      if (cylSdf <= sdf + 0.002 && dist > 1e-4) {
+        n2 = dVec / dist;
+      }
+    }
+  } else if (obsId == 2u) {
+    // Exact analytical rotated NACA 2415 airfoil SDF
+    let chord = max(cfg.obstacle.w * 2.15, 0.04);
+    let a = cfg.obstacleExtra.x;
+    let ca = cos(a); let sa = sin(a);
+    let rel = (uv - cfg.obstacle.yz) * ASPECT;
+    let rx = rel.x * ca + rel.y * sa;
+    let ry = -rel.x * sa + rel.y * ca;
+    let xn = clamp(rx / chord + 0.35, 0.0, 1.0);
+    let yt = 5.0 * 0.15 * chord * (0.2969 * sqrt(max(xn, 1e-5)) - 0.1260 * xn - 0.3516 * xn * xn + 0.2843 * xn * xn * xn - 0.1036 * xn * xn * xn * xn);
+    let yc = select(
+      (0.02 / 0.36) * (0.2 + 0.8 * xn - xn * xn) * chord,
+      (0.02 / 0.16) * (0.8 * xn - xn * xn) * chord,
+      xn < 0.4
+    );
+    let dxLead = max(0.0, -0.35 * chord - rx);
+    let dxTrail = max(0.0, rx - 0.65 * chord);
+    let dySurf = abs(ry + yc) - yt;
+    let foilSdf = select(max(dySurf, max(-0.35 * chord - rx, rx - 0.65 * chord)), length(vec2f(max(dxLead, dxTrail), max(dySurf, 0.0))), (dxLead > 0.0 || dxTrail > 0.0 || dySurf > 0.0));
+    if (foilSdf < sdf + 0.01) {
+      sdf = min(sdf, foilSdf);
+    }
   }
-  let solidColor = mix(body, edgeCol, rim * 0.55);
+  return vec3f(sdf, n2);
+}
+
+fn compositeSolid(base: vec3f, uv: vec2f, crisp: vec3f, aa: f32, isLightBg: bool, isTech: bool) -> vec3f {
+  let sdf = crisp.x;
+  let mask = 1.0 - smoothstep(-aa * 0.85, aa * 0.85, sdf);
+  if (mask <= 0.001) { return base; }
+
+  let n2 = normalize(select(vec2f(0.0, -1.0), crisp.yz, length(crisp.yz) > 1e-4));
+  // Smooth 3D beveled normal: flat/gently curved interior (zero center pinch!), sculpted rim bevel.
+  let bevelW = max(aa * 14.0, 0.026);
+  let rimFrac = 1.0 - smoothstep(0.0, bevelW, -sdf);
+  let n3 = normalize(vec3f(n2 * (rimFrac * 0.88), sqrt(max(1.0 - rimFrac * rimFrac * 0.77, 0.12))));
+
+  let sunDir = normalize(vec3f((cfg.sun.xy - uv) * ASPECT, 0.68));
+  let vDir = vec3f(0.0, 0.0, 1.0);
+  let hVec = normalize(sunDir + vDir);
+  let ndl = clamp(dot(n3, sunDir) * 0.68 + 0.32, 0.0, 1.0);
+  let ndv = max(dot(n3, vDir), 0.0);
+  let ndh = max(dot(n3, hVec), 0.0);
+  let fres = pow(1.0 - ndv, 4.0);
+  let edgeLine = exp(-abs(sdf) / max(aa * 1.6, 0.0018));
+
+  let shaderKind = (u32(cfg.obstacleExtra.w) >> 7u) & 7u;
+  var solidColor = vec3f(0.0);
+
+  if (isTech) {
+    let body = vec3f(0.10, 0.115, 0.14) * (0.75 + 0.35 * ndl);
+    solidColor = mix(body, vec3f(0.62, 0.70, 0.80), edgeLine * 0.65);
+  } else if (shaderKind == 1u) {
+    // 1: Chrome / Mirror PBR reflecting synthetic studio HDRI + sun specular
+    let rDir = reflect(-vDir, n3);
+    let env = sampleStudioEnv(rDir, 0.07);
+    let spec = pow(ndh, 64.0) * 1.45;
+    let chromeF0 = vec3f(0.92, 0.94, 0.98);
+    solidColor = env * mix(chromeF0 * 0.82, vec3f(1.0), fres) + vec3f(1.0, 0.98, 0.95) * spec;
+    solidColor = mix(solidColor, vec3f(0.95, 0.98, 1.0), edgeLine * 0.35);
+  } else if (shaderKind == 2u) {
+    // 2: Refractive Optical Glass bending live fluid behind the obstacle!
+    let rOff = n2 * (rimFrac * 0.028 + 0.005);
+    let bgR = shade(clamp(uv - rOff * 1.15, vec2f(0.001), vec2f(0.999))).r;
+    let bgG = shade(clamp(uv - rOff, vec2f(0.001), vec2f(0.999))).g;
+    let bgB = shade(clamp(uv - rOff * 0.85, vec2f(0.001), vec2f(0.999))).b;
+    let refracted = vec3f(bgR, bgG, bgB) * vec3f(0.90, 0.96, 1.04) + vec3f(0.025, 0.035, 0.055);
+    let rDir = reflect(-vDir, n3);
+    let env = sampleStudioEnv(rDir, 0.05);
+    let glassFres = 0.06 + 0.94 * fres;
+    let spec = pow(ndh, 96.0) * 1.65;
+    solidColor = mix(refracted, env, glassFres * 0.75) + vec3f(1.0) * spec + vec3f(0.75, 0.90, 1.0) * (edgeLine * 0.55);
+  } else if (shaderKind == 3u) {
+    // 3: Neon / Holo Contour (deep obsidian core + glowing palette rim)
+    let palRim = spectrum(fract(atan2(n2.y, n2.x) / 6.2831853 + cfg.step.y * 0.08 + cfg.look.z));
+    let haloRim = exp(-abs(sdf) / max(aa * 5.5, 0.008));
+    let coreCol = vec3f(0.025, 0.03, 0.048) * (0.7 + 0.4 * ndl) + palRim * (haloRim * 0.38);
+    solidColor = coreCol + (palRim * 1.55 + vec3f(0.35)) * edgeLine;
+  } else if (shaderKind == 4u) {
+    // 4: Woven Carbon Fiber + Automotive Clearcoat
+    let pCell = uv * ASPECT * 190.0;
+    let ix = floor(pCell.x); let iy = floor(pCell.y);
+    let fx = fract(pCell.x); let fy = fract(pCell.y);
+    let twill = (u32(ix + iy) & 1u) == 0u;
+    let weave = select(0.55 + 0.45 * sin(fy * 3.14159265), 0.55 + 0.45 * sin(fx * 3.14159265), twill);
+    let carbonBase = mix(vec3f(0.04, 0.044, 0.052), vec3f(0.16, 0.17, 0.19), weave);
+    let clearSpec = pow(ndh, 52.0) * 0.95;
+    let rDir = reflect(-vDir, n3);
+    let env = sampleStudioEnv(rDir, 0.10);
+    solidColor = carbonBase * (0.55 + 0.65 * ndl) + env * (0.04 + 0.48 * fres) + vec3f(1.0, 0.98, 0.95) * clearSpec;
+    solidColor = mix(solidColor, vec3f(0.65, 0.72, 0.82), edgeLine * 0.35);
+  } else {
+    // 0: Crisp Studio Graphite (default, zero center pinch!)
+    let baseTone = select(vec3f(0.085, 0.095, 0.118), vec3f(0.14, 0.145, 0.16), isLightBg);
+    let spec = pow(ndh, 32.0) * select(0.34, 0.18, isLightBg);
+    let bevelShade = baseTone * (0.68 + 0.55 * ndl) + vec3f(0.85, 0.90, 0.98) * (spec + fres * 0.24);
+    let edgeCol = select(mix(vec3f(0.38, 0.44, 0.56), vec3f(0.92, 0.95, 1.0), ndl), vec3f(0.32, 0.33, 0.36), isLightBg);
+    solidColor = mix(bevelShade, edgeCol, edgeLine * 0.52);
+  }
+
   return mix(base, solidColor, mask);
 }
 @fragment fn display(in:Vertex)->@location(0) vec4f{
   let uv=viewUv(in.uv);
   let solidSample = sampleSolid(uv);
-  let aa = max(fwidth(solidSample.g), 0.0015);
+  let crispSolid = select(vec3f(1.0, 0.0, -1.0), evalCrispSolid(uv, solidSample), cfg.obstacleExtra.y > 0.5);
+  let aa = max(fwidth(crispSolid.x), 0.0012);
   if(cfg.flags.y>=7 && cfg.flags.y<=9){
     let dims=vec2i(textureDimensions(vel));
     let p=clamp(vec2i(uv*vec2f(dims)),vec2i(0),dims-1);
@@ -1653,7 +1763,7 @@ fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool)
     let signedColor=select(vec3f(.15,.62,.97),vec3f(1,.34,.15),value>0);
     var techCol = mix(vec3f(.032,.039,.056),signedColor,1.0-exp(-abs(value)));
     if (cfg.obstacleExtra.y > 0.5) {
-      techCol = compositeSolid(techCol, solidSample, aa, false, true);
+      techCol = compositeSolid(techCol, uv, crispSolid, aa, false, true);
     }
     return vec4f(techCol,1);
   }
@@ -1699,9 +1809,9 @@ fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool)
   c=mix(vec3f(luminance(c)),c,cfg.grading.x)*cfg.grading.y;
   var mapped=max(c,vec3f(0));
   if (cfg.obstacleExtra.y > 0.5) {
-    mapped = compositeSolid(mapped, solidSample, aa, cfg.flags.y == 3 || cfg.flags.y == 10 || cfg.flags.y == 12, false);
+    mapped = compositeSolid(mapped, uv, crispSolid, aa, cfg.flags.y == 3 || cfg.flags.y == 10 || cfg.flags.y == 12, false);
   }
-  let solidCover = select(0.0, 1.0 - smoothstep(-aa, aa, solidSample.g), cfg.obstacleExtra.y > 0.5);
+  let solidCover = select(0.0, 1.0 - smoothstep(-aa, aa, crispSolid.x), cfg.obstacleExtra.y > 0.5);
   var inkCover=smoothstep(.0,.13,textureSampleLevel(dye,linearSampler,uv,0).x);
   if(cfg.flags.y==11){inkCover=max(inkCover,min(1.0,colourAt(uv).a*4.0));}
   if(cfg.flags.y==16){

@@ -702,50 +702,50 @@ fn advanceSwarm(@builtin(global_invocation_id) id: vec3u) {
     curRole = gs.roleWeight;
   }
 
-  // Shear-tear factor: strong fluid touch rips grains smoothly away from the shape,
-  // then elastic attraction pulls swirling ribbons back as the fluid calms down.
-  let tear = exp(-fSpeed * 3.0);
+  // Shear-tear factor: strong fluid gusts rip grains dramatically off the sculpted shape,
+  // while nonlinear spring hardening + critical damping guarantee crisp reformation even
+  // under lingering vortices or continuous auto-jets.
+  let tear = exp(-max(fSpeed - 0.32, 0.0) * 1.45);
   let toGoal = goal - q;
   let distGoal = length(toGoal);
 
-  var kSpring = 4.2 * elast;
-  var kSwirl = 0.95;
-  var drag = 2.8;
+  var kSpring = 18.0 * elast;
+  var kSwirl = 1.6;
   if (shapeId >= 4) {
-    // Sharper re-assembly for Text, Logo & live Webcam silhouettes
     let isCam = shapeId == 6;
     if (curRole < 1.5) {
-      kSpring = select(5.4, 6.6, isCam) * elast;
-      kSwirl = select(0.75, 0.55, isCam);
-      drag = select(3.2, 3.6, isCam);
+      kSpring = select(22.0, 26.0, isCam) * elast;
+      kSwirl = select(1.1, 0.7, isCam);
     } else {
-      kSpring = 0.85 * elast;
-      kSwirl = 0.90;
-      drag = 1.65;
+      kSpring = 6.0 * elast;
+      kSwirl = 1.1;
     }
   } else {
     if (curRole == 1.0) {
-      kSpring = 5.6 * elast;
-      kSwirl = 1.25;
+      kSpring = 24.0 * elast;
+      kSwirl = 1.8;
     } else if (curRole == 2.0) {
-      kSpring = 2.4 * elast;
-      kSwirl = 1.45;
-      drag = 2.3;
+      kSpring = 17.5 * elast;
+      kSwirl = 1.9;
     } else if (curRole > 2.5) {
-      kSpring = 0.72 * elast;
-      kSwirl = 0.95;
-      drag = 1.5;
+      kSpring = 6.5 * elast;
+      kSwirl = 1.1;
     }
   }
+  // Progressive nonlinear hardening pulls far-torn ribbons firmly back to their sculpted silhouette.
+  let kHard = kSpring * (1.0 + 2.4 * distGoal);
+  // Critical damping (2 * sqrt(kHard)) guarantees snappy reformation with zero runaway orbiting!
+  let drag = 1.95 * sqrt(max(kHard, 1.0));
 
   // Slightly boost spring responsiveness during morphing so staggered flight follows the swirlArc cleanly.
+  var kEff = kHard;
   if (morphArcEnv > 0.01) {
-    kSpring *= 1.0 + 0.65 * morphArcEnv * clamp(cfg.morph.z, 0.4, 2.5);
+    kEff *= 1.0 + 0.65 * morphArcEnv * clamp(cfg.morph.z, 0.4, 2.5);
   }
 
   // Tangential spiral-in so detached ribbons fold gracefully back instead of snapping straight.
   let tangent = vec2f(-toGoal.y, toGoal.x);
-  let pull = (toGoal * kSpring + tangent * (kSwirl * min(distGoal * 2.5, 1.0))) * (0.08 + 0.92 * tear);
+  let pull = (toGoal * kEff + tangent * (kSwirl * min(distGoal * 2.5, 1.0))) * (0.45 + 0.55 * tear);
 
   // Subtle ambient curl turbulence for silky fibrous life.
   var turbAmp = select(0.055, 0.022, curRole < 1.5);
@@ -764,10 +764,13 @@ fn advanceSwarm(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
-  // Fluid velocity coupling: grains pick up Navier-Stokes velocity immediately!
+  // Quadratic-saturating fluid gust push: violent brush swipes tear ribbons dramatically,
+  // while weak residual vortices or ambient jets only impart a delicate silky breath.
   var vPhys = g.vel * vec2f(1.6, 1.0);
-  let fluidAccel = (fPhys * (1.55 * coupling) - vPhys) * (6.0 * coupling);
-  vPhys += (pull + turb + gapForce + fluidAccel) * dt;
+  let fDir = fPhys / max(fSpeed, 1e-4);
+  let gust = (fSpeed * fSpeed) / (0.20 + fSpeed * 0.90);
+  let fluidPush = fDir * (gust * 4.8 * coupling);
+  vPhys += (pull + turb + gapForce + fluidPush) * dt;
   vPhys *= exp(-drag * dt);
 
   // Clamp extreme speeds to stay rock-stable on violent bursts.
@@ -975,8 +978,9 @@ fn spriteSwarm(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) i: u32
   );
   let corner = corners[vIdx];
 
-  let aspect = cfg.view.x / cfg.view.y;
-  let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
+  let aspect = cfg.view.x / max(cfg.view.y, 1.0);
+  // Fit-to-height on ultrawide (>16:10) so Star/Halo/Torus/Galaxy/Text never crop top & bottom!
+  let scale = select(vec2f(aspect / 1.6, 1.0), vec2f(aspect / 1.6, 1.0) * (1.6 / aspect), aspect < 1.6);
 
   let clampedPos = clamp(g.pos, vec2f(0.0), vec2f(1.0));
   let lit = textureSampleLevel(tex0, linSampler, clampedPos, 0);

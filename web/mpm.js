@@ -297,6 +297,11 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
+  // Keep initial spawn cleanly inside the visible vertical band on ultrawide monitors.
+  let visTop = clamp(cfg.dropBox.w, 0.0, 0.55);
+  if (visTop > 0.01) {
+    pos.y = visTop + 0.05 + pos.y * (1.0 - visTop - 0.08);
+  }
   pos = findClearSpawn(pos, seed + 911u, dx);
 
   var p: MpmParticle;
@@ -342,6 +347,8 @@ fn dropParticles(@builtin(global_invocation_id) id: vec3u) {
     let rad = sqrt(u2) * 0.145;
     pos = center + vec2f(cos(ang) * rad * 1.18, sin(ang) * rad * 0.92);
   }
+  let visTopD = clamp(cfg.dropBox.w, 0.0, 0.55);
+  pos.y = max(pos.y, visTopD + 0.06);
   pos = findClearSpawn(pos, seed + 313u, dx);
 
   let gSign = select(-1.0, 1.0, cfg.physCfg.y >= 0.0);
@@ -711,7 +718,8 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
       vel.y -= sign(vel.y) * (-muWall * vn);
     }
   }
-  if (iy < 2 && vel.y < 0.0) {
+  let topCell = max(2, i32(ceil(clamp(cfg.dropBox.w, 0.0, 0.55) * f32(gridH))) + 2);
+  if (iy < topCell && vel.y < 0.0) {
     vel.y = 0.0;
   }
   if (iy >= iH - 2 && vel.y > 0.0) {
@@ -1053,7 +1061,8 @@ fn ggxSpec(ndoth: f32, rough: f32) -> f32 {
 fn fragWater(v: WaterVert) -> @location(0) vec4f {
   let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
   let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
-  let shift = vec2f(0.0, select(0.0, (1.0 - scale.y) * 0.5, cfg.boundsCfg.x > 0.5));
+  // Always anchor the floor (y = 1) to the bottom edge of the viewport (ultrawide 21:9 / 32:9 safe!).
+  let shift = vec2f(0.0, (1.0 - scale.y) * 0.5);
   let uv = (v.screenUv - 0.5) * scale + 0.5 + shift;
 
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
@@ -1172,7 +1181,7 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
   let uv = clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(1.0));
   let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
   let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
-  let shift = vec2f(0.0, select(0.0, (1.0 - scale.y) * 0.5, cfg.boundsCfg.x > 0.5));
+  let shift = vec2f(0.0, (1.0 - scale.y) * 0.5);
 
   let matId = u32(cfg.physCfg.x + 0.5);
   let jitterSize = 0.78 + 0.44 * hashU32(iIdx * 53u + 19u);
@@ -1721,6 +1730,7 @@ export async function makeMpm(device, format) {
     const windCoupling = tunnel ? (config.mpmWindCoupling ?? 1.4) : 0.0;
     const opacity = config.mpmOpacity ?? 0.96;
 
+    const visibleTop = Math.max(0, 1.0 - Math.min(1.0, 1.6 / Math.max(canvas.width / Math.max(1, canvas.height), 0.1)));
     uData.set([
       dtSub, time, count, initFrom,
       gridW, gridH, dx, invDx,
@@ -1728,7 +1738,7 @@ export async function makeMpm(device, format) {
       canvas.width, canvas.height, brushRadius, brushForce,
       tunnel, solidActive ? 1 : 0, inflow, phaseShift,
       sunX, sunY, dropStart, dropCount,
-      dropX, dropY, dropCounter, 0,
+      dropX, dropY, dropCounter, visibleTop,
       SPLAT_W, SPLAT_H, grainRadiusPx, saturation,
       exposure, windCoupling, opacity, c2Cap
     ], 0);
