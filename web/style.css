@@ -483,7 +483,7 @@ button.monitor{white-space:nowrap}
 @media(max-width:480px){
   .topbar{gap:4px}.top-actions{gap:4px}
   .top-actions #exportButton,.top-actions #creditsButton{width:30px}
-  .panel-switch :is(#settingsButton,#renderButton,#mediaButton){width:30px}
+  .panel-switch #settingsButton{width:30px}
   .top-actions #presetButton{width:32px;padding:0}
   .top-actions #labButton{position:relative;width:34px;padding:0}
   #labButton .lab-state{position:absolute;top:5px;right:5px}
@@ -505,7 +505,7 @@ button.monitor{white-space:nowrap}
 .tool-badge{position:fixed;z-index:2;translate:0 -50%;padding:4px 9px;border-radius:999px;background:#14151bd9;border:1px solid var(--line);font:600 11px var(--mono);letter-spacing:.3px;color:#e9ebe3;white-space:nowrap;pointer-events:none;box-shadow:0 3px 14px #0005}
 .tool-badge[hidden],.zen .tool-badge{display:none}
 @media(max-width:480px){
-  .panel-switch{padding:0 1px}.panel-switch :is(#settingsButton,#renderButton,#mediaButton){width:28px}
+  .panel-switch{padding:0 1px}.panel-switch #settingsButton{width:28px}
   .top-actions #viewButton{width:32px;padding:0}.top-actions #viewButton .label{display:none}
 }
 @media(max-width:480px){.top-actions{gap:3px}.top-actions #exportButton,.top-actions #creditsButton{width:28px}.topbar{gap:3px}}
@@ -529,3 +529,6 @@ button.monitor{white-space:nowrap}
 .profile-menu{width:min(270px,calc(100vw - 24px))}
 .profile-menu .menu-item[aria-pressed=true]{background:#fff3a71f;color:#fff3a7}
 @media(max-width:480px){.identity .perf-profile{display:none}}
+/* Son et caméra : entrées regroupées à gauche avec l’appareil. */
+.media-tabs{flex:none}.media-tabs button{padding:4px 10px;font-size:12px}
+#mediaMenu .menu-body fieldset{margin-bottom:0}

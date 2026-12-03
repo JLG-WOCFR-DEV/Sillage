@@ -63,6 +63,14 @@ Le menu natif gagne aussi un menu **Fichier** : PNG (Ctrl/⌘ S), copie (Ctrl/�
 | Appareil | Icône à droite du profil : matériel, écran, vidéo, fenêtre native et verre liquide. | Capture du menu. |
 | Effets | Le bouton Rendu de l’inspecteur devient Effets (icône étincelle, G) et n’a plus qu’un onglet. Menu natif : Effets, Calcul et performances…, Appareil et interface…. | CDP : panneau « Effets », onglet `effects` seul ; réglages créatifs inchangés. `nsh build` réussi. |
 
+### Suite : un seul inspecteur, entrées à gauche (livré)
+
+| Lot | Livré | Vérification |
+| --- | --- | --- |
+| Effets | Effets devient le dernier onglet des réglages créatifs ; le bouton étincelle disparaît, il ne reste que Réglages à droite. G ouvre l’onglet Effets, ou ferme le panneau s’il y est déjà. | CDP : onglets color, fluid, aero, studio, tracers, effects ; G ouvre puis ferme. |
+| Vecteurs | « Afficher les vecteurs » quitte le menu Calcul, doublon du bouton flèches. La case reste masquée dans le DOM pour la synchronisation des réglages. | CDP : interrupteur invisible, bouton flèches inchangé. |
+| Son et caméra | Icône à droite d’Appareil, menu latéral « Entrées » avec bascule Son / Caméra (mêmes contrôles, mêmes identifiants). M l’ouvre ; menu natif « Son et caméra… ». | Captures bureau et 390 px : menu de 360 px, pas de défilement horizontal. QA pixels, studio, interface, régressions et pont : OK ; build nsh OK. |
+
 ## Retour arrière, visualisation et outil toujours visibles (livré)
 
 | Lot | Livré | Vérification |

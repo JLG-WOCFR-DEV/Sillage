@@ -330,7 +330,7 @@ function App() {
             { label: "Effets", onSelect: () => sendAction("renderPanel") },
             { label: "Calcul et performances…", onSelect: () => sendAction("perfMenu") },
             { label: "Appareil et interface…", onSelect: () => sendAction("deviceMenu") },
-            { label: "Caméra et son", onSelect: () => sendAction("mediaPanel") },
+            { label: "Son et caméra…", onSelect: () => sendAction("mediaPanel") },
             { type: "separator" },
             { label: "Mode Zen", shortcut: "mod+shift+h", onSelect: () => sendAction("zen") }
           ]

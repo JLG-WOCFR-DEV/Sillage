@@ -249,7 +249,7 @@ for(const button of document.querySelectorAll("[popovertarget]")){
 }
 el("sceneButton").dataset.align="start";
 // Keyboard shortcuts open them from their usual button.
-popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));popoverAnchors.set(el("exportMenu"),el("exportButton"));popoverAnchors.set(el("perfMenu"),el("perfButton"));popoverAnchors.set(el("viewMenu"),el("viewButton"));popoverAnchors.set(el("profileMenu"),el("perfProfile"));popoverAnchors.set(el("deviceMenu"),el("deviceButton"));
+popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));popoverAnchors.set(el("exportMenu"),el("exportButton"));popoverAnchors.set(el("perfMenu"),el("perfButton"));popoverAnchors.set(el("viewMenu"),el("viewButton"));popoverAnchors.set(el("profileMenu"),el("perfProfile"));popoverAnchors.set(el("deviceMenu"),el("deviceButton"));popoverAnchors.set(el("mediaMenu"),el("mediaButton"));
 // Physics each scene starts from; a variation applies its own values on top.
 function sceneBase(scene){
   return scene===3
@@ -1286,8 +1286,8 @@ function advanceStir(dt) {
 const panel=el("settings");
 const credits=el("credits");
 el("creditsButton").onclick=()=>credits.showModal();
-const panelTitles={create:"Réglages",render:"Effets",media:"Caméra et son"};
-const lastSection={create:"color",render:"effects",media:"audio"};
+const panelTitles={create:"Réglages"};
+const lastSection={create:"color"};
 const panelButtons=[...document.querySelectorAll("[data-open-panel]")];
 let openPanel=null;
 // A tab of another panel (a shortcut, a script, the native menu) brings its panel along.
@@ -1307,6 +1307,17 @@ function showSettings(open,which=openPanel??"create"){
   if(scenes.matches(":popover-open"))scenes.hidePopover();
 }
 function togglePanel(which){showSettings(panel.hidden || openPanel!==which,which);}
+// Effects are a tab of the creative panel: G opens it there, or closes the panel when already on it.
+function toggleEffects(){
+  if(!panel.hidden && !el("effects").hidden){showSettings(false);return;}
+  lastSection.create="effects";showSettings(true,"create");
+}
+// Sound and camera are inputs, grouped on the left with the device menu.
+const mediaTabs=[...document.querySelectorAll("[data-media-tab]")];
+function showMediaTab(name){
+  for(const tab of mediaTabs){const on=tab.dataset.mediaTab===name;tab.setAttribute("aria-pressed",String(on));el(tab.dataset.mediaTab).hidden=!on;}
+}
+for(const tab of mediaTabs)tab.onclick=()=>showMediaTab(tab.dataset.mediaTab);
 for(const button of panelButtons)button.onclick=()=>togglePanel(button.dataset.openPanel);
 {
   const foldKey="sillage.folders.v1";
@@ -1364,8 +1375,8 @@ const actions={
   link:()=>el("share").click(),
   exportMenu:()=>exportMenu.togglePopover(),
   settings:()=>togglePanel("create"),
-  renderPanel:()=>togglePanel("render"),
-  mediaPanel:()=>togglePanel("media"),
+  renderPanel:toggleEffects,
+  mediaPanel:()=>el("mediaMenu").togglePopover(),
   moveTool:()=>refreshColors({tool:"move"}),
   resetMenu:()=>el("resetMenu").togglePopover(),
   presets:()=>{popoverAnchors.set(scenes,el("presetButton"));scenes.togglePopover();},
@@ -1410,7 +1421,7 @@ const shortcuts=[
   ["p","presets","Préréglages : scènes et variations"],
   ["l","lab","Laboratoire comparatif"],
   ["g","renderPanel","Effets"],
-  ["m","mediaPanel","Caméra et son"],
+  ["m","mediaPanel","Son et caméra"],
   ["mod+shift+backspace","resetMenu","Réinitialiser…"],
   ["v","moveTool","Outil Déplacer : éléments, maquette, soleil"],
   ["mod+z","undo","Annuler"],["mod+shift+z","redo","Rétablir"],["mod+y","redo",null],

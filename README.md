@@ -66,8 +66,8 @@ La barre du bas, au centre, regroupe :
 - **Brasser** et **Réinitialiser…**.
 
 Les réglages sont répartis en deux côtés :
-- **à gauche, ce qui concerne la machine.** Le compteur d’IPS ouvre tout le menu **Calcul** : précision, grille de vitesse, solveur et itérations de pression, transport de la vitesse, mémoire de pression, projection, vecteurs, tailles des grilles et temps GPU. À sa droite, la liste déroulante du **profil** (Éco, Équilibrée, Ultra) et l’icône **Appareil** : matériel détecté, écran, encodage vidéo, réglages de la fenêtre native et verre liquide ;
-- **à droite, l’inspecteur créatif** : réglages créatifs, **Effets** (G : halo, rayons, relief) et caméra et son.
+- **à gauche, ce qui concerne la machine.** Le compteur d’IPS ouvre tout le menu **Calcul** : précision, grille de vitesse, solveur et itérations de pression, transport de la vitesse, mémoire de pression, projection, tailles des grilles et temps GPU (les vecteurs ont leur bouton flèches dans la barre du haut). À sa droite, la liste déroulante du **profil** (Éco, Équilibrée, Ultra) et l’icône **Appareil** : matériel détecté, écran, encodage vidéo, réglages de la fenêtre native et verre liquide. Juste après, l’icône **Son et caméra** (M) regroupe les entrées qui pilotent le fluide : fichier audio, micro, son du système, webcam ;
+- **à droite, l’inspecteur créatif**, un seul bouton : Couleur, Fluide, Soufflerie, Studio, Particules et **Effets** (G : halo, rayons, relief).
 
 Le bouton des **flèches de direction** du courant (A) est en haut, à gauche du bouton **Visualisation** (icône œil). Celui-ci, à gauche de Laboratoire, affiche le mode de rendu courant et permet d’en changer.
 
@@ -98,17 +98,14 @@ Les deux vues partagent l’état initial, l’horloge et tous les gestes. Dessi
 
 ### Réglages en surimpression
 
-Trois boutons de la barre du haut ouvrent trois panneaux :
-- **Réglages créatifs** : Couleur, Fluide, Soufflerie, Studio, Particules.
-- **Rendu et calcul** (G) : Effets, Calcul, Appareil.
-- **Caméra et son** (M) : Son, Caméra.
+Le bouton **Réglages** (Ctrl/⌘ + ,) ouvre l’inspecteur : Couleur, Fluide, Soufflerie, Studio, Particules, Effets. G ouvre directement l’onglet Effets. Calcul, Appareil et Son et caméra sont des menus à gauche, sous l’identité.
 
 Le bouton orange **Réinitialiser** (Ctrl/⌘ + Maj + Retour arrière) propose trois niveaux :
 - **Tout remettre par défaut** arrête le son, la caméra et l’enregistrement, retire les éléments, les murs et la photo, puis revient à Soie irisée. Les préréglages personnels restent.
 - **Réglages seulement** garde la scène, les éléments et les murs.
 - **Recommencer la simulation** relance la scène sans rien changer.
 
-Les menus et panneaux ont un fond en verre liquide : flou et saturation de l’arrière-plan, reflet sur le bord. C’est un seul `backdrop-filter` par surface. **Rendu et calcul → Appareil → Interface** le remplace par un fond opaque. Le fond est opaque par défaut si le système demande moins de transparence.
+Les menus et panneaux ont un fond en verre liquide : flou et saturation de l’arrière-plan, reflet sur le bord. C’est un seul `backdrop-filter` par surface. **Appareil → Interface** le remplace par un fond opaque. Le fond est opaque par défaut si le système demande moins de transparence.
 
 | Onglet | Commandes |
 | --- | --- |
