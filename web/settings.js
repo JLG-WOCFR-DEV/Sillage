@@ -1,5 +1,6 @@
 import { palettes, scenePalettes, qualityProfiles } from "./solver.js";
 import { obstacleShapes, obstaclePlacement } from "./obstacles.js";
+import { rdPresets } from "./reaction-diffusion.js";
 
 const el=id=>document.getElementById(id);
 const storageKey="sillage.atelier.settings.v1";
@@ -12,6 +13,30 @@ const ranges={
     ["colorRate","Cycle des couleurs",0,2,.05,0,"×"]
   ],
   filmRanges:[["film","Iridescence",0,1,.01,0,"%"],["filmThickness","Épaisseur du film",120,1100,10,480," nm"]],
+  schlierenRanges:[
+    ["schlierenAngle","Angle du couteau",0,360,1,0,"deg"],
+    ["schlierenGain","Sensibilité",.2,4,.05,1.4,"×"]
+  ],
+  licRanges:[
+    ["licSteps","Longueur des lignes",8,24,1,16,""],
+    ["licContrast","Contraste",.5,3,.05,1.5,"×"]
+  ],
+  causticsRanges:[
+    ["causticIor","Indice optique (IOR)",1.05,2,.01,1.33,""],
+    ["causticDispersion","Dispersion chromatique",0,2,.05,.65,"×"],
+    ["causticGain","Intensité caustique",0,3,.05,1.2,"×"]
+  ],
+  ferroRanges:[
+    ["ferroMag","Champ magnétique",0,2.5,.05,1.2,"×"],
+    ["ferroFreq","Fréquence des pics",15,90,1,42,""],
+    ["ferroRoughness","Rugosité",.03,.55,.01,.14,""]
+  ],
+  combustionRanges:[
+    ["combIgnition","Seuil d’ignition",.1,1.2,.02,.35,""],
+    ["combBurnRate","Vitesse de combustion",.5,5,.1,2.2,""],
+    ["combTempScale","Échelle thermique",.5,2.5,.05,1.2,"×"],
+    ["combSoot","Opacité de la suie",0,3,.05,1.1,"×"]
+  ],
   bloomRanges:[
     ["bloom","Intensité du halo",0,2,.05,1,"%"],["threshold","Seuil lumineux",0,1.5,.05,.5,"%"],
     ["bloomKnee","Douceur du seuil",0,1,.05,.55,"%"],["bloomRadius","Étendue du halo",0,1,.02,.78,"%"]
@@ -43,11 +68,41 @@ const ranges={
   tracerRanges:[["particleSize","Rayon des grains",.4,4,.1,1.25," px"],["trail","Longueur des filés",0,3,.05,0,"×"],["particleOpacity","Opacité",.05,1,.05,.7,"%"],["particleInk","Lien à la densité d’encre",0,1,.05,.55,"%"]],
   swarmRanges:[
     ["swarmStarSize","Taille de l’étoile",.10,.26,.005,.175,"%"],
+    ["swarmMorphSpeed","Vitesse de morphing",.3,3,.05,1,"×"],
+    ["swarmShapeParam","Paramètre de forme",2,7,1,4,""],
     ["swarmElasticity","Rappel élastique",.2,2.2,.05,1,"×"],
     ["swarmShadow","Auto-ombrage",0,2.2,.05,1.15,"×"],
     ["swarmDof","Flou macro",0,1.6,.05,.75,"%"],
     ["swarmBlur","Filé cinétique",0,2.6,.05,1.5,"×"]
   ],
+  swarmLogoRanges:[["swarmLogoColor","Couleurs du logo",0,1,.05,.5,"%"]],
+  swarmWebcamRanges:[
+    ["swarmCamThreshold","Seuil silhouette",0,1,.02,.35,"%"],
+    ["swarmCamEdge","Contours",0,2,.05,.8,"×"]
+  ],
+  rdRanges:[
+    ["rdFeed","Alimentation F",.01,.08,.0005,.0545,""],
+    ["rdKill","Élimination k",.04,.075,.0005,.062,""],
+    ["rdAdvect","Advection fluide",0,2,.05,.85,"×"],
+    ["rdRelief","Relief 2,5D",0,2,.05,1,"×"]
+  ],
+  mpmRanges:[
+    ["mpmGravity","Gravité",-2,2,.05,1," g"],
+    ["mpmStiffness","Rigidité",.3,2.5,.05,1,"×"]
+  ],
+  physarumRanges:[
+    ["physarumSensorAngle","Angle capteurs",10,75,1,32,"deg"],
+    ["physarumSensorDist","Portée capteurs",3,30,.5,11," px"],
+    ["physarumDecay","Évaporation",.5,12,.1,3.2,"/s"],
+    ["physarumFluidToAgent","Fluide → Agents",0,2,.05,.85,"×"],
+    ["physarumAgentToFluid","Agents → Fluide",0,2,.05,.75,"×"]
+  ],
+  petalsRanges:[
+    ["petalCount","Nombre de corps",256,4096,64,1024,""],
+    ["petalSize","Taille",4,24,.5,12," px"],
+    ["petalSpin","Rotation tourbillons",0,3,.05,1.2,"×"]
+  ],
+  autoVjRanges:[["vjIntensity","Intensité VJ",.2,2,.05,1,"×"]],
   solverRanges:[["retention","Mémoire de pression",0,1,.05,1,"%"]],
   renderRanges:[["fringe","Aberration des tourbillons",0,2,.05,0,"%"],["hdrPeak","Crête HDR",1,6,.1,2.5,"×"]],
   studioRanges:[
@@ -77,6 +132,7 @@ function formatted(value,unit){
   if(unit==="radius") return value.toLocaleString("fr-FR")+" %";
   if(unit==="/s") return value.toLocaleString("fr-FR")+" s⁻¹";
   if(unit==="nu") return value===0 ? "0" : (value*1e4).toLocaleString("fr-FR",{maximumFractionDigits:2})+"×10⁻⁴";
+  if(unit==="" && value!==0 && Math.abs(value)<0.1) return value.toLocaleString("fr-FR",{maximumFractionDigits:4});
   return value.toLocaleString("fr-FR")+unit;
 }
 
@@ -94,7 +150,14 @@ export function setupSettings(config,onChange,onPresetScene){
     bloomEnabled:true,raysEnabled:false,tunnel:false,obstacle:"none",obstacleText:"SILLAGE",tool:"fluid",
     pressureSolver:"jacobi",advectionScheme:"euler",
     symmetry:"none",toneMap:"classic",hdr:false,inkCycle:true,inkColor:"#d24a2c",audioBursts:true,
-    smokeRake:true,aeroHud:true,obstacleX:null,obstacleY:null,swarm:false,swarmCount:262144
+    smokeRake:true,aeroHud:true,obstacleX:null,obstacleY:null,swarm:false,swarmCount:262144,
+    swarmShape:"star",swarmText:"SILLAGE",swarmFont:"sans",swarmLogoMask:"auto",
+    rdEnabled:false,rdPreset:"coral",
+    mpmEnabled:false,mpmMaterial:0,mpmCount:65536,
+    physarum:false,physarumCount:262144,
+    petalsEnabled:false,petalShape:0,
+    autoVj:false,vjAutoScene:true,vjAutoPalette:true,vjAutoSymmetry:true,vjAutoBursts:true,
+    schlierenSource:0,licTint:0,licAnimate:true,causticsSource:0,ferroPreset:0
   };
   const specs=Object.values(ranges).flat();
   for(const spec of specs) defaults[spec[0]]=spec[5];
@@ -102,14 +165,18 @@ export function setupSettings(config,onChange,onPresetScene){
   function read(key,fallback){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
-  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm"];
-  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576]};
+  const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","rdEnabled","mpmEnabled","physarum","petalsEnabled","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
+  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3],mpmCount:[32768,65536,131072],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
     advectionScheme:["euler","rk2","maccormack"],
     symmetry:["none","mirror","r3","r4","r6","r8","k6"],
-    toneMap:["classic","agx"]
+    toneMap:["classic","agx"],
+    swarmShape:["star","torus","galaxy","rose","text","logo","webcam"],
+    swarmFont:["sans","serif","mono"],
+    swarmLogoMask:["auto","alpha","luma","edges"],
+    rdPreset:["coral","mitosis","labyrinth","spots","waves"]
   };
   const tools=["move","fluid","wall","erase","comb","vortex","blackhole","jet","source"];
   const toolHints={
@@ -136,7 +203,7 @@ export function setupSettings(config,onChange,onPresetScene){
     }
     if(Object.hasOwn(qualityProfiles,saved.quality)) config.quality=saved.quality;
     if(["scene","custom",...Object.keys(palettes)].includes(saved.palette)) config.palette=saved.palette;
-    if([0,1,2,3,4,5,6,7,8,10,11].includes(saved.mode)) config.mode=saved.mode;
+    if([0,1,2,3,4,5,6,7,8,10,11,12,13,14,15,16].includes(saved.mode)) config.mode=saved.mode;
     for(const key of checks)if(typeof saved[key]==="boolean")config[key]=saved[key];
     for(const [key,allowed] of Object.entries(selects))if(allowed.includes(saved[key]))config[key]=saved[key];
     for(const [key,allowed] of Object.entries(stringSelects))if(allowed.includes(saved[key]))config[key]=saved[key];
@@ -144,6 +211,7 @@ export function setupSettings(config,onChange,onPresetScene){
     if(/^#[0-9a-f]{6}$/i.test(saved.inkColor))config.inkColor=saved.inkColor;
     for(const key of ["obstacleX","obstacleY"])if(Number.isFinite(saved[key]))config[key]=Math.max(0,Math.min(1,saved[key]));
     if(typeof saved.obstacleText==="string" && saved.obstacleText.trim()) config.obstacleText=saved.obstacleText.slice(0,18);
+    if(typeof saved.swarmText==="string" && saved.swarmText.trim()) config.swarmText=saved.swarmText.slice(0,20);
     if(Number.isInteger(saved.particles))config.particles=Math.max(0,Math.min(maxGrains,saved.particles));
     if(/^#[0-9a-f]{6}$/i.test(saved.background))config.background=saved.background;
     if(Array.isArray(saved.custom)&&saved.custom.length===8&&saved.custom.every(c=>/^#[0-9a-f]{6}$/i.test(c))) custom=saved.custom;
@@ -198,8 +266,22 @@ export function setupSettings(config,onChange,onPresetScene){
     el("inkColor").value=config.inkColor;el("inkColor").disabled=config.inkCycle;
     el("filmGroup").hidden=config.mode!==5;
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
+    el("schlierenGroup").hidden=config.mode!==12;
+    el("licGroup").hidden=config.mode!==13;
+    el("causticsGroup").hidden=config.mode!==14;
+    el("ferroGroup").hidden=config.mode!==15;
+    el("combustionGroup").hidden=config.mode!==16;
     el("swarmControls").hidden=!config.swarm;
-    el("field").textContent=el("experiment").value?"COMPARAISON":config.swarm?"ESSAIM 2,5D":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR"][config.mode];
+    el("swarmText").value=config.swarmText;
+    el("swarmTextGroup").hidden=config.swarmShape!=="text";
+    el("swarmLogoGroup").hidden=config.swarmShape!=="logo";
+    el("swarmWebcamGroup").hidden=config.swarmShape!=="webcam";
+    el("rdControls").hidden=!config.rdEnabled;
+    el("mpmControls").hidden=!config.mpmEnabled;
+    el("physarumControls").hidden=!config.physarum;
+    el("petalsControls").hidden=!config.petalsEnabled;
+    el("autoVjControls").hidden=!config.autoVj;
+    el("field").textContent=el("experiment").value?"COMPARAISON":config.swarm?"ESSAIM 2,5D":config.mpmEnabled?"MLS-MPM":config.physarum?"PHYSARUM":config.rdEnabled?"TURING":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR","SCHLIEREN","LIC","CAUSTIQUES","FERROFLUIDE","COMBUSTION"][config.mode];
     const profile=qualityProfiles[config.quality];
     el("qualityInk").textContent=profile.ink.join(" × ");
     el("qualityPressure").textContent=config.pressureSolver==="multigrid"?(config.retention>0?"1 cycle F":"2 cycles F"):(config.iterations||profile.pressure);
@@ -236,11 +318,21 @@ export function setupSettings(config,onChange,onPresetScene){
     if(key==="obstacle"){
       if(config.obstacle==="text")config.obstacleAngle=0;
       else if(config.obstacle==="airfoil" && config.obstacleAngle===0)config.obstacleAngle=12;
+    }else if(key==="rdPreset" && rdPresets[config.rdPreset]){
+      config.rdFeed=rdPresets[config.rdPreset].feed;
+      config.rdKill=rdPresets[config.rdPreset].kill;
     }
     sync();save();
   };
   el("obstacleText").oninput=e=>{config.obstacleText=e.target.value;onChange();};
   el("obstacleText").onchange=save;
+  let swarmTextTimer=0;
+  el("swarmText").oninput=e=>{
+    clearTimeout(swarmTextTimer);
+    const val=e.target.value;
+    swarmTextTimer=setTimeout(()=>{config.swarmText=val;onChange();},120);
+  };
+  el("swarmText").onchange=e=>{clearTimeout(swarmTextTimer);config.swarmText=e.target.value;save();};
   for(const button of document.querySelectorAll("[data-tool]")){
     button.onclick=()=>{config.tool=button.dataset.tool;sync();save();};
   }

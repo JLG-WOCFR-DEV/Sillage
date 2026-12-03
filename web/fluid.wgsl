@@ -23,10 +23,13 @@ struct Settings {
   sun:vec4f, // light origin in viewport coordinates, occlusion, sample count
   tunnel:vec4f, // tunnel (0/1), inflow (ref-cells/s), kinematic viscosity, vel advection scheme (0/1/2)
   obstacle:vec4f, // obstacle type (0..3), cx, cy, size (fraction of height)
-  obstacleExtra:vec4f, // angleRad, solidActive (0/1), smokeRake (0/1), reserved
+  obstacleExtra:vec4f, // angleRad, solidActive (0/1), smokeRake (0/1), extraFlag
   strokeInfo:vec4f, // stroke count, transported colour active, refraction, paper granulation
   render:vec4f, // tone mapping (0 classic, 1 AgX), vorticity fringe, HDR peak, camera flow gain
   paint:vec4f, // wet mobility threshold, edge darkening, colour decay factor, camera flow scale
+  optLab:vec4f, // schlierenAngleRad, schlierenGain, licLength, licContrast
+  material:vec4f, // matVariant, iorOrMagGain, dispersionOrSpikeFreq, roughnessOrCausticGain
+  combustion:vec4f, // ignitionThresh, burnRate, tempScale, sootOpacity
 }
 // Gestures, symmetric copies, comb tines and persistent elements share one list.
 // seg: start.xy end.xy · force: impulse.xy (cells/s) or unit axis, chirality, radius scale
@@ -42,6 +45,7 @@ struct Stroke { seg:vec4f, force:vec4f, style:vec4f, tint:vec4f }
 @group(0) @binding(6) var linearSampler: sampler;
 @group(0) @binding(7) var solid: texture_2d<f32>;
 @group(0) @binding(8) var<storage, read> strokes: array<Stroke>;
+@group(0) @binding(9) var extraTex: texture_2d<f32>;
 // Binding 4 carries the pressure in display, the camera flow in advectVelocity and
 // advectDye, the vorticity in finishFrame and the water depth in the colour kernels.
 const ASPECT = vec2f(1.6, 1.0);
@@ -797,6 +801,308 @@ fn camLuma(t:texture_2d<f32>,uv:vec2f)->f32{
   textureStore(result,p,vec4f(clamp(value,-2048.0,2048.0),0,0,1));
 }
 
+// ---------------------------------------------------------------------------
+// Phase 1.2–1.5 Compute Kernels: LIC noise, Ferrofluid height/normal, Combustion
+// ---------------------------------------------------------------------------
+fn hashLic2(p: vec2i, period: i32) -> f32 {
+  let q = ((p % period) + period) % period;
+  var n = u32(q.x) * 374761393u + u32(q.y) * 668265263u + 1442695041u;
+  n = (n ^ (n >> 13u)) * 1274126177u;
+  n = n ^ (n >> 16u);
+  return f32(n & 0x00ffffffu) * (1.0 / 16777216.0);
+}
+@compute @workgroup_size(8, 8) fn seedLicNoise(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(result);
+  if (any(id.xy >= dims)) { return; }
+  let period = i32(dims.x);
+  let p = vec2i(id.xy);
+  let w0 = hashLic2(p, period);
+  let wRing = (
+    hashLic2(p + vec2i(-1, 0), period) + hashLic2(p + vec2i(1, 0), period) +
+    hashLic2(p + vec2i(0, -1), period) + hashLic2(p + vec2i(0, 1), period)
+  ) * 0.175 + (
+    hashLic2(p + vec2i(-1, -1), period) + hashLic2(p + vec2i(1, -1), period) +
+    hashLic2(p + vec2i(-1, 1), period) + hashLic2(p + vec2i(1, 1), period)
+  ) * 0.075;
+  let blueHigh = clamp(0.5 + (w0 - wRing) * 1.18, 0.0, 1.0);
+  let coarse = hashLic2(p / 2, max(1, period / 2));
+  let fineMix = clamp(0.66 * blueHigh + 0.24 * w0 + 0.10 * coarse, 0.0, 1.0);
+  let altPhase = clamp(0.5 + (hashLic2(p + vec2i(137, 293), period) - 0.5) * 1.1, 0.0, 1.0);
+  textureStore(result, id.xy, vec4f(fineMix, coarse, altPhase, 1.0));
+}
+
+fn ferroEval(uv: vec2f) -> vec2f {
+  let clUv = clamp(uv, vec2f(0.0), vec2f(1.0));
+  let dyeVal = textureSampleLevel(dye, linearSampler, clUv, 0).x;
+  let vLoc = faceVelocity(clUv);
+  let t = cfg.step.y;
+  let magGain = max(cfg.material.y, 0.0);
+  let kFreq = clamp(cfg.material.z, 15.0, 90.0);
+  let presetId = u32(cfg.material.x + 0.5);
+
+  var magB = 0.0;
+  let strokeCount = u32(cfg.strokeInfo.x);
+  for (var i = 0u; i < strokeCount; i++) {
+    let s = strokes[i];
+    let kind = u32(s.style.x + 0.5);
+    if (kind == 5u) { continue; }
+    let polePos = select(s.seg.xy, s.seg.zw, kind == 0u);
+    let d = (clUv - polePos) * ASPECT;
+    let r0 = max(cfg.step.w * max(s.force.w, 0.45), 0.055);
+    let r02 = r0 * r0;
+    var wPole = s.style.w;
+    if (kind == 0u) { wPole *= 1.45; }
+    else if (kind == 1u) { wPole *= 1.65; }
+    else if (kind == 2u) { wPole *= 2.15; }
+    else { wPole *= 1.2; }
+    magB += wPole * (r02 * 1.35) / (dot(d, d) + r02);
+  }
+
+  // Living ambient magnetic poles keep ferrofluid sculpted even before pointer input.
+  let ambScale = select(0.58, 1.0, cfg.flags.z > 0.5);
+  let pole0 = vec2f(0.50 + 0.24 * cos(t * 0.34), 0.50 + 0.20 * sin(t * 0.43));
+  let pole1 = vec2f(0.50 + 0.28 * cos(t * 0.27 + 2.094), 0.50 + 0.22 * sin(t * 0.31 + 1.1));
+  let pole2 = vec2f(0.50 + 0.20 * sin(t * 0.41 + 4.188), 0.50 + 0.24 * cos(t * 0.29 + 2.4));
+  let d0 = (clUv - pole0) * ASPECT;
+  let d1 = (clUv - pole1) * ASPECT;
+  let d2 = (clUv - pole2) * ASPECT;
+  magB += ambScale * (
+    0.028 / (dot(d0, d0) + 0.022) +
+    0.024 / (dot(d1, d1) + 0.026) +
+    0.020 / (dot(d2, d2) + 0.024)
+  );
+
+  magB *= magGain * (0.68 + 0.52 * smoothstep(0.04, 1.1, dyeVal));
+  let bc = 0.42;
+  let magMask = smoothstep(bc, 3.0 * bc, magB);
+
+  let q = (clUv - 0.5) * ASPECT;
+  let qWarp = q - vLoc * 0.00052;
+  let k0 = vec2f(1.0, 0.0);
+  let k1 = vec2f(0.5, 0.8660254);
+  let k2 = vec2f(-0.5, 0.8660254);
+  let driftPhase = 0.14 * sin(t * 0.85);
+  let hexRaw = (
+    cos(dot(k0, qWarp) * kFreq + driftPhase) +
+    cos(dot(k1, qWarp) * kFreq + driftPhase) +
+    cos(dot(k2, qWarp) * kFreq - driftPhase)
+  ) * 0.33333333;
+  let hexSpike = pow(max(1e-5, hexRaw * 0.78 + 0.22), 2.2);
+
+  let spikeGain = select(0.28, 0.48, presetId == 0u);
+  let fluidGain = select(0.62, 0.48, presetId == 0u);
+  var hVal = fluidGain * log2(1.0 + max(dyeVal, 0.0) * 1.35) + spikeGain * magMask * hexSpike;
+  if (cfg.obstacleExtra.y > 0.5) {
+    hVal *= smoothstep(0.0, 0.015, sampleSolid(clUv).g);
+  }
+  return vec2f(hVal, magMask);
+}
+
+@compute @workgroup_size(8, 8) fn ferroHeight(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(result);
+  if (any(id.xy >= dims)) { return; }
+  let eps = 1.0 / vec2f(dims);
+  let uv = (vec2f(id.xy) + 0.5) * eps;
+  let center = ferroEval(uv);
+  let hL = ferroEval(uv - vec2f(eps.x, 0.0)).x;
+  let hR = ferroEval(uv + vec2f(eps.x, 0.0)).x;
+  let hT = ferroEval(uv - vec2f(0.0, eps.y)).x;
+  let hB = ferroEval(uv + vec2f(0.0, eps.y)).x;
+  let gradH = vec2f(hR - hL, hB - hT) * (0.5 * f32(dims.y));
+  let slopeScale = select(0.032, 0.046, u32(cfg.material.x + 0.5) == 0u);
+  let n3 = normalize(vec3f(-gradH * slopeScale, 1.0));
+  textureStore(result, id.xy, vec4f(center.x, n3.x, n3.y, center.y));
+}
+
+// Physical Planck blackbody chromaticity (900 K .. 6500 K), overflow-safe.
+fn blackbody(kelvin: f32) -> vec3f {
+  let tk = clamp(kelvin, 900.0, 6500.0);
+  let invT = 1.0 / tk;
+  let eR = 1.0;
+  let eG = 1.95 * exp(-4093.0 * invT);
+  let eB = 3.85 * exp(-8971.0 * invT);
+  let cR = eR / max(1.0 - exp(-22307.0 * invT), 1e-4);
+  let cG = eG / max(1.0 - exp(-26400.0 * invT), 1e-4);
+  let cB = eB / max(1.0 - exp(-31278.0 * invT), 1e-4);
+  let raw = vec3f(cR, cG, cB);
+  return raw / max(raw.r, max(raw.g, raw.b));
+}
+
+@compute @workgroup_size(8, 8) fn combustBuoyancy(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(result);
+  if (any(id.xy >= dims)) { return; }
+  let p = vec2i(id.xy);
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let dt = cfg.step.x;
+  var v = cell(vel, p).xy;
+  let comb = textureSampleLevel(dye, linearSampler, uv, 0);
+  let lift = (comb.g - 0.15 * comb.b) * cfg.combustion.z;
+  v.y -= dt * 58.0 * clamp(lift, -1.5, 4.5);
+  v = enforceFaceBounds(p, vec2i(dims), clamp(v, vec2f(-210.0), vec2f(210.0)));
+  textureStore(result, id.xy, vec4f(v, 0.0, 1.0));
+}
+
+// Phase 3.2: Energy-bounded external momentum forcing (Physarum -> fluid feedback).
+// Executed before pressure projection so the velocity field stays strictly divergence-free.
+@compute @workgroup_size(8, 8) fn applyExternalForce(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(result);
+  if (any(id.xy >= dims)) { return; }
+  let p = vec2i(id.xy);
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let dt = cfg.step.x;
+  let extF = textureSampleLevel(extraTex, linearSampler, uv, 0).xy;
+  var v = cell(vel, p).xy + dt * extF * 32.0;
+  let spd = length(v);
+  if (spd > 210.0) {
+    v = v * (210.0 / spd);
+  }
+  v = enforceFaceBounds(p, vec2i(dims), v);
+  textureStore(result, id.xy, vec4f(v, 0.0, 1.0));
+}
+
+@compute @workgroup_size(8, 8) fn advectReactCombust(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(result);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let dt = cfg.step.x;
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(uv).g <= 0.0) {
+    textureStore(result, id.xy, vec4f(0.0));
+    return;
+  }
+  let traced = trace(uv, dt);
+  var combState = vec4f(0.0);
+  if (!(cfg.tunnel.x > 0.5 && (traced.x <= 0.0 || traced.x >= 1.0))) {
+    combState = textureSampleLevel(dye, linearSampler, clamp(traced, vec2f(0.0), vec2f(1.0)), 0);
+  }
+  var fuel = combState.r;
+  var temp = combState.g;
+  var soot = combState.b;
+
+  // Read auxiliary dye field (binding 3) for thermal lab coupling and tunnel coherence.
+  let auxInk = textureSampleLevel(aux, linearSampler, uv, 0);
+  if (cfg.physics.x == 5 && cfg.flags.z > 0.5) {
+    let labDose = dt * max(auxInk.a, 0.0) * 0.35;
+    fuel += labDose;
+    temp += labDose * 1.4;
+  }
+
+  let t = cfg.step.y;
+  if (cfg.flags.z > 0.5) {
+    if (cfg.tunnel.x > 0.5 && cfg.obstacleExtra.z > 0.5 && uv.x < 0.045) {
+      let rakeMask = 1.0 - smoothstep(0.010, 0.045, uv.x);
+      let ribbon = tunnelSmoke(uv.y).x * cfg.dynamics.y;
+      let dose = dt * 6.0 * rakeMask * ribbon;
+      fuel += dose * 0.9;
+      temp += dose * 1.5;
+    } else if (cfg.physics.x == 0 && cfg.tunnel.x < 0.5) {
+      // Three living bottom hearth burners so combustion roars immediately on entry.
+      let flicker = 0.65 + 0.55 * valueNoise(uv * vec2f(22.0, 14.0) - vec2f(0.0, t * 4.5));
+      for (var b = 0u; b < 3u; b++) {
+        let fb = f32(b);
+        let bx = 0.28 + 0.22 * fb + 0.055 * sin(t * (0.7 + 0.23 * fb) + fb * 2.1);
+        let by = 0.84 + 0.025 * cos(t * 0.9 + fb * 1.7);
+        let db = (uv - vec2f(bx, by)) * vec2f(1.6, 1.0);
+        let spot = exp(-dot(db / vec2f(0.085, 0.042), db / vec2f(0.085, 0.042)));
+        let bDose = cfg.dynamics.y * dt * 4.2 * spot * flicker;
+        fuel += bDose * 1.15;
+        temp += bDose * 1.75;
+      }
+      // Subtle sparks along the scene's moving emitters.
+      for (var k = 0u; k < 3u; k++) {
+        let local = jetCoordinates(uv, emitter(f32(k)));
+        let jDose = cfg.dynamics.y * dt * 1.1 * exp(-dot(local, local) * 1.6);
+        fuel += jDose * 0.85;
+        temp += jDose * 1.35;
+      }
+    }
+  }
+
+  let strokeCount = u32(cfg.strokeInfo.x);
+  for (var i = 0u; i < strokeCount; i++) {
+    let s = strokes[i];
+    let kind = u32(s.style.x + 0.5);
+    if (kind == 2u) {
+      let damp = exp(-dt * s.style.w * 7.0 * elementFalloff(s, uv));
+      fuel *= damp; temp *= damp; soot *= damp;
+      continue;
+    }
+    if (kind == 5u) {
+      let keep = eraseFactor(s, uv, dt);
+      fuel *= keep; temp *= keep; soot *= keep;
+      continue;
+    }
+    if (kind == 1u) {
+      let f = elementFalloff(s, uv);
+      let spark = dt * s.style.w * 1.6 * f;
+      fuel += spark * 0.7;
+      temp += spark * 1.4;
+      continue;
+    }
+    let dose = strokeDose(s, uv, dt);
+    if (dose <= 0.0) { continue; }
+    let spdBoost = select(0.0, 0.015 * length(s.force.xy), kind == 0u);
+    fuel += dose * select(1.35, 1.15, kind == 0u);
+    temp += dose * (select(2.1, 1.9, kind == 0u) + spdBoost);
+  }
+
+  // Bounded Arrhenius reaction kinetics + radiative T^4 cooling + soot formation.
+  let tIgn = cfg.combustion.x;
+  let kBurn = cfg.combustion.y;
+  let reactFrac = kBurn * smoothstep(tIgn, tIgn + 0.45, temp) * dt;
+  let omega = min(fuel, fuel * clamp(reactFrac, 0.0, 0.95));
+  fuel = max(0.0, fuel - omega) * exp(-0.18 * dt);
+  let t4 = min(temp * temp * temp * temp, 80.0);
+  temp = clamp(temp + 3.4 * omega - 0.52 * temp * dt - 0.082 * t4 * dt, 0.0, 6.0);
+  soot = min((soot + 0.85 * omega) * exp(-0.22 * dt), 5.0);
+  let burnRate = min(omega / max(dt, 1e-4), 8.0);
+  textureStore(result, id.xy, vec4f(min(fuel, 4.0), temp, soot, burnRate));
+}
+
+@compute @workgroup_size(8, 8) fn combustLight(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(result);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let sootOp = max(cfg.combustion.w, 0.0);
+  let tempScale = cfg.combustion.z;
+  let solidOn = cfg.obstacleExtra.y > 0.5;
+
+  // 14-step Beer-Lambert shadow raymarch toward movable sun.
+  let rayStep = (cfg.sun.xy - uv) * 0.52 / 14.0;
+  let jitter = fract(52.9829189 * fract(dot(vec2f(id.xy), vec2f(0.06711056, 0.00583715))));
+  var sunTrans = 1.0;
+  for (var i = 0u; i < 14u; i++) {
+    let p = uv + (f32(i) + jitter) * rayStep;
+    if (any(p < vec2f(0.0)) || any(p > vec2f(1.0))) { break; }
+    if (solidOn && sampleSolid(p).g <= 0.0) {
+      sunTrans *= 0.14;
+      break;
+    }
+    let s = textureSampleLevel(dye, linearSampler, p, 0);
+    sunTrans *= exp(-s.b * sootOp * 0.26);
+  }
+
+  // Warm internal flame radiance scattered onto surrounding smoke (2 rings x 8 taps).
+  var flameGlow = vec3f(0.0);
+  var glowWeight = 0.0;
+  for (var ring = 0u; ring < 2u; ring++) {
+    let rad = select(0.062, 0.024, ring == 0u);
+    let rW = select(0.42, 1.0, ring == 0u);
+    for (var k = 0u; k < 8u; k++) {
+      let ang = (f32(k) + jitter * 0.75 + f32(ring) * 0.5) * 0.78539816;
+      let dir = vec2f(cos(ang) / 1.6, sin(ang));
+      let p = clamp(uv + dir * rad, vec2f(0.0), vec2f(1.0));
+      let s = textureSampleLevel(dye, linearSampler, p, 0);
+      let tEff = max(s.g * tempScale, 0.0);
+      let emit = smoothstep(0.22, 0.65, tEff) * pow(max(min(tEff, 4.0), 1e-5), 1.65) * 0.42;
+      let atten = exp(-s.b * sootOp * select(0.55, 0.25, ring == 0u));
+      flameGlow += blackbody(900.0 + tEff * 620.0) * emit * atten * rW;
+      glowWeight += rW;
+    }
+  }
+  flameGlow /= max(glowWeight, 1.0);
+  textureStore(result, id.xy, vec4f(flameGlow, sunTrans));
+}
+
 struct Vertex { @builtin(position) pos:vec4f, @location(0) uv:vec2f }
 @vertex fn vertex(@builtin(vertex_index) i:u32)->Vertex {
   let p=vec2f(f32((i<<1u)&2u),f32(i&2u));
@@ -892,6 +1198,410 @@ fn colourShade(uv:vec2f)->vec3f{
   let under=(1.0-min(paint.a,1.0))*shade(uv);
   return col+under+cfg.strokeInfo.z*.12*glint*vec3f(.95,.92,.86);
 }
+fn schlierenShade(uv: vec2f) -> vec3f {
+  let srcMode = u32(cfg.material.x + 0.5);
+  var grad = vec2f(0.0);
+  if (srcMode != 1u) {
+    let hd = 1.0 / vec2f(textureDimensions(dye));
+    let scaleD = vec2f(textureDimensions(dye)) / vec2f(1280.0, 800.0);
+    let dx = textureSampleLevel(dye, linearSampler, clamp(uv + vec2f(hd.x, 0.0), vec2f(0.0), vec2f(1.0)), 0).x
+           - textureSampleLevel(dye, linearSampler, clamp(uv - vec2f(hd.x, 0.0), vec2f(0.0), vec2f(1.0)), 0).x;
+    let dy = textureSampleLevel(dye, linearSampler, clamp(uv + vec2f(0.0, hd.y), vec2f(0.0), vec2f(1.0)), 0).x
+           - textureSampleLevel(dye, linearSampler, clamp(uv - vec2f(0.0, hd.y), vec2f(0.0), vec2f(1.0)), 0).x;
+    let gradDye = vec2f(dx, dy) * scaleD;
+    grad = select(gradDye, 0.65 * gradDye, srcMode == 2u);
+  }
+  if (srcMode >= 1u) {
+    let hp = 1.0 / vec2f(textureDimensions(pressure));
+    let scaleP = vec2f(textureDimensions(pressure)) / vec2f(320.0, 200.0);
+    let px = textureSampleLevel(pressure, linearSampler, clamp(uv + vec2f(hp.x, 0.0), vec2f(0.0), vec2f(1.0)), 0).x
+           - textureSampleLevel(pressure, linearSampler, clamp(uv - vec2f(hp.x, 0.0), vec2f(0.0), vec2f(1.0)), 0).x;
+    let py = textureSampleLevel(pressure, linearSampler, clamp(uv + vec2f(0.0, hp.y), vec2f(0.0), vec2f(1.0)), 0).x
+           - textureSampleLevel(pressure, linearSampler, clamp(uv - vec2f(0.0, hp.y), vec2f(0.0), vec2f(1.0)), 0).x;
+    let gradPres = vec2f(px, py) * scaleP * 0.08;
+    grad += select(gradPres, 0.35 * gradPres, srcMode == 2u);
+  }
+  let knife = vec2f(cos(cfg.optLab.x), sin(cfg.optLab.x));
+  let gain = max(cfg.optLab.y, 0.01);
+  let g = dot(knife, grad);
+  let ks = 10.0;
+  let invPi = 0.318309886;
+  let intensity = clamp(0.5 + gain * invPi * atan(ks * g), 0.0, 1.0);
+  let isMono = (u32(cfg.obstacleExtra.w) & 8u) != 0u;
+  if (isMono) {
+    let darkTone = vec3f(0.035, 0.038, 0.045);
+    let midTone = vec3f(0.54, 0.535, 0.515);
+    let hiTone = vec3f(0.97, 0.955, 0.915);
+    return select(
+      mix(darkTone, midTone, intensity * 2.0),
+      mix(midTone, hiTone, (intensity - 0.5) * 2.0),
+      intensity >= 0.5
+    );
+  }
+  let signedResp = clamp(2.0 * invPi * atan(ks * g * gain), -1.0, 1.0);
+  let neutralBg = vec3f(0.52, 0.53, 0.55);
+  let palPhase = 0.5 + 0.44 * signedResp + cfg.look.z + cfg.step.y * cfg.options.w * 0.1;
+  let palCol = spectrum(palPhase) * (0.72 + 0.56 * intensity);
+  return mix(neutralBg, palCol, smoothstep(0.02, 0.72, abs(signedResp)));
+}
+
+// ---------------------------------------------------------------------------
+// Mode 13 — LIC (Line Integral Convolution)
+// ---------------------------------------------------------------------------
+fn mirrorUv(q: vec2f) -> vec2f {
+  return clamp(1.0 - abs(fract(q * 0.5) * 2.0 - 1.0), vec2f(0.001), vec2f(0.999));
+}
+fn sampleLicNoise(p: vec2f) -> f32 {
+  return textureSampleLevel(extraTex, linearSampler, mirrorUv(p * ASPECT), 0).r;
+}
+fn licShade(uv: vec2f) -> vec3f {
+  let steps = clamp(u32(cfg.optLab.z + 0.5), 8u, 24u);
+  let contrast = max(cfg.optLab.w, 0.1);
+  let tintKind = u32(cfg.material.x + 0.5);
+  let isAnim = (u32(cfg.obstacleExtra.w) & 16u) != 0u;
+  let solidOn = cfg.obstacleExtra.y > 0.5;
+  let gridDims = vec2f(textureDimensions(vel));
+  let ds = 1.25 / gridDims;
+  let invSpan = 3.14159265 / f32(steps + 1u);
+  let t = cfg.step.y;
+
+  let w0 = select(1.0, 0.65 + 0.35 * cos(-4.5 * t), isAnim);
+  var acc = w0 * sampleLicNoise(uv);
+  var wSum = w0;
+
+  // Forward RK2 streamline integration
+  var pFwd = uv;
+  for (var k = 1u; k <= steps; k++) {
+    let v1 = faceVelocity(pFwd);
+    let spd1 = length(v1);
+    if (spd1 < 1e-4) { break; }
+    let dir1 = v1 / spd1;
+    let mid = pFwd + 0.5 * ds * dir1;
+    if (any(mid < vec2f(0.001)) || any(mid > vec2f(0.999)) || (solidOn && sampleSolid(mid).g <= 0.0)) { break; }
+    let v2 = faceVelocity(mid);
+    let spd2 = length(v2);
+    let dir2 = select(dir1, v2 / spd2, spd2 > 1e-4);
+    let pNext = pFwd + ds * dir2;
+    if (any(pNext < vec2f(0.001)) || any(pNext > vec2f(0.999)) || (solidOn && sampleSolid(pNext).g <= 0.0)) { break; }
+    pFwd = pNext;
+    let fk = f32(k);
+    let hannW = 0.5 * (1.0 + cos(fk * invSpan));
+    let phaseW = select(1.0, 0.65 + 0.35 * cos(0.6 * fk - 4.5 * t), isAnim);
+    let w = hannW * phaseW;
+    acc += w * sampleLicNoise(pFwd);
+    wSum += w;
+  }
+
+  // Backward RK2 streamline integration
+  var pBack = uv;
+  for (var k = 1u; k <= steps; k++) {
+    let v1 = faceVelocity(pBack);
+    let spd1 = length(v1);
+    if (spd1 < 1e-4) { break; }
+    let dir1 = v1 / spd1;
+    let mid = pBack - 0.5 * ds * dir1;
+    if (any(mid < vec2f(0.001)) || any(mid > vec2f(0.999)) || (solidOn && sampleSolid(mid).g <= 0.0)) { break; }
+    let v2 = faceVelocity(mid);
+    let spd2 = length(v2);
+    let dir2 = select(dir1, v2 / spd2, spd2 > 1e-4);
+    let pNext = pBack - ds * dir2;
+    if (any(pNext < vec2f(0.001)) || any(pNext > vec2f(0.999)) || (solidOn && sampleSolid(pNext).g <= 0.0)) { break; }
+    pBack = pNext;
+    let fk = f32(k);
+    let hannW = 0.5 * (1.0 + cos(fk * invSpan));
+    let phaseW = select(1.0, 0.65 + 0.35 * cos(-0.6 * fk - 4.5 * t), isAnim);
+    let w = hannW * phaseW;
+    acc += w * sampleLicNoise(pBack);
+    wSum += w;
+  }
+
+  let licAvg = acc / max(wSum, 1e-4);
+  let gainScale = (2.8 + 0.30 * f32(steps)) * contrast;
+  let ribbon = 1.0 / (1.0 + exp(-(licAvg - 0.5) * gainScale));
+
+  let v0 = faceVelocity(uv);
+  let spd = length(v0);
+  let spdNorm = smoothstep(0.0, 95.0, spd);
+
+  if (tintKind == 2u) {
+    let charcoal = vec3f(0.042, 0.046, 0.054);
+    let pewter = vec3f(0.43, 0.45, 0.48);
+    let silver = vec3f(0.93, 0.94, 0.96);
+    let eng = select(mix(charcoal, pewter, ribbon * 2.0), mix(pewter, silver, (ribbon - 0.5) * 2.0), ribbon >= 0.5);
+    return eng * (0.78 + 0.30 * smoothstep(0.0, 65.0, spd));
+  }
+  if (tintKind == 1u) {
+    let hv = 1.0 / gridDims;
+    let dvdx = 0.5 * (faceVelocity(uv + vec2f(hv.x, 0.0)).y - faceVelocity(uv - vec2f(hv.x, 0.0)).y);
+    let dudy = 0.5 * (faceVelocity(uv + vec2f(0.0, hv.y)).x - faceVelocity(uv - vec2f(0.0, hv.y)).x);
+    let vortSigned = clamp((dvdx - dudy) * 0.055, -1.0, 1.0);
+    let posCol = vec3f(1.0, 0.26, 0.14);
+    let negCol = vec3f(0.10, 0.58, 1.0);
+    let neutCol = vec3f(0.24, 0.27, 0.34);
+    let vortCol = mix(neutCol, select(negCol, posCol, vortSigned >= 0.0), smoothstep(0.03, 0.72, abs(vortSigned)));
+    return vortCol * (0.20 + 1.12 * ribbon) + vec3f(0.15) * pow(max(ribbon, 1e-5), 3.5) * smoothstep(0.0, 50.0, spd);
+  }
+  let palPhase = 0.08 + 0.74 * spdNorm + cfg.look.z + t * cfg.options.w * 0.1;
+  let palCol = spectrum(palPhase);
+  let speedLift = 0.26 + 0.86 * smoothstep(0.0, 45.0, spd);
+  return palCol * (0.18 + 1.06 * ribbon) * speedLift + vec3f(0.14) * pow(max(ribbon, 1e-5), 3.2) * spdNorm;
+}
+
+// ---------------------------------------------------------------------------
+// Mode 14 — Liquid Glass & Analytical Hessian Caustics
+// ---------------------------------------------------------------------------
+fn causticHeight(p: vec2f) -> f32 {
+  let q = clamp(p, vec2f(0.0), vec2f(1.0));
+  let dVal = textureSampleLevel(dye, linearSampler, q, 0).x;
+  let pVal = textureSampleLevel(pressure, linearSampler, q, 0).x;
+  return 0.78 * dVal + 0.22 * clamp(pVal * 0.04, -1.0, 1.0);
+}
+fn causticBg(p: vec2f, hasRealTex: bool) -> vec3f {
+  let q = clamp(p, vec2f(0.0), vec2f(1.0));
+  if (hasRealTex) {
+    return textureSampleLevel(extraTex, linearSampler, q, 0).rgb;
+  }
+  // Procedural architectural studio light-table backdrop harmonized with active palette.
+  let palBase = spectrum(0.18 + cfg.look.z + 0.42 * q.x + 0.24 * q.y + cfg.step.y * cfg.options.w * 0.05);
+  let palHi = spectrum(0.62 + cfg.look.z - 0.25 * q.y);
+  let sunDist = length((q - cfg.sun.xy) * ASPECT);
+  let poolGlow = exp(-sunDist * sunDist * 1.45);
+  let baseGrad = mix(vec3f(0.045, 0.060, 0.088), palBase * 0.46 + vec3f(0.08, 0.11, 0.15), 0.55)
+               + (palHi * 0.32 + vec3f(0.18, 0.21, 0.25)) * poolGlow;
+
+  // Delicate optical ceramic grid so Cauchy refraction bends lines unmistakably.
+  let cellCoord = q * vec2f(16.0, 10.0);
+  let fCell = abs(fract(cellCoord) - 0.5);
+  let majorLine = smoothstep(0.455, 0.495, max(fCell.x, fCell.y));
+  let subCoord = q * vec2f(64.0, 40.0);
+  let fSub = abs(fract(subCoord) - 0.5);
+  let minorLine = smoothstep(0.465, 0.498, max(fSub.x, fSub.y));
+  let nodeDot = 1.0 - smoothstep(0.02, 0.09, length(fract(cellCoord + 0.5) - 0.5));
+  let tileTint = select(0.95, 1.04, ((i32(floor(cellCoord.x)) + i32(floor(cellCoord.y))) & 1) == 0);
+  var col = baseGrad * tileTint;
+  col += (vec3f(0.16, 0.22, 0.28) + palHi * 0.14) * majorLine * (0.45 + 0.55 * poolGlow);
+  col += vec3f(0.055, 0.070, 0.090) * minorLine;
+  col += (vec3f(0.28, 0.34, 0.42) + palHi * 0.22) * nodeDot * (0.4 + 0.6 * poolGlow);
+  return col;
+}
+fn causticFocus(hxx: f32, hyy: f32, hxy: f32, alphaK: f32) -> f32 {
+  let jRay = abs((1.0 + alphaK * hxx) * (1.0 + alphaK * hyy) - (alphaK * hxy) * (alphaK * hxy));
+  return clamp(1.0 / max(jRay, 0.14) - 1.0, 0.0, 5.0);
+}
+fn causticsShade(uv: vec2f) -> vec3f {
+  let hasRealTex = (u32(cfg.obstacleExtra.w) & 32u) != 0u;
+  let ior = clamp(cfg.material.y, 1.02, 2.2);
+  let disp = max(cfg.material.z, 0.0);
+  let cGain = max(cfg.material.w, 0.0);
+
+  let eps = 1.0 / vec2f(320.0, 200.0);
+  let h00 = causticHeight(uv);
+  let hL = causticHeight(uv - vec2f(eps.x, 0.0));
+  let hR = causticHeight(uv + vec2f(eps.x, 0.0));
+  let hT = causticHeight(uv - vec2f(0.0, eps.y));
+  let hB = causticHeight(uv + vec2f(0.0, eps.y));
+  let hTL = causticHeight(uv + vec2f(-eps.x, -eps.y));
+  let hTR = causticHeight(uv + vec2f(eps.x, -eps.y));
+  let hBL = causticHeight(uv + vec2f(-eps.x, eps.y));
+  let hBR = causticHeight(uv + vec2f(eps.x, eps.y));
+
+  let gx = ((hTR + 2.0 * hR + hBR) - (hTL + 2.0 * hL + hBL)) * 0.125;
+  let gy = ((hBL + 2.0 * hB + hBR) - (hTL + 2.0 * hT + hTR)) * 0.125;
+  let slope = 2.8 + 4.8 * (ior - 1.0);
+  let n = normalize(vec3f(-vec2f(gx, gy) * slope, 1.0));
+
+  // Cauchy RGB chromatic dispersion refraction
+  let baseBend = (ior - 1.0) * 0.088;
+  let deltaR = n.xy * baseBend * (1.0 - 0.22 * disp);
+  let deltaG = n.xy * baseBend;
+  let deltaB = n.xy * baseBend * (1.0 + 0.26 * disp);
+  let refrCol = vec3f(
+    causticBg(uv - deltaR, hasRealTex).r,
+    causticBg(uv - deltaG, hasRealTex).g,
+    causticBg(uv - deltaB, hasRealTex).b
+  );
+
+  // Analytical 2D Hessian caustics with RGB spectral offset
+  let hxx = hL - 2.0 * h00 + hR;
+  let hyy = hT - 2.0 * h00 + hB;
+  let hxy = 0.25 * (hBR - hBL - hTR + hTL);
+  let alphaK = 22.0 * (ior - 1.0);
+  let cR = causticFocus(hxx, hyy, hxy, alphaK * (1.0 - 0.11 * disp));
+  let cG = causticFocus(hxx, hyy, hxy, alphaK);
+  let cB = causticFocus(hxx, hyy, hxy, alphaK * (1.0 + 0.13 * disp));
+  let causticEnergy = vec3f(cR, cG, cB) * cGain * 0.40;
+
+  let dyeDepth = textureSampleLevel(dye, linearSampler, uv, 0).x;
+  let glassTint = mix(
+    vec3f(1.0),
+    0.76 + 0.36 * spectrum(0.20 + cfg.look.z + 0.32 * dyeDepth),
+    clamp(dyeDepth * 0.22, 0.0, 0.34)
+  );
+  let litFloor = refrCol * glassTint * (1.0 + causticEnergy * 1.15)
+               + causticEnergy * vec3f(0.46, 0.48, 0.52);
+
+  // Schlick Fresnel (F0 = 0.04) + GGX specular glint toward movable sun
+  let vDir = vec3f(0.0, 0.0, 1.0);
+  let ndotv = max(n.z, 0.001);
+  let fresnel = 0.04 + 0.96 * pow(max(1.0 - ndotv, 1e-5), 5.0);
+  let lDir = normalize(vec3f((cfg.sun.xy - uv) * ASPECT, 0.72));
+  let hDir = normalize(lDir + vDir);
+  let ndoth = max(dot(n, hDir), 0.0);
+  let ndotl = max(dot(n, lDir), 0.0);
+  let alphaG = 0.09;
+  let a2 = alphaG * alphaG;
+  let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+  let ggxD = a2 / (3.14159265 * denom * denom);
+  let kG = (alphaG + 1.0) * (alphaG + 1.0) * 0.125;
+  let ggxG = (ndotv / (ndotv * (1.0 - kG) + kG)) * (ndotl / (ndotl * (1.0 - kG) + kG));
+  let ggxSpec = (ggxD * ggxG * fresnel) / max(4.0 * ndotv * ndotl, 0.001) * ndotl * 1.15;
+
+  let reflDir = reflect(-vDir, n);
+  let envRefl = mix(vec3f(0.14, 0.20, 0.30), vec3f(0.95, 0.98, 1.0), smoothstep(-0.25, 0.75, -reflDir.y))
+              + 0.22 * spectrum(0.48 + 0.28 * reflDir.x + cfg.look.z);
+  return litFloor * (1.0 - fresnel * 0.62) + envRefl * fresnel * 0.82 + vec3f(1.0, 0.98, 0.95) * ggxSpec;
+}
+
+// ---------------------------------------------------------------------------
+// Mode 15 — Ferrofluid & Liquid Metal PBR
+// ---------------------------------------------------------------------------
+fn sampleStudioEnv(rDir: vec3f, rough: f32) -> vec3f {
+  let soft = 0.045 + 0.42 * rough;
+  // High-contrast architectural studio base so liquid chrome/gold reads authentically.
+  let studioBase = mix(vec3f(0.025, 0.030, 0.042), vec3f(0.10, 0.12, 0.16), smoothstep(-0.6, 0.7, -rDir.y));
+
+  // Overhead rectangular studio softbox (-Y is up in UV space).
+  let boxX = 1.0 - smoothstep(0.58 - soft, 0.58 + soft, abs(rDir.x));
+  let boxY = (1.0 - smoothstep(-0.18 - soft, -0.18 + soft, rDir.y)) * (1.0 - smoothstep(0.88 - soft, 0.88 + soft, -rDir.y));
+  let softbox = boxX * boxY * vec3f(2.15, 2.20, 2.30) / (1.0 + 2.2 * rough);
+
+  // Crisp horizon studio strip band.
+  let hDist = (rDir.y - 0.06) / (0.09 + 0.26 * rough);
+  let horizonBand = exp(-(hDist * hDist)) * vec3f(1.05, 1.12, 1.24) / (1.0 + 1.5 * rough);
+
+  // Two palette-driven colored rim lights on opposite edges.
+  let rimLDir = normalize(vec3f(-0.84, -0.24, 0.48));
+  let rimRDir = normalize(vec3f(0.84, 0.30, 0.45));
+  let rimPow = mix(14.0, 3.0, clamp(rough * 1.8, 0.0, 1.0));
+  let rimL = pow(max(dot(rDir, rimLDir), 1e-5), rimPow) * (0.40 + 1.15 * spectrum(0.22 + cfg.look.z));
+  let rimR = pow(max(dot(rDir, rimRDir), 1e-5), rimPow) * (0.40 + 1.15 * spectrum(0.72 + cfg.look.z));
+
+  // Secondary top-right specular accent strip.
+  let accentDir = normalize(vec3f(0.45, -0.68, 0.58));
+  let accent = pow(max(dot(rDir, accentDir), 1e-5), mix(36.0, 5.0, rough)) * vec3f(1.35, 1.38, 1.45);
+
+  return studioBase + softbox + horizonBand + rimL + rimR + accent;
+}
+fn ferroShade(uv: vec2f) -> vec3f {
+  let fm = textureSampleLevel(extraTex, linearSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0);
+  let hVal = fm.x;
+  let magMask = fm.a;
+  let n = normalize(vec3f(fm.y, fm.z, sqrt(max(0.01, 1.0 - dot(fm.yz, fm.yz)))));
+  let vDir = vec3f(0.0, 0.0, 1.0);
+  let ndotv = max(n.z, 0.001);
+  let rough = clamp(cfg.material.w, 0.03, 0.55);
+  let presetKind = u32(cfg.material.x + 0.5);
+
+  var albedo = vec3f(0.018, 0.021, 0.028);
+  var f0 = vec3f(0.09, 0.10, 0.12);
+  var metallic = 0.25;
+  var effRough = clamp(rough * 0.85, 0.03, 0.48);
+
+  if (presetKind == 1u) {
+    // Mercure: mirror liquid chrome
+    albedo = vec3f(0.02);
+    f0 = vec3f(0.95, 0.96, 0.98);
+    metallic = 1.0;
+    effRough = clamp(rough * 0.55, 0.03, 0.35);
+  } else if (presetKind == 2u) {
+    // Or liquide
+    albedo = vec3f(0.03, 0.02, 0.005);
+    f0 = vec3f(1.0, 0.78, 0.34);
+    metallic = 1.0;
+    effRough = clamp(rough * 0.85, 0.04, 0.45);
+  } else if (presetKind == 3u) {
+    // Nacre / Bismuth: metallic Fresnel + grazing thin-film iridescence
+    albedo = vec3f(0.035, 0.038, 0.048);
+    let filmPhase = 2.5 * (1.0 - ndotv) + 0.55 * hVal + cfg.look.z * 2.0 + cfg.step.y * cfg.options.w * 0.14;
+    let iridCol = 0.5 + 0.5 * cos(6.283185 * (filmPhase + vec3f(0.0, 0.33, 0.67)));
+    f0 = mix(vec3f(0.74, 0.78, 0.86), 0.32 + 0.68 * iridCol, 0.62 + 0.38 * (1.0 - ndotv));
+    metallic = 0.92;
+    effRough = clamp(rough * 0.78, 0.04, 0.45);
+  }
+
+  let lDir = normalize(vec3f((cfg.sun.xy - uv) * ASPECT, 0.65));
+  let hDir = normalize(lDir + vDir);
+  let ndotl = max(dot(n, lDir), 0.0);
+  let ndoth = max(dot(n, hDir), 0.0);
+  let vdoth = max(dot(vDir, hDir), 0.0);
+
+  let a = effRough * effRough;
+  let a2 = a * a;
+  let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+  let ggxD = a2 / (3.14159265 * denom * denom);
+  let kG = (effRough + 1.0) * (effRough + 1.0) * 0.125;
+  let ggxG = (ndotv / (ndotv * (1.0 - kG) + kG)) * (ndotl / (ndotl * (1.0 - kG) + kG));
+  let fDirect = f0 + (vec3f(1.0) - f0) * pow(max(1.0 - vdoth, 1e-5), 5.0);
+  let specDirect = (ggxD * ggxG * fDirect) / max(4.0 * ndotv * ndotl, 0.001) * ndotl * 1.45;
+
+  let rDir = reflect(-vDir, n);
+  let envCol = sampleStudioEnv(rDir, effRough);
+  let fEnv = f0 + (max(vec3f(1.0 - effRough), f0) - f0) * pow(max(1.0 - ndotv, 1e-5), 5.0);
+
+  let kD = (vec3f(1.0) - fDirect) * (1.0 - metallic);
+  let ao = 0.56 + 0.44 * smoothstep(0.0, 0.55, hVal);
+  var col = (kD * albedo * (0.28 + 0.72 * ndotl) + envCol * fEnv) * ao + specDirect;
+  if (presetKind == 0u) {
+    // Crisp obsidian spike crest sheen on Rosensweig tips
+    let tipGlint = magMask * smoothstep(0.35, 0.95, hVal) * pow(max(1.0 - ndotv, 1e-5), 2.2) * 0.32;
+    col += tipGlint * vec3f(0.72, 0.82, 0.96);
+  }
+  return col;
+}
+
+// ---------------------------------------------------------------------------
+// Mode 16 — Combustion & Self-Shadowed Blackbody
+// ---------------------------------------------------------------------------
+fn combustShade(uv: vec2f) -> vec3f {
+  let clUv = clamp(uv, vec2f(0.0), vec2f(1.0));
+  let comb = textureSampleLevel(aux, linearSampler, clUv, 0);
+  let lit = textureSampleLevel(extraTex, linearSampler, clUv, 0);
+  let fuel = comb.r;
+  let temp = comb.g;
+  let soot = comb.b;
+  let burnRate = comb.a;
+  let flameBounce = lit.rgb;
+  let sunTrans = lit.a;
+
+  let tempScale = cfg.combustion.z;
+  let sootOp = cfg.combustion.w;
+  let tEff = max(temp, 0.0) * tempScale;
+  let tk = 900.0 + tEff * 620.0;
+  let flameMask = smoothstep(0.14, 0.42, tEff);
+  let radiance = flameMask * pow(max(min(tEff, 4.5), 1e-5), 2.4) * 0.58 + burnRate * 0.14 * flameMask;
+  let flameEmit = blackbody(tk) * radiance;
+
+  // Premixed blue-violet reaction zone hint at hot fuel-rich ignition fronts
+  let premix = vec3f(0.12, 0.28, 0.88) * smoothstep(0.45, 2.2, burnRate) * smoothstep(0.20, 1.1, fuel) * 0.22;
+
+  // Beer-Lambert soot transmittance + directional sunlit & flame-lit smoke shading
+  let tau = exp(-sootOp * soot * 1.45);
+  let hs = 1.0 / vec2f(textureDimensions(aux));
+  let sx = textureSampleLevel(aux, linearSampler, clamp(clUv + vec2f(hs.x, 0.0), vec2f(0.0), vec2f(1.0)), 0).b
+         - textureSampleLevel(aux, linearSampler, clamp(clUv - vec2f(hs.x, 0.0), vec2f(0.0), vec2f(1.0)), 0).b;
+  let sy = textureSampleLevel(aux, linearSampler, clamp(clUv + vec2f(0.0, hs.y), vec2f(0.0), vec2f(1.0)), 0).b
+         - textureSampleLevel(aux, linearSampler, clamp(clUv - vec2f(0.0, hs.y), vec2f(0.0), vec2f(1.0)), 0).b;
+  let sunDir2 = normalize(cfg.sun.xy - clUv + vec2f(1e-4));
+  let smokeRim = clamp(0.5 - 1.8 * dot(vec2f(sx, sy), sunDir2), 0.15, 1.0);
+
+  let smokeAlbedo = vec3f(0.11, 0.115, 0.128);
+  let sunLit = vec3f(0.58, 0.62, 0.72) * sunTrans * (0.45 + 0.55 * smokeRim);
+  let ambLit = vec3f(0.045, 0.052, 0.068);
+  let smokeScatter = smokeAlbedo * (ambLit + sunLit) + flameBounce * (0.40 + 0.45 * min(soot, 1.5));
+
+  let ground = cfg.background.rgb * (0.35 + 0.65 * sunTrans);
+  return ground * tau + smokeScatter * (1.0 - tau) + (flameEmit + premix) * mix(0.28, 1.0, tau);
+}
 fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool) -> vec3f {
   let mask = 1.0 - smoothstep(-aa, aa, s.g);
   if (mask <= 0.001) { return base; }
@@ -948,7 +1658,21 @@ fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool)
     return vec4f(techCol,1);
   }
   var c=vec3f(0);
-  if(cfg.flags.y>=10){c=colourShade(uv);}else{c=shade(uv);}
+  if(cfg.flags.y==12){
+    c=schlierenShade(uv);
+  }else if(cfg.flags.y==13){
+    c=licShade(uv);
+  }else if(cfg.flags.y==14){
+    c=causticsShade(uv);
+  }else if(cfg.flags.y==15){
+    c=ferroShade(uv);
+  }else if(cfg.flags.y==16){
+    c=combustShade(uv);
+  }else if(cfg.flags.y>=10){
+    c=colourShade(uv);
+  }else{
+    c=shade(uv);
+  }
 
   if(cfg.flags.y==1){
     let px=1.0/vec2f(textureDimensions(dye));
@@ -975,11 +1699,16 @@ fn compositeSolid(base: vec3f, s: vec4f, aa: f32, isLightBg: bool, isTech: bool)
   c=mix(vec3f(luminance(c)),c,cfg.grading.x)*cfg.grading.y;
   var mapped=max(c,vec3f(0));
   if (cfg.obstacleExtra.y > 0.5) {
-    mapped = compositeSolid(mapped, solidSample, aa, cfg.flags.y == 3 || cfg.flags.y == 10, false);
+    mapped = compositeSolid(mapped, solidSample, aa, cfg.flags.y == 3 || cfg.flags.y == 10 || cfg.flags.y == 12, false);
   }
   let solidCover = select(0.0, 1.0 - smoothstep(-aa, aa, solidSample.g), cfg.obstacleExtra.y > 0.5);
   var inkCover=smoothstep(.0,.13,textureSampleLevel(dye,linearSampler,uv,0).x);
   if(cfg.flags.y==11){inkCover=max(inkCover,min(1.0,colourAt(uv).a*4.0));}
+  if(cfg.flags.y==16){
+    let cCov=textureSampleLevel(aux,linearSampler,clamp(uv,vec2f(0.0),vec2f(1.0)),0);
+    inkCover=max(inkCover,clamp(cCov.g*0.85+cCov.b*1.45,0.0,1.0));
+  }
+  if(cfg.flags.y==13 || cfg.flags.y==14 || cfg.flags.y==15){inkCover=1.0;}
   let coverage=max(inkCover, solidCover);
   if(cfg.background.w>0){return vec4f(mapped*coverage,coverage);}
   return vec4f(mapped,1);
@@ -1103,7 +1832,8 @@ fn agx(linear:vec3f)->vec3f{
     light+=cfg.optics.z*1.65*shafts.rgb;
   }
   if(cfg.grading.z>0){light+=cfg.grading.z*1.45*textureSampleLevel(aux,linearSampler,uv,0).rgb;}
-  let paperLike=cfg.flags.y==3 || cfg.flags.y==10 || (cfg.flags.y>=7 && cfg.flags.y<=9);
+  let isSchlierenMono=cfg.flags.y==12 && ((u32(cfg.obstacleExtra.w) & 8u) != 0u);
+  let paperLike=cfg.flags.y==3 || cfg.flags.y==10 || (cfg.flags.y>=7 && cfg.flags.y<=9) || isSchlierenMono;
   if(cfg.render.x>0.5 && !paperLike){
     // Filmic path: work in linear light and let AgX roll the highlights off.
     var lin=pow(max(c,vec3f(0)),vec3f(2.2))*1.6+light*.4;

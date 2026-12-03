@@ -1,0 +1,1831 @@
+// 2D Free-Surface MLS-MPM Physics Engine (Hu et al. 2018) in pure WGSL WebGPU.
+// Supports 4 unified constitutive models:
+//   0 = Eau libre (Tait EOS + shear viscosity + 2.5D free-surface liquid shading & foam)
+//   1 = Gelée élastique (Corotated / Neo-Hookean elasticity via exact 2x2 analytic SVD)
+//   2 = Sable granulaire (Drucker-Prager plasticity, Klar et al. 2016, phi = 30 deg)
+//   3 = Neige / Mousse (Stomakhin et al. 2013 singular-value clamping + exp hardening)
+// Strictly lazy-allocated: zero GPU memory and zero dispatches when !config.mpmEnabled.
+
+export const maxMpmParticles = 131072;
+
+const SPLAT_W = 320;
+const SPLAT_H = 200;
+
+const QUALITY_TIERS = {
+  eco: { gridW: 160, gridH: 100, defaultCount: 32768, maxCount: 32768, substeps: 4 },
+  standard: { gridW: 256, gridH: 160, defaultCount: 65536, maxCount: maxMpmParticles, substeps: 6 },
+  ultra: { gridW: 320, gridH: 200, defaultCount: 131072, maxCount: maxMpmParticles, substeps: 6 }
+};
+
+const DEFAULT_PALETTE = new Float32Array([
+  0.04, 0.24, 0.42, 0.0,
+  0.07, 0.48, 0.66, 0.0,
+  0.16, 0.74, 0.84, 0.0,
+  0.52, 0.89, 0.94, 0.0,
+  0.96, 0.78, 0.42, 0.0,
+  0.92, 0.46, 0.26, 0.0,
+  0.64, 0.24, 0.46, 0.0,
+  0.16, 0.14, 0.36, 0.0
+]);
+
+const mpmShaderCode = /* wgsl */ `
+struct MpmParams {
+  // dtSub, simTime, particleCount, initFrom
+  simCfg: vec4f,
+  // gridW, gridH, dx, invDx
+  gridCfg: vec4f,
+  // matId (0..3), gravityY, stiffnessScale, strokeCount
+  physCfg: vec4f,
+  // canvasW, canvasH, brushRadius, brushForce
+  viewCfg: vec4f,
+  // tunnel (0/1), solidEnabled (0/1), inflow, phaseShift
+  boundsCfg: vec4f,
+  // sunX, sunY, dropStart, dropCount
+  dropCfg: vec4f,
+  // dropX (phys), dropY (phys), dropSeed, matSwitchOnly
+  dropBox: vec4f,
+  // splatW, splatH, grainRadiusPx, saturation
+  renderCfg: vec4f,
+  // exposure, windCoupling, opacity, c2Cap
+  optCfg: vec4f,
+  colors: array<vec4f, 8>,
+}
+
+struct MpmParticle {
+  pos: vec2f,
+  vel: vec2f,
+  c0: vec2f,
+  c1: vec2f,
+  f0: vec2f,
+  f1: vec2f,
+  jp: f32,
+  matKind: f32,
+  huePhase: f32,
+  mass: f32,
+}
+
+struct Stroke {
+  seg: vec4f,
+  force: vec4f,
+  style: vec4f,
+  tint: vec4f,
+}
+
+struct Svd2 {
+  u0: vec2f,
+  u1: vec2f,
+  v0: vec2f,
+  v1: vec2f,
+  s: vec2f,
+}
+
+const ASPECT_VEC: vec2f = vec2f(1.6, 1.0);
+const INV_ASPECT_VEC: vec2f = vec2f(0.625, 1.0);
+const FP_SCALE: f32 = 65536.0;
+const INV_FP_SCALE: f32 = 1.0 / 65536.0;
+const SPLAT_SCALE: f32 = 1024.0;
+const INV_SPLAT_SCALE: f32 = 1.0 / 1024.0;
+// Drucker-Prager cone constant for friction angle phi = 30 deg: sqrt(2/3) * 2*sin(30)/(3 - sin(30))
+const DP_ALPHA: f32 = 0.326598632;
+
+@group(0) @binding(0) var<uniform> cfg: MpmParams;
+@group(0) @binding(1) var<storage, read_write> particlesRW: array<MpmParticle>;
+@group(0) @binding(2) var<storage, read> particlesRO: array<MpmParticle>;
+@group(0) @binding(3) var<storage, read_write> gridAtomic: array<atomic<i32>>;
+@group(0) @binding(4) var<storage, read_write> gridVelRW: array<vec4f>;
+@group(0) @binding(5) var<storage, read> gridVelRO: array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> splatAtomic: array<atomic<i32>>;
+@group(0) @binding(7) var surfaceSrcTex: texture_2d<f32>;
+@group(0) @binding(8) var surfaceDstTex: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(9) var velocityTex: texture_2d<f32>;
+@group(0) @binding(10) var solidTex: texture_2d<f32>;
+@group(0) @binding(11) var<storage, read> strokesBuf: array<Stroke>;
+@group(0) @binding(12) var linSampler: sampler;
+
+fn hashU32(seedIn: u32) -> f32 {
+  var x = seedIn;
+  x = (x ^ (x >> 16u)) * 0x7feb352du;
+  x = (x ^ (x >> 15u)) * 0x846ca68bu;
+  return f32(x ^ (x >> 16u)) / 4294967296.0;
+}
+
+fn finiteF32(v: f32, fallback: f32) -> f32 {
+  let ok = (v == v) && (abs(v) < 1e6);
+  return select(fallback, v, ok);
+}
+
+fn finiteVec2(v: vec2f, fallback: vec2f) -> vec2f {
+  return vec2f(finiteF32(v.x, fallback.x), finiteF32(v.y, fallback.y));
+}
+
+fn samplePalette(uRaw: f32) -> vec3f {
+  let u = fract(uRaw) * 8.0;
+  let idx = u32(u) & 7u;
+  let nextIdx = (idx + 1u) & 7u;
+  return mix(cfg.colors[idx].rgb, cfg.colors[nextIdx].rgb, fract(u));
+}
+
+fn sampleSolidUv(uv: vec2f) -> vec4f {
+  return textureSampleLevel(solidTex, linSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0);
+}
+
+fn sampleFluidVelPhys(uv: vec2f) -> vec2f {
+  if (cfg.boundsCfg.x > 0.5 && uv.x <= 0.0) {
+    return vec2f(cfg.boundsCfg.z / 200.0, 0.0);
+  }
+  if (cfg.boundsCfg.y > 0.5 && sampleSolidUv(uv).g <= 0.0) {
+    return vec2f(0.0);
+  }
+  let halfCell = 0.5 / vec2f(textureDimensions(velocityTex));
+  let q = clamp(uv, vec2f(0.0), vec2f(1.0));
+  let vx = textureSampleLevel(velocityTex, linSampler, q - vec2f(halfCell.x, 0.0), 0.0).x;
+  let vy = textureSampleLevel(velocityTex, linSampler, q - vec2f(0.0, halfCell.y), 0.0).y;
+  // Reference grid is 320x200 for domain 1.6x1.0 => both axes scale by 1/200.
+  return finiteVec2(vec2f(vx, vy) * 0.005, vec2f(0.0));
+}
+
+// Exact branchless 2x2 analytic SVD: F = U * diag(s.x, s.y) * transpose(V)
+// with det(U) = det(V) = +1 (pure rotations) and zero NaN/Inf on singular or zero F.
+fn svd2d(f0: vec2f, f1: vec2f) -> Svd2 {
+  let a = finiteF32(f0.x, 1.0);
+  let b = finiteF32(f0.y, 0.0);
+  let c = finiteF32(f1.x, 0.0);
+  let d = finiteF32(f1.y, 1.0);
+
+  let e = 0.5 * (a + d);
+  let f = 0.5 * (a - d);
+  let g = 0.5 * (c + b);
+  let h = 0.5 * (c - b);
+
+  let q = sqrt(max(e * e + h * h, 0.0));
+  let r = sqrt(max(f * f + g * g, 0.0));
+
+  let a1 = select(0.0, atan2(g, f), r > 1e-7);
+  let a2 = select(0.0, atan2(-h, e), q > 1e-7);
+
+  let angU = 0.5 * (a1 + a2);
+  let angV = 0.5 * (a1 - a2);
+
+  let cu = cos(angU);
+  let su = sin(angU);
+  let cv = cos(angV);
+  let sv = sin(angV);
+
+  return Svd2(
+    vec2f(cu, su),
+    vec2f(-su, cu),
+    vec2f(cv, sv),
+    vec2f(-sv, cv),
+    vec2f(q + r, q - r)
+  );
+}
+
+fn pushPosOutOfSolid(posIn: vec2f, margin: f32, dx: f32) -> vec2f {
+  let lo = vec2f(2.05 * dx, 2.05 * dx);
+  let hi = vec2f(1.6 - 2.05 * dx, 1.0 - 2.05 * dx);
+  var p = clamp(posIn, lo, hi);
+  if (cfg.boundsCfg.y < 0.5) {
+    return p;
+  }
+  for (var iter = 0u; iter < 3u; iter++) {
+    let sVal = sampleSolidUv(p * INV_ASPECT_VEC);
+    if (sVal.g >= margin) {
+      break;
+    }
+    let nLen = length(sVal.ba);
+    if (nLen > 1e-4) {
+      let nDir = sVal.ba / nLen;
+      p = clamp(p + nDir * (margin - sVal.g + 0.002), lo, hi);
+    } else {
+      break;
+    }
+  }
+  return p;
+}
+
+fn findClearSpawn(basePos: vec2f, seed: u32, dx: f32) -> vec2f {
+  let margin = max(0.008, 1.2 * dx);
+  let lo = vec2f(2.2 * dx, 2.2 * dx);
+  let hi = vec2f(1.6 - 2.2 * dx, 1.0 - 2.2 * dx);
+  var candidate = clamp(basePos, lo, hi);
+  if (cfg.boundsCfg.y < 0.5) {
+    return candidate;
+  }
+  if (sampleSolidUv(candidate * INV_ASPECT_VEC).g > margin) {
+    return candidate;
+  }
+  let pushed = pushPosOutOfSolid(candidate, margin, dx);
+  if (sampleSolidUv(pushed * INV_ASPECT_VEC).g > margin * 0.5) {
+    return pushed;
+  }
+  for (var attempt = 0u; attempt < 10u; attempt++) {
+    let s = seed + attempt * 1597u;
+    let rx = 0.08 + 1.44 * hashU32(s * 2u + 3u);
+    let ry = 0.08 + 0.48 * hashU32(s * 2u + 7u);
+    let alt = clamp(vec2f(rx, ry), lo, hi);
+    if (sampleSolidUv(alt * INV_ASPECT_VEC).g > margin) {
+      return alt;
+    }
+  }
+  return clamp(vec2f(0.22 + 1.16 * hashU32(seed + 41u), 0.12 + 0.14 * hashU32(seed + 53u)), lo, hi);
+}
+
+// Initial material formations showcasing each constitutive law cleanly.
+@compute @workgroup_size(128)
+fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  let total = u32(cfg.simCfg.z);
+  let initFrom = u32(cfg.simCfg.w);
+  if (i >= total || i < initFrom) {
+    return;
+  }
+
+  let dx = cfg.gridCfg.z;
+  let matId = u32(cfg.physCfg.x + 0.5);
+  let seed = i * 733u + u32(cfg.dropBox.z) * 193u + 17u;
+  let u1 = hashU32(seed + 11u);
+  let u2 = hashU32(seed + 29u);
+  let u3 = hashU32(seed + 47u);
+
+  var pos = vec2f(0.8, 0.5);
+  var vel = vec2f(0.0, 0.0);
+  var hue = fract(u3 * 0.65 + 0.15);
+
+  if (matId == 0u) {
+    // Eau libre: dramatic dam-break reservoir on the left + suspended splash wave on right.
+    if (i < (total * 78u) / 100u) {
+      pos = vec2f(0.08 + u1 * 0.58, 0.30 + u2 * 0.64);
+      vel = vec2f(0.18, 0.0);
+      hue = fract(u2 * 0.55 + u1 * 0.25);
+    } else {
+      let ang = u1 * 6.2831853;
+      let rad = sqrt(u2) * 0.14;
+      pos = vec2f(1.06 + cos(ang) * rad * 1.15, 0.30 + sin(ang) * rad * 0.85);
+      vel = vec2f(-0.28, 0.12);
+      hue = fract(0.45 + u3 * 0.35);
+    }
+  } else if (matId == 1u) {
+    // Gelée élastique: two cohesive bouncy blocks at staggered heights.
+    let halfN = total / 2u;
+    if (i < halfN) {
+      pos = vec2f(0.36 + u1 * 0.28, 0.22 + u2 * 0.28);
+      vel = vec2f(0.10, 0.05);
+      hue = fract(0.08 + u1 * 0.22 + u2 * 0.14);
+    } else {
+      pos = vec2f(0.94 + u1 * 0.28, 0.14 + u2 * 0.28);
+      vel = vec2f(-0.10, 0.08);
+      hue = fract(0.55 + u1 * 0.22 + u2 * 0.14);
+    }
+  } else if (matId == 2u) {
+    // Sable granulaire: elevated hourglass column ready to slump into a 30-deg cone.
+    pos = vec2f(0.52 + u1 * 0.56, 0.14 + u2 * 0.44);
+    vel = vec2f(0.0, 0.04);
+    hue = fract(u2 * 0.4 + u3 * 0.6);
+  } else {
+    // Neige / Mousse: two colliding powdery snowballs that compact and fracture.
+    let halfN = total / 2u;
+    let ang = u1 * 6.2831853;
+    let rad = sqrt(u2) * 0.175;
+    if (i < halfN) {
+      pos = vec2f(0.54 + cos(ang) * rad, 0.36 + sin(ang) * rad);
+      vel = vec2f(0.42, 0.04);
+      hue = fract(0.12 + u3 * 0.25);
+    } else {
+      pos = vec2f(1.06 + cos(ang) * rad, 0.32 + sin(ang) * rad);
+      vel = vec2f(-0.42, 0.06);
+      hue = fract(0.60 + u3 * 0.25);
+    }
+  }
+
+  pos = findClearSpawn(pos, seed + 911u, dx);
+
+  var p: MpmParticle;
+  p.pos = pos;
+  p.vel = vel;
+  p.c0 = vec2f(0.0);
+  p.c1 = vec2f(0.0);
+  p.f0 = vec2f(1.0, 0.0);
+  p.f1 = vec2f(0.0, 1.0);
+  p.jp = select(1.0, 0.0, matId == 0u);
+  p.matKind = f32(matId);
+  p.huePhase = hue;
+  p.mass = 1.0;
+  particlesRW[i] = p;
+}
+
+// Interactive wave / chunk drop triggered by dropWave(x, y).
+@compute @workgroup_size(128)
+fn dropParticles(@builtin(global_invocation_id) id: vec3u) {
+  let localIdx = id.x;
+  let batchCount = u32(cfg.dropCfg.w);
+  let total = u32(cfg.simCfg.z);
+  if (localIdx >= batchCount || total == 0u) {
+    return;
+  }
+
+  let idx = (u32(cfg.dropCfg.z) + localIdx) % total;
+  let dx = cfg.gridCfg.z;
+  let matId = u32(cfg.physCfg.x + 0.5);
+  let seed = localIdx * 1013u + u32(cfg.dropBox.z) * 4099u + 71u;
+  let u1 = hashU32(seed + 13u);
+  let u2 = hashU32(seed + 37u);
+  let u3 = hashU32(seed + 61u);
+
+  let center = cfg.dropBox.xy;
+  var pos = center;
+  if (matId == 1u) {
+    // Cohesive square block for Jelly.
+    pos = center + (vec2f(u1, u2) - 0.5) * vec2f(0.24, 0.22);
+  } else {
+    // Rounded droplet / wave block for Water, Sand, Snow.
+    let ang = u1 * 6.2831853;
+    let rad = sqrt(u2) * 0.145;
+    pos = center + vec2f(cos(ang) * rad * 1.18, sin(ang) * rad * 0.92);
+  }
+  pos = findClearSpawn(pos, seed + 313u, dx);
+
+  let gSign = select(-1.0, 1.0, cfg.physCfg.y >= 0.0);
+  let spreadX = (u1 - 0.5) * select(0.18, 0.36, matId == 0u);
+  let dropVel = vec2f(spreadX, 0.32 * gSign);
+
+  var p: MpmParticle;
+  p.pos = pos;
+  p.vel = dropVel;
+  p.c0 = vec2f(0.0);
+  p.c1 = vec2f(0.0);
+  p.f0 = vec2f(1.0, 0.0);
+  p.f1 = vec2f(0.0, 1.0);
+  p.jp = select(1.0, 0.35, matId == 0u);
+  p.matKind = f32(matId);
+  p.huePhase = fract(u3 * 0.7 + cfg.boundsCfg.w);
+  p.mass = 1.0;
+  particlesRW[idx] = p;
+}
+
+// Clear fixed-point atomic grid (3 i32 per node: mass_fp, px_fp, py_fp).
+@compute @workgroup_size(256)
+fn clearMpmGrid(@builtin(global_invocation_id) id: vec3u) {
+  let idx = id.x;
+  let totalInts = u32(cfg.gridCfg.x) * u32(cfg.gridCfg.y) * 3u;
+  if (idx >= totalInts) {
+    return;
+  }
+  atomicStore(&gridAtomic[idx], 0i);
+}
+
+// Particle-to-Grid (P2G): 4 unified constitutive models + quadratic B-spline MLS-MPM transfer.
+@compute @workgroup_size(128)
+fn p2g(@builtin(global_invocation_id) id: vec3u) {
+  let idx = id.x;
+  let total = u32(cfg.simCfg.z);
+  if (idx >= total) {
+    return;
+  }
+
+  let p = particlesRO[idx];
+  let dtSub = cfg.simCfg.x;
+  let gridW = i32(cfg.gridCfg.x);
+  let gridH = i32(cfg.gridCfg.y);
+  let dx = cfg.gridCfg.z;
+  let invDx = cfg.gridCfg.w;
+  let matId = u32(cfg.physCfg.x + 0.5);
+  let stiffness = clamp(cfg.physCfg.z, 0.25, 3.0);
+  let c2Cap = cfg.optCfg.w;
+
+  let pos = clamp(finiteVec2(p.pos, vec2f(0.8, 0.5)), vec2f(2.0 * dx), vec2f(1.6 - 2.0 * dx, 1.0 - 2.0 * dx));
+  let vel = clamp(finiteVec2(p.vel, vec2f(0.0)), vec2f(-4.5), vec2f(4.5));
+  let c0 = clamp(finiteVec2(p.c0, vec2f(0.0)), vec2f(-80.0), vec2f(80.0));
+  let c1 = clamp(finiteVec2(p.c1, vec2f(0.0)), vec2f(-80.0), vec2f(80.0));
+  let mass = clamp(finiteF32(p.mass, 1.0), 0.1, 4.0);
+  let vol0 = mass; // rho0 = 1.0 => V_p^0 = m_p / rho0
+
+  // Compute Kirchhoff stress tau = J * sigma = P * transpose(F), stored by columns (tau0, tau1).
+  var tau0 = vec2f(0.0);
+  var tau1 = vec2f(0.0);
+
+  if (matId == 0u) {
+    // 0: Eau libre — Tait equation of state + mild shear viscosity.
+    let jVal = clamp(finiteF32(p.f0.x, 1.0), 0.55, 1.5);
+    let bulkK = min(0.24 * stiffness, c2Cap / 7.5);
+    let invJ7 = pow(jVal, -7.0);
+    // Clamp negative tension so splashes separate cleanly into lively droplets.
+    let press = clamp(bulkK * (invJ7 - 1.0), -0.02 * bulkK, 2.8);
+    // Shear viscosity proportional to symmetric part of affine velocity gradient C.
+    let viscMu = 0.00075 * (dx / 0.00625);
+    let sym00 = 2.0 * c0.x;
+    let sym11 = 2.0 * c1.y;
+    let sym01 = c0.y + c1.x;
+    tau0 = vec2f(-press * jVal + viscMu * sym00, viscMu * sym01);
+    tau1 = vec2f(viscMu * sym01, -press * jVal + viscMu * sym11);
+  } else if (matId == 1u) {
+    // 1: Gelée élastique — Corotated / Neo-Hookean elasticity via exact 2x2 SVD.
+    let f0 = finiteVec2(p.f0, vec2f(1.0, 0.0));
+    let f1 = finiteVec2(p.f1, vec2f(0.0, 1.0));
+    let sv = svd2d(f0, f1);
+    let sClamped = clamp(sv.s, vec2f(0.28), vec2f(2.6));
+    let jVal = clamp(sClamped.x * sClamped.y, 0.15, 4.0);
+
+    // Pure rotation R = U * transpose(V)
+    let r0 = sv.u0 * sv.v0.x + sv.u1 * sv.v1.x;
+    let r1 = sv.u0 * sv.v0.y + sv.u1 * sv.v1.y;
+
+    let youngE = min(1.15 * stiffness, 0.68 * c2Cap);
+    let nu = 0.32;
+    let mu = youngE / (2.0 * (1.0 + nu));
+    let lam = (youngE * nu) / ((1.0 + nu) * (1.0 - 2.0 * nu));
+
+    // Exact cofactor J * invTranspose(F) avoids any 1/J division singularity.
+    let cof0 = vec2f(f1.y, -f1.x);
+    let cof1 = vec2f(-f0.y, f0.x);
+
+    // First Piola-Kirchhoff stress P = 2*mu*(F - R) + lambda*(J - 1)*J*F^{-T}
+    let p0 = 2.0 * mu * (f0 - r0) + lam * (jVal - 1.0) * cof0;
+    let p1 = 2.0 * mu * (f1 - r1) + lam * (jVal - 1.0) * cof1;
+
+    // Kirchhoff stress tau = P * transpose(F) = J * sigma
+    tau0 = p0 * f0.x + p1 * f1.x;
+    tau1 = p0 * f0.y + p1 * f1.y;
+  } else if (matId == 2u) {
+    // 2: Sable granulaire — Hencky elasticity in log singular values (Klar et al. 2016).
+    let f0 = finiteVec2(p.f0, vec2f(1.0, 0.0));
+    let f1 = finiteVec2(p.f1, vec2f(0.0, 1.0));
+    let sv = svd2d(f0, f1);
+    let sSafe = clamp(sv.s, vec2f(0.20), vec2f(2.6));
+    let eps = vec2f(log(sSafe.x), log(sSafe.y));
+    let trEps = eps.x + eps.y;
+
+    let youngE = min(1.45 * stiffness, 0.72 * c2Cap);
+    let nu = 0.25;
+    let mu = youngE / (2.0 * (1.0 + nu));
+    let lam = (youngE * nu) / ((1.0 + nu) * (1.0 - 2.0 * nu));
+
+    let t0 = 2.0 * mu * eps.x + lam * trEps;
+    let t1 = 2.0 * mu * eps.y + lam * trEps;
+
+    // tau = U * diag(t0, t1) * transpose(U)
+    tau0 = sv.u0 * (t0 * sv.u0.x) + sv.u1 * (t1 * sv.u1.x);
+    tau1 = sv.u0 * (t0 * sv.u0.y) + sv.u1 * (t1 * sv.u1.y);
+  } else {
+    // 3: Neige / Mousse — Stomakhin et al. 2013 corotated elasticity with exponential hardening.
+    let f0 = finiteVec2(p.f0, vec2f(1.0, 0.0));
+    let f1 = finiteVec2(p.f1, vec2f(0.0, 1.0));
+    let sv = svd2d(f0, f1);
+    let sClamped = clamp(sv.s, vec2f(0.50), vec2f(1.80));
+    let jVal = clamp(sClamped.x * sClamped.y, 0.35, 2.5);
+
+    let r0 = sv.u0 * sv.v0.x + sv.u1 * sv.v1.x;
+    let r1 = sv.u0 * sv.v0.y + sv.u1 * sv.v1.y;
+
+    let jpVal = clamp(finiteF32(p.jp, 1.0), 0.35, 2.8);
+    let hardening = exp(clamp(10.0 * (1.0 - jpVal), -2.0, 4.0));
+    let youngE = min(0.36 * stiffness * hardening, 0.72 * c2Cap);
+    let nu = 0.20;
+    let mu = youngE / (2.0 * (1.0 + nu));
+    let lam = (youngE * nu) / ((1.0 + nu) * (1.0 - 2.0 * nu));
+
+    let cof0 = vec2f(f1.y, -f1.x);
+    let cof1 = vec2f(-f0.y, f0.x);
+
+    let p0 = 2.0 * mu * (f0 - r0) + lam * (jVal - 1.0) * cof0;
+    let p1 = 2.0 * mu * (f1 - r1) + lam * (jVal - 1.0) * cof1;
+
+    tau0 = p0 * f0.x + p1 * f1.x;
+    tau1 = p0 * f0.y + p1 * f1.y;
+  }
+
+  tau0 = clamp(finiteVec2(tau0, vec2f(0.0)), vec2f(-6.0), vec2f(6.0));
+  tau1 = clamp(finiteVec2(tau1, vec2f(0.0)), vec2f(-6.0), vec2f(6.0));
+
+  // Combined MLS-MPM affine transfer matrix: A = m * C - dtSub * (4 / dx^2) * vol0 * tau
+  let stressCoeff = -dtSub * 4.0 * invDx * invDx * vol0;
+  let aff0 = mass * c0 + stressCoeff * tau0;
+  let aff1 = mass * c1 + stressCoeff * tau1;
+
+  // Quadratic B-spline weights on 3x3 stencil.
+  let xGrid = pos * invDx;
+  let baseNode = vec2i(floor(xGrid - 0.5));
+  let fx = xGrid - vec2f(baseNode);
+
+  let wx = array<f32, 3>(
+    0.5 * (1.5 - fx.x) * (1.5 - fx.x),
+    0.75 - (fx.x - 1.0) * (fx.x - 1.0),
+    0.5 * (fx.x - 0.5) * (fx.x - 0.5)
+  );
+  let wy = array<f32, 3>(
+    0.5 * (1.5 - fx.y) * (1.5 - fx.y),
+    0.75 - (fx.y - 1.0) * (fx.y - 1.0),
+    0.5 * (fx.y - 0.5) * (fx.y - 0.5)
+  );
+
+  let baseMom = mass * vel;
+
+  for (var oy = 0; oy < 3; oy++) {
+    let ny = baseNode.y + oy;
+    if (ny < 0 || ny >= gridH) {
+      continue;
+    }
+    let rowOffset = ny * gridW;
+    for (var ox = 0; ox < 3; ox++) {
+      let nx = baseNode.x + ox;
+      if (nx < 0 || nx >= gridW) {
+        continue;
+      }
+      let weight = wx[ox] * wy[oy];
+      if (weight <= 1e-6) {
+        continue;
+      }
+      let dpos = (vec2f(f32(ox), f32(oy)) - fx) * dx;
+      let mom = weight * (baseMom + aff0 * dpos.x + aff1 * dpos.y);
+
+      // Tight per-contribution clamp guarantees atomicAdd can never overflow i32.
+      let mClamped = clamp(weight * mass, 0.0, 2.0);
+      let pClamped = clamp(finiteVec2(mom, vec2f(0.0)), vec2f(-8.0), vec2f(8.0));
+
+      let cellBase = u32((rowOffset + nx) * 3);
+      atomicAdd(&gridAtomic[cellBase], i32(round(mClamped * FP_SCALE)));
+      atomicAdd(&gridAtomic[cellBase + 1u], i32(round(pClamped.x * FP_SCALE)));
+      atomicAdd(&gridAtomic[cellBase + 2u], i32(round(pClamped.y * FP_SCALE)));
+    }
+  }
+}
+
+// Grid update: unpack fixed-point momentum, apply gravity, strokes, wind, exact SDF solid collisions & bounds.
+@compute @workgroup_size(8, 8)
+fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
+  let gridW = u32(cfg.gridCfg.x);
+  let gridH = u32(cfg.gridCfg.y);
+  if (id.x >= gridW || id.y >= gridH) {
+    return;
+  }
+
+  let nodeIdx = id.y * gridW + id.x;
+  let cellBase = nodeIdx * 3u;
+  let mFp = atomicLoad(&gridAtomic[cellBase]);
+  if (mFp <= 0i) {
+    gridVelRW[nodeIdx] = vec4f(0.0);
+    return;
+  }
+
+  let pxFp = atomicLoad(&gridAtomic[cellBase + 1u]);
+  let pyFp = atomicLoad(&gridAtomic[cellBase + 2u]);
+
+  let mass = f32(mFp) * INV_FP_SCALE;
+  var vel = finiteVec2(vec2f(f32(pxFp), f32(pyFp)) * INV_FP_SCALE / max(mass, 1e-6), vec2f(0.0));
+
+  let dtSub = cfg.simCfg.x;
+  let dx = cfg.gridCfg.z;
+  let matId = u32(cfg.physCfg.x + 0.5);
+  let uv = vec2f(f32(id.x), f32(id.y)) / vec2f(f32(gridW), f32(gridH));
+
+  // Gravity (positive Y points downward in Sillage UV space).
+  vel.y += cfg.physCfg.y * dtSub;
+
+  // Interactive gestures and persistent studio elements (brush, vortex, blackhole, jet, source, eraser).
+  let strokeCount = min(u32(cfg.physCfg.w), 256u);
+  let brushR = max(cfg.viewCfg.z, 0.008);
+  let forceGain = cfg.viewCfg.w;
+
+  for (var si = 0u; si < strokeCount; si++) {
+    let s = strokesBuf[si];
+    let kind = u32(s.style.x + 0.5);
+    if (kind == 0u) {
+      let path = (s.seg.zw - s.seg.xy) * ASPECT_VEC;
+      let offs = (uv - s.seg.xy) * ASPECT_VEC;
+      let segLen2 = max(dot(path, path), 1e-6);
+      let tSeg = clamp(dot(offs, path) / segLen2, 0.0, 1.0);
+      let rad = max(brushR * s.force.w, 0.008);
+      let q = (offs - path * tSeg) / rad;
+      let falloff = exp(-dot(q, q) * 1.1);
+      if (falloff > 0.002) {
+        let goalV = clamp(s.force.xy * 0.005 * 2.1, vec2f(-3.0), vec2f(3.0));
+        let blendK = 1.0 - exp(-dtSub * 22.0 * max(forceGain, 0.2) * falloff);
+        let swirl = forceGain * falloff * 0.55 * s.force.z * vec2f(-q.y, q.x) * dtSub;
+        vel += (goalV - vel) * blendK + swirl;
+      }
+    } else if (kind == 5u) {
+      // Eraser tip calms and damps material smoothly.
+      let path = (s.seg.zw - s.seg.xy) * ASPECT_VEC;
+      let offs = (uv - s.seg.xy) * ASPECT_VEC;
+      let tSeg = clamp(dot(offs, path) / max(dot(path, path), 1e-6), 0.0, 1.0);
+      let rad = max(brushR * s.force.w, 0.01);
+      let q = (offs - path * tSeg) / rad;
+      let falloff = exp(-dot(q, q) * 1.1);
+      vel *= exp(-dtSub * s.style.w * 20.0 * falloff);
+    } else {
+      let d = (uv - s.seg.xy) * ASPECT_VEC;
+      let r = max(brushR * s.force.w * 1.4, 0.015);
+      let r2 = dot(d, d);
+      if (kind == 1u) {
+        // Vortex swirl.
+        let f = exp(-r2 / (r * r));
+        let dist = max(sqrt(r2), 0.008);
+        let tang = vec2f(-d.y, d.x) / dist;
+        vel += s.style.w * s.force.z * tang * 3.4 * f * dtSub;
+      } else if (kind == 2u) {
+        // Black hole: inward pull + swirl.
+        let f = exp(-r2 / (1.8 * r * r));
+        let dist = sqrt(r2 + 0.0004);
+        let inward = -d / dist;
+        let tang = vec2f(-d.y, d.x) / dist;
+        vel += s.style.w * f * (inward * 3.8 + s.force.z * tang * 2.5) * dtSub;
+      } else if (kind == 3u) {
+        // Directed jet.
+        let along = dot(d, s.force.xy);
+        let across = dot(d, vec2f(-s.force.y, s.force.x));
+        let jf = exp(-pow((along - 0.9 * r) / (1.8 * r), 2.0) - pow(across / (0.65 * r), 2.0));
+        let goalV = clamp(s.style.w * 1.65 * s.force.xy, vec2f(-3.2), vec2f(3.2));
+        vel += (goalV - vel) * (1.0 - exp(-dtSub * 14.0 * jf));
+      } else {
+        // Source: radial outward push.
+        let f = exp(-r2 / (r * r));
+        let dist = max(sqrt(r2), 0.006);
+        vel += s.style.w * (d / dist) * 2.4 * f * dtSub;
+      }
+    }
+  }
+
+  // Optional subtle wind-tunnel velocity coupling when tunnel mode is active.
+  if (cfg.boundsCfg.x > 0.5 && cfg.optCfg.y > 0.001) {
+    let windV = sampleFluidVelPhys(uv);
+    let dragAlpha = 1.0 - exp(-dtSub * cfg.optCfg.y);
+    vel += (windV - vel) * dragAlpha;
+  }
+
+  // Wall friction coefficient per material.
+  var muWall = 0.04;
+  if (matId == 1u) {
+    muWall = 0.35;
+  } else if (matId == 2u) {
+    muWall = 0.58;
+  } else if (matId == 3u) {
+    muWall = 0.65;
+  }
+
+  // Exact SDF obstacle & painted-wall collisions with Coulomb tangential friction.
+  if (cfg.boundsCfg.y > 0.5) {
+    let sVal = sampleSolidUv(uv);
+    let gridMargin = 1.25 * dx;
+    if (sVal.g <= gridMargin) {
+      let nLen = length(sVal.ba);
+      if (nLen > 1e-4) {
+        let nDir = sVal.ba / nLen;
+        let vn = dot(vel, nDir);
+        if (vn < 0.0) {
+          let vt = vel - vn * nDir;
+          let vtLen = length(vt);
+          if (vtLen <= -muWall * vn) {
+            vel = vec2f(0.0);
+          } else {
+            vel = vt + (vt / max(vtLen, 1e-6)) * (muWall * vn);
+          }
+        }
+      } else {
+        vel = vec2f(0.0);
+      }
+    }
+  }
+
+  // Domain boundary conditions (2-cell margin) with material-appropriate friction.
+  let ix = i32(id.x);
+  let iy = i32(id.y);
+  let iW = i32(gridW);
+  let iH = i32(gridH);
+
+  if (ix < 2 && vel.x < 0.0) {
+    let vn = vel.x;
+    vel.x = 0.0;
+    let vt = abs(vel.y);
+    if (vt <= -muWall * vn) {
+      vel.y = 0.0;
+    } else {
+      vel.y -= sign(vel.y) * (-muWall * vn);
+    }
+  }
+  if (ix >= iW - 2 && vel.x > 0.0) {
+    let vn = -vel.x;
+    vel.x = 0.0;
+    let vt = abs(vel.y);
+    if (vt <= -muWall * vn) {
+      vel.y = 0.0;
+    } else {
+      vel.y -= sign(vel.y) * (-muWall * vn);
+    }
+  }
+  if (iy < 2 && vel.y < 0.0) {
+    vel.y = 0.0;
+  }
+  if (iy >= iH - 2 && vel.y > 0.0) {
+    let vn = -vel.y;
+    vel.y = 0.0;
+    let vt = abs(vel.x);
+    if (vt <= -muWall * vn) {
+      vel.x = 0.0;
+    } else {
+      vel.x -= sign(vel.x) * (-muWall * vn);
+    }
+  }
+
+  vel = clamp(finiteVec2(vel, vec2f(0.0)), vec2f(-4.5), vec2f(4.5));
+  gridVelRW[nodeIdx] = vec4f(vel, mass, 0.0);
+}
+
+// Grid-to-Particle (G2P): B-spline gather, affine C, F/plasticity update, advection & strict SDF push-out.
+@compute @workgroup_size(128)
+fn g2p(@builtin(global_invocation_id) id: vec3u) {
+  let idx = id.x;
+  let total = u32(cfg.simCfg.z);
+  if (idx >= total) {
+    return;
+  }
+
+  var p = particlesRW[idx];
+  let dtSub = cfg.simCfg.x;
+  let gridW = i32(cfg.gridCfg.x);
+  let gridH = i32(cfg.gridCfg.y);
+  let dx = cfg.gridCfg.z;
+  let invDx = cfg.gridCfg.w;
+  let matId = u32(cfg.physCfg.x + 0.5);
+
+  let pos = clamp(finiteVec2(p.pos, vec2f(0.8, 0.5)), vec2f(2.0 * dx), vec2f(1.6 - 2.0 * dx, 1.0 - 2.0 * dx));
+  let xGrid = pos * invDx;
+  let baseNode = vec2i(floor(xGrid - 0.5));
+  let fx = xGrid - vec2f(baseNode);
+
+  let wx = array<f32, 3>(
+    0.5 * (1.5 - fx.x) * (1.5 - fx.x),
+    0.75 - (fx.x - 1.0) * (fx.x - 1.0),
+    0.5 * (fx.x - 0.5) * (fx.x - 0.5)
+  );
+  let wy = array<f32, 3>(
+    0.5 * (1.5 - fx.y) * (1.5 - fx.y),
+    0.75 - (fx.y - 1.0) * (fx.y - 1.0),
+    0.5 * (fx.y - 0.5) * (fx.y - 0.5)
+  );
+
+  var newVel = vec2f(0.0);
+  var newC0 = vec2f(0.0);
+  var newC1 = vec2f(0.0);
+  let cFactor = 4.0 * invDx * invDx;
+
+  for (var oy = 0; oy < 3; oy++) {
+    let ny = clamp(baseNode.y + oy, 0, gridH - 1);
+    let rowOffset = ny * gridW;
+    for (var ox = 0; ox < 3; ox++) {
+      let nx = clamp(baseNode.x + ox, 0, gridW - 1);
+      let weight = wx[ox] * wy[oy];
+      let gVel = gridVelRO[u32(rowOffset + nx)].xy;
+      let dpos = (vec2f(f32(ox), f32(oy)) - fx) * dx;
+      newVel += weight * gVel;
+      let wFactor = cFactor * weight;
+      newC0 += (wFactor * dpos.x) * gVel;
+      newC1 += (wFactor * dpos.y) * gVel;
+    }
+  }
+
+  // Tiny ambient damping for crisp settling without jitter.
+  newVel = clamp(finiteVec2(newVel, vec2f(0.0)) * 0.9994, vec2f(-4.5), vec2f(4.5));
+  newC0 = clamp(finiteVec2(newC0, vec2f(0.0)), vec2f(-80.0), vec2f(80.0));
+  newC1 = clamp(finiteVec2(newC1, vec2f(0.0)), vec2f(-80.0), vec2f(80.0));
+
+  // Update deformation gradient F & plasticity projection.
+  if (matId == 0u) {
+    let trC = newC0.x + newC1.y;
+    let jNext = clamp(finiteF32(p.f0.x, 1.0) * (1.0 + dtSub * trC), 0.55, 1.5);
+    p.f0 = vec2f(jNext, 0.0);
+    p.f1 = vec2f(0.0, 1.0);
+    // Track aerated splash foam memory in jp.
+    let spd = length(newVel);
+    let shear = length(newC0) + length(newC1);
+    let foamPulse = smoothstep(0.45, 1.55, spd) + 0.45 * smoothstep(7.0, 28.0, shear);
+    let prevFoam = clamp(finiteF32(p.jp, 0.0), 0.0, 1.5);
+    p.jp = clamp(mix(prevFoam * exp(-dtSub * 2.4), max(prevFoam, foamPulse), 0.25), 0.0, 1.5);
+  } else {
+    let m0 = vec2f(1.0 + dtSub * newC0.x, dtSub * newC0.y);
+    let m1 = vec2f(dtSub * newC1.x, 1.0 + dtSub * newC1.y);
+    let curF0 = finiteVec2(p.f0, vec2f(1.0, 0.0));
+    let curF1 = finiteVec2(p.f1, vec2f(0.0, 1.0));
+    let ft0 = m0 * curF0.x + m1 * curF0.y;
+    let ft1 = m0 * curF1.x + m1 * curF1.y;
+
+    let sv = svd2d(ft0, ft1);
+
+    if (matId == 1u) {
+      // Gelée: elastic singular-value safety clamp.
+      let sNew = clamp(sv.s, vec2f(0.30), vec2f(2.60));
+      p.f0 = sv.u0 * (sNew.x * sv.v0.x) + sv.u1 * (sNew.y * sv.v1.x);
+      p.f1 = sv.u0 * (sNew.x * sv.v0.y) + sv.u1 * (sNew.y * sv.v1.y);
+      p.jp = clamp(sNew.x * sNew.y, 0.25, 3.0);
+    } else if (matId == 2u) {
+      // Sable: Drucker-Prager log singular-value projection onto friction cone (phi = 30 deg).
+      let sSafe = clamp(sv.s, vec2f(0.05), vec2f(4.0));
+      let eps = vec2f(log(sSafe.x), log(sSafe.y));
+      let trEps = eps.x + eps.y;
+      var epsProj = eps;
+      if (trEps > 0.0) {
+        // Zero cohesion under tension: project to cone apex.
+        epsProj = vec2f(0.0);
+      } else {
+        let dev = eps - vec2f(0.5 * trEps);
+        let devNorm = length(dev);
+        // For nu = 0.25 in 2D: (d*lambda + 2*mu) / (2*mu) = (lambda + mu)/mu = 2.0.
+        let deltaGamma = devNorm + 2.0 * trEps * DP_ALPHA;
+        if (deltaGamma > 0.0) {
+          epsProj = eps - (deltaGamma / max(devNorm, 1e-6)) * dev;
+        }
+      }
+      let sNew = clamp(vec2f(exp(epsProj.x), exp(epsProj.y)), vec2f(0.25), vec2f(2.5));
+      p.f0 = sv.u0 * (sNew.x * sv.v0.x) + sv.u1 * (sNew.y * sv.v1.x);
+      p.f1 = sv.u0 * (sNew.x * sv.v0.y) + sv.u1 * (sNew.y * sv.v1.y);
+      p.jp = clamp(-trEps * 4.0, 0.0, 1.0);
+    } else {
+      // Neige: Stomakhin et al. 2013 singular-value clamping [1 - 0.025, 1 + 0.0075].
+      let sRaw = max(sv.s, vec2f(0.05));
+      let sNew = clamp(sRaw, vec2f(0.975), vec2f(1.0075));
+      let jOld = sRaw.x * sRaw.y;
+      let jClamped = sNew.x * sNew.y;
+      let prevJp = clamp(finiteF32(p.jp, 1.0), 0.35, 2.8);
+      p.jp = clamp(prevJp * (jOld / max(jClamped, 1e-4)), 0.35, 2.8);
+      p.f0 = sv.u0 * (sNew.x * sv.v0.x) + sv.u1 * (sNew.y * sv.v1.x);
+      p.f1 = sv.u0 * (sNew.x * sv.v0.y) + sv.u1 * (sNew.y * sv.v1.y);
+    }
+  }
+
+  // Integrate particle position and clamp inside active interior domain.
+  let minB = vec2f(2.05 * dx, 2.05 * dx);
+  let maxB = vec2f(1.6 - 2.05 * dx, 1.0 - 2.05 * dx);
+  var nextPos = pos + newVel * dtSub;
+
+  if (nextPos.x < minB.x) { nextPos.x = minB.x; newVel.x = max(newVel.x, 0.0); }
+  if (nextPos.x > maxB.x) { nextPos.x = maxB.x; newVel.x = min(newVel.x, 0.0); }
+  if (nextPos.y < minB.y) { nextPos.y = minB.y; newVel.y = max(newVel.y, 0.0); }
+  if (nextPos.y > maxB.y) { nextPos.y = maxB.y; newVel.y = min(newVel.y, 0.0); }
+
+  // Strict SDF obstacle containment: zero particles end up inside obstacles or painted walls.
+  if (cfg.boundsCfg.y > 0.5) {
+    let pMargin = max(0.0045, 0.9 * dx);
+    for (var pushIt = 0u; pushIt < 2u; pushIt++) {
+      let sVal = sampleSolidUv(nextPos * INV_ASPECT_VEC);
+      if (sVal.g >= pMargin) {
+        break;
+      }
+      let nLen = length(sVal.ba);
+      if (nLen > 1e-4) {
+        let nDir = sVal.ba / nLen;
+        nextPos = clamp(nextPos + nDir * (pMargin - sVal.g + 0.0015), minB, maxB);
+        let vn = dot(newVel, nDir);
+        if (vn < 0.0) {
+          newVel -= vn * nDir;
+        }
+      } else {
+        break;
+      }
+    }
+  }
+
+  p.pos = nextPos;
+  p.vel = newVel;
+  p.c0 = newC0;
+  p.c1 = newC1;
+  p.matKind = f32(matId);
+  particlesRW[idx] = p;
+}
+
+// Clear 320x200 density/height splat buffer (4 i32 per cell: mass, vx, vy, aux).
+@compute @workgroup_size(256)
+fn clearSplat(@builtin(global_invocation_id) id: vec3u) {
+  let idx = id.x;
+  let totalInts = u32(cfg.renderCfg.x) * u32(cfg.renderCfg.y) * 4u;
+  if (idx >= totalInts) {
+    return;
+  }
+  atomicStore(&splatAtomic[idx], 0i);
+}
+
+// Splat particles onto 320x200 density/velocity/foam heightmap with 3x3 B-spline weights.
+@compute @workgroup_size(128)
+fn splatMpm(@builtin(global_invocation_id) id: vec3u) {
+  let idx = id.x;
+  let total = u32(cfg.simCfg.z);
+  if (idx >= total) {
+    return;
+  }
+
+  let p = particlesRO[idx];
+  let sw = i32(cfg.renderCfg.x);
+  let sh = i32(cfg.renderCfg.y);
+  let invSplatDx = f32(sh); // splat grid is 320x200 => 200 cells per unit height
+
+  let pos = clamp(finiteVec2(p.pos, vec2f(0.8, 0.5)), vec2f(0.01), vec2f(1.59, 0.99));
+  let vel = clamp(finiteVec2(p.vel, vec2f(0.0)), vec2f(-4.5), vec2f(4.5));
+  let auxVal = clamp(finiteF32(p.jp, 0.0), 0.0, 2.0);
+
+  let xSplat = pos * invSplatDx;
+  let baseNode = vec2i(floor(xSplat - 0.5));
+  let fx = xSplat - vec2f(baseNode);
+
+  let wx = array<f32, 3>(
+    0.5 * (1.5 - fx.x) * (1.5 - fx.x),
+    0.75 - (fx.x - 1.0) * (fx.x - 1.0),
+    0.5 * (fx.x - 0.5) * (fx.x - 0.5)
+  );
+  let wy = array<f32, 3>(
+    0.5 * (1.5 - fx.y) * (1.5 - fx.y),
+    0.75 - (fx.y - 1.0) * (fx.y - 1.0),
+    0.5 * (fx.y - 0.5) * (fx.y - 0.5)
+  );
+
+  for (var oy = 0; oy < 3; oy++) {
+    let ny = baseNode.y + oy;
+    if (ny < 0 || ny >= sh) {
+      continue;
+    }
+    let rowBase = ny * sw;
+    for (var ox = 0; ox < 3; ox++) {
+      let nx = baseNode.x + ox;
+      if (nx < 0 || nx >= sw) {
+        continue;
+      }
+      let w = wx[ox] * wy[oy];
+      if (w <= 1e-5) {
+        continue;
+      }
+      let cBase = u32((rowBase + nx) * 4);
+      atomicAdd(&splatAtomic[cBase], i32(round(w * SPLAT_SCALE)));
+      atomicAdd(&splatAtomic[cBase + 1u], i32(round(clamp(vel.x * w, -4.0, 4.0) * SPLAT_SCALE)));
+      atomicAdd(&splatAtomic[cBase + 2u], i32(round(clamp(vel.y * w, -4.0, 4.0) * SPLAT_SCALE)));
+      atomicAdd(&splatAtomic[cBase + 3u], i32(round(clamp(auxVal * w, 0.0, 2.0) * SPLAT_SCALE)));
+    }
+  }
+}
+
+// Resolve fixed-point splat grid into rgba16float surface texture.
+@compute @workgroup_size(8, 8)
+fn resolveSplat(@builtin(global_invocation_id) id: vec3u) {
+  let sw = u32(cfg.renderCfg.x);
+  let sh = u32(cfg.renderCfg.y);
+  if (id.x >= sw || id.y >= sh) {
+    return;
+  }
+
+  let cBase = (id.y * sw + id.x) * 4u;
+  let mFp = atomicLoad(&splatAtomic[cBase]);
+  if (mFp <= 0i) {
+    textureStore(surfaceDstTex, id.xy, vec4f(0.0));
+    return;
+  }
+
+  let vxFp = atomicLoad(&splatAtomic[cBase + 1u]);
+  let vyFp = atomicLoad(&splatAtomic[cBase + 2u]);
+  let auxFp = atomicLoad(&splatAtomic[cBase + 3u]);
+
+  let rawMass = f32(mFp) * INV_SPLAT_SCALE;
+  let baseDens = max(0.85, cfg.simCfg.z / 16000.0);
+  let normDens = clamp(rawMass / baseDens, 0.0, 4.0);
+  let invM = 1.0 / max(rawMass, 1e-5);
+  let avgVx = clamp(f32(vxFp) * INV_SPLAT_SCALE * invM, -4.5, 4.5);
+  let avgVy = clamp(f32(vyFp) * INV_SPLAT_SCALE * invM, -4.5, 4.5);
+  let avgAux = clamp(f32(auxFp) * INV_SPLAT_SCALE * invM, 0.0, 2.5);
+
+  textureStore(surfaceDstTex, id.xy, vec4f(normDens, avgVx, avgVy, avgAux));
+}
+
+// Separable 5-tap Gaussian/tent smoothing passes for silky 2.5D liquid normals & self-shadowing.
+@compute @workgroup_size(8, 8)
+fn blurSplatH(@builtin(global_invocation_id) id: vec3u) {
+  let dims = vec2i(textureDimensions(surfaceSrcTex));
+  let p = vec2i(id.xy);
+  if (p.x >= dims.x || p.y >= dims.y) {
+    return;
+  }
+  let weights = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
+  var acc = vec4f(0.0);
+  for (var k = -2; k <= 2; k++) {
+    let q = vec2i(clamp(p.x + k, 0, dims.x - 1), p.y);
+    acc += textureLoad(surfaceSrcTex, q, 0) * weights[k + 2];
+  }
+  textureStore(surfaceDstTex, id.xy, acc);
+}
+
+@compute @workgroup_size(8, 8)
+fn blurSplatV(@builtin(global_invocation_id) id: vec3u) {
+  let dims = vec2i(textureDimensions(surfaceSrcTex));
+  let p = vec2i(id.xy);
+  if (p.x >= dims.x || p.y >= dims.y) {
+    return;
+  }
+  let weights = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
+  var acc = vec4f(0.0);
+  for (var k = -2; k <= 2; k++) {
+    let q = vec2i(p.x, clamp(p.y + k, 0, dims.y - 1));
+    acc += textureLoad(surfaceSrcTex, q, 0) * weights[k + 2];
+  }
+  textureStore(surfaceDstTex, id.xy, acc);
+}
+
+// ---------------------------------------------------------------------------
+// 2.5D Free-Surface Liquid Renderer (Material 0: Eau libre)
+// ---------------------------------------------------------------------------
+
+struct WaterVert {
+  @builtin(position) clipPos: vec4f,
+  @location(0) screenUv: vec2f,
+}
+
+@vertex
+fn vertWater(@builtin(vertex_index) vIdx: u32) -> WaterVert {
+  let pts = array<vec2f, 3>(
+    vec2f(-1.0, -1.0),
+    vec2f(3.0, -1.0),
+    vec2f(-1.0, 3.0)
+  );
+  let p = pts[vIdx];
+  return WaterVert(vec4f(p, 0.0, 1.0), vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5));
+}
+
+fn ggxSpec(ndoth: f32, rough: f32) -> f32 {
+  let a = rough * rough;
+  let a2 = a * a;
+  let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+  return a2 / max(3.14159265 * denom * denom, 1e-4);
+}
+
+@fragment
+fn fragWater(v: WaterVert) -> @location(0) vec4f {
+  let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
+  let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
+  let shift = vec2f(0.0, select(0.0, (1.0 - scale.y) * 0.5, cfg.boundsCfg.x > 0.5));
+  let uv = (v.screenUv - 0.5) * scale + 0.5 + shift;
+
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+    return vec4f(0.0);
+  }
+  if (cfg.boundsCfg.y > 0.5 && sampleSolidUv(uv).g <= 0.0) {
+    return vec4f(0.0);
+  }
+
+  let sCenter = textureSampleLevel(surfaceSrcTex, linSampler, uv, 0.0);
+  let dens = sCenter.r;
+  if (dens < 0.035) {
+    return vec4f(0.0);
+  }
+
+  let texel = 1.25 / cfg.renderCfg.xy;
+  let dL = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dR = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dU = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dD = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
+
+  let hC = pow(clamp(dens, 0.0, 3.0), 0.65);
+  let hL = pow(clamp(dL, 0.0, 3.0), 0.65);
+  let hR = pow(clamp(dR, 0.0, 3.0), 0.65);
+  let hU = pow(clamp(dU, 0.0, 3.0), 0.65);
+  let hD = pow(clamp(dD, 0.0, 3.0), 0.65);
+
+  let gradX = (hR - hL) * 0.5;
+  let gradY = (hD - hU) * 0.5;
+  let surfN = normalize(vec3f(-gradX * 3.1, -gradY * 3.1, 0.34));
+
+  // Sun direction mapped into domain UV space.
+  let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
+  let toSun = vec2f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y);
+  let lightDir = normalize(vec3f(toSun.x, toSun.y, 0.58));
+  let viewDir = vec3f(0.0, 0.0, 1.0);
+  let halfVec = normalize(lightDir + viewDir);
+
+  let ndotl = max(dot(surfN, lightDir), 0.0);
+  let ndotv = max(dot(surfN, viewDir), 0.0);
+  let ndoth = max(dot(surfN, halfVec), 0.0);
+
+  // Schlick Fresnel + sharp GGX specular + cool sky rim.
+  let fresnel = 0.04 + 0.96 * pow(clamp(1.0 - ndotv, 0.0, 1.0), 4.0);
+  let specSun = min(ggxSpec(ndoth, 0.10) * 0.20 * (0.25 + 0.75 * ndotl), 2.4);
+  let skyDir = normalize(vec3f(-0.35, -0.55, 0.76));
+  let specSky = pow(max(dot(surfN, normalize(skyDir + viewDir)), 0.0), 18.0) * 0.35;
+
+  // Beer-Lambert depth absorption blending turquoise water with Sillage's active palette.
+  let phase = cfg.boundsCfg.w;
+  let palShallow = samplePalette(0.28 + phase);
+  let palDeep = samplePalette(0.06 + phase);
+  let shallowCol = mix(vec3f(0.14, 0.78, 0.88), palShallow * 1.15, 0.45);
+  let deepCol = mix(vec3f(0.012, 0.14, 0.29), palDeep * 0.55, 0.42);
+  let transmit = exp(-dens * 1.25);
+  var bodyCol = mix(deepCol, shallowCol, transmit);
+
+  // Subtle subsurface caustic glow on curved wave crests.
+  let curv = clamp((hL + hR + hU + hD) * 0.25 - hC, -0.5, 0.5);
+  let caustic = max(-curv * 4.5, 0.0) * (0.35 + 0.65 * ndotl);
+  bodyCol = bodyCol * (0.48 + 0.72 * ndotl) + shallowCol * caustic * 0.55;
+
+  // Subtle 2.5D self-shadowing from upstream density toward the sun.
+  let sunStep = normalize(toSun + vec2f(1e-5, 0.0)) * vec2f(0.625, 1.0) * 0.018;
+  let dSun = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + sunStep, vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let sunOcc = 1.0 - 0.32 * smoothstep(0.05, 0.65, dSun - dens);
+  bodyCol *= sunOcc;
+
+  let envTint = mix(vec3f(0.62, 0.86, 1.0), vec3f(1.0, 0.98, 0.94), 0.35);
+  var rgb = bodyCol + fresnel * envTint * 0.55 + vec3f(1.0, 0.98, 0.92) * specSun + envTint * specSky;
+
+  // White aerated foam on fast/thin splash regions & wave crests.
+  let spd = length(sCenter.gb);
+  let foamMem = sCenter.a;
+  let thinCrest = smoothstep(0.05, 0.36, dens) * (1.0 - smoothstep(0.36, 1.10, dens));
+  let foamMask = clamp(
+    smoothstep(0.45, 1.40, spd) * 0.72 +
+    smoothstep(0.30, 1.15, foamMem) * 0.52 +
+    thinCrest * smoothstep(0.18, 0.72, spd) * 0.75,
+    0.0,
+    1.0
+  );
+  let foamCol = vec3f(0.92, 0.97, 1.0) * (0.72 + 0.38 * ndotl);
+  rgb = mix(rgb, foamCol, foamMask * 0.82);
+
+  // Respect saturation & exposure settings gently.
+  let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+  rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
+
+  let alpha = smoothstep(0.04, 0.24, dens) * clamp(cfg.optCfg.z, 0.0, 1.0);
+  return vec4f(max(rgb, vec3f(0.0)), clamp(alpha, 0.0, 0.96));
+}
+
+// ---------------------------------------------------------------------------
+// Instanced 2.5D Shaded Grain Renderer (Materials 1=Gelée, 2=Sable, 3=Neige)
+// ---------------------------------------------------------------------------
+
+struct GrainVert {
+  @builtin(position) clipPos: vec4f,
+  @location(0) localUv: vec2f,
+  @location(1) baseColor: vec4f,
+  @location(2) macroNormal: vec3f,
+  @location(3) lightVec: vec3f,
+  @location(4) shadeInfo: vec4f, // sunShadow, matKind, sparkleSeed, strain
+}
+
+@vertex
+fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u32) -> GrainVert {
+  let p = particlesRO[iIdx];
+  let corners = array<vec2f, 6>(
+    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
+    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0)
+  );
+  let corner = corners[vIdx % 6u];
+
+  let uv = clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(1.0));
+  let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
+  let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
+  let shift = vec2f(0.0, select(0.0, (1.0 - scale.y) * 0.5, cfg.boundsCfg.x > 0.5));
+
+  let matId = u32(cfg.physCfg.x + 0.5);
+  let jitterSize = 0.78 + 0.44 * hashU32(iIdx * 53u + 19u);
+  var matRadiusScale = 1.0;
+  if (matId == 1u) {
+    matRadiusScale = 1.18; // Plump cohesive jelly droplets
+  } else if (matId == 2u) {
+    matRadiusScale = 0.88; // Crisp sand grains
+  } else if (matId == 3u) {
+    matRadiusScale = 1.08; // Fluffy snow flakes
+  }
+  let radPx = max(cfg.renderCfg.z * matRadiusScale * jitterSize, 1.6);
+
+  let px = uv + (corner * radPx) * scale / max(cfg.viewCfg.xy, vec2f(1.0));
+  let ndc = (px - 0.5 - shift) * vec2f(2.0, -2.0) / scale;
+
+  // Read smoothed 320x200 density/height grid for macro 2.5D normals & self-shadowing.
+  let texel = 1.4 / cfg.renderCfg.xy;
+  let dC = textureSampleLevel(surfaceSrcTex, linSampler, uv, 0.0).r;
+  let dL = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dR = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dU = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dD = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let macroN = normalize(vec3f(-(dR - dL) * 1.9, -(dD - dU) * 1.9, 0.45));
+
+  // Sun direction and 2-tap 2.5D self-shadowing toward (sunX, sunY).
+  let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
+  let toSun = vec2f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y);
+  let sunLen = max(length(toSun), 1e-4);
+  let sunStepUv = (toSun / sunLen) * INV_ASPECT_VEC;
+  let dSun1 = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + sunStepUv * 0.014, vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dSun2 = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + sunStepUv * 0.032, vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let occ = clamp((dSun1 - dC) * 0.55 + (dSun2 - dC) * 0.45, 0.0, 1.5);
+  let sunShadow = clamp(1.0 - 0.52 * smoothstep(0.02, 0.75, occ) - 0.16 * smoothstep(0.6, 2.2, dC), 0.34, 1.0);
+
+  let lightDir = normalize(vec3f(toSun.x, toSun.y, 0.62));
+  let phase = cfg.boundsCfg.w;
+  let palCol = samplePalette(p.huePhase + phase);
+  let sparkle = hashU32(iIdx * 97u + 31u);
+  let strain = clamp(finiteF32(p.jp, 1.0), 0.0, 3.0);
+
+  var col = palCol;
+  if (matId == 1u) {
+    // Gelée: rich translucent jewel tone brightened subtly by elastic stretch/compression.
+    let stretchBoost = clamp(abs(strain - 1.0) * 1.4, 0.0, 0.45);
+    col = mix(palCol, vec3f(1.0, 0.94, 0.88), stretchBoost * 0.45) * (0.95 + 0.35 * stretchBoost);
+  } else if (matId == 2u) {
+    // Sable: warm golden dune grains harmoniously tinted by active palette + compression depth.
+    let dune = mix(vec3f(0.76, 0.56, 0.31), vec3f(0.95, 0.80, 0.52), p.huePhase);
+    let compDark = 1.0 - 0.22 * clamp(strain, 0.0, 1.0);
+    col = mix(dune, palCol * 0.95, 0.32) * compDark * (0.86 + 0.28 * sparkle);
+  } else {
+    // Neige / Mousse: crisp luminous snow with cool blue-violet compaction tint.
+    let compact = clamp((1.0 - strain) * 2.2, 0.0, 0.55);
+    let snowBase = mix(vec3f(0.95, 0.97, 1.0), vec3f(0.76, 0.86, 0.98), compact);
+    col = mix(snowBase, mix(vec3f(0.92, 0.95, 1.0), palCol, 0.22), 0.30);
+  }
+
+  return GrainVert(
+    vec4f(ndc, 0.0, 1.0),
+    corner,
+    vec4f(col, clamp(cfg.optCfg.z, 0.0, 1.0)),
+    macroN,
+    lightDir,
+    vec4f(sunShadow, f32(matId), sparkle, strain)
+  );
+}
+
+@fragment
+fn fragGrain(g: GrainVert) -> @location(0) vec4f {
+  let r2 = dot(g.localUv, g.localUv);
+  if (r2 > 1.0) {
+    discard;
+  }
+
+  let matId = u32(g.shadeInfo.y + 0.5);
+  let grainN = vec3f(g.localUv.x, g.localUv.y, sqrt(max(1.0 - r2, 0.0)));
+  let macroN = normalize(g.macroNormal);
+  let lightDir = normalize(g.lightVec);
+  let viewDir = vec3f(0.0, 0.0, 1.0);
+  let halfVec = normalize(lightDir + viewDir);
+  let sunShadow = g.shadeInfo.x;
+
+  // Blend macro 2.5D relief normal with micro grain sphere normal per material.
+  var microMix = 0.55;
+  if (matId == 1u) {
+    microMix = 0.32; // Smooth glassy jelly surface
+  } else if (matId == 2u) {
+    microMix = 0.72; // Distinct granular sand facets
+  } else {
+    microMix = 0.48; // Soft powdery snow clumps
+  }
+  let n = normalize(mix(macroN, grainN, microMix));
+  let ndotl = max(dot(n, lightDir), 0.0);
+  let ndoth = max(dot(n, halfVec), 0.0);
+  let ndotv = max(dot(n, viewDir), 0.0);
+
+  var rgb = g.baseColor.rgb;
+  if (matId == 1u) {
+    // Gelée: glossy Fresnel + crisp GGX highlight + subsurface bounce.
+    let sss = 0.32 + 0.68 * (ndotl * sunShadow);
+    let fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), 3.0);
+    let spec = min(ggxSpec(ndoth, 0.14) * 0.20 * sunShadow, 2.0);
+    rgb = rgb * sss + rgb * fresnel * 0.42 + vec3f(1.0, 0.98, 0.95) * spec;
+  } else if (matId == 2u) {
+    // Sable: matte granular diffuse + subtle quartz micro-glint.
+    let diff = 0.28 + 0.80 * (ndotl * sunShadow);
+    let glintMask = step(0.86, g.shadeInfo.z);
+    let glint = pow(ndoth, 36.0) * 0.65 * glintMask * sunShadow;
+    rgb = rgb * diff + vec3f(1.0, 0.95, 0.84) * glint;
+  } else {
+    // Neige: wrapped diffuse + cool shadow tint + icy sparkle.
+    let wrapDiff = clamp((dot(n, lightDir) + 0.35) / 1.35, 0.0, 1.0) * sunShadow;
+    let coolShadow = vec3f(0.56, 0.70, 0.90) * (1.0 - wrapDiff) * 0.42;
+    let glint = pow(ndoth, 42.0) * 0.55 * step(0.82, g.shadeInfo.z) * sunShadow;
+    rgb = rgb * (0.46 + 0.66 * wrapDiff) + coolShadow + vec3f(0.95, 0.98, 1.0) * glint;
+  }
+
+  let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+  rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
+
+  let edgeSoft = select(0.58, 0.42, matId == 1u);
+  let alpha = smoothstep(1.0, edgeSoft, sqrt(r2)) * g.baseColor.a;
+  return vec4f(max(rgb, vec3f(0.0)), alpha);
+}
+`;
+
+export async function makeMpm(device, format) {
+  const shader = device.createShaderModule({
+    label: "MLS-MPM 2D Free-Surface Engine",
+    code: mpmShaderCode
+  });
+  const diag = await shader.getCompilationInfo();
+  const errs = diag.messages.filter(m => m.type === "error");
+  if (errs.length) {
+    throw Error("mpm.wgsl: " + errs.map(e => `${e.lineNum}:${e.linePos} ${e.message}`).join("\n"));
+  }
+
+  const blend = {
+    color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
+    alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }
+  };
+
+  const [
+    seedPipe,
+    dropPipe,
+    clearGridPipe,
+    p2gPipe,
+    updateGridPipe,
+    g2pPipe,
+    clearSplatPipe,
+    splatPipe,
+    resolveSplatPipe,
+    blurHPipe,
+    blurVPipe,
+    waterPipe,
+    grainsPipe
+  ] = await Promise.all([
+    device.createComputePipelineAsync({ label: "mpmSeed", layout: "auto", compute: { module: shader, entryPoint: "seedParticles" } }),
+    device.createComputePipelineAsync({ label: "mpmDrop", layout: "auto", compute: { module: shader, entryPoint: "dropParticles" } }),
+    device.createComputePipelineAsync({ label: "mpmClearGrid", layout: "auto", compute: { module: shader, entryPoint: "clearMpmGrid" } }),
+    device.createComputePipelineAsync({ label: "mpmP2G", layout: "auto", compute: { module: shader, entryPoint: "p2g" } }),
+    device.createComputePipelineAsync({ label: "mpmUpdateGrid", layout: "auto", compute: { module: shader, entryPoint: "updateMpmGrid" } }),
+    device.createComputePipelineAsync({ label: "mpmG2P", layout: "auto", compute: { module: shader, entryPoint: "g2p" } }),
+    device.createComputePipelineAsync({ label: "mpmClearSplat", layout: "auto", compute: { module: shader, entryPoint: "clearSplat" } }),
+    device.createComputePipelineAsync({ label: "mpmSplat", layout: "auto", compute: { module: shader, entryPoint: "splatMpm" } }),
+    device.createComputePipelineAsync({ label: "mpmResolveSplat", layout: "auto", compute: { module: shader, entryPoint: "resolveSplat" } }),
+    device.createComputePipelineAsync({ label: "mpmBlurSplatH", layout: "auto", compute: { module: shader, entryPoint: "blurSplatH" } }),
+    device.createComputePipelineAsync({ label: "mpmBlurSplatV", layout: "auto", compute: { module: shader, entryPoint: "blurSplatV" } }),
+    device.createRenderPipelineAsync({
+      label: "mpmDrawWater",
+      layout: "auto",
+      vertex: { module: shader, entryPoint: "vertWater" },
+      fragment: { module: shader, entryPoint: "fragWater", targets: [{ format, blend }] }
+    }),
+    device.createRenderPipelineAsync({
+      label: "mpmDrawGrains",
+      layout: "auto",
+      vertex: { module: shader, entryPoint: "vertGrain" },
+      fragment: { module: shader, entryPoint: "fragGrain", targets: [{ format, blend }] }
+    })
+  ]);
+
+  const linSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
+
+  // Uniform data (17 * vec4f = 272 bytes = 68 floats). Allocated lazily on first activation.
+  const uData = new Float32Array(68);
+  let paramsBuf = null;
+  let emptyStrokesBuf = null;
+
+  // Lazily allocated simulation buffers & textures.
+  let particlesBuf = null;
+  let particleCapacity = 0;
+  let gridAtomicBuf = null;
+  let gridVelBuf = null;
+  let gridW = 0;
+  let gridH = 0;
+
+  let splatAtomicBuf = null;
+  let surfaceTexA = null;
+  let surfaceTexB = null;
+  let surfaceViewA = null;
+  let surfaceViewB = null;
+
+  // Cached bind groups.
+  let clearGridGroup = null;
+  let p2gGroup = null;
+  let clearSplatGroup = null;
+  let splatGroup = null;
+  let resolveSplatGroup = null;
+  let blurHGroup = null;
+  let blurVGroup = null;
+  let grainsGroup = null;
+
+  let seedGroup = null;
+  let dropGroup = null;
+  let g2pGroup = null;
+  let waterGroup = null;
+  let updateGridGroups = new WeakMap();
+
+  let lastSolidView = null;
+  let lastStrokesBuf = null;
+
+  // Simulation state.
+  let enabled = false;
+  let activeCount = 0;
+  let initializedCount = 0;
+  let currentMatId = 0;
+  let dropCursor = 0;
+  let dropCounter = 1;
+  let pendingDrop = null;
+
+  function ensureBaseResources() {
+    if (!paramsBuf) {
+      paramsBuf = device.createBuffer({
+        label: "mpmParams",
+        size: 272,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+      });
+    }
+    if (!emptyStrokesBuf) {
+      emptyStrokesBuf = device.createBuffer({
+        label: "mpmEmptyStrokes",
+        size: 64,
+        usage: GPUBufferUsage.STORAGE
+      });
+    }
+    if (!splatAtomicBuf) {
+      splatAtomicBuf = device.createBuffer({
+        label: "mpmSplatAtomic",
+        size: SPLAT_W * SPLAT_H * 4 * 4,
+        usage: GPUBufferUsage.STORAGE
+      });
+      surfaceTexA = device.createTexture({
+        label: "mpmSurfaceA",
+        size: [SPLAT_W, SPLAT_H],
+        format: "rgba16float",
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+      });
+      surfaceTexB = device.createTexture({
+        label: "mpmSurfaceB",
+        size: [SPLAT_W, SPLAT_H],
+        format: "rgba16float",
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+      });
+      surfaceViewA = surfaceTexA.createView();
+      surfaceViewB = surfaceTexB.createView();
+
+      clearSplatGroup = device.createBindGroup({
+        layout: clearSplatPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 6, resource: { buffer: splatAtomicBuf } }
+        ]
+      });
+      resolveSplatGroup = device.createBindGroup({
+        layout: resolveSplatPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 6, resource: { buffer: splatAtomicBuf } },
+          { binding: 8, resource: surfaceViewA }
+        ]
+      });
+      blurHGroup = device.createBindGroup({
+        layout: blurHPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 7, resource: surfaceViewA },
+          { binding: 8, resource: surfaceViewB }
+        ]
+      });
+      blurVGroup = device.createBindGroup({
+        layout: blurVPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 7, resource: surfaceViewB },
+          { binding: 8, resource: surfaceViewA }
+        ]
+      });
+    }
+  }
+
+  function ensureParticleBuffer(requestedCount) {
+    if (particlesBuf && requestedCount <= particleCapacity) {
+      return false;
+    }
+    const nextCap = requestedCount > 65536 ? maxMpmParticles : 65536;
+    particlesBuf = device.createBuffer({
+      label: "mpmParticles",
+      size: nextCap * 64,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+    });
+    particleCapacity = nextCap;
+    initializedCount = 0;
+
+    // Invalidate bind groups referencing particlesBuf.
+    seedGroup = null;
+    dropGroup = null;
+    p2gGroup = null;
+    g2pGroup = null;
+    splatGroup = null;
+    grainsGroup = null;
+    return true;
+  }
+
+  function ensureGridBuffers(nextW, nextH) {
+    if (gridAtomicBuf && gridW === nextW && gridH === nextH) {
+      return false;
+    }
+    gridW = nextW;
+    gridH = nextH;
+    const nodeCount = gridW * gridH;
+    gridAtomicBuf = device.createBuffer({
+      label: "mpmGridAtomic",
+      size: nodeCount * 3 * 4,
+      usage: GPUBufferUsage.STORAGE
+    });
+    gridVelBuf = device.createBuffer({
+      label: "mpmGridVel",
+      size: nodeCount * 16,
+      usage: GPUBufferUsage.STORAGE
+    });
+
+    clearGridGroup = device.createBindGroup({
+      layout: clearGridPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramsBuf } },
+        { binding: 3, resource: { buffer: gridAtomicBuf } }
+      ]
+    });
+    p2gGroup = null;
+    g2pGroup = null;
+    updateGridGroups = new WeakMap();
+    return true;
+  }
+
+  function ensureBindGroups(velocityView, solidView, strokeBuf) {
+    if (solidView !== lastSolidView) {
+      lastSolidView = solidView;
+      seedGroup = null;
+      dropGroup = null;
+      g2pGroup = null;
+      waterGroup = null;
+      updateGridGroups = new WeakMap();
+    }
+    if (strokeBuf !== lastStrokesBuf) {
+      lastStrokesBuf = strokeBuf;
+      updateGridGroups = new WeakMap();
+    }
+
+    if (!seedGroup) {
+      seedGroup = device.createBindGroup({
+        layout: seedPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 1, resource: { buffer: particlesBuf } },
+          { binding: 10, resource: solidView },
+          { binding: 12, resource: linSampler }
+        ]
+      });
+    }
+    if (!dropGroup) {
+      dropGroup = device.createBindGroup({
+        layout: dropPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 1, resource: { buffer: particlesBuf } },
+          { binding: 10, resource: solidView },
+          { binding: 12, resource: linSampler }
+        ]
+      });
+    }
+    if (!p2gGroup) {
+      p2gGroup = device.createBindGroup({
+        layout: p2gPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 2, resource: { buffer: particlesBuf } },
+          { binding: 3, resource: { buffer: gridAtomicBuf } }
+        ]
+      });
+    }
+    if (!g2pGroup) {
+      g2pGroup = device.createBindGroup({
+        layout: g2pPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 1, resource: { buffer: particlesBuf } },
+          { binding: 5, resource: { buffer: gridVelBuf } },
+          { binding: 10, resource: solidView },
+          { binding: 12, resource: linSampler }
+        ]
+      });
+    }
+    if (!splatGroup) {
+      splatGroup = device.createBindGroup({
+        layout: splatPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 2, resource: { buffer: particlesBuf } },
+          { binding: 6, resource: { buffer: splatAtomicBuf } }
+        ]
+      });
+    }
+    if (!waterGroup) {
+      waterGroup = device.createBindGroup({
+        layout: waterPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 7, resource: surfaceViewA },
+          { binding: 10, resource: solidView },
+          { binding: 12, resource: linSampler }
+        ]
+      });
+    }
+    if (!grainsGroup) {
+      grainsGroup = device.createBindGroup({
+        layout: grainsPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 2, resource: { buffer: particlesBuf } },
+          { binding: 7, resource: surfaceViewA },
+          { binding: 12, resource: linSampler }
+        ]
+      });
+    }
+
+    let updateGridGroup = updateGridGroups.get(velocityView);
+    if (!updateGridGroup) {
+      updateGridGroup = device.createBindGroup({
+        layout: updateGridPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 3, resource: { buffer: gridAtomicBuf } },
+          { binding: 4, resource: { buffer: gridVelBuf } },
+          { binding: 9, resource: velocityView },
+          { binding: 10, resource: solidView },
+          { binding: 11, resource: { buffer: strokeBuf } },
+          { binding: 12, resource: linSampler }
+        ]
+      });
+      updateGridGroups.set(velocityView, updateGridGroup);
+    }
+    return updateGridGroup;
+  }
+
+  function dropWave(x, y) {
+    const ux = Number.isFinite(x) ? Math.min(0.88, Math.max(0.12, x)) : 0.5;
+    const uy = Number.isFinite(y) ? Math.min(0.76, Math.max(0.12, y)) : 0.24;
+    pendingDrop = { x: ux * 1.6, y: uy };
+  }
+
+  function update(pass, velocityView, solidView, strokesBuffer, strokeCount, config, dt, time, reset, canvas, colors, solidActive) {
+    if (!config || !config.mpmEnabled) {
+      enabled = false;
+      activeCount = 0;
+      return;
+    }
+
+    const tier = QUALITY_TIERS[config.quality] ?? QUALITY_TIERS.standard;
+    const requested = Math.floor(config.mpmCount ?? tier.defaultCount);
+    const count = Math.min(tier.maxCount, maxMpmParticles, Math.max(1024, requested));
+    const matId = Math.max(0, Math.min(3, Math.floor(config.mpmMaterial ?? 0)));
+
+    ensureBaseResources();
+    ensureParticleBuffer(count);
+    ensureGridBuffers(tier.gridW, tier.gridH);
+
+    const strokeBuf = strokesBuffer?.buffer ?? strokesBuffer ?? emptyStrokesBuf;
+    const updateGridGroup = ensureBindGroups(velocityView, solidView, strokeBuf);
+
+    const matChanged = matId !== currentMatId && initializedCount > 0;
+    currentMatId = matId;
+    activeCount = count;
+    enabled = true;
+
+    const needsFullSeed = !!reset || initializedCount === 0 || matChanged;
+    const initFrom = needsFullSeed ? 0 : initializedCount;
+    const needsSeedDispatch = needsFullSeed || count > initializedCount;
+
+    const dtClamped = Math.min(Math.max(dt || 0, 0), 1 / 60);
+    const substeps = tier.substeps;
+    const dtSub = dtClamped / substeps;
+    const dx = 1.0 / gridH;
+    const invDx = gridH;
+    // Grid-aware explicit CFL wave-speed ceiling so stiffness never explodes on any grid tier.
+    const refDtSub = Math.max(dtSub, (1 / 60) / substeps);
+    const c2Cap = 0.42 * (dx / refDtSub) * (dx / refDtSub);
+
+    const gravityY = (config.mpmGravity ?? 1.0) * 1.1;
+    const stiffness = config.mpmStiffness ?? 1.0;
+    const safeStrokeCount = Math.min(256, Math.max(0, Math.floor(strokeCount ?? 0)));
+
+    const dpr = canvas.width / (canvas.clientWidth || canvas.width || 1);
+    // Scale grain radius smoothly with DPR and particle count so Sand/Jelly/Snow stay cohesive.
+    const densityScale = Math.sqrt(65536 / count);
+    const grainRadiusPx = (config.mpmGrainSize ?? 3.6) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
+
+    let runDrop = false;
+    let dropStart = 0;
+    let dropCount = 0;
+    let dropX = 0.8;
+    let dropY = 0.24;
+    if (pendingDrop && !needsFullSeed) {
+      runDrop = true;
+      dropCount = Math.max(1024, Math.min(count, Math.floor(count * 0.22)));
+      dropStart = dropCursor % count;
+      dropCursor = (dropStart + dropCount) % count;
+      dropX = pendingDrop.x;
+      dropY = pendingDrop.y;
+      dropCounter = (dropCounter + 1) & 0xffff;
+      pendingDrop = null;
+    } else if (needsFullSeed) {
+      pendingDrop = null;
+      dropCursor = 0;
+      dropCounter = (dropCounter + 1) & 0xffff;
+    }
+
+    const brushRadius = (config.radius ?? 4) / 100;
+    const brushForce = config.force ?? 1.0;
+    const tunnel = config.tunnel ? 1 : 0;
+    const inflow = config.inflow ?? 70;
+    const phaseShift = (config.phase ?? 0) / 360;
+    const sunX = config.sunX ?? 0.50;
+    const sunY = config.sunY ?? 0.27;
+    const saturation = config.saturation ?? 1.0;
+    const exposure = config.exposure ?? 1.0;
+    const windCoupling = tunnel ? (config.mpmWindCoupling ?? 1.4) : 0.0;
+    const opacity = config.mpmOpacity ?? 0.96;
+
+    uData.set([
+      dtSub, time, count, initFrom,
+      gridW, gridH, dx, invDx,
+      matId, gravityY, stiffness, safeStrokeCount,
+      canvas.width, canvas.height, brushRadius, brushForce,
+      tunnel, solidActive ? 1 : 0, inflow, phaseShift,
+      sunX, sunY, dropStart, dropCount,
+      dropX, dropY, dropCounter, 0,
+      SPLAT_W, SPLAT_H, grainRadiusPx, saturation,
+      exposure, windCoupling, opacity, c2Cap
+    ], 0);
+
+    if (colors && colors.length >= 32) {
+      uData.set(colors.subarray ? colors.subarray(0, 32) : colors.slice(0, 32), 36);
+    } else {
+      uData.set(DEFAULT_PALETTE, 36);
+    }
+    device.queue.writeBuffer(paramsBuf, 0, uData);
+
+    const particleWG = Math.ceil(count / 128);
+    const clearGridWG = Math.ceil((gridW * gridH * 3) / 256);
+    const gridWGX = Math.ceil(gridW / 8);
+    const gridWGY = Math.ceil(gridH / 8);
+
+    if (needsSeedDispatch) {
+      pass.setPipeline(seedPipe);
+      pass.setBindGroup(0, seedGroup);
+      pass.dispatchWorkgroups(particleWG);
+      initializedCount = count;
+    }
+
+    if (runDrop) {
+      pass.setPipeline(dropPipe);
+      pass.setBindGroup(0, dropGroup);
+      pass.dispatchWorkgroups(Math.ceil(dropCount / 128));
+    }
+
+    if (dtSub > 0) {
+      for (let step = 0; step < substeps; step++) {
+        pass.setPipeline(clearGridPipe);
+        pass.setBindGroup(0, clearGridGroup);
+        pass.dispatchWorkgroups(clearGridWG);
+
+        pass.setPipeline(p2gPipe);
+        pass.setBindGroup(0, p2gGroup);
+        pass.dispatchWorkgroups(particleWG);
+
+        pass.setPipeline(updateGridPipe);
+        pass.setBindGroup(0, updateGridGroup);
+        pass.dispatchWorkgroups(gridWGX, gridWGY);
+
+        pass.setPipeline(g2pPipe);
+        pass.setBindGroup(0, g2pGroup);
+        pass.dispatchWorkgroups(particleWG);
+      }
+    }
+
+    // Refresh 320x200 density/height map whenever physics ran or particles were seeded/dropped.
+    if (dtSub > 0 || needsSeedDispatch || runDrop) {
+      const clearSplatWG = Math.ceil((SPLAT_W * SPLAT_H * 4) / 256);
+      const splatWGX = Math.ceil(SPLAT_W / 8);
+      const splatWGY = Math.ceil(SPLAT_H / 8);
+
+      pass.setPipeline(clearSplatPipe);
+      pass.setBindGroup(0, clearSplatGroup);
+      pass.dispatchWorkgroups(clearSplatWG);
+
+      pass.setPipeline(splatPipe);
+      pass.setBindGroup(0, splatGroup);
+      pass.dispatchWorkgroups(particleWG);
+
+      pass.setPipeline(resolveSplatPipe);
+      pass.setBindGroup(0, resolveSplatGroup);
+      pass.dispatchWorkgroups(splatWGX, splatWGY);
+
+      pass.setPipeline(blurHPipe);
+      pass.setBindGroup(0, blurHGroup);
+      pass.dispatchWorkgroups(splatWGX, splatWGY);
+
+      pass.setPipeline(blurVPipe);
+      pass.setBindGroup(0, blurVGroup);
+      pass.dispatchWorkgroups(splatWGX, splatWGY);
+    }
+  }
+
+  function draw(pass) {
+    if (!enabled || !activeCount || !particlesBuf) {
+      return;
+    }
+    if (currentMatId === 0) {
+      if (!waterGroup) return;
+      pass.setPipeline(waterPipe);
+      pass.setBindGroup(0, waterGroup);
+      pass.draw(3);
+    } else {
+      if (!grainsGroup) return;
+      pass.setPipeline(grainsPipe);
+      pass.setBindGroup(0, grainsGroup);
+      pass.draw(6, activeCount);
+    }
+  }
+
+  function isActive() {
+    return enabled && activeCount > 0;
+  }
+
+  return { update, draw, dropWave, isActive };
+}

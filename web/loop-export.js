@@ -1,0 +1,460 @@
+// Seamless Loop Video (MP4/WebM) & GIF89a Exporter.
+// Uses deterministic fixed-timestep stepping plus cosine ease-in-out cross-fade
+// of the tail into lead-in frames for a mathematically jump-free loop.
+
+import { encodeGif } from "./gif-encoder.js";
+import { recordingOptions } from "./studio.js";
+
+const GIF_DEFAULT_WIDTH = 480;
+const GIF_DEFAULT_HEIGHT = 300;
+const GIF_MAX_WIDTH = 640;
+const GIF_MAX_HEIGHT = 400;
+const MAX_FADE_FRAMES = 45;
+
+function abortError() {
+  if (typeof DOMException !== "undefined") {
+    return new DOMException("Export de boucle annulé", "AbortError");
+  }
+  const err = new Error("Export de boucle annulé");
+  err.name = "AbortError";
+  return err;
+}
+
+function checkAborted(signal) {
+  if (signal?.aborted) throw abortError();
+}
+
+function nextYield() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function sleepMs(ms, signal) {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function toEven(n) {
+  return Math.max(2, Math.round(n) & ~1);
+}
+
+function resolveOutputSize(canvas, format, width, height) {
+  const srcW = Math.max(2, canvas?.width || 640);
+  const srcH = Math.max(2, canvas?.height || 400);
+  const aspect = srcW / srcH;
+
+  if (format === "gif") {
+    let targetW;
+    let targetH;
+    if (width && height) {
+      targetW = width;
+      targetH = height;
+    } else if (width) {
+      targetW = width;
+      targetH = width / aspect;
+    } else if (height) {
+      targetH = height;
+      targetW = height * aspect;
+    } else {
+      // Fit within default 480x300 while preserving source aspect ratio.
+      const scale = Math.min(GIF_DEFAULT_WIDTH / srcW, GIF_DEFAULT_HEIGHT / srcH, 1);
+      targetW = srcW * scale;
+      targetH = srcH * scale;
+    }
+    // Enforce hard 640x400 cap for GIF memory and file size safety.
+    const capScale = Math.min(GIF_MAX_WIDTH / targetW, GIF_MAX_HEIGHT / targetH, 1);
+    return {
+      width: toEven(targetW * capScale),
+      height: toEven(targetH * capScale)
+    };
+  }
+
+  let targetW = width;
+  let targetH = height;
+  if (targetW && !targetH) targetH = targetW / aspect;
+  else if (!targetW && targetH) targetW = targetH * aspect;
+  else if (!targetW && !targetH) {
+    targetW = srcW;
+    targetH = srcH;
+  }
+  return {
+    width: toEven(targetW),
+    height: toEven(targetH)
+  };
+}
+
+function cosineEase(t) {
+  return 0.5 - 0.5 * Math.cos(Math.PI * t);
+}
+
+function makeFilename(ext, durationSec, fps) {
+  const sec = Math.round(durationSec * 10) / 10;
+  return `sillage-loop-${sec}s-${Math.round(fps)}fps.${ext}`;
+}
+
+function blendRgbaFrames(tail, head, alpha) {
+  const out = new Uint8ClampedArray(tail.length);
+  const wHead = Math.round(alpha * 256);
+  const wTail = 256 - wHead;
+  for (let i = 0; i < tail.length; i += 4) {
+    out[i] = (tail[i] * wTail + head[i] * wHead + 128) >> 8;
+    out[i + 1] = (tail[i + 1] * wTail + head[i + 1] * wHead + 128) >> 8;
+    out[i + 2] = (tail[i + 2] * wTail + head[i + 2] * wHead + 128) >> 8;
+    out[i + 3] = 255;
+  }
+  return out;
+}
+
+function createWorkCanvas(width, height) {
+  const surface = document.createElement("canvas");
+  surface.width = width;
+  surface.height = height;
+  return surface;
+}
+
+/**
+ * Export a mathematically seamless loop as MP4/WebM video or animated GIF89a.
+ *
+ * @param {object} options
+ * @param {HTMLCanvasElement} options.canvas - Source simulation canvas
+ * @param {(dt: number) => (void|Promise<void>)} options.stepFrame - Advances simulation by fixed dt and renders to canvas
+ * @param {number} [options.durationSec=6] - Loop duration in seconds
+ * @param {number} [options.fps=30] - Output frame rate
+ * @param {"video"|"gif"} [options.format="video"] - Export format
+ * @param {number} [options.width] - Optional output width
+ * @param {number} [options.height] - Optional output height
+ * @param {(fraction: number, phaseLabel: string) => void} [options.onProgress] - Progress callback (0..1)
+ * @param {AbortSignal} [options.signal] - Optional cancellation signal
+ * @returns {Promise<{ blob: Blob, ext: string, filename: string }>}
+ */
+export async function exportSeamlessLoop({
+  canvas,
+  stepFrame,
+  durationSec = 6,
+  fps = 30,
+  format = "video",
+  width,
+  height,
+  onProgress,
+  signal
+}) {
+  if (!canvas) throw new TypeError("exportSeamlessLoop: canvas is required");
+  if (typeof stepFrame !== "function") throw new TypeError("exportSeamlessLoop: stepFrame must be a function");
+  if (format !== "video" && format !== "gif") {
+    throw new RangeError(`exportSeamlessLoop: unsupported format "${format}"`);
+  }
+
+  checkAborted(signal);
+
+  const safeFps = Math.max(1, Math.min(120, Number(fps) || 30));
+  const safeDuration = Math.max(0.5, Number(durationSec) || 6);
+  const dt = 1 / safeFps;
+
+  const nTotal = Math.max(2, Math.round(safeDuration * safeFps));
+  const nFade = Math.max(1, Math.min(MAX_FADE_FRAMES, Math.round(safeFps * 1.2), Math.floor(nTotal / 2)));
+  const nBody = nTotal - nFade;
+
+  const outSize = resolveOutputSize(canvas, format, width, height);
+  const report = (fraction, phase) => {
+    onProgress?.(Math.max(0, Math.min(1, fraction)), phase);
+  };
+
+  if (format === "gif") {
+    return exportGifLoop({
+      canvas,
+      stepFrame,
+      dt,
+      fps: safeFps,
+      durationSec: safeDuration,
+      nTotal,
+      nFade,
+      nBody,
+      width: outSize.width,
+      height: outSize.height,
+      report,
+      signal
+    });
+  }
+
+  return exportVideoLoop({
+    canvas,
+    stepFrame,
+    dt,
+    fps: safeFps,
+    durationSec: safeDuration,
+    nTotal,
+    nFade,
+    nBody,
+    width: outSize.width,
+    height: outSize.height,
+    report,
+    signal
+  });
+}
+
+async function exportGifLoop({
+  canvas,
+  stepFrame,
+  dt,
+  fps,
+  durationSec,
+  nTotal,
+  nFade,
+  nBody,
+  width,
+  height,
+  report,
+  signal
+}) {
+  const workCanvas = createWorkCanvas(width, height);
+  const ctx = workCanvas.getContext("2d", { willReadFrequently: true });
+  const headFrames = [];
+  const gifFrames = [];
+  const totalSimFrames = nFade + nTotal;
+
+  try {
+    report(0, "Amorçage");
+
+    // 1. Lead-in frames (stored for tail cross-fade).
+    for (let i = 0; i < nFade; i++) {
+      checkAborted(signal);
+      await stepFrame(dt);
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(canvas, 0, 0, width, height);
+      headFrames.push(ctx.getImageData(0, 0, width, height).data);
+      report(((i + 1) / totalSimFrames) * 0.72, "Amorçage");
+      if ((i & 3) === 3) await nextYield();
+    }
+
+    // 2. Main body frames.
+    for (let i = 0; i < nBody; i++) {
+      checkAborted(signal);
+      await stepFrame(dt);
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(canvas, 0, 0, width, height);
+      gifFrames.push(ctx.getImageData(0, 0, width, height).data);
+      report(((nFade + i + 1) / totalSimFrames) * 0.72, "Capture");
+      if ((i & 3) === 3) await nextYield();
+    }
+
+    // 3. Tail frames smoothly cross-faded into lead-in frames with cosine ease-in-out.
+    for (let k = 0; k < nFade; k++) {
+      checkAborted(signal);
+      await stepFrame(dt);
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(canvas, 0, 0, width, height);
+      const tailData = ctx.getImageData(0, 0, width, height).data;
+      const alpha = cosineEase((k + 1) / nFade);
+      gifFrames.push(blendRgbaFrames(tailData, headFrames[k], alpha));
+      headFrames[k] = null; // Release lead-in buffer immediately after use.
+      report(((nFade + nBody + k + 1) / totalSimFrames) * 0.72, "Fondu de boucle");
+      if ((k & 3) === 3) await nextYield();
+    }
+
+    headFrames.length = 0;
+    checkAborted(signal);
+
+    // 4. Encode GIF89a (yield once first so UI progress updates).
+    report(0.76, "Encodage GIF");
+    await nextYield();
+    checkAborted(signal);
+
+    const delayCs = Math.max(2, Math.round(100 / fps));
+    const bytes = encodeGif({
+      width,
+      height,
+      frames: gifFrames,
+      delayCs,
+      loop: 0
+    });
+
+    checkAborted(signal);
+    const blob = new Blob([bytes], { type: "image/gif" });
+    report(1, "Terminé");
+    return {
+      blob,
+      ext: "gif",
+      filename: makeFilename("gif", durationSec, fps)
+    };
+  } finally {
+    headFrames.length = 0;
+    gifFrames.length = 0;
+    workCanvas.width = 0;
+    workCanvas.height = 0;
+  }
+}
+
+async function exportVideoLoop({
+  canvas,
+  stepFrame,
+  dt,
+  fps,
+  durationSec,
+  nTotal,
+  nFade,
+  nBody,
+  width,
+  height,
+  report,
+  signal
+}) {
+  if (typeof MediaRecorder === "undefined") {
+    throw new Error("MediaRecorder est indisponible dans ce navigateur.");
+  }
+
+  const outCanvas = createWorkCanvas(width, height);
+  const outCtx = outCanvas.getContext("2d");
+  const headBitmaps = [];
+  const totalSimFrames = nFade + nTotal;
+  const frameIntervalMs = 1000 / fps;
+
+  let stream = null;
+  let recorder = null;
+  const chunks = [];
+
+  try {
+    report(0, "Amorçage");
+
+    // 1. Capture lead-in frames as ImageBitmaps (bounded to <= 45 frames).
+    for (let i = 0; i < nFade; i++) {
+      checkAborted(signal);
+      await stepFrame(dt);
+      outCtx.clearRect(0, 0, width, height);
+      outCtx.drawImage(canvas, 0, 0, width, height);
+      const bmp = await createImageBitmap(outCanvas);
+      headBitmaps.push(bmp);
+      report(((i + 1) / totalSimFrames) * 0.92, "Amorçage");
+      if ((i & 3) === 3) await nextYield();
+    }
+
+    checkAborted(signal);
+
+    // 2. Start MediaRecorder on the dedicated offscreen output canvas.
+    const opts = recordingOptions(width, height, fps, 1);
+    const useManualTrack = typeof outCanvas.captureStream === "function";
+    if (!useManualTrack) {
+      throw new Error("canvas.captureStream est indisponible dans ce navigateur.");
+    }
+
+    stream = outCanvas.captureStream(0);
+    const videoTrack = stream.getVideoTracks()[0];
+    const canRequestFrame = typeof videoTrack?.requestFrame === "function";
+    if (!canRequestFrame) {
+      stream.getTracks().forEach((t) => t.stop());
+      stream = outCanvas.captureStream(fps);
+    }
+
+    const recorderConfig = opts.mimeType
+      ? { mimeType: opts.mimeType, videoBitsPerSecond: opts.videoBitsPerSecond }
+      : { videoBitsPerSecond: opts.videoBitsPerSecond };
+    recorder = new MediaRecorder(stream, recorderConfig);
+
+    const stopped = new Promise((resolve, reject) => {
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) chunks.push(event.data);
+      };
+      recorder.onerror = (event) => {
+        reject(event.error || new Error("Erreur MediaRecorder pendant l’export de boucle."));
+      };
+      recorder.onstop = () => resolve();
+    });
+
+    recorder.start(250);
+    let nextEmitTime = performance.now();
+
+    const emitCurrentFrame = async () => {
+      if (canRequestFrame) {
+        videoTrack.requestFrame();
+      }
+      nextEmitTime += frameIntervalMs;
+      const wait = nextEmitTime - performance.now();
+      if (wait > 1) {
+        await sleepMs(wait, signal);
+      } else {
+        // Keep UI responsive without drifting behind schedule.
+        if (wait < -frameIntervalMs * 2) {
+          nextEmitTime = performance.now();
+        }
+        await nextYield();
+      }
+    };
+
+    // 3. Emit body frames directly.
+    for (let i = 0; i < nBody; i++) {
+      checkAborted(signal);
+      await stepFrame(dt);
+      outCtx.globalCompositeOperation = "source-over";
+      outCtx.globalAlpha = 1;
+      outCtx.clearRect(0, 0, width, height);
+      outCtx.drawImage(canvas, 0, 0, width, height);
+      await emitCurrentFrame();
+      report(((nFade + i + 1) / totalSimFrames) * 0.92, "Enregistrement");
+    }
+
+    // 4. Emit tail frames cross-faded smoothly into lead-in frames.
+    for (let k = 0; k < nFade; k++) {
+      checkAborted(signal);
+      await stepFrame(dt);
+      const alpha = cosineEase((k + 1) / nFade);
+      outCtx.globalCompositeOperation = "source-over";
+      outCtx.globalAlpha = 1;
+      outCtx.clearRect(0, 0, width, height);
+      outCtx.drawImage(canvas, 0, 0, width, height);
+      outCtx.globalAlpha = alpha;
+      outCtx.drawImage(headBitmaps[k], 0, 0, width, height);
+      outCtx.globalAlpha = 1;
+
+      headBitmaps[k].close();
+      headBitmaps[k] = null;
+
+      await emitCurrentFrame();
+      report(((nFade + nBody + k + 1) / totalSimFrames) * 0.92, "Fondu de boucle");
+    }
+
+    // 5. Finalize MediaRecorder stream.
+    report(0.95, "Finalisation");
+    if (recorder.state === "recording") {
+      recorder.stop();
+    }
+    await stopped;
+    checkAborted(signal);
+
+    const mimeType = recorder.mimeType || opts.mimeType || "video/webm";
+    const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+    const blob = new Blob(chunks, { type: mimeType });
+    report(1, "Terminé");
+
+    return {
+      blob,
+      ext,
+      filename: makeFilename(ext, durationSec, fps)
+    };
+  } finally {
+    for (let i = 0; i < headBitmaps.length; i++) {
+      try { headBitmaps[i]?.close?.(); } catch {}
+      headBitmaps[i] = null;
+    }
+    headBitmaps.length = 0;
+    if (recorder && recorder.state !== "inactive") {
+      try { recorder.stop(); } catch {}
+    }
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop());
+    }
+    outCanvas.width = 0;
+    outCanvas.height = 0;
+  }
+}

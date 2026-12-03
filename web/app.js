@@ -7,6 +7,8 @@ import { paintRange } from "./settings.js";
 import { maxElements, cyclingTint, hexToRgb } from "./strokes.js";
 import { createBridge } from "./bridge.js";
 import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js";
+import { makeAutoVj } from "./autovj.js";
+import { exportSeamlessLoop } from "./loop-export.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
@@ -24,6 +26,8 @@ let simClock=0, aeroTick=0, tunnelLag=0, waveClock=0, waveNext=.2, waves=[], wav
 const edits={past:[],future:[],current:null,pending:null};
 const viewKeys=["tool","speed","vectors","quality","grid","iterations","hdr"];
 let editTimer=0;
+const outputChannel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("sillage-output-v1"):null;
+let outputSubscribers=0, lastOutputSync=0;
 let appearance=null, baseValues={};
 const aeroState={cx:null,cz:null,st:null,last:0,samples:[]};
 function queueMarks(){
@@ -68,10 +72,11 @@ function showState(){
   document.body.classList.toggle("paused",paused);syncStepBack();
   syncHostState();
 }
-function toggle(){paused=!paused; showState(); previous=0;}
+function toggle(){paused=!paused; showState(); previous=0; broadcastOutputState?.();}
 function restart(){
   reset=true;dirty=true;stepOnce=false;jets=[];stirring=null;stirCount=0;pulse=false;
   simClock=0;lastSnapshot=-1;solver?.clearHistory?.();resetAero();waveClock=0;waveNext=.2;waves=[];waveCount=0;
+  broadcastOutputState?.(true);
   // Looks that start on black open with a volley of splats, like the classic WebGL demo.
   const opening=!experiment && appearance && looks[appearance]?.burst;
   if(opening)burst(opening,190);
@@ -186,7 +191,7 @@ let pendingShareImage = false;
 probeHardwareVideo().then(info => bridge.setMediaCapabilities({ hardwareVideo: info, systemAudio: audio.systemAudioAvailable() }));
 let pendingCopyImage = false;
 el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
-const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
+const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();broadcastOutputState?.();},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
 
 // Floating tool dock: tools, symmetry, brush size, ink colour, undo. Tool
 // buttons share [data-tool] with the panel, so settings.js highlights both.
@@ -252,9 +257,10 @@ el("sceneButton").dataset.align="start";
 popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));popoverAnchors.set(el("exportMenu"),el("exportButton"));popoverAnchors.set(el("perfMenu"),el("perfButton"));popoverAnchors.set(el("viewMenu"),el("viewButton"));popoverAnchors.set(el("profileMenu"),el("perfProfile"));popoverAnchors.set(el("deviceMenu"),el("deviceButton"));popoverAnchors.set(el("mediaMenu"),el("mediaButton"));
 // Physics each scene starts from; a variation applies its own values on top.
 function sceneBase(scene){
+  const coupledOff={initial:0,swarm:false,rdEnabled:false,physarum:false,mpmEnabled:false,petalsEnabled:false};
   return scene===3
-    ?{tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack",swarm:false}
-    :{tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler",swarm:false};
+    ?{tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack",...coupledOff}
+    :{tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler",...coupledOff};
 }
 function placeScenes(){placePopover(scenes);}
 for(const id of ["sceneButton","presetButton"])el(id).addEventListener("click",()=>showSettings(false));
@@ -284,7 +290,8 @@ function syncGallery(){
 const labGroups=[
   ["Bases du solveur",["grid","add","diffusion","stability","advection","self","projection","residual","pressure","resolution","curl","heat"]],
   ["Rendu",["palette","bloomStudy","raysStudy","neon"]],
-  ["Soufflerie",["karman","airfoil","pressureSolvers","velAdvection"]],
+  ["Soufflerie",["karman","airfoil","pressureSolvers","velAdvection","schlierenLic"]],
+  ["Physiques couplées",["grayScott"]]
 ];
 let lastLab="karman";
 try{lastLab=localStorage.getItem("sillage.lab.v1")||lastLab;}catch{}
@@ -339,7 +346,9 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
       appearance=select.value;
       // A million foam grains is too much for the economy profile.
       if(["foam","bathbomb"].includes(select.value) && config.quality==="eco")style.particles=262144;
-      if(select.value==="swarm" && config.quality==="eco")style.swarmCount=131072;
+      if(style.swarm && config.quality==="eco")style.swarmCount=131072;
+      if(style.physarum && config.quality==="eco")style.physarumCount=131072;
+      if(style.mpmEnabled && config.quality==="eco")style.mpmCount=32768;
       refreshColors({...style,scene});
       for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed","false");
     }else{
@@ -385,16 +394,20 @@ function composite(target){
 function newComposite(){const target=document.createElement("canvas");target.width=0;return target;}
 el("record").disabled=!window.MediaRecorder || !canvas.captureStream;
 // Export preferences, kept per browser.
-const exportPrefs={videoQuality:"high",videoFps:"60"};
+const exportPrefs={videoQuality:"high",videoFps:"60",loopDuration:"6"};
 try{Object.assign(exportPrefs,JSON.parse(localStorage.getItem("sillage.export.v1"))??{});}catch{}
+let loopExportController=null;
 function showRecording(){
-  const on=!!recording;
+  const on=!!recording || !!loopExportController;
   el("recIndicator").hidden=!on;
   el("exportButton").classList.toggle("recording",on);
-  el("recordLabel").textContent=on?"Arrêter l’enregistrement":"Enregistrer une vidéo";
-  el("record").querySelector("use").setAttribute("href",on?"#i-stop":"#i-rec");
+  el("recordLabel").textContent=recording?"Arrêter l’enregistrement":"Enregistrer une vidéo";
+  el("record").querySelector("use").setAttribute("href",recording?"#i-stop":"#i-rec");
 }
-el("recIndicator").onclick=()=>el("record").click();
+el("recIndicator").onclick=()=>{
+  if(loopExportController){loopExportController.abort();return;}
+  el("record").click();
+};
 el("record").onclick=()=>{
   if(el("exportMenu").matches(":popover-open"))el("exportMenu").hidePopover();
   if(recording){if(recording.recorder.state==="recording")recording.recorder.stop();return;}
@@ -436,7 +449,112 @@ for(const seg of exportMenu.querySelectorAll("[data-pref]")){
 }
 el("exportTransparent").onchange=e=>refreshColors({transparent:e.target.checked});
 el("exportTakeMenu").onclick=()=>{exportMenu.hidePopover();el("takeExport").click();};
-for(const id of ["capture","copyImage","shareImage","share"])el(id).addEventListener("click",()=>{if(exportMenu.matches(":popover-open"))exportMenu.hidePopover();});
+for(const id of ["capture","copyImage","shareImage","share","openOutput"])el(id).addEventListener("click",()=>{if(exportMenu.matches(":popover-open"))exportMenu.hidePopover();});
+
+// Phase 4.3: Seamless loop export (MP4/WebM & GIF89a)
+async function runLoopExport(format){
+  if(exportMenu.matches(":popover-open"))exportMenu.hidePopover();
+  if(loopExportController || recording || !solver)return;
+  const controller=new AbortController();
+  loopExportController=controller;
+  const wasPaused=paused;
+  paused=true;
+  el("recTime").textContent="Boucle 0 %";
+  el("exportLoopVideo").disabled=true;
+  el("exportLoopGif").disabled=true;
+  el("record").disabled=true;
+  showRecording();
+  try{
+    const durationSec=Number(exportPrefs.loopDuration)||6;
+    const fps=format==="gif"?24:(Number(exportPrefs.videoFps)||30);
+    const result=await exportSeamlessLoop({
+      canvas,
+      durationSec,
+      fps,
+      format,
+      signal:controller.signal,
+      onProgress:(fraction)=>{el("recTime").textContent="Boucle "+Math.round(fraction*100)+" %";},
+      stepFrame:async(dt)=>{
+        config.singleStep=false;
+        config.drawing=!!stirring||wanderActive();
+        config.contacts=[];
+        advanceJets(dt);advanceStir(dt);advanceWander(dt);advanceWaves(dt);
+        solver.frame(config,dt,false);
+        simClock+=dt;
+        await solver.ready();
+      }
+    });
+    const url=URL.createObjectURL(result.blob);
+    const link=document.createElement("a");
+    link.href=url;link.download="sillage-boucle."+result.ext;link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }catch(err){
+    if(err?.name!=="AbortError")window.alert("Export de boucle impossible : "+(err?.message||err));
+  }finally{
+    loopExportController=null;
+    el("exportLoopVideo").disabled=false;
+    el("exportLoopGif").disabled=false;
+    el("record").disabled=!window.MediaRecorder || !canvas.captureStream;
+    paused=wasPaused;
+    previous=0;
+    showRecording();
+  }
+}
+el("exportLoopVideo").onclick=()=>runLoopExport("video");
+el("exportLoopGif").onclick=()=>runLoopExport("gif");
+
+// Phase 4.2: Detached fullscreen output (Dual-Screen / Projector / OBS)
+function broadcastOutputState(forceReset=false){
+  if(!outputChannel || outputSubscribers<=0)return;
+  try{
+    const snap={...refreshColors.snapshot(),scene:config.scene,elements:config.elements,wallStrokes:config.wallStrokes,wallVersion:config.wallVersion};
+    outputChannel.postMessage({type:"state",config:snap,scene:config.scene,paused,reset:!!forceReset});
+  }catch{}
+}
+function broadcastOutputGesture(overrides){
+  if(!outputChannel || outputSubscribers<=0)return;
+  try{
+    outputChannel.postMessage({
+      type:"gesture",drawing:!!config.drawing,brush:[...config.brush],brushStart:[...(config.brushStart??config.brush.slice(0,2))],
+      contacts:config.contacts??[],elements:config.elements,pressure:config.pressure??1,tilt:config.tilt??[0,0],
+      eraser:!!config.eraser,barrel:!!config.barrel,tool:config.tool,symmetry:config.symmetry,
+      modulation:overrides||null
+    });
+  }catch{}
+}
+if(outputChannel){
+  outputChannel.addEventListener("message",event=>{
+    const msg=event.data;
+    if(!msg || typeof msg!=="object")return;
+    if(msg.type==="ready"){
+      if(msg.mode==="stream"){
+        if(canvas.captureStream && !window.__sillageOutputStream)window.__sillageOutputStream=canvas.captureStream(60);
+        outputChannel.postMessage({type:"stream-ready"});
+      }else if(msg.mode==="sync"){
+        outputSubscribers++;
+        broadcastOutputState(true);
+      }
+    }else if(msg.type==="closed" && msg.mode==="sync"){
+      outputSubscribers=Math.max(0,outputSubscribers-1);
+    }
+  });
+}
+el("openOutput").onclick=()=>{
+  if(canvas.captureStream){
+    try{window.__sillageOutputStream=canvas.captureStream(60);}catch{}
+  }
+  window.open("/output","sillage-output","popup,width=1280,height=800");
+  try{outputChannel?.postMessage({type:"stream-ready"});}catch{}
+};
+el("copyObsUrl").onclick=async()=>{
+  const obsUrl=new URL("/output?mode=sync",location.href).href;
+  try{
+    await navigator.clipboard.writeText(obsUrl);
+    flashLabel(el("copyObsUrl"),"Lien OBS copié");
+  }catch{
+    window.prompt("Copier le lien OBS",obsUrl);
+  }
+};
 // Shows a short confirmation in a menu item's label, then restores it.
 function flashLabel(button,text){
   const label=button.querySelector("span");
@@ -966,24 +1084,70 @@ async function usePhoto(file){
     const bitmap=await createImageBitmap(file);
     solver.setPhoto(bitmap);bitmap.close();
     el("clearPhoto").disabled=false;
-    if(config.mode!==10 && config.mode!==11)refreshColors({mode:11});
+    if(config.mode!==10 && config.mode!==11 && config.mode!==14)refreshColors({mode:11});
     dirty=true;
   }catch(error){window.alert("Image illisible : "+error.message);}
 }
+// Phase 2.4: Logo SVG/PNG for the 2.5D Universal Swarm.
+function useSwarmLogo(file){
+  if(!file || !solver)return;
+  const isImage=file.type.startsWith("image/") || /\.(svg|png|webp|jpe?g)$/i.test(file.name||"");
+  if(!isImage)return;
+  const url=URL.createObjectURL(file);
+  const img=new Image();
+  img.onload=()=>{
+    try{
+      solver.setSwarmLogo?.(img,config.swarmLogoMask??"auto");
+      dirty=true;
+    }catch(error){window.alert("Logo illisible : "+error.message);}
+    finally{URL.revokeObjectURL(url);}
+  };
+  img.onerror=()=>{URL.revokeObjectURL(url);window.alert("Impossible de charger ce logo.");};
+  img.src=url;
+}
+el("swarmLogoBtn").onclick=()=>el("swarmLogoFile").click();
+el("swarmLogoFile").onchange=e=>{useSwarmLogo(e.target.files[0]);e.target.value="";};
+el("mpmDrop").onclick=()=>{
+  if(!config.mpmEnabled)refreshColors({mpmEnabled:true});
+  solver?.dropMpmWave?.(0.5,0.28);
+  dirty=true;
+};
 el("loadPhoto").onclick=()=>el("photoFile").click();
+el("causticsPhoto").onclick=()=>el("photoFile").click();
 el("photoFile").onchange=e=>{usePhoto(e.target.files[0]);e.target.value="";};
 el("clearPhoto").onclick=()=>{solver?.setPhoto(null);el("clearPhoto").disabled=true;restart();};
 let dragDepth=0;
-window.addEventListener("dragenter",e=>{if(e.dataTransfer?.types.includes("Files")){dragDepth++;el("dropHint").hidden=false;}});
+window.addEventListener("dragenter",e=>{
+  if(e.dataTransfer?.types.includes("Files")){
+    dragDepth++;
+    el("dropHint").textContent=(config.swarm && config.swarmShape==="logo")
+      ?"Déposez un logo SVG/PNG pour l’essaim 2,5D"
+      :"Déposez une image pour la peindre dans le fluide";
+    el("dropHint").hidden=false;
+  }
+});
 window.addEventListener("dragleave",()=>{if(--dragDepth<=0){dragDepth=0;el("dropHint").hidden=true;}});
 window.addEventListener("dragover",e=>{if(e.dataTransfer?.types.includes("Files"))e.preventDefault();});
 window.addEventListener("drop",e=>{
   e.preventDefault();dragDepth=0;el("dropHint").hidden=true;
-  usePhoto([...(e.dataTransfer?.files??[])].find(file=>file.type.startsWith("image/")));
+  const file=[...(e.dataTransfer?.files??[])].find(f=>f.type.startsWith("image/") || /\.(svg|png|webp|jpe?g)$/i.test(f.name||""));
+  if(!file)return;
+  if(config.swarm && config.swarmShape==="logo")useSwarmLogo(file);
+  else usePhoto(file);
 });
 
 // Sound: an audio file or the microphone modulates the scene.
 const audio=makeAudio();
+const autoVj=makeAutoVj();
+function syncAutoVjHud(st){
+  const bpmEl=el("vjBpm"),dotEl=el("vjBeatDot");
+  if(!bpmEl || !dotEl)return;
+  const show=audio.state.active || st.lockedManual;
+  bpmEl.textContent=show?(Math.round(st.bpm)+" BPM"):"— BPM";
+  dotEl.classList.toggle("beat",!!(show && (st.isBeat || st.phase<0.18)));
+  dotEl.classList.toggle("drop",!!st.isDrop);
+}
+el("vjTap").onclick=()=>{syncAutoVjHud(autoVj.tap(performance.now()));};
 function showAudio(message){
   el("audioStop").hidden=!audio.state.active;
   el("audioMonitor").hidden=!audio.state.active;
@@ -1024,6 +1188,16 @@ audio.onEnded=()=>showAudio();
 
 // Webcam optical flow.
 let camera=null;
+function syncSwarmCamBtn(){
+  const btn=el("swarmCamBtn");
+  if(btn)btn.textContent=camera?"Couper la caméra":"Activer la caméra";
+}
+el("swarmCamBtn").onclick=()=>{
+  const camInput=document.querySelector('#camera input[type="checkbox"]');
+  if(!camInput)return;
+  camInput.checked=!camInput.checked;
+  camInput.dispatchEvent(new Event("change",{bubbles:true}));
+};
 el("camera").onchange=async e=>{
   if(e.target.checked){
     try{
@@ -1035,6 +1209,7 @@ el("camera").onchange=async e=>{
     camera?.stop();camera=null;config.camera=false;solver?.setCamera(null);el("cameraMonitor").hidden=true;
     el("cameraStatus").textContent="Vos mouvements devant la caméra poussent le fluide. L’image reste sur cet appareil.";
   }
+  syncSwarmCamBtn();
   dirty=true;
 };
 
@@ -1498,15 +1673,16 @@ el("resetSimulation").onclick=()=>{resetMenu.hidePopover();restart();};
 el("resetEverything").onclick=()=>{
   resetMenu.hidePopover();
   take.cancel();replayElements=null;
+  loopExportController?.abort();
   if(recording?.recorder.state==="recording")recording.recorder.stop();
-  audio.stop();showAudio();
-  if(camera){el("camera").checked=false;el("camera").dispatchEvent(new Event("change"));}
+  audio.stop();autoVj.reset();syncAutoVjHud(autoVj.getState());showAudio();
+  if(camera){const camInput=document.querySelector('#camera input[type="checkbox"]');if(camInput){camInput.checked=false;camInput.dispatchEvent(new Event("change",{bubbles:true}));}}
   solver?.setPhoto(null);el("clearPhoto").disabled=true;
   config.elements=[];config.wallStrokes=[];config.wallVersion++;selected=null;hovered=null;
   cancelSun();
   if(document.body.classList.contains("zen"))toggleZen();
   try{for(const key of [navigationKey,"sillage.export.v1","sillage.cameraHud.v1",glassKey])localStorage.removeItem(key);}catch{}
-  Object.assign(exportPrefs,{videoQuality:"high",videoFps:"60"});
+  Object.assign(exportPrefs,{videoQuality:"high",videoFps:"60",loopDuration:"6"});
   hudOn.clear();for(const key of ["vectors","shapes","hud"])hudOn.add(key);showHudChips();
   applyGlass(glassDefault);
   refreshColors.resetDefaults();
@@ -1581,8 +1757,30 @@ async function tick(now){
       for(const touch of config.contacts)if(now-touch.at>70)touch.force=[0,0];
       advanceJets(dt);advanceStir(dt);advanceWander(dt);advanceWaves(dt);
       const sound=audio.sample(dt);
-      if(sound.onset && config.audioBursts && dt>0 && !take.playing)burst(2+Math.round(3*sound.bass),120+160*sound.bass);
+      if(sound.active)autoVj.feedSpectrum(audio.spectrum(40));
+      const vj=autoVj.update(sound,dt,now,{
+        enabled:!!config.autoVj && !take.playing && !experiment,
+        intensity:config.vjIntensity??1,
+        autoScene:config.vjAutoScene!==false,
+        autoPalette:config.vjAutoPalette!==false,
+        autoSymmetry:config.vjAutoSymmetry!==false,
+        autoBursts:config.vjAutoBursts!==false,
+        config
+      });
+      syncAutoVjHud(vj.state);
       let overrides=audioModulation(config,sound);
+      if(config.autoVj && !take.playing && !experiment){
+        if(vj.overrides)overrides=overrides?{...overrides,...vj.overrides}:vj.overrides;
+        if(vj.burst && dt>0)burst(vj.burst.count,vj.burst.strength);
+        if(vj.switchPalette)refreshColors({palette:vj.switchPalette});
+        if(vj.switchSymmetry)refreshColors({symmetry:vj.switchSymmetry});
+        if(vj.switchLook && Object.hasOwn(looks,vj.switchLook)){
+          el("looks").value=vj.switchLook;
+          el("looks").dispatchEvent(new Event("change"));
+        }
+      }else if(sound.onset && config.audioBursts && dt>0 && !take.playing){
+        burst(2+Math.round(3*sound.bass),120+160*sound.bass);
+      }
       if(take.playing && !reset){
         const step=take.next();
         if(step){
@@ -1625,6 +1823,10 @@ async function tick(now){
         }
       }
       syncOrb();
+      if(outputSubscribers>0){
+        if(config.drawing || config.contacts.length || overrides)broadcastOutputGesture(overrides);
+        if(now-lastOutputSync>1000){lastOutputSync=now;broadcastOutputState(false);}
+      }
       if(recording)composite(recording.target);
       if(camera)cameraHud.draw(hudOn,hudOn.has("fluid")?canvas:null,config.cameraGain??1);
       if(pendingCapture){pendingCapture=false;exportFrame();}

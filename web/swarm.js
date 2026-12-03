@@ -1,31 +1,53 @@
-// 2.5D Houdini-grade Volumetric SDF Swarm Engine (WebGPU).
+// Universal 2.5D Houdini-grade Volumetric SDF & CDF Swarm Engine (WebGPU).
 // Implements:
-//   01. Analytical 4-point concave Star + organic Halo Ring SDF with multi-role grains
-//   02. Live Navier-Stokes velocity advection + shear-tear + elastic SDF re-assembly
-//   03. Atomic 2D density & 2.5D elevation splat grid (320x200)
-//   04. Multi-scale mip pyramid for volumetric ambient occlusion & warm bounce
-//   05. 20-step Beer-Lambert volumetric self-shadowing toward the movable sun + sculptural normals
-//   06. Energy-conserving analytic swept-disc motion blur + macro depth-of-field bokeh
+//   01. 7 live shapes: Star+Halo, 2.5D Tilted Torus, Keplerian Galaxy Spiral, Polar Rose,
+//       Live Text (CPU EDT 2D + separable 2D CDF), SVG/PNG Logo (EDT + CDF + RGBA color tint),
+//       and 100% GPU Live Webcam Silhouette (Sobel + EMA + parallel Hillis-Steele prefix-scan CDF)
+//   02. Smooth staggered organic morphing with tangential swirlArc & zero mid-morph snapping
+//   03. Live Navier-Stokes velocity advection + shear-tear + elastic shape re-assembly
+//   04. Atomic 2D density & 2.5D elevation splat grid (320x200)
+//   05. Multi-scale mip pyramid for volumetric ambient occlusion & warm bounce
+//   06. 20-step Beer-Lambert volumetric self-shadowing toward the movable sun + sculptural normals
+//   07. Energy-conserving analytic swept-disc motion blur + macro depth-of-field bokeh
+
+import { buildTextShape, buildLogoShape, SHAPE_W, SHAPE_H } from "./swarm-shapes.js";
 
 export const maxSwarmGrains = 1048576;
 const SPLAT_W = 320;
 const SPLAT_H = 200;
+const CAM_W = 160;
+const CAM_H = 100;
+
+const SHAPE_IDS = {
+  star: 0,
+  torus: 1,
+  galaxy: 2,
+  rose: 3,
+  text: 4,
+  logo: 5,
+  webcam: 6
+};
 
 const swarmShader = `
 struct SwarmParams {
-  // dt, simTime, activeCount, initFlag (1 = full reseed)
+  // 0..3: dt, simTime, grainCount, initFlag (1 = full reseed, 2 = capture mid-morph home)
   time: vec4f,
-  // canvasW, canvasH, grainRadiusPx, motionBlur
+  // 4..7: canvasW, canvasH, grainRadiusPx, motionBlur
   view: vec4f,
-  // starRadius, haloRadius, elasticity, fluidCoupling
+  // 8..11: starRadius, haloRadius, elasticity, fluidCoupling
   physics: vec4f,
-  // sunX, sunY, shadowStrength, dofStrength
+  // 12..15: sunX, sunY, shadowStrength, dofStrength
   optics: vec4f,
-  // opacity, palettePhase, saturation, exposure
+  // 16..19: opacity, palettePhase, saturation, exposure
   style: vec4f,
-  // splatW, splatH, aspect (1.6), spinPhase
+  // 20..23: splatW, splatH, aspect (1.6), camEdgeWeight
   grid: vec4f,
+  // 24..55: 8 palette colors
   colors: array<vec4f, 8>,
+  // 56..59: shapeId (0..6), morphProgress (0..1), morphSpeed, shapeParam
+  morph: vec4f,
+  // 60..63: hasGoalBuf (0/1), hasTintTex (0/1), camThreshold, colorMix
+  shapeOpt: vec4f,
 }
 
 struct Grain {
@@ -34,6 +56,12 @@ struct Grain {
   home: vec2f,
   role: f32,
   depth: f32,
+}
+
+struct GoalSample {
+  dstPos: vec2f,
+  dstDepth: f32,
+  roleWeight: f32,
 }
 
 @group(0) @binding(0) var<uniform> cfg: SwarmParams;
@@ -48,6 +76,19 @@ struct Grain {
 @group(0) @binding(9) var tex1: texture_2d<f32>;
 @group(0) @binding(10) var tex2: texture_2d<f32>;
 @group(0) @binding(11) var tex3: texture_2d<f32>;
+@group(0) @binding(12) var<storage, read_write> goalRW: array<GoalSample>;
+@group(0) @binding(13) var<storage, read> goalRO: array<GoalSample>;
+@group(0) @binding(14) var<storage, read> cdfRowRO: array<f32>;
+@group(0) @binding(15) var<storage, read> cdfColRO: array<f32>;
+@group(0) @binding(16) var<storage, read> cdfReliefRO: array<f32>;
+@group(0) @binding(17) var<storage, read_write> camPdfRW: array<f32>;
+@group(0) @binding(18) var<storage, read_write> camReliefRW: array<f32>;
+@group(0) @binding(19) var<storage, read_write> camRowSumsRW: array<f32>;
+
+var<workgroup> rowScanA: array<f32, 256>;
+var<workgroup> rowScanB: array<f32, 256>;
+var<workgroup> margScanA: array<f32, 128>;
+var<workgroup> margScanB: array<f32, 128>;
 
 fn hash(i: u32) -> f32 {
   var x = i;
@@ -62,6 +103,12 @@ fn toPhys(uv: vec2f) -> vec2f {
 
 fn toUv(q: vec2f) -> vec2f {
   return q / vec2f(1.6, 1.0) + 0.5;
+}
+
+fn rot2(v: vec2f, ang: f32) -> vec2f {
+  let c = cos(ang);
+  let s = sin(ang);
+  return vec2f(v.x * c - v.y * s, v.x * s + v.y * c);
 }
 
 fn sampleFluid(uv: vec2f) -> vec2f {
@@ -106,63 +153,491 @@ fn microTurbulence(q: vec2f, t: f32) -> vec2f {
   );
 }
 
-fn spawnGrain(i: u32) -> Grain {
+// High-precision R2 quasi-random low-discrepancy pair in (0, 1) for up to 1M+ grains.
+fn r2Coord(i: u32) -> vec2f {
+  let lo = f32(i & 0xFFFFu);
+  let hi = f32(i >> 16u);
+  let u0 = fract(0.5 + lo * 0.754877666 + hi * 0.66275514);
+  let u1 = fract(0.5 + lo * 0.569840291 + hi * 0.05331085);
+  return clamp(vec2f(u0, u1), vec2f(1e-6), vec2f(0.999999));
+}
+
+// Analytical geometric goal generator for shapes 0..3 (dispatched ONLY when shape/param changes).
+@compute @workgroup_size(128)
+fn buildGeoGoals(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= u32(cfg.time.z)) { return; }
+
+  let shapeId = i32(cfg.morph.x + 0.5);
+  let shapeParam = cfg.morph.w;
   let rRole = hash(i * 17u + 3u);
   let u1 = hash(i * 31u + 11u);
   let u2 = hash(i * 47u + 23u);
   let u3 = hash(i * 61u + 37u);
   let u4 = hash(i * 79u + 53u);
 
-  let starR = 1.0;
-  let haloR = 1.0;
-  let pExp = 1.0 / 0.56;
+  var dstPos = vec2f(0.0);
+  var dstDepth = 0.0;
+  var roleW = 0.0;
 
-  var home = vec2f(0.0);
-  var role = 0.0;
-  var z = 0.0;
+  if (shapeId == 1) {
+    // Shape 1: 2.5D Tilted Torus / Ring (tilt = 32 deg, front-over-back depth & bokeh).
+    let majorR = clamp(cfg.physics.y * 1.08, 0.24, 0.39);
+    let tubeFrac = clamp(shapeParam, 0.15, 0.54);
+    let minorR = majorR * tubeFrac;
+    let tilt = 0.55850536; // 32 degrees in radians
+    let ct = cos(tilt);
+    let st = sin(tilt);
+    let roll = -0.22;
 
-  if (rRole < 0.38) {
-    // Role 0: Dense sculpted 4-point star core (normalized to unit star radius)
-    role = 0.0;
-    let sx = select(-1.0, 1.0, u3 > 0.5);
-    let sy = select(-1.0, 1.0, u4 > 0.5);
-    let rad = pow(u1, 0.50) * starR;
-    let split = u2;
-    let ax = rad * pow(split, pExp);
-    let ay = rad * pow(1.0 - split, pExp);
-    home = vec2f(sx * ax, sy * ay);
-    z = 0.20 + 0.72 * starRelief(home, 1.0) + (hash(i * 97u + 7u) - 0.5) * 0.12;
-  } else if (rRole < 0.52) {
-    // Role 1: Razor-crisp star contour & radiating edge filaments
-    role = 1.0;
-    let sx = select(-1.0, 1.0, u3 > 0.5);
-    let sy = select(-1.0, 1.0, u4 > 0.5);
-    let rad = (0.85 + 0.16 * u1) * starR;
-    let split = u2;
-    home = vec2f(sx * rad * pow(split, pExp), sy * rad * pow(1.0 - split, pExp));
-    z = 0.36 + (hash(i * 101u + 19u) - 0.5) * 0.16;
-  } else if (rRole < 0.94) {
-    // Role 2: Lush orbiting halo wreath with organic ribbon thickness & crisp obsidian gap around the star
-    role = 2.0;
-    let rawAng = u1 * 6.2831853;
-    let ang = rawAng + 0.16 * sin(3.0 * rawAng + 0.6) + 0.09 * cos(5.0 * rawAng - 0.4);
-    let gauss = (u2 + u3 + u4 - 1.5) * 0.72;
-    let tubeHalf = 0.145 + 0.055 * sin(2.0 * ang + 1.1) + 0.03 * cos(4.0 * ang);
-    let r = haloR + gauss * tubeHalf;
-    home = vec2f(cos(ang), sin(ang)) * r;
-    z = 0.24 + 0.56 * cos(clamp(gauss * 1.45, -1.5, 1.5)) + (hash(i * 109u + 29u) - 0.5) * 0.24;
+    if (rRole < 0.74) {
+      // Sculpted volumetric torus body
+      roleW = 0.0;
+      let uAng = u1 * 6.2831853;
+      let vAng = u2 * 6.2831853;
+      let shellR = minorR * (0.58 + 0.42 * sqrt(u3));
+      let ringR = majorR + shellR * cos(vAng);
+      let tx = ringR * cos(uAng);
+      let ty = ringR * sin(uAng);
+      let tz = shellR * sin(vAng);
+      let py = ty * ct - tz * st;
+      let pz = ty * st + tz * ct;
+      dstPos = rot2(vec2f(tx, py), roll);
+      let zTube = sin(vAng) * ct;
+      let zTilt = pz / max(majorR * st + minorR * ct, 0.05);
+      dstDepth = clamp(0.18 + 0.52 * zTilt + 0.34 * zTube + (u4 - 0.5) * 0.10, -0.95, 1.0);
+    } else if (rRole < 0.91) {
+      // Luminous braided contour filaments around the torus surface
+      roleW = 1.0;
+      let uAng = u1 * 6.2831853;
+      let strand = floor(u2 * 4.0) * 1.5707963;
+      let vAng = uAng * 3.0 + strand + (u3 - 0.5) * 0.22;
+      let shellR = minorR * (0.94 + 0.08 * u4);
+      let ringR = majorR + shellR * cos(vAng);
+      let tx = ringR * cos(uAng);
+      let ty = ringR * sin(uAng);
+      let tz = shellR * sin(vAng);
+      let py = ty * ct - tz * st;
+      let pz = ty * st + tz * ct;
+      dstPos = rot2(vec2f(tx, py), roll);
+      let zTube = sin(vAng) * ct;
+      let zTilt = pz / max(majorR * st + minorR * ct, 0.05);
+      dstDepth = clamp(0.28 + 0.48 * zTilt + 0.36 * zTube, -0.95, 1.0);
+    } else {
+      // Sparse outer bokeh sparks hovering around the tilted plane
+      roleW = 3.0;
+      let uAng = u1 * 6.2831853;
+      let rad = majorR + minorR + 0.03 + pow(max(u2, 1e-6), 1.5) * 0.24;
+      let tx = rad * cos(uAng);
+      let ty = rad * sin(uAng) * ct + (u3 - 0.5) * 0.14;
+      dstPos = rot2(vec2f(tx, ty), roll);
+      dstDepth = (u4 - 0.5) * 1.75;
+    }
+  } else if (shapeId == 2) {
+    // Shape 2: Logarithmic Galaxy Spiral (2..5 arms + Gaussian transverse spread + 2.5D central dome bulge).
+    let nArms = clamp(round(shapeParam), 2.0, 5.0);
+    let maxR = clamp(cfg.physics.y * 1.48, 0.34, 0.52);
+    let windK = 2.55;
+    let r0 = 0.042;
+    let diskTilt = 0.78;
+    let diskRoll = -0.24;
+
+    if (rRole < 0.23) {
+      // Luminous 2.5D central galactic dome bulge
+      roleW = 0.0;
+      let ang = u1 * 6.2831853;
+      let r = 0.135 * pow(max(u2, 1e-6), 0.68);
+      let p = vec2f(cos(ang), sin(ang)) * r;
+      dstPos = rot2(vec2f(p.x, p.y * diskTilt), diskRoll);
+      let dome = exp(-(r * r) / (0.095 * 0.095));
+      dstDepth = clamp(0.24 + 0.74 * dome + (u3 - 0.5) * 0.12, -0.8, 1.0);
+    } else if (rRole < 0.74) {
+      // Sculpted logarithmic spiral arms with transverse Gaussian dispersion
+      roleW = 1.0;
+      let armIdx = floor(u1 * nArms);
+      let r = r0 + pow(max(u2, 1e-6), 0.78) * (maxR - r0);
+      let baseTheta = windK * log(max(r / r0, 1.0)) + (armIdx * 6.2831853) / nArms;
+      let gauss = (u3 + u4 + hash(i * 97u + 7u) - 1.5) * 0.72;
+      let armSpread = 0.14 + 0.28 * (r / maxR);
+      let theta = baseTheta + gauss * armSpread;
+      let p = vec2f(cos(theta), sin(theta)) * r;
+      dstPos = rot2(vec2f(p.x, p.y * diskTilt), diskRoll);
+      let bulge = exp(-(r * r) / (0.20 * 0.20));
+      let ridge = exp(-gauss * gauss * 2.2);
+      dstDepth = clamp(0.14 + 0.42 * bulge + 0.36 * ridge + (hash(i * 101u + 19u) - 0.5) * 0.14, -0.8, 1.0);
+    } else if (rRole < 0.92) {
+      // Silky inter-arm dust disk
+      roleW = 2.0;
+      let ang = u1 * 6.2831853;
+      let r = 0.06 + pow(max(u2, 1e-6), 0.65) * maxR * 1.06;
+      let p = vec2f(cos(ang), sin(ang)) * r;
+      dstPos = rot2(vec2f(p.x, p.y * diskTilt), diskRoll);
+      dstDepth = clamp(0.08 + 0.35 * exp(-(r * r) / (0.26 * 0.26)) + (u3 - 0.5) * 0.32, -0.9, 0.95);
+    } else {
+      // Detached outer bokeh star field
+      roleW = 3.0;
+      let ang = u1 * 6.2831853;
+      let r = maxR * (0.78 + pow(max(u2, 1e-6), 1.4) * 0.55);
+      let p = vec2f(cos(ang), sin(ang)) * r;
+      dstPos = rot2(vec2f(p.x, p.y * diskTilt), diskRoll);
+      dstDepth = (u3 - 0.5) * 1.75;
+    }
+  } else if (shapeId == 3) {
+    // Shape 3: Polar Rose r = R0 * cos(k * theta), k in 3..7, sculpted petal ridges + contour filaments.
+    let kPetals = clamp(round(shapeParam), 3.0, 7.0);
+    let roseR = clamp(cfg.physics.y * 1.32, 0.30, 0.44);
+
+    if (rRole < 0.56) {
+      // Sculpted volumetric petal body with central vein ridge
+      roleW = 0.0;
+      let theta = u1 * 6.2831853;
+      let cVal = cos(kPetals * theta);
+      let radFrac = pow(max(u2, 1e-6), 0.56);
+      let r = roseR * cVal * radFrac;
+      dstPos = vec2f(cos(theta), sin(theta)) * r;
+      let vein = pow(max(abs(cVal), 1e-5), 1.35);
+      dstDepth = clamp(0.16 + 0.76 * vein * (1.0 - 0.32 * radFrac) + (u3 - 0.5) * 0.12, -0.8, 1.0);
+    } else if (rRole < 0.85) {
+      // Razor-crisp petal contour filaments
+      roleW = 1.0;
+      let theta = u1 * 6.2831853;
+      let cVal = cos(kPetals * theta);
+      let radFrac = 0.90 + 0.11 * u2;
+      let r = roseR * cVal * radFrac;
+      dstPos = vec2f(cos(theta), sin(theta)) * r;
+      dstDepth = clamp(0.42 + 0.42 * abs(cVal) + (u3 - 0.5) * 0.14, -0.8, 1.0);
+    } else if (rRole < 0.93) {
+      // Delicate corolla center & inner filaments
+      roleW = 2.0;
+      let theta = u1 * 6.2831853;
+      let r = 0.032 + 0.068 * sqrt(u2);
+      dstPos = vec2f(cos(theta), sin(theta)) * r;
+      dstDepth = clamp(0.55 + 0.35 * (1.0 - sqrt(u2)) + (u3 - 0.5) * 0.16, -0.8, 1.0);
+    } else {
+      // Floating bokeh pollen sparks
+      roleW = 3.0;
+      let theta = u1 * 6.2831853;
+      let r = roseR * (0.72 + pow(max(u2, 1e-6), 1.4) * 0.52);
+      dstPos = vec2f(cos(theta), sin(theta)) * r;
+      dstDepth = (u3 - 0.5) * 1.75;
+    }
   } else {
-    // Role 3: Sparse detached outer wisps & bokeh sparks (only 6% of grains)
-    role = 3.0;
-    let ang = u1 * 6.2831853;
-    let r = haloR + 0.05 + pow(u2, 1.65) * 0.34;
-    home = vec2f(cos(ang), sin(ang)) * r;
-    z = (u3 - 0.5) * 1.75;
+    // Shape 0 (default): Exact 4-point concave Star + organic Halo Ring (100% faithful to original).
+    let pExp = 1.0 / 0.56;
+    var unitHome = vec2f(0.0);
+
+    if (rRole < 0.38) {
+      roleW = 0.0;
+      let sx = select(-1.0, 1.0, u3 > 0.5);
+      let sy = select(-1.0, 1.0, u4 > 0.5);
+      let rad = pow(u1, 0.50);
+      let split = u2;
+      let ax = rad * pow(split, pExp);
+      let ay = rad * pow(1.0 - split, pExp);
+      unitHome = vec2f(sx * ax, sy * ay);
+      dstDepth = 0.20 + 0.72 * starRelief(unitHome, 1.0) + (hash(i * 97u + 7u) - 0.5) * 0.12;
+    } else if (rRole < 0.52) {
+      roleW = 1.0;
+      let sx = select(-1.0, 1.0, u3 > 0.5);
+      let sy = select(-1.0, 1.0, u4 > 0.5);
+      let rad = 0.85 + 0.16 * u1;
+      let split = u2;
+      unitHome = vec2f(sx * rad * pow(split, pExp), sy * rad * pow(1.0 - split, pExp));
+      dstDepth = 0.36 + (hash(i * 101u + 19u) - 0.5) * 0.16;
+    } else if (rRole < 0.94) {
+      roleW = 2.0;
+      let rawAng = u1 * 6.2831853;
+      let ang = rawAng + 0.16 * sin(3.0 * rawAng + 0.6) + 0.09 * cos(5.0 * rawAng - 0.4);
+      let gauss = (u2 + u3 + u4 - 1.5) * 0.72;
+      let tubeHalf = 0.145 + 0.055 * sin(2.0 * ang + 1.1) + 0.03 * cos(4.0 * ang);
+      let r = 1.0 + gauss * tubeHalf;
+      unitHome = vec2f(cos(ang), sin(ang)) * r;
+      dstDepth = 0.24 + 0.56 * cos(clamp(gauss * 1.45, -1.5, 1.5)) + (hash(i * 109u + 29u) - 0.5) * 0.24;
+    } else {
+      roleW = 3.0;
+      let ang = u1 * 6.2831853;
+      let r = 1.05 + pow(u2, 1.65) * 0.34;
+      unitHome = vec2f(cos(ang), sin(ang)) * r;
+      dstDepth = (u3 - 0.5) * 1.75;
+    }
+
+    let scaleR = select(cfg.physics.y, cfg.physics.x, roleW < 1.5);
+    dstPos = unitHome * scaleR;
   }
 
-  let initScale = select(cfg.physics.y, cfg.physics.x, role < 1.5);
-  let uv = clamp(toUv(home * initScale), vec2f(0.002), vec2f(0.998));
-  return Grain(uv, vec2f(0.0), home, role, z);
+  goalRW[i] = GoalSample(dstPos, dstDepth, roleW);
+}
+
+// Shared separable 2D CDF binary-search helper (exact piecewise-linear sub-pixel sampling).
+fn sampleSeparableCdf(i: u32, gridW: u32, gridH: u32) -> GoalSample {
+  let uPair = r2Coord(i);
+  let uRow = uPair.x;
+  let uCol = uPair.y;
+
+  // Binary search marginal rowCdf[0..gridH-1]
+  var loY = 0u;
+  var hiY = gridH - 1u;
+  for (var sY = 0u; sY < 9u; sY++) {
+    if (loY >= hiY) { break; }
+    let mid = (loY + hiY) >> 1u;
+    if (cdfRowRO[mid] < uRow) {
+      loY = mid + 1u;
+    } else {
+      hiY = mid;
+    }
+  }
+  let rowIdx = loY;
+  var prevRow = 0.0;
+  if (rowIdx > 0u) { prevRow = cdfRowRO[rowIdx - 1u]; }
+  let curRow = cdfRowRO[rowIdx];
+  let fracY = clamp((uRow - prevRow) / max(curRow - prevRow, 1e-6), 0.0, 1.0);
+
+  // Binary search conditional colCdf[rowIdx * gridW .. rowIdx * gridW + gridW - 1]
+  let rowBase = rowIdx * gridW;
+  var loX = 0u;
+  var hiX = gridW - 1u;
+  for (var sX = 0u; sX < 10u; sX++) {
+    if (loX >= hiX) { break; }
+    let mid = (loX + hiX) >> 1u;
+    if (cdfColRO[rowBase + mid] < uCol) {
+      loX = mid + 1u;
+    } else {
+      hiX = mid;
+    }
+  }
+  let colIdx = loX;
+  var prevCol = 0.0;
+  if (colIdx > 0u) { prevCol = cdfColRO[rowBase + colIdx - 1u]; }
+  let curCol = cdfColRO[rowBase + colIdx];
+  let fracX = clamp((uCol - prevCol) / max(curCol - prevCol, 1e-6), 0.0, 1.0);
+
+  let uv = vec2f(
+    (f32(colIdx) + fracX) / f32(gridW),
+    (f32(rowIdx) + fracY) / f32(gridH)
+  );
+  let basePhys = toPhys(uv);
+
+  // Bilinear relief lookup for smooth 2.5D velvet domes.
+  let x1 = min(colIdx + 1u, gridW - 1u);
+  let y1 = min(rowIdx + 1u, gridH - 1u);
+  let r00 = cdfReliefRO[rowIdx * gridW + colIdx];
+  let r10 = cdfReliefRO[rowIdx * gridW + x1];
+  let r01 = cdfReliefRO[y1 * gridW + colIdx];
+  let r11 = cdfReliefRO[y1 * gridW + x1];
+  let relief = mix(mix(r00, r10, fracX), mix(r01, r11, fracX), fracY);
+
+  // 92% sculpted foreground (role 0 core dome / role 1 crisp edge bevel), 8% macro bokeh dust (role 3).
+  let rRole = hash(i * 17u + 3u);
+  if (rRole < 0.92) {
+    let roleW = select(0.0, 1.0, relief < 0.38);
+    let depthVal = clamp(0.14 + 0.78 * relief + (hash(i * 97u + 7u) - 0.5) * 0.08, -0.5, 1.0);
+    return GoalSample(basePhys, depthVal, roleW);
+  }
+  let dustAng = hash(i * 31u + 11u) * 6.2831853;
+  let dustRad = 0.045 + pow(max(hash(i * 47u + 23u), 1e-6), 1.45) * 0.24;
+  let dustPos = clamp(basePhys + vec2f(cos(dustAng), sin(dustAng)) * dustRad, vec2f(-0.78, -0.48), vec2f(0.78, 0.48));
+  let dustDepth = (hash(i * 61u + 37u) - 0.5) * 1.75;
+  return GoalSample(dustPos, dustDepth, 3.0);
+}
+
+// CPU-built 320x200 CDF sampler for Live Text (shape 4) & SVG/PNG Logo (shape 5).
+@compute @workgroup_size(128)
+fn sampleCdfGoals(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= u32(cfg.time.z)) { return; }
+  goalRW[i] = sampleSeparableCdf(i, 320u, 200u);
+}
+
+// 100% GPU Webcam Silhouette CDF — Pass 1: luminance + Sobel edges + EMA temporal smoothing (160x100).
+fn sampleCamLuma(uv: vec2f) -> f32 {
+  let c = textureSampleLevel(tex0, linSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0).rgb;
+  return dot(c, vec3f(0.299, 0.587, 0.114));
+}
+
+@compute @workgroup_size(8, 8)
+fn webcamPdf(@builtin(global_invocation_id) id: vec3u) {
+  let dims = vec2u(160u, 100u);
+  if (any(id.xy >= dims)) { return; }
+
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let h = 1.0 / vec2f(dims);
+
+  let l00 = sampleCamLuma(uv + vec2f(-h.x, -h.y));
+  let l01 = sampleCamLuma(uv + vec2f(0.0, -h.y));
+  let l02 = sampleCamLuma(uv + vec2f(h.x, -h.y));
+  let l10 = sampleCamLuma(uv + vec2f(-h.x, 0.0));
+  let l11 = sampleCamLuma(uv);
+  let l12 = sampleCamLuma(uv + vec2f(h.x, 0.0));
+  let l20 = sampleCamLuma(uv + vec2f(-h.x, h.y));
+  let l21 = sampleCamLuma(uv + vec2f(0.0, h.y));
+  let l22 = sampleCamLuma(uv + vec2f(h.x, h.y));
+
+  let gx = (l02 + 2.0 * l12 + l22) - (l00 + 2.0 * l10 + l20);
+  let gy = (l20 + 2.0 * l21 + l22) - (l00 + 2.0 * l01 + l02);
+  let grad = sqrt(gx * gx + gy * gy);
+
+  let thresh = clamp(cfg.shapeOpt.z, 0.02, 0.95);
+  let edgeWeight = max(0.0, cfg.grid.w);
+  let bodyW = smoothstep(thresh * 0.65, min(1.0, thresh + 0.32), l11);
+  let edgeW = clamp(grad * 1.45 * edgeWeight, 0.0, 1.65);
+
+  // Soft vignette down-weights noisy webcam corners slightly while keeping full subject presence.
+  let edgeMargin = smoothstep(0.0, 0.05, uv.x) * smoothstep(0.0, 0.05, 1.0 - uv.x)
+                 * smoothstep(0.0, 0.05, uv.y) * smoothstep(0.0, 0.05, 1.0 - uv.y);
+  let rawW = max((bodyW * 0.82 + edgeW * 0.95) * (0.25 + 0.75 * edgeMargin), 0.002);
+  let rawRelief = clamp(0.16 + 0.56 * bodyW + 0.36 * min(grad * 1.2, 1.0), 0.0, 1.0);
+
+  let prevEma = textureLoad(tex1, vec2i(id.xy), 0).xy;
+  let emaAlpha = select(0.25, 1.0, prevEma.x <= 1e-5);
+  let emaW = mix(prevEma.x, rawW, emaAlpha);
+  let emaRelief = mix(prevEma.y, rawRelief, emaAlpha);
+
+  textureStore(outTex, id.xy, vec4f(emaW, emaRelief, grad, 1.0));
+  let idx = id.y * 160u + id.x;
+  camPdfRW[idx] = emaW;
+  camReliefRW[idx] = emaRelief;
+}
+
+// 100% GPU Webcam Silhouette CDF — Pass 2: Hillis-Steele workgroup prefix scan per row (100 workgroups of 256).
+@compute @workgroup_size(256)
+fn scanRowsCdf(
+  @builtin(workgroup_id) wgId: vec3u,
+  @builtin(local_invocation_id) locId: vec3u
+) {
+  let row = wgId.x;
+  if (row >= 100u) { return; }
+  let col = locId.x;
+  let base = row * 160u;
+
+  var initVal = 0.0;
+  if (col < 160u) {
+    initVal = max(cdfColRO[base + col], 0.0);
+  }
+  rowScanA[col] = initVal;
+  workgroupBarrier();
+
+  for (var stepIdx = 0u; stepIdx < 8u; stepIdx++) {
+    let offset = 1u << stepIdx;
+    if ((stepIdx & 1u) == 0u) {
+      var val = rowScanA[col];
+      if (col >= offset) { val += rowScanA[col - offset]; }
+      rowScanB[col] = val;
+    } else {
+      var val = rowScanB[col];
+      if (col >= offset) { val += rowScanB[col - offset]; }
+      rowScanA[col] = val;
+    }
+    workgroupBarrier();
+  }
+
+  let rowTotal = rowScanA[159u];
+  if (col == 0u) {
+    camRowSumsRW[row] = rowTotal;
+  }
+  if (col < 160u) {
+    let normVal = select(f32(col + 1u) / 160.0, rowScanA[col] / rowTotal, rowTotal > 1e-8);
+    camPdfRW[base + col] = select(normVal, 1.0, col == 159u);
+  }
+}
+
+// 100% GPU Webcam Silhouette CDF — Pass 3: Hillis-Steele marginal prefix scan over 100 row sums (1 workgroup of 128).
+@compute @workgroup_size(128)
+fn scanMarginalCdf(@builtin(local_invocation_id) locId: vec3u) {
+  let row = locId.x;
+  var initVal = 0.0;
+  if (row < 100u) {
+    initVal = max(cdfRowRO[row], 0.0);
+  }
+  margScanA[row] = initVal;
+  workgroupBarrier();
+
+  for (var stepIdx = 0u; stepIdx < 7u; stepIdx++) {
+    let offset = 1u << stepIdx;
+    if ((stepIdx & 1u) == 0u) {
+      var val = margScanA[row];
+      if (row >= offset) { val += margScanA[row - offset]; }
+      margScanB[row] = val;
+    } else {
+      var val = margScanB[row];
+      if (row >= offset) { val += margScanB[row - offset]; }
+      margScanA[row] = val;
+    }
+    workgroupBarrier();
+  }
+
+  let totalMass = margScanB[99u];
+  if (row < 100u) {
+    let normVal = select(f32(row + 1u) / 100.0, margScanB[row] / totalMass, totalMass > 1e-8);
+    camRowSumsRW[row] = select(normVal, 1.0, row == 99u);
+  }
+}
+
+// 100% GPU Webcam Silhouette CDF — Pass 4: binary search 160x100 CDF into goalBuf[i].
+@compute @workgroup_size(128)
+fn sampleCamCdfGoals(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= u32(cfg.time.z)) { return; }
+  goalRW[i] = sampleSeparableCdf(i, 160u, 100u);
+}
+
+// Animate a resting goal point according to shapeId dynamics (Star breathing/halo orbit, Torus precession,
+// Galaxy Keplerian differential orbit, Rose hypnotic bloom, Text/Logo velvet breath, Webcam live silhouette).
+fn animateGoalPos(basePos: vec2f, roleVal: f32, shapeId: i32, i: u32, t: f32, phase: f32) -> vec2f {
+  if (shapeId == 0) {
+    if (roleVal < 1.5) {
+      let breathe = 1.0 + 0.028 * sin(t * 0.85 + phase * 0.15);
+      let ang = 0.03 * sin(t * 0.35);
+      return rot2(basePos, ang) * breathe;
+    }
+    let orbitSpeed = select(0.11, 0.19, roleVal > 2.5);
+    let ang = t * orbitSpeed * (0.75 + 0.5 * hash(i * 73u + 13u));
+    let rot = rot2(basePos, ang);
+    let baseAng = atan2(rot.y, rot.x);
+    let waveShift = haloWave(baseAng, t);
+    let rDir = rot / max(length(rot), 1e-4);
+    return rot + rDir * waveShift;
+  }
+  if (shapeId == 1) {
+    // Tilted Torus gentle precession & radial breath
+    let rock = 0.065 * sin(t * 0.42);
+    let breathe = 1.0 + 0.024 * sin(t * 0.72 + phase * 0.25);
+    let p = rot2(basePos, rock) * breathe;
+    if (roleVal > 2.5) {
+      return rot2(p, t * 0.12 * (0.7 + 0.6 * hash(i * 73u + 13u)));
+    }
+    return p;
+  }
+  if (shapeId == 2) {
+    // Galaxy Keplerian differential orbit inside the inclined disk plane
+    let diskTilt = 0.78;
+    let diskRoll = -0.24;
+    let unrolled = rot2(basePos, -diskRoll);
+    let diskP = vec2f(unrolled.x, unrolled.y / diskTilt);
+    let rDisk = length(diskP);
+    let omega = 0.24 / (0.14 + rDisk * 1.65);
+    let orbited = rot2(diskP, t * omega);
+    return rot2(vec2f(orbited.x, orbited.y * diskTilt), diskRoll);
+  }
+  if (shapeId == 3) {
+    // Polar Rose slow bloom rotation & petal wave
+    let ang = t * select(0.085, 0.15, roleVal > 2.5);
+    let wave = 1.0 + 0.028 * sin(t * 0.92 - length(basePos) * 5.0 + phase * 0.12);
+    return rot2(basePos, ang) * wave;
+  }
+  if (shapeId == 4 || shapeId == 5) {
+    // Text & Logo: crisp upright velvet breath so typography & emblems stay razor-legible
+    if (roleVal > 2.5) {
+      let drift = vec2f(cos(t * 0.55 + phase), sin(t * 0.48 + phase)) * 0.018;
+      return basePos + drift;
+    }
+    let breathe = 1.0 + 0.010 * sin(t * 0.85 + phase * 0.2);
+    return basePos * breathe;
+  }
+  // Shape 6 (Webcam): tight live silhouette tracking + subtle shimmer for outer bokeh dust
+  if (roleVal > 2.5) {
+    return basePos + vec2f(cos(t * 0.7 + phase), sin(t * 0.62 + phase)) * 0.016;
+  }
+  return basePos;
 }
 
 @compute @workgroup_size(128)
@@ -173,14 +648,25 @@ fn advanceSwarm(@builtin(global_invocation_id) id: vec3u) {
 
   let dt = cfg.time.x;
   let t = cfg.time.y;
-  if (cfg.time.w > 0.5) {
-    grainsRW[i] = spawnGrain(i);
+  let shapeId = i32(cfg.morph.x + 0.5);
+  let morphProg = cfg.morph.y;
+  let gs = goalRO[i];
+
+  if (cfg.time.w > 0.5 && cfg.time.w < 1.5) {
+    let uv = clamp(toUv(gs.dstPos), vec2f(0.002), vec2f(0.998));
+    grainsRW[i] = Grain(uv, vec2f(0.0), gs.dstPos, gs.roleWeight, gs.dstDepth);
     return;
   }
   if (dt <= 0.0) { return; }
 
   var g = grainsRW[i];
   let q = toPhys(g.pos);
+
+  // If a new morph interrupts a previous morph mid-flight, anchor g.home at current physical position.
+  if (cfg.time.w > 1.5) {
+    g.home = q;
+  }
+
   let uFluid = sampleFluid(g.pos);
   let fPhys = uFluid * vec2f(1.6, 1.0);
   let fSpeed = length(fPhys);
@@ -189,28 +675,31 @@ fn advanceSwarm(@builtin(global_invocation_id) id: vec3u) {
   let haloR = cfg.physics.y;
   let elast = cfg.physics.z;
   let coupling = cfg.physics.w;
-
-  // Dynamic living home target (subtle organic breathing & slow halo orbital drift, scaled live by starR / haloR).
-  var goal = vec2f(0.0);
   let phase = hash(i * 131u + 5u) * 6.2831853;
-  if (g.role < 1.5) {
-    // Gentle 4-point star breathing & subtle fibrous flow along its arms.
-    let breathe = 1.0 + 0.028 * sin(t * 0.85 + phase * 0.15);
-    let ang = 0.03 * sin(t * 0.35);
-    let ca = cos(ang); let sa = sin(ang);
-    let baseHome = g.home * starR;
-    goal = vec2f(baseHome.x * ca - baseHome.y * sa, baseHome.x * sa + baseHome.y * ca) * breathe;
+
+  // Compute animated destination for current shape, then apply staggered organic morphing if in transit.
+  let animDst = animateGoalPos(gs.dstPos, gs.roleWeight, shapeId, i, t, phase);
+  var goal = animDst;
+  var curRole = gs.roleWeight;
+  var morphArcEnv = 0.0;
+  var arcSign = 1.0;
+
+  if (morphProg < 0.999) {
+    let delayI = 0.35 * hash(i * 193u + 7u);
+    let mixI = smoothstep(delayI, delayI + 0.65, morphProg);
+    let delta = animDst - g.home;
+    let perpArc = vec2f(-delta.y, delta.x);
+    arcSign = select(-1.0, 1.0, hash(i * 211u + 17u) > 0.5);
+    morphArcEnv = sin(mixI * 3.14159265);
+    let swirlArc = perpArc * (morphArcEnv * 0.28 * arcSign);
+    goal = mix(g.home, animDst, mixI) + swirlArc;
+    curRole = select(g.role, gs.roleWeight, mixI > 0.5);
+    g.role = curRole;
   } else {
-    // Halo ring orbits slowly with organic curl undulation.
-    let orbitSpeed = select(0.11, 0.19, g.role > 2.5);
-    let ang = t * orbitSpeed * (0.75 + 0.5 * hash(i * 73u + 13u));
-    let ca = cos(ang); let sa = sin(ang);
-    let baseHome = g.home * haloR;
-    let rot = vec2f(baseHome.x * ca - baseHome.y * sa, baseHome.x * sa + baseHome.y * ca);
-    let baseAng = atan2(rot.y, rot.x);
-    let waveShift = haloWave(baseAng, t);
-    let rDir = rot / max(length(rot), 1e-4);
-    goal = rot + rDir * waveShift;
+    // Commit resting home once morph settles.
+    g.home = gs.dstPos;
+    g.role = gs.roleWeight;
+    curRole = gs.roleWeight;
   }
 
   // Shear-tear factor: strong fluid touch rips grains smoothly away from the shape,
@@ -222,30 +711,52 @@ fn advanceSwarm(@builtin(global_invocation_id) id: vec3u) {
   var kSpring = 4.2 * elast;
   var kSwirl = 0.95;
   var drag = 2.8;
-  if (g.role == 1.0) {
-    kSpring = 5.6 * elast;
-    kSwirl = 1.25;
-  } else if (g.role == 2.0) {
-    kSpring = 2.4 * elast;
-    kSwirl = 1.45;
-    drag = 2.3;
-  } else if (g.role > 2.5) {
-    kSpring = 0.72 * elast;
-    kSwirl = 0.95;
-    drag = 1.5;
+  if (shapeId >= 4) {
+    // Sharper re-assembly for Text, Logo & live Webcam silhouettes
+    let isCam = shapeId == 6;
+    if (curRole < 1.5) {
+      kSpring = select(5.4, 6.6, isCam) * elast;
+      kSwirl = select(0.75, 0.55, isCam);
+      drag = select(3.2, 3.6, isCam);
+    } else {
+      kSpring = 0.85 * elast;
+      kSwirl = 0.90;
+      drag = 1.65;
+    }
+  } else {
+    if (curRole == 1.0) {
+      kSpring = 5.6 * elast;
+      kSwirl = 1.25;
+    } else if (curRole == 2.0) {
+      kSpring = 2.4 * elast;
+      kSwirl = 1.45;
+      drag = 2.3;
+    } else if (curRole > 2.5) {
+      kSpring = 0.72 * elast;
+      kSwirl = 0.95;
+      drag = 1.5;
+    }
+  }
+
+  // Slightly boost spring responsiveness during morphing so staggered flight follows the swirlArc cleanly.
+  if (morphArcEnv > 0.01) {
+    kSpring *= 1.0 + 0.65 * morphArcEnv * clamp(cfg.morph.z, 0.4, 2.5);
   }
 
   // Tangential spiral-in so detached ribbons fold gracefully back instead of snapping straight.
   let tangent = vec2f(-toGoal.y, toGoal.x);
   let pull = (toGoal * kSpring + tangent * (kSwirl * min(distGoal * 2.5, 1.0))) * (0.08 + 0.92 * tear);
 
-  // Subtle ambient curl turbulence for silky fibrous life inside the halo & star.
-  let turbAmp = select(0.055, 0.022, g.role < 1.5);
+  // Subtle ambient curl turbulence for silky fibrous life.
+  var turbAmp = select(0.055, 0.022, curRole < 1.5);
+  if (shapeId >= 4 && curRole < 1.5) {
+    turbAmp = 0.012;
+  }
   let turb = microTurbulence(q, t) * turbAmp;
 
-  // Star interior radial repulsion for halo grains so the obsidian gap stays crisp when calm.
+  // Star interior radial repulsion for halo grains (shape 0 settled only) so the obsidian gap stays crisp.
   var gapForce = vec2f(0.0);
-  if (g.role >= 1.5) {
+  if (shapeId == 0 && morphProg >= 0.999 && curRole >= 1.5) {
     let m = starMetric(q, starR * 1.18);
     if (m < 1.0 && fSpeed < 0.30) {
       let outDir = q / max(length(q), 1e-4);
@@ -274,21 +785,27 @@ fn advanceSwarm(@builtin(global_invocation_id) id: vec3u) {
   g.vel = vPhys / vec2f(1.6, 1.0);
 
   // Update 2.5D virtual depth for sculptural relief & shallow macro depth-of-field.
-  var targetZ = 0.0;
-  if (g.role < 1.5) {
-    targetZ = 0.16 + 0.64 * starRelief(nextQ, starR) - min(distGoal * 1.6, 0.65);
-  } else if (g.role < 2.5) {
-    let radOff = (length(nextQ) - haloR) / 0.11;
-    targetZ = 0.38 * cos(clamp(radOff * 1.35, -1.5, 1.5)) + 0.28 * sin(phase + t * 0.7) - min(spd * 0.45, 0.55);
+  var goalZ = 0.0;
+  if (shapeId == 0) {
+    if (curRole < 1.5) {
+      goalZ = 0.16 + 0.64 * starRelief(nextQ, starR) - min(distGoal * 1.6, 0.65);
+    } else if (curRole < 2.5) {
+      let radOff = (length(nextQ) - haloR) / 0.11;
+      goalZ = 0.38 * cos(clamp(radOff * 1.35, -1.5, 1.5)) + 0.28 * sin(phase + t * 0.7) - min(spd * 0.45, 0.55);
+    } else {
+      goalZ = 0.75 * sin(phase + t * 0.9) + clamp(spd * 0.5 - 0.2, -0.5, 0.6);
+    }
+  } else if (curRole < 2.5) {
+    goalZ = gs.dstDepth - min(distGoal * 1.35, 0.55) + 0.05 * sin(phase + t * 0.75) + morphArcEnv * 0.22 * arcSign;
   } else {
-    targetZ = 0.75 * sin(phase + t * 0.9) + clamp(spd * 0.5 - 0.2, -0.5, 0.6);
+    goalZ = 0.75 * sin(phase + t * 0.9) + clamp(spd * 0.5 - 0.2, -0.5, 0.6);
   }
-  g.depth = mix(g.depth, clamp(targetZ, -1.0, 1.0), min(1.0, dt * 4.5));
+  g.depth = mix(g.depth, clamp(goalZ, -1.0, 1.0), min(1.0, dt * 4.5));
 
   grainsRW[i] = g;
 }
 
-// Pass 03: Clear atomic density splat buffer.
+// Clear atomic density splat buffer.
 @compute @workgroup_size(256)
 fn clearSplat(@builtin(global_invocation_id) id: vec3u) {
   let total = u32(cfg.grid.x) * u32(cfg.grid.y) * 4u;
@@ -296,7 +813,7 @@ fn clearSplat(@builtin(global_invocation_id) id: vec3u) {
   atomicStore(&splatAtomic[id.x], 0u);
 }
 
-// Pass 03: Atomic 2D splat of all grains into 320x200 density + height + star + speed grid.
+// Atomic 2D splat of all grains into 320x200 density + height + foreground + speed grid.
 @compute @workgroup_size(128)
 fn splatGrains(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
@@ -337,7 +854,6 @@ fn resolveDensity(@builtin(global_invocation_id) id: vec3u) {
   let w = i32(dims.x);
   let h = i32(dims.y);
   var acc = vec4f(0.0);
-  // Smooth 3x3 Gaussian tent filter eliminates grid aliasing.
   for (var dy = -1; dy <= 1; dy++) {
     let wy = select(1.0, 2.0, dy == 0);
     for (var dx = -1; dx <= 1; dx++) {
@@ -346,7 +862,6 @@ fn resolveDensity(@builtin(global_invocation_id) id: vec3u) {
     }
   }
   acc /= 16.0;
-  // Normalize density relative to active particle count so lighting stays balanced at 260k..1M grains.
   let countScale = 262144.0 / max(cfg.time.z, 32000.0);
   let rawD = acc.x * (countScale / 920.0);
   let density = clamp(log2(1.0 + rawD * 1.25) * 0.55, 0.0, 1.65);
@@ -372,7 +887,7 @@ fn downsampleDensity(@builtin(global_invocation_id) id: vec3u) {
   textureStore(outTex, id.xy, s);
 }
 
-// Passes 04 & 05: Volumetric Beer-Lambert self-shadowing + multi-scale AO + warm single scattering + 2.5D relief normal.
+// Volumetric Beer-Lambert self-shadowing + multi-scale AO + warm single scattering + 2.5D relief normal.
 @compute @workgroup_size(8, 8)
 fn computeLighting(@builtin(global_invocation_id) id: vec3u) {
   let dims = textureDimensions(outTex);
@@ -385,7 +900,6 @@ fn computeLighting(@builtin(global_invocation_id) id: vec3u) {
   let d2 = textureSampleLevel(tex2, linSampler, uv, 0);
   let d3 = textureSampleLevel(tex3, linSampler, uv, 0);
 
-  // 2.5D sculptural relief normal from density + height gradient (Pass 02).
   let hL = textureSampleLevel(tex0, linSampler, uv - vec2f(texel.x * 2.0, 0.0), 0);
   let hR = textureSampleLevel(tex0, linSampler, uv + vec2f(texel.x * 2.0, 0.0), 0);
   let hT = textureSampleLevel(tex0, linSampler, uv - vec2f(0.0, texel.y * 2.0), 0);
@@ -396,15 +910,12 @@ fn computeLighting(@builtin(global_invocation_id) id: vec3u) {
   );
   let normal = normalize(vec3f(-grad * 4.4, 1.0));
 
-  // Directional/point light vector toward Sillage's movable sun.
   let lightUv = cfg.optics.xy;
   let toLightUv = lightUv - uv;
   let lightDist = max(length(toLightUv * vec2f(1.6, 1.0)), 0.08);
   let lightDir2D = normalize(toLightUv * vec2f(1.6, 1.0));
   let lightDir3D = normalize(vec3f(lightDir2D * 0.72, 0.69));
 
-  // 20-step 2.5D height-aware Beer-Lambert volumetric self-shadow raymarch (Pass 04).
-  // Progressively expanding steps: fine resolution near crevices, long reach across the star-to-halo gap!
   let dirUv = lightDir2D / vec2f(1.6, 1.0);
   let jitter = fract(52.9829189 * fract(dot(vec2f(id.xy), vec2f(0.06711056, 0.00583715))));
   let currZ = d0.y;
@@ -419,7 +930,6 @@ fn computeLighting(@builtin(global_invocation_id) id: vec3u) {
       textureSampleLevel(tex0, linSampler, sampleUv, 0),
       s <= 7u
     );
-    // Elevated ridges catch direct light while casting dramatic 2.5D shadows onto valleys & far halo!
     let rayZ = currZ + dist * 0.62;
     let heightGate = 0.24 + 0.76 * smoothstep(-0.22, 0.14, samp.y - rayZ);
     let stepWeight = 0.075 + 0.14 * u;
@@ -427,15 +937,12 @@ fn computeLighting(@builtin(global_invocation_id) id: vec3u) {
   }
   let shadowTrans = clamp(exp(-tau * 1.32), 0.06, 1.0);
 
-  // Multi-scale ambient occlusion (Pass 05): deep pockets darken into velvety obsidian-plum.
   let multiRho = d0.x * 0.22 + d1.x * 0.34 + d2.x * 0.26 + d3.x * 0.18;
   let ao = clamp(exp(-multiRho * 0.62 * cfg.optics.z), 0.20, 1.0);
 
-  // Warm single scattering (Beer-Powder curve): translucent rims & wispy filaments glow warm ruby-rose.
   let powder = 1.0 - exp(-d0.x * 2.6);
   let scatter = shadowTrans * (0.28 + 0.72 * powder) * exp(-tau * 0.35) + exp(-tau * 0.52) * 0.34 * (1.0 - ao);
 
-  // Directional sculptural key light + subtle ridge sheen.
   let ndotl = clamp(dot(normal, lightDir3D) * 0.72 + 0.28, 0.0, 1.0);
   let halfVec = normalize(lightDir3D + vec3f(0.0, 0.0, 1.0));
   let spec = pow(max(0.0, dot(normal, halfVec)), 16.0) * shadowTrans * smoothstep(0.15, 0.75, d0.x);
@@ -452,13 +959,13 @@ fn spectrum(phase: f32) -> vec3f {
 
 struct VSOut {
   @builtin(position) pos: vec4f,
-  @location(0) local: vec2f, // x along capsule [-halfLen-r, +halfLen+r] normalized, y across [-1, 1]
-  @location(1) halfSpan: f32, // half segment length in units of radius
+  @location(0) local: vec2f,
+  @location(1) halfSpan: f32,
   @location(2) color: vec4f,
   @location(3) softness: f32,
 }
 
-// Passes 06 & 07: Analytic swept-disc motion blur + macro depth-of-field bokeh.
+// Analytic swept-disc motion blur + macro depth-of-field bokeh + optional logo RGBA tint.
 @vertex
 fn spriteSwarm(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) i: u32) -> VSOut {
   let g = grainsRO[i];
@@ -471,15 +978,14 @@ fn spriteSwarm(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) i: u32
   let aspect = cfg.view.x / cfg.view.y;
   let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
 
-  // Sample volumetric lighting & density at grain position.
-  let lit = textureSampleLevel(tex0, linSampler, clamp(g.pos, vec2f(0.0), vec2f(1.0)), 0);
-  let dens = textureSampleLevel(tex1, linSampler, clamp(g.pos, vec2f(0.0), vec2f(1.0)), 0);
+  let clampedPos = clamp(g.pos, vec2f(0.0), vec2f(1.0));
+  let lit = textureSampleLevel(tex0, linSampler, clampedPos, 0);
+  let dens = textureSampleLevel(tex1, linSampler, clampedPos, 0);
   let direct = lit.x;
   let ao = lit.y;
   let scatter = lit.z;
   let spec = lit.w;
 
-  // Compute swept-disc motion streak in pixels (Pass 06).
   let velPx = g.vel * cfg.view.xy / scale * (0.024 * cfg.view.w);
   let speedPx = length(velPx);
   let maxStretch = cfg.view.z * 9.5;
@@ -487,7 +993,6 @@ fn spriteSwarm(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) i: u32
   let axis = select(vec2f(1.0, 0.0), velPx / max(speedPx, 1e-5), speedPx > 0.01);
   let perp = vec2f(-axis.y, axis.x);
 
-  // Shallow macro depth-of-field (Pass 07): crisp hair-fine velvet core, dreamy bokeh on outer wisps & ejected sparks.
   let focusZ = 0.56;
   let isOuter = g.role > 2.5;
   let rawCoc = abs(g.depth - focusZ) * cfg.optics.w;
@@ -501,35 +1006,47 @@ fn spriteSwarm(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) i: u32
   let pxUv = g.pos + offsetPx * scale / cfg.view.xy;
   let ndc = (pxUv - 0.5) * vec2f(2.0, -2.0) / scale;
 
-  // Houdini crimson-velvet & warm subsurface palette shading driven by real 2.5D self-shadow, AO & scatter!
   let hGrain = hash(i * 59u + 7u);
   let phaseBase = cfg.style.y;
-  let shadowCol = spectrum(phaseBase + 0.03 + 0.05 * hGrain) * 0.34;
-  let bodyCol = spectrum(phaseBase + 0.20 + 0.14 * hGrain + 0.04 * select(0.0, 1.0, g.role >= 1.5));
-  let scatterCol = spectrum(phaseBase + 0.44 + 0.12 * hGrain);
-  let hiCol = mix(spectrum(phaseBase + 0.68), vec3f(1.0, 0.88, 0.84), 0.35);
+  var shadowCol = spectrum(phaseBase + 0.03 + 0.05 * hGrain) * 0.34;
+  var bodyCol = spectrum(phaseBase + 0.20 + 0.14 * hGrain + 0.04 * select(0.0, 1.0, g.role >= 1.5));
+  var scatterCol = spectrum(phaseBase + 0.44 + 0.12 * hGrain);
+  var hiCol = mix(spectrum(phaseBase + 0.68), vec3f(1.0, 0.88, 0.84), 0.35);
+
+  // Sample logo RGBA tint texture (tex2) when active, mixing in linear space before volumetric lighting
+  // so real 2.5D self-shadowing, AO, scatter, and highlights remain completely intact.
+  let tintUv = clamp(select(toUv(g.home), clampedPos, cfg.morph.y < 0.99), vec2f(0.002), vec2f(0.998));
+  let logoSamp = textureSampleLevel(tex2, linSampler, tintUv, 0);
+  if (cfg.shapeOpt.y > 0.5 && cfg.shapeOpt.w > 0.001 && !isOuter) {
+    let logoLin = pow(max(logoSamp.rgb, vec3f(1e-6)), vec3f(2.2));
+    let mixW = clamp(cfg.shapeOpt.w, 0.0, 1.0) * smoothstep(0.04, 0.32, logoSamp.a);
+    bodyCol = mix(bodyCol, logoLin, mixW);
+    shadowCol = mix(shadowCol, logoLin * 0.24, mixW);
+    scatterCol = mix(scatterCol, mix(logoLin * 1.15, vec3f(1.0), 0.16), mixW * 0.85);
+    hiCol = mix(hiCol, mix(logoLin, vec3f(1.0), 0.65), mixW * 0.60);
+  }
 
   let velNorm = smoothstep(0.06, 0.85, length(g.vel * vec2f(1.6, 1.0)));
-  // Rich obsidian-plum crevices, saturated ruby velvet body, luminous rose-coral scatter, sculpted ridge highlight.
   var col = shadowCol * (0.42 + 0.58 * ao);
   col += bodyCol * (0.24 * ao + 0.92 * direct * (0.38 + 0.62 * ao));
   col += scatterCol * (0.52 * scatter * (0.38 + 0.62 * velNorm));
   col += hiCol * (0.58 * spec + 0.32 * velNorm * direct);
 
-  // Star 4-ridge sculptural luminescence & delicate outer spark embers.
+  let shapeId = i32(cfg.morph.x + 0.5);
   if (g.role < 1.5) {
-    let q = toPhys(g.pos);
-    let relief = starRelief(q, cfg.physics.x);
+    var relief = clamp(g.depth, 0.0, 1.0);
+    if (shapeId == 0) {
+      let q = toPhys(g.pos);
+      relief = starRelief(q, cfg.physics.x);
+    }
     col = col * (0.85 + 0.45 * relief) + bodyCol * (0.28 * relief * direct) + hiCol * (0.24 * relief * relief * (0.35 + 0.65 * direct));
   } else if (isOuter) {
     col = mix(col, scatterCol * 1.15 + hiCol * 0.25, 0.45 + 0.35 * velNorm);
   }
 
-  // Apply saturation & exposure.
   let lum = dot(col, vec3f(0.24, 0.57, 0.19));
   col = max(mix(vec3f(lum), col, cfg.style.z) * cfg.style.w, vec3f(0.0));
 
-  // Energy conservation across motion stretch AND bokeh blur!
   let dofAtten = 1.0 / (1.0 + coc * coc * 1.15);
   let stretchAtten = 1.0 / (1.0 + halfSpan * 0.48);
   let densBoost = mix(0.88, 1.12, smoothstep(0.0, 1.2, dens.x));
@@ -543,7 +1060,6 @@ fn spriteSwarm(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) i: u32
 
 @fragment
 fn paintSwarm(s: VSOut) -> @location(0) vec4f {
-  // Exact analytic capsule SDF for swept disc!
   let cx = clamp(s.local.x, -s.halfSpan, s.halfSpan);
   let d = length(vec2f(s.local.x - cx, s.local.y));
   let edge = 1.0 - smoothstep(1.0 - s.softness, 1.0, d);
@@ -553,13 +1069,64 @@ fn paintSwarm(s: VSOut) -> @location(0) vec4f {
 }
 `;
 
+function resolveShapeId(rawShape) {
+  if (typeof rawShape === "number" && Number.isFinite(rawShape)) {
+    return Math.max(0, Math.min(6, Math.round(rawShape)));
+  }
+  return SHAPE_IDS[rawShape] ?? 0;
+}
+
+function resolveShapeParam(shapeId, rawParam) {
+  if (shapeId === 1) {
+    // Torus tube thickness fraction in [0.16, 0.54]
+    const p = rawParam == null ? 0.45 : Number(rawParam);
+    if (!Number.isFinite(p)) return 0.33;
+    return p > 1.0 ? Math.max(0.16, Math.min(0.54, p * 0.1)) : (0.16 + 0.38 * Math.max(0, Math.min(1, p)));
+  }
+  if (shapeId === 2) {
+    // Galaxy spiral arm count in 2..5
+    if (rawParam == null) return 3;
+    const p = Number(rawParam);
+    if (!Number.isFinite(p)) return 3;
+    return p <= 1.0 ? Math.round(2 + 3 * Math.max(0, p)) : Math.max(2, Math.min(5, Math.round(p)));
+  }
+  if (shapeId === 3) {
+    // Polar Rose petal count k in 3..7
+    if (rawParam == null) return 5;
+    const p = Number(rawParam);
+    if (!Number.isFinite(p)) return 5;
+    return p <= 1.0 ? Math.round(3 + 4 * Math.max(0, p)) : Math.max(3, Math.min(7, Math.round(p)));
+  }
+  return rawParam == null ? 0.5 : Number(rawParam) || 0.5;
+}
+
 export async function makeSwarm(device, format) {
-  const module = device.createShaderModule({ label: "Essaim 2.5D SDF", code: swarmShader });
+  const module = device.createShaderModule({ label: "Essaim 2.5D Universel", code: swarmShader });
   const diag = await module.getCompilationInfo();
   const errs = diag.messages.filter(m => m.type === "error");
   if (errs.length) throw Error("swarm.wgsl: " + errs.map(e => e.lineNum + " · " + e.message).join("\n"));
 
-  const [advancePipe, clearPipe, splatPipe, resolvePipe, downPipe, lightPipe, renderPipe] = await Promise.all([
+  const [
+    buildGeoPipe,
+    sampleCdfPipe,
+    webcamPdfPipe,
+    scanRowsPipe,
+    scanMarginalPipe,
+    sampleCamCdfPipe,
+    advancePipe,
+    clearPipe,
+    splatPipe,
+    resolvePipe,
+    downPipe,
+    lightPipe,
+    renderPipe
+  ] = await Promise.all([
+    device.createComputePipelineAsync({ label: "buildGeoGoals", layout: "auto", compute: { module, entryPoint: "buildGeoGoals" } }),
+    device.createComputePipelineAsync({ label: "sampleCdfGoals", layout: "auto", compute: { module, entryPoint: "sampleCdfGoals" } }),
+    device.createComputePipelineAsync({ label: "webcamPdf", layout: "auto", compute: { module, entryPoint: "webcamPdf" } }),
+    device.createComputePipelineAsync({ label: "scanRowsCdf", layout: "auto", compute: { module, entryPoint: "scanRowsCdf" } }),
+    device.createComputePipelineAsync({ label: "scanMarginalCdf", layout: "auto", compute: { module, entryPoint: "scanMarginalCdf" } }),
+    device.createComputePipelineAsync({ label: "sampleCamCdfGoals", layout: "auto", compute: { module, entryPoint: "sampleCamCdfGoals" } }),
     device.createComputePipelineAsync({ label: "advanceSwarm", layout: "auto", compute: { module, entryPoint: "advanceSwarm" } }),
     device.createComputePipelineAsync({ label: "clearSplat", layout: "auto", compute: { module, entryPoint: "clearSplat" } }),
     device.createComputePipelineAsync({ label: "splatGrains", layout: "auto", compute: { module, entryPoint: "splatGrains" } }),
@@ -584,11 +1151,21 @@ export async function makeSwarm(device, format) {
     })
   ]);
 
-  const paramBuf = device.createBuffer({ size: 224, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const paramData = new Float32Array(56);
+  const paramBuf = device.createBuffer({ size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const paramData = new Float32Array(64);
   const sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 
-  // Fixed 320x200 density/lighting pyramid (tiny VRAM footprint ~2.5 MB total!).
+  // 1x1 dummy white texture bound to tex2 when logo tint is inactive.
+  const dummyWhiteTex = device.createTexture({
+    label: "swarmDummyWhite",
+    size: [1, 1],
+    format: "rgba8unorm",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  device.queue.writeTexture({ texture: dummyWhiteTex }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1]);
+  const dummyWhiteView = dummyWhiteTex.createView();
+
+  // Fixed 320x200 density/lighting pyramid (~2.5 MB total).
   const splatBuf = device.createBuffer({
     label: "swarmSplatAtomic",
     size: SPLAT_W * SPLAT_H * 4 * 4,
@@ -656,21 +1233,133 @@ export async function makeSwarm(device, format) {
     ]
   });
 
+  // Lazily allocated per-grain buffers (allocated only when swarm is active).
   let grainBuf = null;
+  let goalBuf = null;
   let capacity = 0;
   let activeCount = 0;
   let initialized = false;
+  let buildGeoBg = null;
   let splatBg = null;
-  let renderBg = null;
+  let renderBgPlain = null;
+  let renderBgTint = null;
+  let useTintBg = false;
   let advanceBgs = new WeakMap();
+
+  // Lazily allocated CPU-shape CDF buffers (320x200, Text & Logo modes).
+  let cdfRowBuf = null;
+  let cdfColBuf = null;
+  let cdfReliefBuf = null;
+  let sampleCdfBg = null;
+  let tintTex = null;
+  let tintView = null;
+
+  // Lazily allocated 100% GPU Webcam CDF resources (160x100, Webcam mode).
+  let camPdfBuf = null;
+  let camColCdfBuf = null;
+  let camRowSumsBuf = null;
+  let camRowCdfBuf = null;
+  let camReliefBuf = null;
+  let camEmaTex = null;
+  let camEmaViews = null;
+  let camEmaIdx = 0;
+  let scanRowsBg = null;
+  let scanMarginalBg = null;
+  let sampleCamCdfBg = null;
+  let webcamPdfBgs = new WeakMap();
+
+  // Shape & morph state.
+  let currentShapeId = -1;
+  let morphProgress = 1.0;
+  let lastGeoKey = "";
+  let lastShapeParam = NaN;
+  let lastTextKey = "";
+  let textShapeCache = null;
+  let uploadedCdfVersion = -1;
+  let logoSource = null;
+  let logoMaskMode = "auto";
+  let logoShape = null;
+  let logoDirty = false;
+  let camHasValidGoals = false;
+
+  function rebuildRenderBgs() {
+    if (!grainBuf) return;
+    renderBgPlain = device.createBindGroup({
+      layout: renderPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramBuf } },
+        { binding: 2, resource: sampler },
+        { binding: 4, resource: { buffer: grainBuf } },
+        { binding: 8, resource: lightView },
+        { binding: 9, resource: densityViews[0] },
+        { binding: 10, resource: dummyWhiteView }
+      ]
+    });
+    if (tintView) {
+      renderBgTint = device.createBindGroup({
+        layout: renderPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramBuf } },
+          { binding: 2, resource: sampler },
+          { binding: 4, resource: { buffer: grainBuf } },
+          { binding: 8, resource: lightView },
+          { binding: 9, resource: densityViews[0] },
+          { binding: 10, resource: tintView }
+        ]
+      });
+    } else {
+      renderBgTint = null;
+    }
+  }
+
+  function rebuildCdfBindGroups() {
+    if (goalBuf && cdfRowBuf) {
+      sampleCdfBg = device.createBindGroup({
+        layout: sampleCdfPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramBuf } },
+          { binding: 12, resource: { buffer: goalBuf } },
+          { binding: 14, resource: { buffer: cdfRowBuf } },
+          { binding: 15, resource: { buffer: cdfColBuf } },
+          { binding: 16, resource: { buffer: cdfReliefBuf } }
+        ]
+      });
+    }
+    if (goalBuf && camRowCdfBuf) {
+      sampleCamCdfBg = device.createBindGroup({
+        layout: sampleCamCdfPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramBuf } },
+          { binding: 12, resource: { buffer: goalBuf } },
+          { binding: 14, resource: { buffer: camRowCdfBuf } },
+          { binding: 15, resource: { buffer: camColCdfBuf } },
+          { binding: 16, resource: { buffer: camReliefBuf } }
+        ]
+      });
+    }
+  }
 
   function ensureCapacity(count) {
     if (grainBuf && count <= capacity) return false;
+    grainBuf?.destroy();
+    goalBuf?.destroy();
     capacity = count > 524288 ? maxSwarmGrains : 524288;
     grainBuf = device.createBuffer({
       label: "swarmGrains",
       size: capacity * 32,
       usage: GPUBufferUsage.STORAGE
+    });
+    goalBuf = device.createBuffer({
+      label: "swarmGoals",
+      size: capacity * 16,
+      usage: GPUBufferUsage.STORAGE
+    });
+    buildGeoBg = device.createBindGroup({
+      layout: buildGeoPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramBuf } },
+        { binding: 12, resource: { buffer: goalBuf } }
+      ]
     });
     splatBg = device.createBindGroup({
       layout: splatPipe.getBindGroupLayout(0),
@@ -680,22 +1369,138 @@ export async function makeSwarm(device, format) {
         { binding: 5, resource: { buffer: splatBuf } }
       ]
     });
-    renderBg = device.createBindGroup({
-      layout: renderPipe.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: paramBuf } },
-        { binding: 2, resource: sampler },
-        { binding: 4, resource: { buffer: grainBuf } },
-        { binding: 8, resource: lightView },
-        { binding: 9, resource: densityViews[0] }
-      ]
-    });
+    rebuildRenderBgs();
+    rebuildCdfBindGroups();
     advanceBgs = new WeakMap();
     initialized = false;
     return true;
   }
 
-  function update(pass, velocityView, config, dt, time, reset, canvas, colors) {
+  function ensureCpuCdfResources() {
+    if (cdfRowBuf) return;
+    cdfRowBuf = device.createBuffer({
+      label: "swarmCdfRow",
+      size: SHAPE_H * 4,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+    });
+    cdfColBuf = device.createBuffer({
+      label: "swarmCdfCol",
+      size: SHAPE_W * SHAPE_H * 4,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+    });
+    cdfReliefBuf = device.createBuffer({
+      label: "swarmCdfRelief",
+      size: SHAPE_W * SHAPE_H * 4,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+    });
+    rebuildCdfBindGroups();
+  }
+
+  function ensureTintTexture() {
+    if (tintTex) return;
+    tintTex = device.createTexture({
+      label: "swarmLogoTint",
+      size: [SHAPE_W, SHAPE_H],
+      format: "rgba8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+    });
+    tintView = tintTex.createView();
+    rebuildRenderBgs();
+  }
+
+  function uploadCpuShape(shape) {
+    ensureCpuCdfResources();
+    device.queue.writeBuffer(cdfRowBuf, 0, shape.rowCdf);
+    device.queue.writeBuffer(cdfColBuf, 0, shape.colCdf);
+    device.queue.writeBuffer(cdfReliefBuf, 0, shape.reliefData);
+    if (shape.tintRgba) {
+      ensureTintTexture();
+      device.queue.writeTexture(
+        { texture: tintTex },
+        shape.tintRgba,
+        { bytesPerRow: SHAPE_W * 4 },
+        [SHAPE_W, SHAPE_H]
+      );
+    }
+    uploadedCdfVersion = shape.version;
+  }
+
+  function ensureCamCdfResources() {
+    if (camPdfBuf) return;
+    const cellBytes = CAM_W * CAM_H * 4;
+    camPdfBuf = device.createBuffer({ label: "swarmCamPdf", size: cellBytes, usage: GPUBufferUsage.STORAGE });
+    camColCdfBuf = device.createBuffer({ label: "swarmCamColCdf", size: cellBytes, usage: GPUBufferUsage.STORAGE });
+    camReliefBuf = device.createBuffer({ label: "swarmCamRelief", size: cellBytes, usage: GPUBufferUsage.STORAGE });
+    camRowSumsBuf = device.createBuffer({ label: "swarmCamRowSums", size: CAM_H * 4, usage: GPUBufferUsage.STORAGE });
+    camRowCdfBuf = device.createBuffer({ label: "swarmCamRowCdf", size: CAM_H * 4, usage: GPUBufferUsage.STORAGE });
+
+    camEmaTex = [0, 1].map(idx =>
+      device.createTexture({
+        label: `swarmCamEma${idx}`,
+        size: [CAM_W, CAM_H],
+        format: "rgba16float",
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+      })
+    );
+    camEmaViews = camEmaTex.map(t => t.createView());
+    camEmaIdx = 0;
+
+    scanRowsBg = device.createBindGroup({
+      layout: scanRowsPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 15, resource: { buffer: camPdfBuf } },
+        { binding: 17, resource: { buffer: camColCdfBuf } },
+        { binding: 19, resource: { buffer: camRowSumsBuf } }
+      ]
+    });
+    scanMarginalBg = device.createBindGroup({
+      layout: scanMarginalPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 14, resource: { buffer: camRowSumsBuf } },
+        { binding: 19, resource: { buffer: camRowCdfBuf } }
+      ]
+    });
+    webcamPdfBgs = new WeakMap();
+    rebuildCdfBindGroups();
+  }
+
+  function getWebcamPdfBg(camView, dstIdx) {
+    let pair = webcamPdfBgs.get(camView);
+    if (!pair) {
+      pair = [0, 1].map(idx =>
+        device.createBindGroup({
+          layout: webcamPdfPipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: paramBuf } },
+            { binding: 2, resource: sampler },
+            { binding: 7, resource: camEmaViews[idx] },
+            { binding: 8, resource: camView },
+            { binding: 9, resource: camEmaViews[1 - idx] },
+            { binding: 17, resource: { buffer: camPdfBuf } },
+            { binding: 18, resource: { buffer: camReliefBuf } }
+          ]
+        })
+      );
+      webcamPdfBgs.set(camView, pair);
+    }
+    return pair[dstIdx];
+  }
+
+  function setLogo(source, maskMode = "auto") {
+    if (!source) {
+      logoSource = null;
+      logoShape = null;
+      logoDirty = true;
+      return null;
+    }
+    logoSource = source;
+    logoMaskMode = maskMode || "auto";
+    logoShape = buildLogoShape(source, logoMaskMode);
+    logoDirty = true;
+    return logoShape;
+  }
+
+  function update(pass, velocityView, config, dt, time, reset, canvas, colors, camView = null, camFresh = false) {
     const enabled = !!config.swarm;
     if (!enabled) {
       activeCount = 0;
@@ -724,16 +1529,160 @@ export async function makeSwarm(device, format) {
     const saturation = config.saturation ?? 1.05;
     const exposure = config.exposure ?? 1.05;
 
+    const shapeId = resolveShapeId(config.swarmShape ?? "star");
+    const shapeParam = resolveShapeParam(shapeId, config.swarmShapeParam);
+    const morphSpeed = Math.max(0.15, config.swarmMorphSpeed ?? 1.0);
+    const camThreshold = Math.max(0.02, Math.min(0.95, config.swarmCamThreshold ?? 0.25));
+    const camEdgeWeight = Math.max(0.0, Math.min(3.0, config.swarmCamEdge ?? 1.0));
+    const logoColorMix = Math.max(0.0, Math.min(1.0, config.swarmLogoColor ?? 0.75));
+
+    const shapeChanged = currentShapeId !== -1 && shapeId !== currentShapeId;
+    let needGeoBuild = false;
+    let needCdfSample = false;
+    let needCamCdf = false;
+    let startMorph = false;
+    let gpuShapeId = shapeId;
+
+    if (shapeId <= 3) {
+      const geoKey = `${shapeId}|${shapeParam.toFixed(4)}|${starRadius.toFixed(4)}|${haloRadius.toFixed(4)}`;
+      if (shouldInit || shapeChanged || geoKey !== lastGeoKey) {
+        needGeoBuild = true;
+        if (!shouldInit && (shapeChanged || (shapeId !== 0 && shapeParam !== lastShapeParam))) {
+          startMorph = true;
+        }
+        lastGeoKey = geoKey;
+        lastShapeParam = shapeParam;
+      }
+    } else if (shapeId === 4) {
+      // Live Text (CPU EDT + separable 2D CDF)
+      const textStr = ((config.swarmText ?? "SILLAGE") + "").trim().slice(0, 20) || "SILLAGE";
+      const fontStyle = config.swarmFont ?? config.swarmTextFont ?? "sans";
+      const textKey = `${textStr}|${fontStyle}`;
+      let textRebuilt = false;
+      if (textKey !== lastTextKey || !textShapeCache) {
+        textShapeCache = buildTextShape(textStr, fontStyle);
+        lastTextKey = textKey;
+        textRebuilt = true;
+      }
+      if (uploadedCdfVersion !== textShapeCache.version) {
+        uploadCpuShape(textShapeCache);
+        textRebuilt = true;
+      }
+      if (shouldInit || shapeChanged || textRebuilt) {
+        needCdfSample = true;
+        if (!shouldInit) startMorph = true;
+      }
+    } else if (shapeId === 5) {
+      // SVG / PNG Logo (CPU EDT + CDF + optional RGBA tint)
+      const requestedMask = config.swarmLogoMask ?? "auto";
+      if (logoSource && requestedMask !== logoMaskMode) {
+        logoMaskMode = requestedMask;
+        logoShape = buildLogoShape(logoSource, logoMaskMode);
+        logoDirty = true;
+      }
+      let activeShape = logoShape;
+      if (!activeShape) {
+        // Graceful fallback before the user drops a logo image
+        if (!textShapeCache) {
+          textShapeCache = buildTextShape("SILLAGE", "sans");
+          lastTextKey = "SILLAGE|sans";
+        }
+        activeShape = textShapeCache;
+      }
+      let shapeUploaded = false;
+      if (logoDirty || uploadedCdfVersion !== activeShape.version) {
+        uploadCpuShape(activeShape);
+        logoDirty = false;
+        shapeUploaded = true;
+      }
+      if (shouldInit || shapeChanged || shapeUploaded) {
+        needCdfSample = true;
+        if (!shouldInit) startMorph = true;
+      }
+    } else if (shapeId === 6) {
+      // 100% GPU Live Webcam Silhouette CDF (160x100)
+      if (camView) {
+        ensureCamCdfResources();
+        if (camFresh || shouldInit || shapeChanged || !camHasValidGoals) {
+          needCamCdf = true;
+          camHasValidGoals = true;
+        }
+        if (!shouldInit && shapeChanged) {
+          startMorph = true;
+        }
+      } else {
+        // Camera not active yet: gracefully keep/seed star goals without running webcam kernels
+        gpuShapeId = 0;
+        if (shouldInit || shapeChanged) {
+          needGeoBuild = true;
+          if (!shouldInit && shapeChanged) startMorph = true;
+        }
+      }
+    }
+
+    currentShapeId = shapeId;
+
+    // Manage staggered morph progress & mid-morph interruption capture.
+    let initFlag = 0;
+    if (shouldInit) {
+      morphProgress = 1.0;
+      initFlag = 1;
+    } else if (startMorph) {
+      if (morphProgress < 0.999) {
+        initFlag = 2;
+      }
+      morphProgress = 0.0;
+    }
+    if (dt > 0 && morphProgress < 1.0) {
+      morphProgress = Math.min(1.0, morphProgress + dt * 0.85 * morphSpeed);
+    }
+
+    const hasTintTex = shapeId === 5 && logoShape && logoShape.tintRgba && tintView ? 1 : 0;
+    useTintBg = hasTintTex === 1 && !!renderBgTint;
+
     paramData.set([
-      dt, time, count, shouldInit ? 1 : 0,
+      dt, time, count, initFlag,
       canvas.width, canvas.height, grainRadius, motionBlur,
       starRadius, haloRadius, elasticity, coupling,
       sunX, sunY, shadowStrength, dofStrength,
       opacity, phase, saturation, exposure,
-      SPLAT_W, SPLAT_H, 1.6, 0
+      SPLAT_W, SPLAT_H, 1.6, camEdgeWeight
     ]);
     paramData.set(colors, 24);
+    paramData.set([
+      gpuShapeId, morphProgress, morphSpeed, shapeParam,
+      1, hasTintTex, camThreshold, logoColorMix
+    ], 56);
     device.queue.writeBuffer(paramBuf, 0, paramData);
+
+    // 0. Rebuild goalBuf ONLY when shape/param/text/logo changes or fresh webcam frame arrives.
+    if (needGeoBuild) {
+      pass.setPipeline(buildGeoPipe);
+      pass.setBindGroup(0, buildGeoBg);
+      pass.dispatchWorkgroups(Math.ceil(count / 128));
+    } else if (needCdfSample && sampleCdfBg) {
+      pass.setPipeline(sampleCdfPipe);
+      pass.setBindGroup(0, sampleCdfBg);
+      pass.dispatchWorkgroups(Math.ceil(count / 128));
+    } else if (needCamCdf && camView && sampleCamCdfBg) {
+      const dstEma = camEmaIdx;
+      camEmaIdx = 1 - camEmaIdx;
+      pass.setPipeline(webcamPdfPipe);
+      pass.setBindGroup(0, getWebcamPdfBg(camView, dstEma));
+      pass.dispatchWorkgroups(Math.ceil(CAM_W / 8), Math.ceil(CAM_H / 8));
+
+      pass.setPipeline(scanRowsPipe);
+      pass.setBindGroup(0, scanRowsBg);
+      pass.dispatchWorkgroups(CAM_H);
+
+      pass.setPipeline(scanMarginalPipe);
+      pass.setBindGroup(0, scanMarginalBg);
+      pass.dispatchWorkgroups(1);
+
+      pass.setPipeline(sampleCamCdfPipe);
+      pass.setBindGroup(0, sampleCamCdfBg);
+      pass.dispatchWorkgroups(Math.ceil(count / 128));
+    }
 
     if (!advanceBgs.has(velocityView)) {
       advanceBgs.set(velocityView, device.createBindGroup({
@@ -742,12 +1691,13 @@ export async function makeSwarm(device, format) {
           { binding: 0, resource: { buffer: paramBuf } },
           { binding: 1, resource: velocityView },
           { binding: 2, resource: sampler },
-          { binding: 3, resource: { buffer: grainBuf } }
+          { binding: 3, resource: { buffer: grainBuf } },
+          { binding: 13, resource: { buffer: goalBuf } }
         ]
       }));
     }
 
-    // 1. Advance 512k grains (or seed Star + Halo on init)
+    // 1. Advance grains (or seed directly from goalBuf on init)
     if (shouldInit || dt > 0) {
       pass.setPipeline(advancePipe);
       pass.setBindGroup(0, advanceBgs.get(velocityView));
@@ -783,11 +1733,12 @@ export async function makeSwarm(device, format) {
   }
 
   function draw(pass) {
-    if (!activeCount || !renderBg) return;
+    const bg = useTintBg ? renderBgTint : renderBgPlain;
+    if (!activeCount || !bg) return;
     pass.setPipeline(renderPipe);
-    pass.setBindGroup(0, renderBg);
+    pass.setBindGroup(0, bg);
     pass.draw(6, activeCount);
   }
 
-  return { update, draw, isActive: () => activeCount > 0 };
+  return { update, draw, isActive: () => activeCount > 0, setLogo };
 }

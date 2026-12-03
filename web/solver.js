@@ -3,6 +3,10 @@ import {makeSwarm} from "./swarm.js";
 import {makeObstacles, obstaclePlacement} from "./obstacles.js";
 import {makePressureSolver} from "./pressure.js";
 import {makeStrokeList, maxStrokes} from "./strokes.js";
+import {makeReactionDiffusion} from "./reaction-diffusion.js";
+import {makePhysarum} from "./physarum.js";
+import {makeMpm} from "./mpm.js";
+import {makePetals} from "./petals.js";
 
 const opticsQuality={eco:{width:320,levels:4,samples:24},standard:{width:640,levels:5,samples:48},ultra:{width:960,levels:6,samples:64}};
 export const qualityProfiles = {
@@ -25,7 +29,10 @@ export const palettes = {
   orb:["#0f7a4c","#2fe0a0","#3fd6d0","#3a78e0","#6a3fd8","#d24ab8","#e8743a","#f2c46a"],
   tide:["#3fd8ff","#1f8cf0","#2f5ce0","#5a4fe0","#c04fd0","#ff6a5a","#ff9a3c","#ffd166"],
   // Crimson velvet volumetric swarm: obsidian-plum crevices, ruby midtones, peach-rose scatter, ivory highlights.
-  crimson:["#12030d","#520724","#a61142","#e22f68","#ff6e94","#ffa17c","#ffd4c0","#fff4ee"]
+  crimson:["#12030d","#520724","#a61142","#e22f68","#ff6e94","#ffa17c","#ffd4c0","#fff4ee"],
+  mercury:["#090b10","#222834","#525e73","#8f9db3","#cfd8e6","#eef3fa","#c2ccd9","#2e3645"],
+  magma:["#060103","#2b0408","#7a0e0e","#d6320c","#ff7b14","#ffcf48","#fff3c4","#240709"],
+  slime:["#030908","#092922","#12664f","#22b886","#6df2b0","#d8ff99","#f7ffe0","#0a221d"]
 };
 export const scenePalettes = ["mineral","boreal","ember","aero"];
 
@@ -51,7 +58,13 @@ const kernels = {
   advectColour:[0,1,2,3,4,5,6,7,8],
   seedColour:[0,3,5,6,7],
   cameraFlow:[0,2,3,5,6],
-  display:[0,1,2,3,4,6,7],
+  seedLicNoise:[5],
+  ferroHeight:[0,1,2,5,6,7,8],
+  advectReactCombust:[0,1,2,3,5,6,7,8],
+  combustBuoyancy:[0,1,2,5,6,7],
+  applyExternalForce:[0,1,5,6,7,9],
+  combustLight:[0,2,5,6,7],
+  display:[0,1,2,3,4,6,7,9],
   prefilterBloom:[0,2,5,6],
   reduceBloom:[2,5,6],
   expandBloom:[0,2,3,5,6],
@@ -97,11 +110,15 @@ export async function makeSolver(canvas, onError) {
           fragment:{module:shader,entryPoint:name==="finishFrameHDR"?"finishFrame":name,targets:[{format:renderTargets[name]??format}]},primitive:{topology:"triangle-list"}})
       : await device.createComputePipelineAsync({label:name,layout:"auto",compute:{module:shader,entryPoint:name}});
   }));
-  const [tracers, swarm, obstacles, pressureSolver] = await Promise.all([
+  const [tracers, swarm, obstacles, pressureSolver, rd, physarum, mpm, petals] = await Promise.all([
     makeTracers(device,"rgba16float"),
     makeSwarm(device,"rgba16float"),
     makeObstacles(device),
-    makePressureSolver(device)
+    makePressureSolver(device),
+    makeReactionDiffusion(device,"rgba16float"),
+    makePhysarum(device,"rgba16float"),
+    makeMpm(device,"rgba16float"),
+    makePetals(device,"rgba16float")
   ]);
 
   // Hardware GPU timestamp-query instrumentation (6 timestamps: pre-pressure, pressure, post-pressure/dye).
@@ -114,7 +131,7 @@ export async function makeSolver(canvas, onError) {
   }
 
   const resources = {
-    settings:{buffer:device.createBuffer({size:576, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})},
+    settings:{buffer:device.createBuffer({size:624, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})},
     strokes:{buffer:device.createBuffer({label:"gestes et éléments",size:maxStrokes*64, usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST})},
     sampler:device.createSampler({minFilter:"linear",magFilter:"linear"})
   };
@@ -128,7 +145,7 @@ export async function makeSolver(canvas, onError) {
   allocate("empty",[1,1]);
   const groups = new Map();
   function bindings(kernel, fields) {
-    const ids = ["settings",fields.v,fields.d,fields.a,fields.p,fields.out,"sampler","solid","strokes"];
+    const ids = ["settings",fields.v,fields.d,fields.a,fields.p,fields.out,"sampler","solid","strokes",fields.x ?? "empty"];
     const key = kernel + "/" + kernels[kernel].map(i=>ids[i]).join("/");
     if (!groups.has(key)) {
       groups.set(key,device.createBindGroup({layout:pipelines[kernel].getBindGroupLayout(0),
@@ -136,16 +153,25 @@ export async function makeSolver(canvas, onError) {
     }
     return groups.get(key);
   }
-  const uniform = new Float32Array(144);
+  const uniform = new Float32Array(156);
   const strokeList = makeStrokeList();
   // Transported colour (c0/c1), an optional photo and the camera flow live beside the ink.
   let colourIdx = 0, colourReady = false, photoPending = false, photoSource = null;
   let cameraFrame = null, cameraIdx = 0, cameraFresh = false;
+  let licReady = false;
+  let combIdx = 0, combReady = false;
   const camSize = [320,200];
   function ensureColour(size) {
     if (colourReady && textures.c0.width === size[0] && textures.c0.height === size[1]) return false;
     for (const name of ["c0","c1"]) { textures[name]?.destroy(); allocate(name,size); }
     groups.clear(); colourReady = true; colourIdx = 0;
+    return true;
+  }
+  function ensureCombustion(size) {
+    if (combReady && textures.comb0.width === size[0] && textures.comb0.height === size[1]) return false;
+    for (const name of ["comb0","comb1"]) { textures[name]?.destroy(); allocate(name,size); }
+    if (!textures.combShadow) allocate("combShadow",[320,200]);
+    groups.clear(); combReady = true; combIdx = 0;
     return true;
   }
   function setPhoto(source) {
@@ -192,6 +218,7 @@ export async function makeSolver(canvas, onError) {
   function historyFields(){
     const fields={ink:"d"+ink,velocity:currentVelocity,pressure:"p0"};
     if(colourReady)fields.colour="c"+colourIdx;
+    if(combReady)fields.comb="comb"+combIdx;
     return fields;
   }
   function historyKey(fields){return Object.keys(fields).map(k=>k+textures[fields[k]].width+"x"+textures[fields[k]].height).join("|");}
@@ -239,7 +266,8 @@ export async function makeSolver(canvas, onError) {
     const quality=config.quality ?? defaultQuality;
     const nextProfile=qualityProfiles[quality];
     const optical=opticsQuality[quality];
-    const artistic=![3,7,8,9,10].includes(config.mode) || !!config.swarm;
+    const schlierenMono=config.mode===12 && ((config.palette ?? "scene")==="scene" || config.palette==="graphite");
+    const artistic=(![3,7,8,9,10].includes(config.mode) && !schlierenMono) || !!config.swarm || !!config.rdEnabled || !!config.physarum || !!config.mpmEnabled || !!config.petalsEnabled;
     configureOutput(!!config.hdr);
     const colourActive=config.mode===10 || config.mode===11;
     const bloom=artistic && config.bloomEnabled!==false ? config.bloom??1 : 0;
@@ -324,19 +352,73 @@ export async function makeSolver(canvas, onError) {
     uniform.set([config.sunX??.50,config.sunY??.27,config.rayOcclusion??1,optical.samples],116);
     uniform.set([tunnel?1:0, inflow, viscosity, schemeId], 120);
     uniform.set([obsType, obsX, obsY, obsSize], 124);
-    uniform.set([obsAngleRad, solidActive?1:0, smokeRake, 0], 128);
+    let causticsTex = "empty";
+    let causticsIsCam = false;
+    if (config.mode === 14) {
+      const cSrc = config.causticsSource ?? 0;
+      const hasPhoto = !!photoSource && !!textures.photo;
+      const hasCam = !!cameraFrame && !!textures["cam" + cameraIdx];
+      if (cSrc === 0) {
+        if (hasPhoto) causticsTex = "photo";
+        else if (hasCam) { causticsTex = "cam" + cameraIdx; causticsIsCam = true; }
+      } else if (cSrc === 1 && hasPhoto) {
+        causticsTex = "photo";
+      } else if (cSrc === 2 && hasCam) {
+        causticsTex = "cam" + cameraIdx; causticsIsCam = true;
+      }
+    }
+    let extraFlag = 0;
+    if (config.mode === 12 && (config.schlierenSource ?? 0) >= 1) extraFlag |= 1;
+    if (config.mode === 14 && causticsIsCam) extraFlag |= 2;
+    if (config.mode === 16) extraFlag |= 4;
+    if (schlierenMono) extraFlag |= 8;
+    if (config.mode === 13 && config.licAnimate !== false) extraFlag |= 16;
+    if (config.mode === 14 && causticsTex !== "empty") extraFlag |= 32;
+    uniform.set([obsAngleRad, solidActive?1:0, smokeRake, extraFlag], 128);
     const strokeCount=strokeList.build(config,time);
     device.queue.writeBuffer(resources.strokes.buffer,0,strokeList.data,0,Math.max(1,strokeCount)*16);
     const camera=cameraFrame && config.camera ? (config.cameraGain??1) : 0;
     uniform.set([strokeCount,colourActive?1:0,config.refraction??.8,config.granulation??.6],132);
     uniform.set([config.toneMap==="agx"?1:0,config.fringe??0,config.hdr&&outputHDR?(config.hdrPeak??2.5):1,camera],136);
     uniform.set([config.wetness??.18,config.edgeDarkening??.7,config.colourPersistence??.25,30*(config.cameraScale??1)],140);
+    const schlierenAngleRad=((config.schlierenAngle??0)*Math.PI)/180;
+    const licLength=quality==="eco"?Math.min(12,config.licSteps??16):(config.licSteps??16);
+    uniform.set([schlierenAngleRad,config.schlierenGain??1.4,licLength,config.licContrast??1.5],144);
+    const matVariant=config.mode===12?(config.schlierenSource??0):config.mode===13?(config.licTint??0):config.mode===14?(config.causticsSource??0):config.mode===15?(config.ferroPreset??0):0;
+    if(config.mode===14){
+      uniform.set([matVariant,config.causticIor??1.33,config.causticDispersion??.65,config.causticGain??1.2],148);
+    }else{
+      uniform.set([matVariant,config.ferroMag??1.2,config.ferroFreq??42,config.ferroRoughness??.14],148);
+    }
+    uniform.set([config.combIgnition??.35,config.combBurnRate??2.2,config.combTempScale??1.2,config.combSoot??1.1],152);
     device.queue.writeBuffer(resources.settings.buffer,0,uniform);
 
+    let needLicSeed = false;
+    if (config.mode === 13 && !licReady) {
+      allocate("licNoise", [512, 512]);
+      groups.clear();
+      licReady = true;
+      needLicSeed = true;
+    }
+    const ferroSize = quality === "eco" ? [320, 200] : [640, 400];
+    if (config.mode === 15) {
+      fitTexture("ferroMap", ferroSize);
+    }
+    const combSize = [Math.min(inkSize[0], 640), Math.min(inkSize[1], 400)];
+    let combAllocated = false;
+    if (config.mode === 16) {
+      combAllocated = ensureCombustion(combSize);
+    }
     const encoder=device.createCommandEncoder();
     const recordTs = hasTimestamps && !readPending && dt > 0;
     if (reset || gridChanged) {
       encoder.beginRenderPass({colorAttachments:[{view:resources.p0,clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]}).end();
+    }
+    if ((reset && combReady) || combAllocated) {
+      combIdx = 0;
+      for (const name of ["comb0","comb1","combShadow"]) {
+        encoder.beginRenderPass({colorAttachments:[{view:resources[name],clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]}).end();
+      }
     }
 
     // Pass 1: Pre-pressure simulation (seeding, velocity advection, viscosity, curl/confinement)
@@ -374,10 +456,11 @@ export async function makeSolver(canvas, onError) {
         }
       }
     }
+    const frameCameraFresh = cameraFresh;
+    cameraFresh = false;
     const flowField=camera>0 && textures.camFlow ? "camFlow" : "empty";
-    if(camera>0 && cameraFresh){
+    if(camera>0 && frameCameraFresh){
       run("cameraFlow",{a:"cam"+cameraIdx,d:"cam"+(1-cameraIdx),out:"camFlow"},camSize);
-      cameraFresh=false;
     }
     const cellLab=config.initial===6;
     if (dt>0 && !cellLab) {
@@ -402,6 +485,23 @@ export async function makeSolver(canvas, onError) {
       }
       run("curlField",{v:velAfterAdv,out:"curl"});
       run("confine",{v:velAfterAdv,a:"curl",out:currentVelocity});
+      if (config.mode === 16 && combReady) {
+        const nextVel = currentVelocity === "v0" ? "v1" : "v0";
+        run("combustBuoyancy", {v: currentVelocity, d: "comb" + combIdx, out: nextVel});
+        currentVelocity = nextVel;
+      }
+      if (physarum.isActive() && (config.physarumAgentToFluid ?? 0) > 0) {
+        const forceView = physarum.getForceView();
+        if (forceView) {
+          if (resources.physarumForce !== forceView) {
+            resources.physarumForce = forceView;
+            groups.clear();
+          }
+          const nextVel = currentVelocity === "v0" ? "v1" : "v0";
+          run("applyExternalForce", {v: currentVelocity, x: "physarumForce", out: nextVel});
+          currentVelocity = nextVel;
+        }
+      }
     }
     compute.end();
 
@@ -464,6 +564,11 @@ export async function makeSolver(canvas, onError) {
         run("advectColour",{v:currentVelocity,d:from,a:"predict",p:"d"+ink,out:to},inkSize);
         colourIdx=1-colourIdx;
       }
+      if(config.mode===16 && combReady){
+        const combSrc="comb"+combIdx, combDst="comb"+(1-combIdx);
+        run("advectReactCombust",{v:currentVelocity,d:combSrc,a:"d"+ink,out:combDst},combSize);
+        combIdx=1-combIdx;
+      }
     }else if(solidChanged && solidActive){
       // Immediately enforce zero normal velocity and clear pigment inside freshly painted obstacles even while paused.
       const vNext = currentVelocity === "v0" ? "v1" : "v0";
@@ -472,9 +577,28 @@ export async function makeSolver(canvas, onError) {
       const src="d"+ink, dst="d"+(1-ink);
       run("clearSolidDye",{d:src,out:dst},inkSize);
       ink=1-ink;
+      if(config.mode===16 && combReady){
+        const combSrc="comb"+combIdx, combDst="comb"+(1-combIdx);
+        run("clearSolidDye",{d:combSrc,out:combDst},combSize);
+        combIdx=1-combIdx;
+      }
     }
-    tracers.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,uniform.subarray(24,56),solidActive,solidChanged);
-    swarm.update(compute,resources[currentVelocity],config,dt,time,reset,canvas,uniform.subarray(24,56));
+    if(needLicSeed){
+      run("seedLicNoise",{out:"licNoise"},[512,512]);
+    }
+    if(config.mode===15){
+      run("ferroHeight",{v:currentVelocity,d:"d"+ink,out:"ferroMap"},ferroSize);
+    }
+    if(config.mode===16 && combReady){
+      run("combustLight",{d:"comb"+combIdx,out:"combShadow"},[320,200]);
+    }
+    const paletteSlice = uniform.subarray(24,56);
+    tracers.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive,solidChanged);
+    swarm.update(compute,resources[currentVelocity],config,dt,time,reset,canvas,paletteSlice,cameraFrame ? resources["cam"+cameraIdx] : null,frameCameraFresh);
+    rd.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    physarum.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    mpm.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    petals.update(compute,resources[currentVelocity],resources.curl,resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     compute.end();
 
     if (recordTs) {
@@ -485,13 +609,26 @@ export async function makeSolver(canvas, onError) {
     fitTexture("sceneHDR",[canvas.width,canvas.height]);
     const pass=encoder.beginRenderPass({colorAttachments:[{view:resources.sceneHDR,
       clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]});
-    if(!swarm.isActive() || config.vectors || solidActive){
+    if(!swarm.isActive() || config.vectors || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive()){
+      let displayAux = colourReady ? "c" + colourIdx : "empty";
+      let displayExtra = "empty";
+      if (config.mode === 13 && licReady) displayExtra = "licNoise";
+      else if (config.mode === 14) displayExtra = causticsTex;
+      else if (config.mode === 15 && textures.ferroMap) displayExtra = "ferroMap";
+      else if (config.mode === 16 && combReady) {
+        displayAux = "comb" + combIdx;
+        displayExtra = "combShadow";
+      }
       pass.setPipeline(pipelines.display);
-      pass.setBindGroup(0,bindings("display",{v:currentVelocity,d:"d"+ink,a:colourReady?"c"+colourIdx:"empty",p:"p0"}));
+      pass.setBindGroup(0,bindings("display",{v:currentVelocity,d:"d"+ink,a:displayAux,p:"p0",x:displayExtra}));
       pass.draw(3);
     }
+    rd.draw(pass);
+    physarum.draw(pass);
+    mpm.draw(pass);
     swarm.draw(pass);
     tracers.draw(pass);
+    petals.draw(pass);
     pass.end();
 
     let halo="empty",shafts="empty";
@@ -747,6 +884,8 @@ export async function makeSolver(canvas, onError) {
     aero,
     setPhoto,
     setCamera,
+    dropMpmWave: (x, y) => mpm.dropWave(x, y),
+    setSwarmLogo: (source, maskMode) => swarm.setLogo?.(source, maskMode),
     hdrCapable: () => typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches,
     getGpuTiming: () => ({ ...gpuTiming }),
     ready: () => device.queue.onSubmittedWorkDone(),

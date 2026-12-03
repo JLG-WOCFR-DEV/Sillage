@@ -177,7 +177,7 @@ function edt1d(f, n, d, v, z) {
   }
 }
 
-function edt2d(grid, w, h) {
+export function edt2d(grid, w, h) {
   const maxDim = Math.max(w, h);
   const f = new Float32Array(maxDim);
   const d = new Float32Array(maxDim);
@@ -200,7 +200,7 @@ function edt2d(grid, w, h) {
 
 // Rasterize text into an exact signed distance field (physical height units)
 // packed as Float16Array RGBA (isSolid, sdf, 0, 1).
-function floatToHalf(val) {
+export function floatToHalf(val) {
   const f32 = new Float32Array(1);
   const u32 = new Uint32Array(f32.buffer);
   f32[0] = val;

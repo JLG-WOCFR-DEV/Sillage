@@ -89,6 +89,17 @@
           <p class="effects-note">Pendant l’écoute, le spectre s’affiche au-dessus des commandes.</p><p class="effects-note" id="audioStatus">Les basses gonflent les tourbillons, les médiums le débit des jets, les aigus font tourner la palette.</p>
           <div id="audioRanges"></div><label class="switch">Salves sur les basses<input id="audioBursts" type="checkbox"></label>
         </fieldset>
+        <fieldset class="autovj-box"><legend>Auto-VJ · BPM</legend>
+          <label class="switch">Mode Auto-VJ synchro BPM<input id="autoVj" type="checkbox"></label>
+          <div class="vj-row"><span id="vjBeatDot" class="vj-dot" aria-hidden="true"></span><span id="vjBpm" class="vj-bpm">— BPM</span><button id="vjTap" class="glass" type="button">Tap Tempo</button></div>
+          <div id="autoVjControls" hidden>
+            <label class="switch">Variations auto<input id="vjAutoScene" type="checkbox"></label>
+            <label class="switch">Palettes auto<input id="vjAutoPalette" type="checkbox"></label>
+            <label class="switch">Symétries auto<input id="vjAutoSymmetry" type="checkbox"></label>
+            <label class="switch">Salves &amp; drops<input id="vjAutoBursts" type="checkbox"></label>
+            <div id="autoVjRanges"></div>
+          </div>
+        </fieldset>
       </section>
       <section id="camera" class="menu-body" hidden>
         <fieldset><legend>Caméra · expérimental</legend>
@@ -98,7 +109,7 @@
         </fieldset>
       </section>
   </div></div>
-  <div id="exportMenu" class="menu-panel" popover="auto" aria-label="Exporter"><section class="menu-group"><h3>Image</h3><button id="capture" class="menu-item"><svg class="icon" aria-hidden="true"><use href="#i-image"/></svg><span>Image PNG</span><kbd data-keys="mod+s"></kbd></button><button id="copyImage" class="menu-item" hidden><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copier l’image</span><kbd data-keys="mod+shift+c"></kbd></button><button id="shareImage" class="menu-item" hidden><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg><span>Partager l’image</span><kbd data-keys="mod+shift+s"></kbd></button><label class="menu-row switch">Fond transparent<input id="exportTransparent" type="checkbox"></label></section><section class="menu-group"><h3>Vidéo <small id="exportCodec"></small></h3><button id="record" class="menu-item"><svg class="icon" aria-hidden="true"><use href="#i-rec"/></svg><span id="recordLabel">Enregistrer une vidéo</span><kbd data-keys="mod+shift+r"></kbd></button><div class="menu-row">Qualité<div class="seg" data-pref="videoQuality" role="group" aria-label="Qualité vidéo"><button data-value="standard">Standard</button><button data-value="high">Haute</button><button data-value="max">Max</button></div></div><div class="menu-row">Images/s<div class="seg" data-pref="videoFps" role="group" aria-label="Images par seconde"><button data-value="30">30</button><button data-value="60">60</button></div></div></section><section class="menu-group"><h3>Partage</h3><button id="share" class="menu-item"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Copier le lien des réglages</span><kbd data-keys="mod+shift+l"></kbd></button><button id="exportTakeMenu" class="menu-item" disabled><svg class="icon" aria-hidden="true"><use href="#i-film"/></svg><span>Prise de gestes (JSON)</span></button></section></div>
+  <div id="exportMenu" class="menu-panel" popover="auto" aria-label="Exporter"><section class="menu-group"><h3>Image</h3><button id="capture" class="menu-item"><svg class="icon" aria-hidden="true"><use href="#i-image"/></svg><span>Image PNG</span><kbd data-keys="mod+s"></kbd></button><button id="copyImage" class="menu-item" hidden><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copier l’image</span><kbd data-keys="mod+shift+c"></kbd></button><button id="shareImage" class="menu-item" hidden><svg class="icon" aria-hidden="true"><use href="#i-share"/></svg><span>Partager l’image</span><kbd data-keys="mod+shift+s"></kbd></button><label class="menu-row switch">Fond transparent<input id="exportTransparent" type="checkbox"></label></section><section class="menu-group"><h3>Vidéo <small id="exportCodec"></small></h3><button id="record" class="menu-item"><svg class="icon" aria-hidden="true"><use href="#i-rec"/></svg><span id="recordLabel">Enregistrer une vidéo</span><kbd data-keys="mod+shift+r"></kbd></button><div class="menu-row">Qualité<div class="seg" data-pref="videoQuality" role="group" aria-label="Qualité vidéo"><button data-value="standard">Standard</button><button data-value="high">Haute</button><button data-value="max">Max</button></div></div><div class="menu-row">Images/s<div class="seg" data-pref="videoFps" role="group" aria-label="Images par seconde"><button data-value="30">30</button><button data-value="60">60</button></div></div></section><section class="menu-group"><h3>Boucle parfaite</h3><div class="menu-row">Durée<div class="seg" data-pref="loopDuration" role="group" aria-label="Durée de la boucle"><button data-value="4">4 s</button><button data-value="6">6 s</button><button data-value="8">8 s</button></div></div><button id="exportLoopVideo" class="menu-item"><svg class="icon" aria-hidden="true"><use href="#i-film"/></svg><span>Boucle vidéo</span></button><button id="exportLoopGif" class="menu-item"><svg class="icon" aria-hidden="true"><use href="#i-image"/></svg><span>Boucle GIF</span></button></section><section class="menu-group"><h3>Sortie externe (projecteur / OBS)</h3><button id="openOutput" class="menu-item"><svg class="icon" aria-hidden="true"><use href="#i-fullscreen"/></svg><span>Ouvrir sortie plein écran</span></button><button id="copyObsUrl" class="menu-item"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Copier lien OBS</span></button></section><section class="menu-group"><h3>Partage</h3><button id="share" class="menu-item"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Copier le lien des réglages</span><kbd data-keys="mod+shift+l"></kbd></button><button id="exportTakeMenu" class="menu-item" disabled><svg class="icon" aria-hidden="true"><use href="#i-film"/></svg><span>Prise de gestes (JSON)</span></button></section></div>
   <div id="labMenu" class="menu-panel lab-menu" popover="auto" aria-label="Laboratoire comparatif"><div class="lab-head"><div><b>Laboratoire comparatif</b><small>Deux vues côte à côte, mêmes gestes, une seule variable change.</small></div><label class="switch big-switch" title="Activer ou quitter le laboratoire"><span id="labToggleText">Désactivé</span><input id="labToggle" type="checkbox"></label></div><div id="labList" class="lab-list"></div><select id="experiment" hidden aria-hidden="true"><option value="">Choisir un phénomène…</option></select></div>
   <div id="resetMenu" class="menu-panel" popover="auto" aria-label="Réinitialiser"><section class="menu-group"><h3>Réinitialiser</h3><button id="resetEverything" class="menu-item two-line"><svg class="icon" aria-hidden="true"><use href="#i-restore"/></svg><span>Tout remettre par défaut<small>Scène, réglages, éléments, murs, maquette, photo, son et caméra. Vos préréglages restent.</small></span></button><button id="resetSettingsOnly" class="menu-item two-line"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Réglages seulement<small>Garde la scène, les éléments et les murs.</small></span></button><button id="resetSimulation" class="menu-item two-line"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span>Recommencer la simulation<small>Même scène, mêmes réglages.</small></span><kbd data-keys="r"></kbd></button></section></div>
   <button id="exitZen" class="glass" hidden>Quitter Zen</button>
@@ -111,9 +122,14 @@
       <p id="labInfo" hidden></p><div id="stabilityControls" hidden><div id="cellRanges"></div></div>
       <section id="color">
         <fieldset><legend>Visualisation</legend><div class="modes">
-          <button data-mode="0" aria-pressed="true">Pigment</button><button data-mode="1" aria-pressed="false">Néon</button><button data-mode="2" aria-pressed="false">Vitesse</button><button data-mode="3" aria-pressed="false">Papier</button><button data-mode="4" aria-pressed="false">Fumée</button><button data-mode="5" aria-pressed="false">Liquide</button><button data-mode="6" aria-pressed="false">Cosinus</button><button data-mode="7" aria-pressed="false">Divergence</button><button data-mode="8" aria-pressed="false">Pression</button><button data-mode="10" aria-pressed="false">Aquarelle</button><button data-mode="11" aria-pressed="false">Couleur</button></div></fieldset>
+          <button data-mode="0" aria-pressed="true">Pigment</button><button data-mode="1" aria-pressed="false">Néon</button><button data-mode="2" aria-pressed="false">Vitesse</button><button data-mode="3" aria-pressed="false">Papier</button><button data-mode="4" aria-pressed="false">Fumée</button><button data-mode="5" aria-pressed="false">Liquide</button><button data-mode="6" aria-pressed="false">Cosinus</button><button data-mode="7" aria-pressed="false">Divergence</button><button data-mode="8" aria-pressed="false">Pression</button><button data-mode="10" aria-pressed="false">Aquarelle</button><button data-mode="11" aria-pressed="false">Couleur</button><button data-mode="12" aria-pressed="false">Schlieren</button><button data-mode="13" aria-pressed="false">LIC</button><button data-mode="14" aria-pressed="false">Caustiques</button><button data-mode="15" aria-pressed="false">Ferrofluide</button><button data-mode="16" aria-pressed="false">Combustion</button></div></fieldset>
+        <fieldset id="schlierenGroup" hidden><legend>Schlieren</legend><label class="form-label" for="schlierenSource">Source optique</label><select id="schlierenSource"><option value="0">Densité</option><option value="1">Pression</option><option value="2">Hybride</option></select><div id="schlierenRanges"></div></fieldset>
+        <fieldset id="licGroup" hidden><legend>LIC · Lignes de courant</legend><label class="form-label" for="licTint">Coloration</label><select id="licTint"><option value="0">Vitesse</option><option value="1">Vorticité</option><option value="2">Monochrome</option></select><label class="switch">Flux animé<input id="licAnimate" type="checkbox"></label><div id="licRanges"></div></fieldset>
+        <fieldset id="causticsGroup" hidden><legend>Verre liquide &amp; Caustiques</legend><label class="form-label" for="causticsSource">Source réfractée</label><select id="causticsSource"><option value="0">Auto</option><option value="1">Photo</option><option value="2">Caméra</option><option value="3">Studio</option></select><button id="causticsPhoto" class="glass full-btn">Charger une photo</button><div id="causticsRanges"></div></fieldset>
+        <fieldset id="ferroGroup" hidden><legend>Ferrofluide &amp; Métal liquide</legend><label class="form-label" for="ferroPreset">Matériau</label><select id="ferroPreset"><option value="0">Ferrofluide</option><option value="1">Mercure</option><option value="2">Or liquide</option><option value="3">Nacre</option></select><div id="ferroRanges"></div></fieldset>
+        <fieldset id="combustionGroup" hidden><legend>Combustion &amp; Corps noir</legend><div id="combustionRanges"></div></fieldset>
         <fieldset><legend>Palette</legend><label class="form-label" for="palette">Palette</label>
-        <select id="palette"><option value="scene">Palette de la scène</option><option value="mineral">Minérale</option><option value="boreal">Boréale</option><option value="ember">Braise</option><option value="orchid">Orchidée</option><option value="graphite">Graphite</option><option value="aero">Aérodynamique</option><option value="bathbomb">Bombe de bain</option><option value="spectrum">Spectre vif</option><option value="tide">Houles</option><option value="orb">Bille d’encre</option><option value="crimson">Velours cramoisi</option><option value="custom">Personnalisée</option></select>
+        <select id="palette"><option value="scene">Palette de la scène</option><option value="mineral">Minérale</option><option value="boreal">Boréale</option><option value="ember">Braise</option><option value="orchid">Orchidée</option><option value="graphite">Graphite</option><option value="aero">Aérodynamique</option><option value="bathbomb">Bombe de bain</option><option value="spectrum">Spectre vif</option><option value="tide">Houles</option><option value="orb">Bille d’encre</option><option value="crimson">Velours cramoisi</option><option value="mercury">Mercure</option><option value="magma">Magma</option><option value="slime">Bioluminescence</option><option value="custom">Personnalisée</option></select>
         <div id="swatches" aria-label="Modifier les huit couleurs de la palette"></div>
         <fieldset id="filmGroup" hidden><legend>Film nacré</legend><div id="filmRanges"></div></fieldset><fieldset id="cosineGroup" hidden><legend>Phases de la palette cosinus</legend><div id="cosineRanges"></div></fieldset><div id="colorRanges"></div><label class="switch">Relief éclairé<input id="shading" type="checkbox"></label></fieldset>
         <fieldset><legend>Fond</legend><label class="switch">Couleur de fond<input id="background" type="color"></label><label class="switch">Fond transparent<input id="transparent" type="checkbox"></label></fieldset>
@@ -134,6 +150,25 @@
       <section id="fluid" hidden>
         <fieldset><legend>Mouvement</legend><div id="motionRanges"></div><label class="switch">Sources animées <input id="auto" type="checkbox" checked></label></fieldset>
         <fieldset><legend>Pinceau</legend><div id="brushRanges"></div><button id="burst" class="glass">Salve de jets</button></fieldset>
+        <fieldset><legend>Réaction-Diffusion</legend>
+          <label class="switch">Activer Gray-Scott<input id="rdEnabled" type="checkbox"></label>
+          <div id="rdControls" hidden>
+            <label class="form-label" for="rdPreset">Préréglage Turing</label>
+            <select id="rdPreset"><option value="coral">Corail</option><option value="mitosis">Mitose</option><option value="labyrinth">Labyrinthe</option><option value="spots">Taches</option><option value="waves">Ondes</option></select>
+            <div id="rdRanges"></div>
+          </div>
+        </fieldset>
+        <fieldset><legend>Matière libre (MLS-MPM)</legend>
+          <label class="switch">Activer MLS-MPM<input id="mpmEnabled" type="checkbox"></label>
+          <div id="mpmControls" hidden>
+            <label class="form-label" for="mpmMaterial">Matériau</label>
+            <select id="mpmMaterial"><option value="0">Eau libre</option><option value="1">Gelée élastique</option><option value="2">Sable granulaire</option><option value="3">Neige / Mousse</option></select>
+            <label class="form-label" for="mpmCount">Particules</label>
+            <select id="mpmCount"><option value="32768">32 k (léger)</option><option value="65536">65 k (standard)</option><option value="131072">131 k (dense)</option></select>
+            <div id="mpmRanges"></div>
+            <button id="mpmDrop" class="glass full-btn" type="button">Verser une vague</button>
+          </div>
+        </fieldset>
       </section>
       <section id="aero" hidden>
         <fieldset><legend>Maquette</legend>
@@ -147,7 +182,7 @@
           <label class="switch">Mode soufflerie<input id="tunnel" type="checkbox"></label>
           <div id="flowRanges"></div>
           <label class="switch">Filets de fumée<input id="smokeRake" type="checkbox"></label>
-          <div class="modes view-modes" role="group" aria-label="Vue de la soufflerie"><button data-mode="0" aria-pressed="false">Fumée</button><button data-mode="2" aria-pressed="false">Vitesse</button><button data-mode="8" aria-pressed="false">Pression</button><button data-mode="1" aria-pressed="false">Néon</button></div>
+          <div class="modes view-modes" role="group" aria-label="Vue de la soufflerie"><button data-mode="0" aria-pressed="false">Fumée</button><button data-mode="2" aria-pressed="false">Vitesse</button><button data-mode="8" aria-pressed="false">Pression</button><button data-mode="1" aria-pressed="false">Néon</button><button data-mode="12" aria-pressed="false">Schlieren</button><button data-mode="13" aria-pressed="false">LIC</button></div>
           <p class="effects-note">La paroi basse glisse, comme le tapis roulant d’une soufflerie automobile.</p>
         </fieldset>
         <fieldset><legend>Mesures</legend>
@@ -192,13 +227,48 @@
         <fieldset id="userPresets"><legend>Mes préréglages</legend><label class="form-label" for="presetName">Nom du préréglage</label><input id="presetName" maxlength="48" placeholder="Mon préréglage"><button id="savePreset" class="glass" disabled>Enregistrer</button><label class="form-label" for="savedPresets">Rappeler un préréglage</label><select id="savedPresets"></select></fieldset>
       </section>
       <section id="tracers" hidden>
-        <fieldset><legend>Essaim 2,5D · Étoile</legend>
-          <label class="switch">Activer l’essaim étoile<input id="swarm" type="checkbox"></label>
+        <fieldset><legend>Essaim 2,5D</legend>
+          <label class="switch">Activer l’essaim 2,5D<input id="swarm" type="checkbox"></label>
           <div id="swarmControls" hidden>
+            <label class="form-label" for="swarmShape">Forme</label>
+            <select id="swarmShape"><option value="star">Étoile</option><option value="torus">Tore 2,5D</option><option value="galaxy">Galaxie</option><option value="rose">Rosace</option><option value="text">Texte</option><option value="logo">Logo SVG/PNG</option><option value="webcam">Silhouette Webcam</option></select>
             <label class="form-label" for="swarmCount">Nombre de grains</label>
             <select id="swarmCount"><option value="131072">131 k (léger)</option><option value="262144">262 k (standard)</option><option value="524288">524 k (dense)</option><option value="1048576">1 M (ultra)</option></select>
+            <div id="swarmTextGroup" hidden>
+              <label class="form-label" for="swarmText">Texte</label>
+              <input id="swarmText" maxlength="20" value="SILLAGE" placeholder="SILLAGE">
+              <label class="form-label" for="swarmFont">Typographie</label>
+              <select id="swarmFont"><option value="sans">Sans gras</option><option value="serif">Serif</option><option value="mono">Mono</option></select>
+            </div>
+            <div id="swarmLogoGroup" hidden>
+              <button id="swarmLogoBtn" class="glass full-btn" type="button">Charger un logo SVG/PNG</button>
+              <input id="swarmLogoFile" type="file" accept="image/svg+xml,image/png,image/webp,image/*" hidden>
+              <label class="form-label" for="swarmLogoMask">Mode de masque</label>
+              <select id="swarmLogoMask"><option value="auto">Auto</option><option value="alpha">Alpha</option><option value="luma">Luminance</option><option value="edges">Contours</option></select>
+              <div id="swarmLogoRanges"></div>
+            </div>
+            <div id="swarmWebcamGroup" hidden>
+              <button id="swarmCamBtn" class="glass full-btn" type="button">Activer la caméra</button>
+              <div id="swarmWebcamRanges"></div>
+            </div>
             <div id="swarmRanges"></div>
-            <p class="effects-note">Étoile 4 branches et couronne auto-ombrées par lancer de rayons volumétrique. Déplacez le soleil avec l’outil Déplacer (V) pour faire tourner les ombres.</p>
+            <p class="effects-note">Nuée volumétrique 2,5D auto-ombrée par lancer de rayons. Déplacez le soleil avec l’outil Déplacer (V) pour faire tourner les ombres.</p>
+          </div>
+        </fieldset>
+        <fieldset><legend>Physarum (Moisissure)</legend>
+          <label class="switch">Activer Physarum<input id="physarum" type="checkbox"></label>
+          <div id="physarumControls" hidden>
+            <label class="form-label" for="physarumCount">Agents</label>
+            <select id="physarumCount"><option value="131072">131 k (léger)</option><option value="262144">262 k (standard)</option><option value="524288">524 k (dense)</option></select>
+            <div id="physarumRanges"></div>
+          </div>
+        </fieldset>
+        <fieldset><legend>Corps flottants</legend>
+          <label class="switch">Activer les corps flottants<input id="petalsEnabled" type="checkbox"></label>
+          <div id="petalsControls" hidden>
+            <label class="form-label" for="petalShape">Forme</label>
+            <select id="petalShape"><option value="0">Pétales</option><option value="1">Confettis</option><option value="2">Feuilles</option><option value="3">Flocons</option></select>
+            <div id="petalsRanges"></div>
           </div>
         </fieldset>
         <fieldset><legend>Grains</legend><label class="form-label" for="particles">Nombre de particules</label>
