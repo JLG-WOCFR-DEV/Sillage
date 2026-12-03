@@ -418,20 +418,11 @@ button.monitor:hover,button.monitor:focus-visible{background:#ffffff12}
 .identity .perf-profile:hover,.identity .perf-profile:focus-visible{background:#fff3a71f;border-color:#fff3a780;color:#fff3a7}
 .monitor .chevron{width:11px;height:11px;opacity:.65}
 
-.perf-menu{width:min(340px,calc(100vw - 24px))}
 .perf-head{display:flex;align-items:center;gap:12px;padding:8px 8px 10px;border-bottom:1px solid #ffffff1c;margin-bottom:4px}
 .perf-head>div{flex:1;min-width:0}.perf-head b{display:block;font-size:14px}
 .perf-head small{display:block;margin-top:3px;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .perf-stats{display:flex;gap:12px;margin:0}.perf-stats div{display:block;text-align:right}.perf-stats :is(dt,dd){display:block}
 .perf-stats dt{font:9px var(--mono);letter-spacing:1px;color:#9fa1a6}.perf-stats dd{margin:2px 0 0;font:600 12px var(--mono);white-space:nowrap}
-.perf-profiles{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;padding:2px 6px 8px}
-.perf-profiles button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:7px 4px;border-radius:8px;background:#ffffff0d;border:1px solid #ffffff1a;font-size:13px}
-.perf-profiles button small{font:10px var(--mono);color:#9fa1a6}
-.perf-profiles button[aria-pressed=true]{background:#fff3a71f;border-color:#fff3a7a8;color:#fff3a7}
-.perf-fields{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px;padding:0 6px 8px}
-.perf-fields h3{grid-column:1/-1;margin-inline:2px}
-.perf-fields label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--muted)}
-.perf-fields select{width:100%}
 
 /* Laboratory menu and banner */
 .lab-menu{width:min(380px,calc(100vw - 24px));max-height:min(74dvh,640px);overflow:auto}
@@ -524,3 +515,17 @@ button.monitor{white-space:nowrap}
 .pb-stack .speed-dial{min-height:32px;border-radius:9px}
 .pb-stack .speed-dial input{flex:1;width:auto;min-width:60px}
 @media(max-width:480px){.top-actions{flex-wrap:wrap;justify-content:flex-end;min-width:0;flex:1}.top-actions #vectorsButton{width:30px}}
+
+/* Left side menus: Calcul (counter), profile dropdown, Appareil */
+.identity .perf-profile{display:inline-flex;align-items:center;gap:4px}
+.identity .perf-profile .chevron{width:10px;height:10px;opacity:.7}
+.identity-icon{display:grid;place-items:center;width:28px;height:28px;padding:0;border-radius:7px;background:none;color:#c9ccc4;cursor:pointer}
+.identity-icon:hover,.identity-icon:focus-visible,.identity-icon[aria-expanded=true]{background:#ffffff14;color:var(--text)}
+.identity-icon .icon{width:16px;height:16px}
+.side-menu{width:min(360px,calc(100vw - 24px));max-height:min(80dvh,760px);padding:6px 6px 0}
+.side-menu:popover-open{display:flex;flex-direction:column}
+.side-menu .menu-scroll{overflow-y:auto;padding:6px 8px 10px;scrollbar-width:thin}
+.side-menu .menu-body fieldset:last-child{margin-bottom:0}
+.profile-menu{width:min(270px,calc(100vw - 24px))}
+.profile-menu .menu-item[aria-pressed=true]{background:#fff3a71f;color:#fff3a7}
+@media(max-width:480px){.identity .perf-profile{display:none}}

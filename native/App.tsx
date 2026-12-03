@@ -327,8 +327,9 @@ function App() {
             { label: "Laboratoire comparatif…", onSelect: () => sendAction("lab") },
             { type: "separator" },
             { label: "Réglages créatifs", onSelect: () => sendAction("settings") },
-            { label: "Rendu et calcul", onSelect: () => sendAction("renderPanel") },
-            { label: "Rendu et performances (compteur IPS)…", onSelect: () => sendAction("perfMenu") },
+            { label: "Effets", onSelect: () => sendAction("renderPanel") },
+            { label: "Calcul et performances…", onSelect: () => sendAction("perfMenu") },
+            { label: "Appareil et interface…", onSelect: () => sendAction("deviceMenu") },
             { label: "Caméra et son", onSelect: () => sendAction("mediaPanel") },
             { type: "separator" },
             { label: "Mode Zen", shortcut: "mod+shift+h", onSelect: () => sendAction("zen") }

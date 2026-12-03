@@ -65,7 +65,11 @@ La barre du bas, au centre, regroupe :
 - la **vitesse du temps**, un curseur de ×¼ à ×2 qui s’aimante sur ×½, ×1 et ×2. Un clic sur la valeur passe à ×½, ×1 puis ×2 ;
 - **Brasser** et **Réinitialiser…**.
 
-À côté du compteur d’IPS, la pastille du profil (Éco, Équilibrée, Ultra) passe au profil suivant d’un clic. Le bouton des **flèches de direction** du courant (A) est en haut, à gauche du bouton **Visualisation** (icône œil). Celui-ci, à gauche de Laboratoire, affiche le mode de rendu courant et permet d’en changer. Le compteur d’IPS ouvre le menu **Rendu et calcul** : profil de précision (Éco, Équilibrée, Ultra), grille de vitesse, solveur de pression, itérations, transport de la vitesse et temps GPU. Les mêmes réglages restent dans le panneau Rendu (G).
+Les réglages sont répartis en deux côtés :
+- **à gauche, ce qui concerne la machine.** Le compteur d’IPS ouvre tout le menu **Calcul** : précision, grille de vitesse, solveur et itérations de pression, transport de la vitesse, mémoire de pression, projection, vecteurs, tailles des grilles et temps GPU. À sa droite, la liste déroulante du **profil** (Éco, Équilibrée, Ultra) et l’icône **Appareil** : matériel détecté, écran, encodage vidéo, réglages de la fenêtre native et verre liquide ;
+- **à droite, l’inspecteur créatif** : réglages créatifs, **Effets** (G : halo, rayons, relief) et caméra et son.
+
+Le bouton des **flèches de direction** du courant (A) est en haut, à gauche du bouton **Visualisation** (icône œil). Celui-ci, à gauche de Laboratoire, affiche le mode de rendu courant et permet d’en changer.
 
 Sur Windows et macOS, **REC** produit du MP4 H.264 encodé par le matériel quand il est disponible. La fenêtre native propose aussi une barre de titre en Mica ou en vibrance. Sur macOS, elle partage l’image par AirDrop. Le détail et l’état des vérifications sont dans [ROADMAP.md](ROADMAP.md#spécificités-windows-et-macos).
 

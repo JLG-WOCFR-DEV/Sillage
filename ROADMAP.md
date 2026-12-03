@@ -54,6 +54,15 @@ Le menu natif gagne aussi un menu **Fichier** : PNG (Ctrl/⌘ S), copie (Ctrl/�
 | Exporter | Un menu remplace REC et PNG. Il regroupe l’image (PNG, copie, partage, fond transparent), la vidéo (qualité ×0,55, ×1 ou ×2 du débit, 30 ou 60 i/s, codec détecté) et le partage (lien, prise JSON). Une pastille REC affiche la durée. | `qa.mjs pixels`, `studio-check`, `studio-ui` et `neon-regression` passent. |
 | Réglages repliables | Chaque groupe devient un dossier repliable, dont l’état est mémorisé. Les curseurs tiennent sur une ligne (nom, piste remplie, valeur) et les cases sont des interrupteurs. Les réglages épars sont regroupés : Palette, Fond, Grains, Solveur, Appareil, Préréglages. | 22 dossiers. Aucun débordement à 390 px. |
 
+## Réglages machine à gauche, inspecteur créatif à droite (livré)
+
+| Lot | Livré | Vérification |
+| --- | --- | --- |
+| Calcul | La section Calcul entière quitte l’inspecteur et devient le menu du compteur d’IPS (mêmes contrôles, mêmes identifiants), avec le GPU, les IPS et le temps GPU en tête. | Capture : précision, solveur, mémoire de pression, projection, vecteurs, tailles et temps GPU. `qa pixels`, `neon-regression` passent. |
+| Profil | Liste déroulante Éco, Équilibrée, Ultra à droite du compteur, avec la taille du pigment et les itérations de chaque profil. Masquée sous 480 px, où le menu Calcul la remplace. | Capture du menu ouvert, profil actif surligné. |
+| Appareil | Icône à droite du profil : matériel, écran, vidéo, fenêtre native et verre liquide. | Capture du menu. |
+| Effets | Le bouton Rendu de l’inspecteur devient Effets (icône étincelle, G) et n’a plus qu’un onglet. Menu natif : Effets, Calcul et performances…, Appareil et interface…. | CDP : panneau « Effets », onglet `effects` seul ; réglages créatifs inchangés. `nsh build` réussi. |
+
 ## Retour arrière, visualisation et outil toujours visibles (livré)
 
 | Lot | Livré | Vérification |

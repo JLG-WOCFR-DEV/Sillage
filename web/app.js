@@ -249,7 +249,7 @@ for(const button of document.querySelectorAll("[popovertarget]")){
 }
 el("sceneButton").dataset.align="start";
 // Keyboard shortcuts open them from their usual button.
-popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));popoverAnchors.set(el("exportMenu"),el("exportButton"));popoverAnchors.set(el("perfMenu"),el("perfButton"));popoverAnchors.set(el("viewMenu"),el("viewButton"));
+popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));popoverAnchors.set(el("exportMenu"),el("exportButton"));popoverAnchors.set(el("perfMenu"),el("perfButton"));popoverAnchors.set(el("viewMenu"),el("viewButton"));popoverAnchors.set(el("profileMenu"),el("perfProfile"));popoverAnchors.set(el("deviceMenu"),el("deviceButton"));
 // Physics each scene starts from; a variation applies its own values on top.
 function sceneBase(scene){
   return scene===3
@@ -1217,25 +1217,17 @@ el("speedDial").onchange=()=>el("speed").dispatchEvent(new Event("change"));
 el("speedOut").onclick=()=>setSpeed([.5,1,2].find(x=>x>config.speed+1e-3)??.5);
 el("speedOut").ondblclick=e=>e.preventDefault();
 el("vectorsButton").onclick=()=>refreshColors({vectors:!config.vectors});
-// Render options behind the FPS counter, mirrored from the "Rendu et calcul"
-// panel so that both stay in step.
+// Left side: the counter opens the whole Calcul section, the profile is a
+// dropdown and the device button opens Appareil. The inspector on the right
+// keeps the creative settings and the effects.
 const perfMenu=el("perfMenu");
 for(const [key,profile] of Object.entries(qualityProfiles)){
-  const button=document.createElement("button");
-  button.dataset.quality=key;button.setAttribute("aria-pressed",String(config.quality===key));
-  button.innerHTML=`<b>${profile.label}</b><small>${profile.ink.join(" × ")}</small>`;
-  button.onclick=()=>refreshColors({quality:key});
-  el("perfProfiles").append(button);
+  const item=document.createElement("button");
+  item.className="menu-item two-line";item.dataset.quality=key;item.setAttribute("aria-pressed",String(config.quality===key));
+  item.innerHTML=`<span>${profile.label}<small>Pigment ${profile.ink.join(" × ")} · pression ${profile.pressure} itérations</small></span>`;
+  item.onclick=()=>{refreshColors({quality:key});el("profileMenu").hidePopover();};
+  el("profileList").append(item);
 }
-for(const proxy of perfMenu.querySelectorAll("[data-proxy]")){
-  const source=el(proxy.dataset.proxy);
-  proxy.innerHTML=source.innerHTML;
-  proxy.onchange=()=>{source.value=proxy.value;source.dispatchEvent(new Event("change"));};
-}
-el("perfMore").onclick=()=>{
-  perfMenu.hidePopover();showSettings(true,"render");
-  document.querySelector('.sections [data-section="quality"]')?.click();
-};
 function syncBar(){
   const speed=config.speed??1,dial=el("speedDial");
   if(document.activeElement!==dial)dial.value=Math.log2(speed);
@@ -1244,17 +1236,11 @@ function syncBar(){
   el("speedOut").textContent=label;dial.setAttribute("aria-valuetext",label);
   el("speedOut").classList.toggle("off",Math.abs(speed-1)>1e-3);
   el("vectorsButton").setAttribute("aria-pressed",String(!!config.vectors));
-  el("perfProfile").textContent=qualityProfiles[config.quality]?.label??"";
-  for(const proxy of el("perfMenu").querySelectorAll("[data-proxy]"))proxy.value=el(proxy.dataset.proxy).value;
+  el("perfProfileLabel").textContent=qualityProfiles[config.quality]?.label??"";
   const view=document.querySelector((config.tunnel?".view-modes ":"#viewList ")+`[data-mode="${config.mode}"]`)??document.querySelector(`#viewList [data-mode="${config.mode}"]`);
   el("viewLabel").textContent=view?.textContent.trim()||"Vue";
   syncToolBadge();
 }
-// The calculation profile in the counter: a click moves to the next one.
-el("perfProfile").onclick=()=>{
-  const order=Object.keys(qualityProfiles);
-  refreshColors({quality:order[(order.indexOf(config.quality)+1)%order.length]});
-};
 // View modes, always reachable from the top bar.
 {
   const seen=new Set();
@@ -1300,7 +1286,7 @@ function advanceStir(dt) {
 const panel=el("settings");
 const credits=el("credits");
 el("creditsButton").onclick=()=>credits.showModal();
-const panelTitles={create:"Réglages",render:"Rendu et calcul",media:"Caméra et son"};
+const panelTitles={create:"Réglages",render:"Effets",media:"Caméra et son"};
 const lastSection={create:"color",render:"effects",media:"audio"};
 const panelButtons=[...document.querySelectorAll("[data-open-panel]")];
 let openPanel=null;
@@ -1392,6 +1378,7 @@ const actions={
   slower:()=>setSpeed(speedSteps[Math.max(0,speedSteps.findIndex(x=>x>=config.speed-1e-3)-1)]),
   faster:()=>setSpeed(speedSteps.find(x=>x>config.speed+1e-3)??2),
   perfMenu:()=>el("perfMenu").togglePopover(),
+  deviceMenu:()=>el("deviceMenu").togglePopover(),
   smaller:()=>refreshColors({radius:Math.max(1,(config.radius??4)-.5)}),
   larger:()=>refreshColors({radius:Math.min(12,(config.radius??4)+.5)}),
   symmetry:()=>refreshColors({symmetry:symmetryOrder[(symmetryOrder.indexOf(config.symmetry)+1)%symmetryOrder.length]}),
@@ -1422,7 +1409,7 @@ const shortcuts=[
   ["mod+,","settings","Réglages créatifs"],
   ["p","presets","Préréglages : scènes et variations"],
   ["l","lab","Laboratoire comparatif"],
-  ["g","renderPanel","Rendu et calcul"],
+  ["g","renderPanel","Effets"],
   ["m","mediaPanel","Caméra et son"],
   ["mod+shift+backspace","resetMenu","Réinitialiser…"],
   ["v","moveTool","Outil Déplacer : éléments, maquette, soleil"],
@@ -1430,7 +1417,7 @@ const shortcuts=[
   ["delete","removeElement","Supprimer l’élément choisi, sinon le dernier posé"],["backspace","removeElement",null],
   ["a","vectors","Flèches de direction du courant"],
   ["-","slower","Ralentir le temps"],["+","faster","Accélérer le temps"],["=","faster",null],["shift++","faster",null],
-  ["mod+shift+g","perfMenu","Rendu et performances (compteur IPS)"],
+  ["mod+shift+g","perfMenu","Calcul et performances (compteur IPS)"],
   ["[","smaller","Pinceau plus petit"],["]","larger","Pinceau plus grand"],
   ["y","symmetry","Symétrie suivante"],
   ["i","hue","Teinte cyclique"],
