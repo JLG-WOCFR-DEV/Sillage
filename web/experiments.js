@@ -98,3 +98,11 @@ export const looks={
   ebrustrata:{name:"Ebru Strates Fines",blurb:"Marbrure sans diffusion & peigne",scene:0,initial:2,mode:0,pourEnabled:true,pourMode:1,pourFinish:0,pourTool:0,pourVariant:0,pourRelief:1.0,pourSpin:0,palette:"orb",toneMap:"agx",tool:"comb",auto:false,deposit:0,curl:5,drag:.22,particles:0,bloomEnabled:true,bloom:.35,threshold:.82,raysEnabled:false},
   turingink:{name:"Encre Turing",blurb:"Gray-Scott verni & micro-bulles",scene:0,initial:2,mode:0,pourEnabled:true,pourMode:2,pourFinish:0,pourTool:0,pourVariant:0,rdPreset:"coral",rdFeed:.0545,rdKill:.062,rdAdvect:.5,pourRelief:1.5,palette:"mineral",toneMap:"agx",auto:false,deposit:0,curl:6,drag:.22,particles:0,bloomEnabled:true,bloom:.45,threshold:.76,raysEnabled:false}
 };
+
+export const lookCategories=[
+  {id:"fluids",label:"Fluides & Encres",keys:["silk","dust","paper","foam","bathbomb","splash","plasma","lava","waves","orb","aurora","petals"]},
+  {id:"pour",label:"Coulées & Ebru",keys:["lacingneon","swipeglitter","goldcobalt","emeraldfingers","blacklava","gelchrome","crackedclay","ebrustrata","turingink"]},
+  {id:"swarm",label:"Essaim 2,5D",keys:["swarm","swarmtorus","swarmgalaxy","swarmtext"]},
+  {id:"optics",label:"Optique & Matières",keys:["schlieren","lic","caustics","mercury","ferrofluid","combustion"]},
+  {id:"physics",label:"Physique & Bio",keys:["karman","coral","physarum","mpmwater","mpmsand","mpmjelly"]}
+];

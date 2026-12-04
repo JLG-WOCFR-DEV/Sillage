@@ -1,4 +1,4 @@
-import {experiments, looks, comparisonConfig} from "./experiments.js";
+import {experiments, looks, lookCategories, comparisonConfig} from "./experiments.js";
 import { setupSettings } from "./settings.js";
 import { makeSolver, qualityProfiles } from "./solver.js";
 import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera, recordingOptions, probeHardwareVideo } from "./studio.js";
@@ -274,16 +274,71 @@ for(const button of scenes.querySelectorAll("[data-scene]")){
     rememberView();syncHostState();bridge.haptic("selection");restart();forgetEdits();
   };
 }
-for(const [key,item] of Object.entries(looks)){
-  const card=document.createElement("button");
-  card.dataset.look=key;card.setAttribute("aria-pressed","false");
-  card.innerHTML=`<img src="presets/${key}.webp" alt="" loading="lazy"><span>${item.name}<small>${item.blurb??""}</small></span>`;
-  card.onclick=()=>{el("looks").value=key;el("looks").dispatchEvent(new Event("change"));};
-  el("lookGrid").append(card);
+const lookCards=[];
+const lookCategoryByKey=new Map();
+const assignedLooks=new Set();
+const resolvedCategories=lookCategories.map(cat=>{
+  const keys=cat.keys.filter(k=>Object.hasOwn(looks,k));
+  for(const k of keys){assignedLooks.add(k);lookCategoryByKey.set(k,cat.id);}
+  return {...cat,keys};
+});
+const extraLooks=Object.keys(looks).filter(k=>!assignedLooks.has(k));
+if(extraLooks.length){
+  const target=resolvedCategories[0];
+  for(const k of extraLooks){target.keys.push(k);lookCategoryByKey.set(k,target.id);}
 }
+const totalLooks=resolvedCategories.reduce((sum,cat)=>sum+cat.keys.length,0);
+let activeLookCategory="all";
+try{
+  const savedCat=localStorage.getItem("sillage.presetCat.v1");
+  if(savedCat==="all" || resolvedCategories.some(c=>c.id===savedCat))activeLookCategory=savedCat;
+}catch{}
+const lookTabsEl=el("lookTabs"), lookGridEl=el("lookGrid"), lookCountEl=el("lookCount");
+const catSections=[];
+for(const cat of resolvedCategories){
+  const sec=document.createElement("section");
+  sec.className="gallery-cat";sec.dataset.cat=cat.id;
+  sec.innerHTML=`<div class="gallery-cat-head"><h4>${cat.label}</h4><small>${cat.keys.length}</small></div>`;
+  const grid=document.createElement("div");grid.className="gallery-grid";
+  for(const key of cat.keys){
+    const item=looks[key];
+    const card=document.createElement("button");
+    card.dataset.look=key;card.dataset.cat=cat.id;card.setAttribute("aria-pressed","false");
+    card.innerHTML=`<img src="presets/${key}.webp" alt="" loading="lazy"><span>${item.name}<small>${item.blurb??""}</small></span>`;
+    card.onclick=()=>{el("looks").value=key;el("looks").dispatchEvent(new Event("change"));};
+    grid.append(card);lookCards.push(card);
+  }
+  sec.append(grid);lookGridEl.append(sec);catSections.push(sec);
+}
+const tabDefs=[{id:"all",label:"Toutes",count:totalLooks},...resolvedCategories.map(c=>({id:c.id,label:c.label,count:c.keys.length}))];
+const catTabs=[];
+function applyLookCategory(catId){
+  activeLookCategory=catId;
+  try{localStorage.setItem("sillage.presetCat.v1",catId);}catch{}
+  for(const tab of catTabs)tab.setAttribute("aria-selected",String(tab.dataset.cat===catId));
+  let shown=0;
+  for(const sec of catSections){
+    const visible=catId==="all" || sec.dataset.cat===catId;
+    sec.hidden=!visible;
+    const head=sec.querySelector(".gallery-cat-head");
+    if(head)head.hidden=catId!=="all";
+    if(visible)shown+=sec.querySelectorAll("[data-look]").length;
+  }
+  if(lookCountEl)lookCountEl.textContent=catId==="all"?`${totalLooks}`:`${shown} / ${totalLooks}`;
+}
+for(const t of tabDefs){
+  const tab=document.createElement("button");
+  tab.type="button";tab.role="tab";tab.dataset.cat=t.id;tab.setAttribute("aria-selected",String(t.id===activeLookCategory));
+  tab.innerHTML=`${t.label}<small>${t.count}</small>`;
+  tab.onclick=()=>applyLookCategory(t.id);
+  lookTabsEl.append(tab);catTabs.push(tab);
+}
+applyLookCategory(activeLookCategory);
 function syncGallery(){
   const look=el("looks").value;
-  for(const card of el("lookGrid").children)card.setAttribute("aria-pressed",String(card.dataset.look===look));
+  const activeCat=lookCategoryByKey.get(look)||"";
+  for(const card of lookCards)card.setAttribute("aria-pressed",String(card.dataset.look===look));
+  for(const tab of catTabs)tab.classList.toggle("has-active",tab.dataset.cat!=="all" && tab.dataset.cat===activeCat);
 }
 // Laboratory: an explicit on/off switch, a list of phenomena and a banner on
 // the canvas while it runs, with a button to leave.

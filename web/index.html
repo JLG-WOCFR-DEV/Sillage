@@ -33,8 +33,9 @@
         <button data-scene="2" data-name="Incandescence" aria-pressed="false"><img src="incandescence.webp" alt=""><span>Incandescence<small>Panaches ascendants</small></span></button>
         <button data-scene="3" data-name="Soufflerie" aria-pressed="false"><img src="soufflerie.png" alt=""><span>Soufflerie<small>Obstacles &amp; Kármán</small></span></button>
         </div>
-        <header class="gallery-head"><h3>Variations</h3></header>
-        <div class="gallery-grid" id="lookGrid"></div>
+        <header class="gallery-head"><h3>Variations</h3><span id="lookCount" class="gallery-count"></span></header>
+        <div class="gallery-tabs" id="lookTabs" role="tablist" aria-label="Catégories de variations"></div>
+        <div id="lookGrid" class="gallery-groups"></div>
         <select id="looks" hidden aria-hidden="true"><option value="">Choisir un rendu…</option></select>
       </nav>
     </div>
