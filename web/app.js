@@ -207,7 +207,7 @@ function syncDock(){
   el("dockHue").setAttribute("aria-pressed",String(config.inkCycle!==false));
 }
 el("dockSymmetry").title="Symétrie (Y)";el("dockSize").title="Taille du pinceau ([ et ])";el("dockHue").title="Teinte cyclique (I)";
-for(const menu of [el("symmetryMenu"),el("sizeMenu")]){
+for(const menu of [el("symmetryMenu"),el("sizeMenu"),el("layersMenu")]){
   // Popovers open beside the dock button that toggles them.
   menu.addEventListener("toggle",e=>{
     if(e.newState!=="open")return;
@@ -216,6 +216,62 @@ for(const menu of [el("symmetryMenu"),el("sizeMenu")]){
     menu.style.left=anchor.right+8+"px";menu.style.top=Math.max(8,top)+"px";
   });
 }
+const toolMenu=el("toolMenu");
+const toolMeta={
+  move:{title:"Déplacer",icon:"move",group:"move"},
+  fluid:{title:"Pinceau",icon:"brush",group:"fluid"},
+  comb:{title:"Peigne d’ebru",icon:"comb",group:"comb"},
+  vortex:{title:"Vortex",icon:"vortex",group:"element"},
+  blackhole:{title:"Trou noir",icon:"blackhole",group:"element"},
+  jet:{title:"Jet",icon:"jet",group:"element"},
+  source:{title:"Source",icon:"source",group:"element"},
+  wall:{title:"Peindre un mur",icon:"wall",group:"wall"},
+  erase:{title:"Effacer les murs",icon:"eraser",group:"wall"}
+};
+let toolMenuTarget=null, toolMenuFor="";
+function placeToolMenu(){
+  if(!toolMenuTarget)return;
+  const r=toolMenuTarget.getBoundingClientRect();
+  const top=Math.min(r.top,innerHeight-toolMenu.offsetHeight-8);
+  toolMenu.style.left=r.right+8+"px";toolMenu.style.top=Math.max(8,top)+"px";
+}
+function openToolMenu(tool,button){
+  const meta=toolMeta[tool];
+  if(!meta)return;
+  if(config.tool!==tool)refreshColors({tool});
+  toolMenuTarget=button;toolMenuFor=tool;
+  el("toolMenuIcon").setAttribute("href","#i-"+meta.icon);
+  el("toolMenuTitle").textContent=meta.title;
+  for(const g of toolMenu.querySelectorAll("[data-tool-group]"))g.hidden=g.dataset.toolGroup!==meta.group;
+  if(!toolMenu.matches(":popover-open"))toolMenu.showPopover();
+  placeToolMenu();
+}
+toolMenu.addEventListener("toggle",e=>{if(e.newState==="open")placeToolMenu();else toolMenuFor="";});
+for(const b of document.querySelectorAll("#toolDock [data-tool]")){
+  let wasActive=false, holdTimer=0, longPressed=false;
+  b.addEventListener("contextmenu",e=>{e.preventDefault();openToolMenu(b.dataset.tool,b);});
+  b.addEventListener("pointerdown",e=>{
+    if(e.button!==0)return;
+    wasActive=config.tool===b.dataset.tool;
+    longPressed=false;
+    clearTimeout(holdTimer);
+    if(e.pointerType!=="mouse"){
+      holdTimer=setTimeout(()=>{longPressed=true;openToolMenu(b.dataset.tool,b);},420);
+    }
+  });
+  const cancelHold=()=>clearTimeout(holdTimer);
+  b.addEventListener("pointerup",cancelHold);
+  b.addEventListener("pointercancel",cancelHold);
+  b.addEventListener("pointerleave",cancelHold);
+  b.addEventListener("click",()=>{
+    if(longPressed){longPressed=false;return;}
+    if(wasActive){
+      if(toolMenu.matches(":popover-open") && toolMenuFor===b.dataset.tool)toolMenu.hidePopover();
+      else openToolMenu(b.dataset.tool,b);
+    }
+  });
+}
+el("dockClearWalls").onclick=()=>{el("clearWalls").click();if(toolMenu.matches(":popover-open"))toolMenu.hidePopover();};
 for(const button of document.querySelectorAll("[data-symmetry]"))button.onclick=()=>{refreshColors({symmetry:button.dataset.symmetry});el("symmetryMenu").hidePopover();};
 el("dockRadius").oninput=e=>refreshColors({radius:e.target.valueAsNumber});
 el("dockInkColor").oninput=e=>refreshColors({inkColor:e.target.value});
@@ -948,9 +1004,11 @@ function drawMarks(){
     mark.className="el-mark kind-"+item.kind+(item.draft?" draft":"")+(isSelected?" selected":"")+(isHovered?" hover":"")+((item.spin??1)<0?" reverse":"");
     mark.style.cssText=`left:${x}px;top:${y}px;--r:${item.radius*brush*unit}px;--angle:${Math.atan2(item.axis[1],item.axis[0])}rad;--tint:rgb(${item.tint.map(c=>Math.round(c*255)).join(",")})`;
     let html='<span class="el-ring"></span>';
+    if(item.kind==="vortex"||item.kind==="blackhole")html+='<svg class="el-spin" viewBox="-8 -8 116 116" aria-hidden="true"><path d="M54 3 A47 47 0 0 1 97 48 M91.5 41 L97 50 L102 41 M46 97 A47 47 0 0 1 3 52 M-2 59 L3 50 L8.5 59"/></svg>';
     if(item.kind==="jet"||item.kind==="source")html+='<span class="el-arrow"></span>';
     html+=`<span class="el-badge"><svg class="icon"><use href="#i-${item.kind}"/></svg></span>`;
-    if(isSelected||isHovered||item.draft)html+=`<span class="el-label">${elementLabels[item.kind]}</span>`;
+    const spinGlyph=(item.kind==="vortex"||item.kind==="blackhole")?((item.spin??1)<0?" ↺":" ↻"):"";
+    if(isSelected||isHovered||item.draft)html+=`<span class="el-label">${elementLabels[item.kind]}${spinGlyph}</span>`;
     if(isSelected)html+='<span class="el-handle"></span>';
     mark.innerHTML=html;
     return mark;
@@ -1026,11 +1084,62 @@ el("emClose").onclick=()=>{selected=null;drawMarks();};
 for(const input of elementMenu.querySelectorAll("input"))input.addEventListener("change",()=>canvas.focus({preventScroll:true}));
 el("undoElement").onclick=()=>{selected=null;removeElement();};
 function syncElementSummary(){
-  const counts={};for(const item of config.elements)counts[item.kind]=(counts[item.kind]??0)+1;
-  const plural={vortex:"vortex",blackhole:"trous noirs",jet:"jets",source:"sources"};
-  const parts=Object.entries(counts).map(([kind,n])=>n+" "+(n>1?plural[kind]:elementLabels[kind].toLowerCase()));
-  el("elementSummary").textContent="Éléments posés (vortex, trous noirs, jets, sources) : "+(parts.join(", ")||"aucun");
-  el("undoElement").disabled=el("clearElements").disabled=!config.elements.length;
+  const list=el("layersList"),count=config.elements.length;
+  el("dockLayersBadge").textContent=count?String(count):"";
+  el("dockLayers").setAttribute("aria-pressed",String(count>0));
+  el("layersCount").textContent=String(count);
+  el("undoElement").disabled=el("clearElements").disabled=!count;
+  if(!count){
+    list.innerHTML='<p class="layers-empty">Aucun élément posé.<br>Utilisez Vortex, Trou noir, Jet ou Source.</p>';
+    return;
+  }
+  const rows=config.elements.map((item,i)=>{
+    const row=document.createElement("div");
+    const isSel=selected?.type==="element"&&selected.index===i;
+    row.className="layer-row"+(isSel?" selected":"");
+    const tint=`rgb(${item.tint.map(c=>Math.round(c*255)).join(",")})`;
+    const isSpin=item.kind==="vortex"||item.kind==="blackhole";
+    const meta=isSpin
+      ? ((item.spin??1)<0?"↺ antihoraire":"↻ horaire")
+      : (Math.round(Math.atan2(item.axis[1],item.axis[0])*180/Math.PI)+"°");
+    const main=document.createElement("button");
+    main.type="button";main.className="layer-main";
+    main.innerHTML=`<i class="layer-dot" style="--tint:${tint}"></i><svg class="icon" aria-hidden="true"><use href="#i-${item.kind}"/></svg><span>${elementLabels[item.kind]} #${i+1}<small>${meta} · ×${(item.strength??1).toFixed(1)}</small></span>`;
+    main.onclick=()=>{selected={type:"element",index:i};drawMarks();};
+    const flip=document.createElement("button");
+    flip.type="button";flip.className="layer-btn";flip.title="Inverser";flip.setAttribute("aria-label","Inverser");
+    flip.innerHTML='<svg class="icon" aria-hidden="true"><use href="#i-flip"/></svg>';
+    flip.onclick=e=>{
+      e.stopPropagation();
+      config.elements=config.elements.map((x,k)=>k!==i?x:(isSpin?{...x,spin:-(x.spin??1)}:{...x,axis:[-x.axis[0],-x.axis[1]]}));
+      dirty=true;drawMarks();
+    };
+    const dup=document.createElement("button");
+    dup.type="button";dup.className="layer-btn";dup.title="Dupliquer";dup.setAttribute("aria-label","Dupliquer");
+    dup.innerHTML='<svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>';
+    dup.onclick=e=>{
+      e.stopPropagation();
+      if(config.elements.length>=maxElements)return;
+      const copy={...item,pos:[Math.min(.95,item.pos[0]+.04),Math.min(.95,item.pos[1]+.04)],axis:[...item.axis],tint:[...item.tint]};
+      config.elements=[...config.elements,copy].slice(-maxElements);
+      selected={type:"element",index:config.elements.length-1};dirty=true;drawMarks();
+    };
+    const del=document.createElement("button");
+    del.type="button";del.className="layer-btn danger";del.title="Supprimer";del.setAttribute("aria-label","Supprimer");
+    del.innerHTML='<svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>';
+    del.onclick=e=>{
+      e.stopPropagation();
+      config.elements=config.elements.filter((_,k)=>k!==i);
+      if(selected?.type==="element"){
+        if(selected.index===i)selected=null;
+        else if(selected.index>i)selected={type:"element",index:selected.index-1};
+      }
+      dirty=true;drawMarks();
+    };
+    row.append(main,flip,dup,del);
+    return row;
+  });
+  list.replaceChildren(...rows);
 }
 el("clearElements").onclick=()=>{config.elements=[];selected=null;drawMarks();dirty=true;};
 new ResizeObserver(drawMarks).observe(canvas);

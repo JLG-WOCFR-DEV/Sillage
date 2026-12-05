@@ -114,9 +114,11 @@ const ranges={
   ],
   solverRanges:[["retention","Mémoire de pression",0,1,.05,1,"%"]],
   renderRanges:[["fringe","Aberration des tourbillons",0,2,.05,0,"%"],["hdrPeak","Crête HDR",1,6,.1,2.5,"×"]],
-  studioRanges:[
+  combRanges:[
     ["combTines","Dents du peigne",2,16,1,7,""],
-    ["combSpacing","Écart des dents",.02,.15,.005,.06,"%"],
+    ["combSpacing","Écart des dents",.02,.15,.005,.06,"%"]
+  ],
+  elementRanges:[
     ["elementStrength","Puissance des éléments",0,3,.05,1,"%"]
   ],
   paintRanges:[
@@ -272,7 +274,7 @@ export function setupSettings(config,onChange,onPresetScene){
     document.body.classList.toggle("painting-wall",config.tool==="wall"||config.tool==="erase");
     document.body.classList.toggle("moving-elements",config.tool==="move");
     document.body.classList.toggle("placing-elements",["vortex","blackhole","jet","source"].includes(config.tool));
-    el("toolHint").textContent=toolHints[config.tool]??"";
+    if(el("toolHint"))el("toolHint").textContent=toolHints[config.tool]??"";
     el("inkColor").value=config.inkColor;el("inkColor").disabled=config.inkCycle;
     el("filmGroup").hidden=config.mode!==5;
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
