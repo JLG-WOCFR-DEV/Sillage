@@ -182,6 +182,54 @@ fn voronoiEdge(p: vec2f) -> vec2f {
   return vec2f(d1, d2 - d1);
 }
 
+// Rich Voronoi cell descriptor: (f1 radial dist, edgeDist, cellId hash in [0,1], radial angle in [0,1])
+fn voronoiCell(p: vec2f) -> vec4f {
+  let n = floor(p);
+  let f = fract(p);
+  var md1 = 8.0;
+  var md2 = 8.0;
+  var bestId = vec2f(0.0);
+  var bestR = vec2f(0.0);
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      let g = vec2f(f32(dx), f32(dy));
+      let cellCoord = n + g;
+      let o = hash22(cellCoord);
+      let r = g + o - f;
+      let d = dot(r, r);
+      if (d < md1) {
+        md2 = md1;
+        md1 = d;
+        bestId = cellCoord;
+        bestR = r;
+      } else if (d < md2) {
+        md2 = d;
+      }
+    }
+  }
+  let d1 = sqrt(md1);
+  let d2 = sqrt(md2);
+  let cid = hash21(bestId * vec2f(1.37, 2.13) + vec2f(5.1, 9.7));
+  let ang = fract(atan2(bestR.y, bestR.x) / TAU);
+  return vec4f(d1, d2 - d1, cid, ang);
+}
+
+fn vividPrism(tIn: f32) -> vec3f {
+  let t = fract(tIn) * 6.0;
+  let c0 = vec3f(0.98, 0.16, 0.08); // vermilion red
+  let c1 = vec3f(1.00, 0.56, 0.04); // vivid orange
+  let c2 = vec3f(0.98, 0.88, 0.08); // solar yellow
+  let c3 = vec3f(0.05, 0.78, 0.48); // emerald aqua
+  let c4 = vec3f(0.04, 0.54, 0.98); // electric cobalt
+  let c5 = vec3f(0.96, 0.18, 0.52); // hot magenta
+  if (t < 1.0) { return mix(c0, c1, t); }
+  if (t < 2.0) { return mix(c1, c2, t - 1.0); }
+  if (t < 3.0) { return mix(c2, c3, t - 2.0); }
+  if (t < 4.0) { return mix(c3, c4, t - 3.0); }
+  if (t < 5.0) { return mix(c4, c5, t - 4.0); }
+  return mix(c5, c0, t - 5.0);
+}
+
 // ============================================================================
 // 1. SEED CELLULAR POUR (5.1)
 // ============================================================================
@@ -225,16 +273,179 @@ fn seedPour(@builtin(global_invocation_id) id: vec3u) {
   let cellField = fbm(qw * 11.5 + vec2f(3.1, 8.7));
   let microField = fbm(qw * 24.0 + vec2f(9.2, 1.5));
   let radialVeil = smoothstep(0.06, 0.72, rw);
-  let silRaw = clamp((cellField * 0.65 + microField * 0.35 - 0.34) * 2.4 * cfg.cahnCfg.w, 0.0, 1.0);
+  var silRaw = clamp((cellField * 0.65 + microField * 0.35 - 0.34) * 2.4 * cfg.cahnCfg.w, 0.0, 1.0);
   // phi = 0 inside open cells (showing vivid base), phi = 1 on cell-activator walls/lacing.
   let rawPhi = clamp(0.52 + 0.38 * sin(rw * 15.0 + cellField * 6.0) - 0.65 * silRaw + 0.18 * radialVeil, 0.02, 0.98);
-  let phi = select(rawPhi, 1.0 - smoothstep(0.12, 0.36, voronoiEdge(qw * 7.5).y), variant == 6u);
-  let thick = clamp(0.45 + 0.45 * (1.0 - smoothstep(0.1, 0.85, r)) + 0.25 * cellField, 0.15, 1.25);
-  let mica = clamp(smoothstep(0.48, 0.82, fbm(qw * 9.0 + vec2f(4.5, 6.2))) * (0.4 + 0.9 * cfg.optCfg.w), 0.0, 1.0);
+  var phi = select(rawPhi, 1.0 - smoothstep(0.12, 0.36, voronoiEdge(qw * 7.5).y), variant == 6u);
+  var thick = clamp(0.45 + 0.45 * (1.0 - smoothstep(0.1, 0.85, r)) + 0.25 * cellField, 0.15, 1.25);
+  var mica = clamp(smoothstep(0.48, 0.82, fbm(qw * 9.0 + vec2f(4.5, 6.2))) * (0.4 + 0.9 * cfg.optCfg.w), 0.0, 1.0);
+  var veilAlpha = 0.85;
+
+  // --- VARIANT 7: Ruban Néon & Noir (vivid rainbow cellular ribbon + punched glossy black bubbles on jet-black negative space) ---
+  if (variant == 7u) {
+    let w1 = vec2f(fbm(q * 2.8 + vec2f(2.1, 5.4)), fbm(q * 2.8 + vec2f(8.2, 1.7))) - 0.5;
+    let qr = q + w1 * 0.28;
+    let ribA = abs(qr.y + 0.24 * sin(qr.x * 4.2 + 0.7) + 0.10 * cos(qr.x * 8.1));
+    let ribB = abs(qr.y - 0.30 + 0.18 * cos(qr.x * 3.8 - 1.2));
+    let ribMask = max(1.0 - smoothstep(0.14, 0.27, ribA), 1.0 - smoothstep(0.10, 0.21, ribB));
+    let vBig = voronoiCell(qr * 6.8 + vec2f(1.3, 4.7));
+    let vMed = voronoiCell(qr * 13.5 + vec2f(7.2, 2.9));
+    let useMed = fbm(qr * 4.5 + vec2f(5.1, 3.3)) > 0.52;
+    let vc = select(vBig, vMed, useMed);
+    let huePos = fract(qr.x * 0.58 + qr.y * 0.42 + 0.16 * fbm(qr * 5.0) + 0.08 * vc.z);
+    let cellCol = vividPrism(huePos);
+    let coreGloss = smoothstep(0.45, 0.05, vc.x);
+    baseCol = mix(cellCol * 0.82, min(cellCol * 1.18 + vec3f(0.08), vec3f(1.0)), coreGloss);
+    veilCol = vec3f(0.02, 0.02, 0.026);
+    veilAlpha = 0.98;
+    // Punch crisp black negative-space holes through ~36% of cells inside the ribbon!
+    let isBlackHole = vc.z > 0.62 && vc.x < 0.38;
+    let cellWall = 1.0 - smoothstep(0.035, 0.105, vc.y);
+    let insideRibbonPhi = select(cellWall, 0.97, isBlackHole);
+    phi = mix(0.98, insideRibbonPhi, ribMask);
+    silRaw = ribMask * (1.0 - cellWall) * 0.45;
+    thick = mix(0.28, 0.45 + 0.85 * coreGloss * (1.0 - insideRibbonPhi), ribMask);
+    mica = 0.12 * ribMask;
+  } else if (variant == 8u) {
+    // --- VARIANT 8: Vitrail Opale (wall-to-wall Voronoi cells with glowing radial iris/halo gradients & crisp black veining) ---
+    let w2 = vec2f(fbm(q * 3.1 + vec2f(4.3, 1.9)), fbm(q * 3.1 + vec2f(9.1, 6.2))) - 0.5;
+    let qo = q + w2 * 0.18;
+    let zone = fbm(qo * 3.4 + vec2f(2.7, 7.5));
+    let vLarge = voronoiCell(qo * 4.8 + vec2f(1.1, 2.3));
+    let vMid = voronoiCell(qo * 10.2 + vec2f(6.4, 3.8));
+    let vSmall = voronoiCell(qo * 19.5 + vec2f(3.2, 8.9));
+    var vc = vLarge;
+    if (zone > 0.56) { vc = vMid; }
+    if (zone > 0.72) { vc = vSmall; }
+    let cid = vc.z;
+    // Curated opalescent iris color pairs: glowing core -> contrasting saturated rim!
+    let cCore = select(
+      select(
+        select(vec3f(1.0, 0.96, 0.88), vec3f(0.98, 0.18, 0.58), cid > 0.25),
+        vec3f(0.12, 0.92, 0.78),
+        cid > 0.50
+      ),
+      vec3f(0.58, 0.18, 0.86),
+      cid > 0.74
+    );
+    let cMid = select(
+      select(
+        select(vec3f(1.0, 0.46, 0.08), vec3f(0.68, 0.12, 0.68), cid > 0.25),
+        vec3f(0.06, 0.62, 0.68),
+        cid > 0.50
+      ),
+      vec3f(0.14, 0.76, 0.42),
+      cid > 0.74
+    );
+    let cRim = select(
+      select(
+        select(vec3f(0.16, 0.58, 0.66), vec3f(0.10, 0.72, 0.82), cid > 0.25),
+        vec3f(0.86, 0.22, 0.42),
+        cid > 0.50
+      ),
+      vec3f(0.18, 0.36, 0.78),
+      cid > 0.74
+    );
+    let radN = clamp(vc.x / max(vc.x + vc.y * 0.85, 0.01), 0.0, 1.0);
+    let irisA = mix(cCore, cMid, smoothstep(0.05, 0.52, radN));
+    let irisB = mix(irisA, cRim, smoothstep(0.48, 0.92, radN));
+    // Subtle dark iris ring right before the black vein
+    baseCol = irisB * (0.82 + 0.28 * (1.0 - radN));
+    veilCol = vec3f(0.018, 0.016, 0.024);
+    veilAlpha = 0.98;
+    let vein = 1.0 - smoothstep(0.022, 0.072, vc.y);
+    phi = clamp(vein * 0.96 + 0.02, 0.02, 0.98);
+    silRaw = (1.0 - vein) * 0.35;
+    thick = 0.35 + 0.88 * pow(1.0 - radN, 0.7);
+    mica = 0.22 * (1.0 - vein);
+  } else if (variant == 9u) {
+    // --- VARIANT 9: Écume & Galets (creamy ivory micro-bubble lace foam + glossy turquoise/amber/obsidian agate pebbles) ---
+    let w3 = vec2f(fbm(q * 3.4 + vec2f(1.8, 6.1)), fbm(q * 3.4 + vec2f(5.5, 2.7))) - 0.5;
+    let qp = q + w3 * 0.22;
+    let vPeb = voronoiCell(qp * 5.0 + vec2f(2.4, 3.1));
+    let vMed = voronoiCell(qp * 11.0 + vec2f(8.1, 4.4));
+    let vMic = voronoiCell(qp * 32.0 + vec2f(3.7, 9.2));
+    let cid = vPeb.z;
+    // Glossy jewel pebbles: turquoise, aqua, golden-amber, crimson, deep obsidian
+    var pebCol = vec3f(0.06, 0.74, 0.86);
+    if (cid > 0.78) { pebCol = vec3f(0.08, 0.07, 0.08); }
+    else if (cid > 0.58) { pebCol = vec3f(0.92, 0.24, 0.12); }
+    else if (cid > 0.36) { pebCol = vec3f(0.94, 0.64, 0.14); }
+    else if (cid > 0.18) { pebCol = vec3f(0.14, 0.78, 0.46); }
+    let agateRing = 0.5 + 0.5 * sin(vPeb.x * 16.0 + cid * 9.0);
+    let pebbleBody = mix(pebCol * 0.72, mix(pebCol, vec3f(0.98, 0.95, 0.86), 0.22), agateRing * 0.55);
+    // Warm amber-sienna marbled patch in upper-right corner!
+    let cornerWarm = smoothstep(0.15, 0.72, qp.x * 0.7 - qp.y * 0.8);
+    let siennaSwirl = mix(vec3f(0.76, 0.22, 0.08), vec3f(0.98, 0.68, 0.14), fbm(qp * 9.0));
+    let isBigPebble = smoothstep(0.42, 0.22, vPeb.x) * step(0.24, fract(cid * 7.3));
+    let isMedPebble = smoothstep(0.36, 0.18, vMed.x) * (1.0 - isBigPebble) * step(0.42, vMed.z);
+    let isMicroHole = smoothstep(0.32, 0.14, vMic.x) * (1.0 - max(isBigPebble, isMedPebble)) * smoothstep(0.25, 0.72, fbm(qp * 5.2));
+    let medCol = mix(vec3f(0.08, 0.68, 0.78), vec3f(0.84, 0.36, 0.12), vMed.z);
+    let micCol = mix(vec3f(0.14, 0.10, 0.08), vec3f(0.68, 0.38, 0.16), vMic.z);
+    baseCol = mix(mix(micCol, medCol, isMedPebble), pebbleBody, isBigPebble);
+    baseCol = mix(baseCol, siennaSwirl, cornerWarm * (1.0 - isBigPebble * 0.7));
+    veilCol = mix(vec3f(0.96, 0.93, 0.87), vec3f(0.88, 0.80, 0.68), cornerWarm * 0.45);
+    veilAlpha = 0.96;
+    let openCell = clamp(max(max(isBigPebble, isMedPebble), isMicroHole * 0.88), 0.0, 1.0);
+    phi = clamp(1.0 - openCell * 0.94, 0.03, 0.97);
+    silRaw = openCell * 0.40;
+    thick = 0.35 + 0.85 * isBigPebble * (1.0 - vPeb.x * 1.4) + 0.30 * isMedPebble;
+    mica = 0.28;
+  } else if (variant == 10u) {
+    // --- VARIANT 10: Vortex Solaire (electric solar yellow-orange web over deep cobalt/cyan turbulent cells) ---
+    let wA = vec2f(fbm(q * 3.2 + vec2f(1.5, 4.2)), fbm(q * 3.2 + vec2f(6.8, 2.1))) - 0.5;
+    let wB = vec2f(fbm((q + wA * 0.38) * 5.4 + vec2f(3.3, 8.1)), fbm((q + wA * 0.38) * 5.4 + vec2f(9.2, 1.4))) - 0.5;
+    let qs = q + wA * 0.32 + wB * 0.18;
+    let vCell = voronoiCell(qs * 7.8 + vec2f(2.1, 5.3));
+    let vSub = voronoiCell(qs * 15.5 + vec2f(7.4, 3.2));
+    let mixSub = smoothstep(0.42, 0.68, fbm(qs * 4.0));
+    let vc = select(vCell, vSub, mixSub > 0.5);
+    // Deep electric blue / cobalt / bright cyan / violet cells
+    let blueCore = mix(vec3f(0.02, 0.22, 0.76), vec3f(0.02, 0.88, 0.98), smoothstep(0.46, 0.06, vc.x));
+    let tealAccent = mix(blueCore, vec3f(0.18, 0.96, 0.48), step(0.76, vc.z) * smoothstep(0.35, 0.05, vc.x) * 0.75);
+    baseCol = mix(vec3f(0.03, 0.05, 0.22), tealAccent, smoothstep(0.04, 0.22, vc.y));
+    // Fiery solar yellow -> luminous orange lacing web!
+    let webHeat = fbm(qs * 3.8 + vec2f(0.4, 2.9));
+    veilCol = mix(vec3f(1.0, 0.42, 0.02), vec3f(1.0, 0.90, 0.08), smoothstep(0.28, 0.72, webHeat));
+    veilAlpha = 0.98;
+    let webBand = 1.0 - smoothstep(0.055, 0.16, vc.y);
+    let solarFlood = smoothstep(0.56, 0.80, fbm(qs * 2.6 + vec2f(4.2, 1.1)));
+    phi = clamp(max(webBand, solarFlood * 0.86), 0.03, 0.97);
+    silRaw = (1.0 - phi) * 0.45;
+    thick = 0.38 + 0.72 * (1.0 - vc.x) + 0.25 * webBand;
+    mica = 0.32;
+  } else if (variant == 11u) {
+    // --- VARIANT 11: Géode & Porcelaine (crisp white porcelain crackle banks + black/turquoise/coral geode river) ---
+    let wG = vec2f(fbm(q * 3.0 + vec2f(2.4, 6.7)), fbm(q * 3.0 + vec2f(8.1, 1.5))) - 0.5;
+    let qg = q + wG * 0.20;
+    let diag = qg.x * 0.74 - qg.y * 0.67 + 0.16 * sin(qg.y * 5.2 + 0.6) + 0.10 * (fbm(qg * 6.0) - 0.5);
+    let rAbs = abs(diag);
+    let inHeart = 1.0 - smoothstep(0.06, 0.15, rAbs);
+    let inBank = (1.0 - smoothstep(0.13, 0.24, rAbs)) * (1.0 - inHeart * 0.85);
+    let coralRim = exp(-pow((rAbs - 0.255) * 24.0, 2.0)) * smoothstep(0.25, 0.75, fbm(qg * 8.5));
+    let heartNoise = fbm(qg * 9.5 + vec2f(1.2, 3.8));
+    let turqHeart = mix(vec3f(0.02, 0.34, 0.68), vec3f(0.06, 0.82, 0.84), smoothstep(0.28, 0.74, heartNoise));
+    let porcelain = vec3f(0.96, 0.95, 0.92);
+    let coralCol = mix(vec3f(0.92, 0.30, 0.20), vec3f(0.96, 0.68, 0.24), fbm(qg * 14.0));
+    var riverCol = mix(porcelain, coralCol, coralRim * 0.88);
+    riverCol = mix(riverCol, vec3f(0.03, 0.04, 0.05), inBank);
+    riverCol = mix(riverCol, turqHeart, inHeart);
+    baseCol = riverCol;
+    veilCol = vec3f(0.05, 0.05, 0.06);
+    veilAlpha = 0.95;
+    // Branching dark capillary veins along river edge & gentle phase field
+    let vCrack = voronoiEdge(qg * 11.5 + vec2f(1.7, 4.3));
+    let mainCrack = 1.0 - smoothstep(0.008, 0.036, vCrack.y);
+    phi = clamp(select(mainCrack * 0.75, 0.12 + 0.68 * inBank, rAbs < 0.24), 0.02, 0.96);
+    silRaw = 0.18 * (1.0 - phi);
+    thick = 0.30 + 0.65 * inHeart + 0.45 * inBank;
+    // Encode riverbank caviar-bead zone in mica channel!
+    mica = clamp(inBank * 1.1 + coralRim * 0.5 + inHeart * 0.35, 0.0, 1.0);
+  }
 
   textureStore(phaseDst, id.xy, vec4f(phi, silRaw, thick, 0.0));
   textureStore(baseDst, id.xy, vec4f(baseCol, mica));
-  textureStore(veilDst, id.xy, vec4f(veilCol, 0.85));
+  textureStore(veilDst, id.xy, vec4f(veilCol, veilAlpha));
 }
 
 // ============================================================================
@@ -662,13 +873,37 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
 
   var nSurf = normalize(vec3f(-hData.y, -hData.z, 1.0));
   var ao = hData.a;
-  let veilMask = smoothstep(0.32, 0.68, ph.x);
+  let veilMask = smoothstep(0.38, 0.62, ph.x);
   let variant = u32(cfg.ctrlCfg.w + 0.5);
+  let useDirectMix = variant == 2u || variant >= 7u;
   var albedo = select(
     mixKubelkaMunk(bs.rgb, vl.rgb, veilMask * clamp(vl.a, 0.0, 1.0)),
     mix(bs.rgb, vl.rgb, veilMask * clamp(vl.a, 0.0, 1.0)),
-    variant == 2u
+    useDirectMix
   );
+  // Variant 10 (Vortex Solaire): crisp midnight-black outline right between cobalt cells & fiery yellow web!
+  if (variant == 10u) {
+    let rimDark = exp(-pow((ph.x - 0.50) * 7.2, 2.0));
+    albedo = mix(albedo, vec3f(0.015, 0.02, 0.06), rimDark * 0.85);
+  }
+  // Variant 11 (Géode & Porcelaine): fine multi-scale ceramic crazing on white banks + metallic pearl caviar stippling!
+  var pearlSparkle = 0.0;
+  if (variant == 11u) {
+    let bankWhite = smoothstep(0.76, 0.90, dot(bs.rgb, vec3f(0.333)));
+    let craqA = voronoiEdge(uv * ASPECT * 18.0 + vec2f(ph.x * 0.6, ph.z * 0.4));
+    let craqB = voronoiEdge(uv * ASPECT * 46.0 + vec2f(5.3, 2.1));
+    let lineA = 1.0 - smoothstep(0.008, 0.042, craqA.y);
+    let lineB = (1.0 - smoothstep(0.006, 0.036, craqB.y)) * 0.65;
+    let crazing = clamp(max(lineA, lineB), 0.0, 1.0) * bankWhite;
+    albedo = mix(albedo, vec3f(0.08, 0.075, 0.07), crazing * 0.78);
+    // Shimmering stippled caviar micro-beads along the obsidian/turquoise riverbanks!
+    let beadZone = smoothstep(0.35, 0.95, bs.a) * (1.0 - bankWhite);
+    let beadCell = voronoiCell(uv * ASPECT * 105.0);
+    let beadDot = smoothstep(0.34, 0.14, beadCell.x) * beadZone;
+    let beadCol = mix(vec3f(0.92, 0.86, 0.68), vec3f(0.45, 0.95, 0.98), beadCell.z);
+    albedo = mix(albedo, beadCol, beadDot * 0.75);
+    pearlSparkle = beadDot * (0.65 + 0.65 * beadCell.z);
+  }
 
   // Shear-aligned directional mica sparkle following local velocity!
   let vFlow = sampleVel(uv);
@@ -679,16 +914,18 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
 
   var col = vec3f(0.0);
   if (finish == 0u) {
-    // Finish 0: Thick Glossy Resin Clearcoat
+    // Finish 0: Thick Glossy Resin Clearcoat (mirror wet-epoxy dome highlights!)
     let refl = reflect(-viewDir, nSurf);
     let env = syntheticStudioEnv(refl);
     let ndv = max(dot(nSurf, viewDir), 0.0);
     let fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
     let ndl = clamp(dot(nSurf, lightDir) * 0.62 + 0.38, 0.0, 1.0);
-    let clearSpec = ggxSpec(nSurf, lightDir, viewDir, 0.06);
-    col = albedo * (0.26 + 0.84 * ndl) * ao
+    let clearRough = select(0.06, 0.045, variant >= 7u && variant != 11u);
+    let clearSpec = ggxSpec(nSurf, lightDir, viewDir, clearRough);
+    let specGain = select(0.34, 0.42, variant >= 7u && variant != 11u);
+    col = albedo * (0.28 + 0.84 * ndl) * ao
         + env * (fres * 0.72) * ao
-        + vec3f(1.0, 0.98, 0.95) * (clearSpec * 0.34)
+        + vec3f(1.0, 0.98, 0.95) * (clearSpec * specGain + pearlSparkle * 0.45)
         + mix(albedo, vec3f(1.0, 0.92, 0.75), 0.65) * (micaMask * 1.45);
   } else if (finish == 1u) {
     // Finish 1: 3D Metallic Membrane / Translucent Gel
@@ -928,7 +1165,7 @@ export async function makePour(device, format = "rgba16float") {
     const pourMode = Math.max(0, Math.min(2, Math.trunc(config.pourMode ?? 0)));
     const pourFinish = Math.max(0, Math.min(2, Math.trunc(config.pourFinish ?? 0)));
     const pourTool = Math.max(0, Math.min(5, Math.trunc(config.pourTool ?? 0)));
-    const variant = Math.max(0, Math.min(6, Math.trunc(config.pourVariant ?? 0)));
+    const variant = Math.max(0, Math.min(11, Math.trunc(config.pourVariant ?? 0)));
     if (reset || pourMode !== lastMode || variant !== lastVariant) {
       needSeed = true;
       lastMode = pourMode;

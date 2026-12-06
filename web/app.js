@@ -205,16 +205,24 @@ function syncDock(){
   el("dockRadius").value=radius;paintRange(el("dockRadius"));el("dockRadiusValue").value=String(radius).replace(".",",")+" %";
   el("dockInkColor").value=config.inkColor??"#d24a2c";el("dockInkColor").disabled=config.inkCycle!==false;
   el("dockHue").setAttribute("aria-pressed",String(config.inkCycle!==false));
+  if(el("wallTexture"))el("wallTexture").value=String(config.obstacleShader??0);
+  document.body.classList.toggle("mpm-grab",!experiment && !!config.mpmEnabled && (config.tool==="fluid"||config.tool==="comb"));
 }
 el("dockSymmetry").title="Symétrie (Y)";el("dockSize").title="Taille du pinceau ([ et ])";el("dockHue").title="Teinte cyclique (I)";
+function dockPopoverLeft(){
+  const dock=el("toolDock").getBoundingClientRect();
+  return Math.round(dock.right+18)+"px";
+}
 for(const menu of [el("symmetryMenu"),el("sizeMenu"),el("layersMenu")]){
-  // Popovers open beside the dock button that toggles them.
-  menu.addEventListener("toggle",e=>{
-    if(e.newState!=="open")return;
+  // Popovers open cleanly beside the dock outer edge without overlapping the toolbar.
+  const placeDockMenu=()=>{
     const anchor=document.querySelector(`[popovertarget="${menu.id}"]`).getBoundingClientRect();
-    const top=Math.min(anchor.top,innerHeight-menu.offsetHeight-8);
-    menu.style.left=anchor.right+8+"px";menu.style.top=Math.max(8,top)+"px";
-  });
+    const h=menu.offsetHeight||240;
+    const top=Math.min(anchor.top,innerHeight-h-8);
+    menu.style.left=dockPopoverLeft();menu.style.right="auto";menu.style.top=Math.max(8,top)+"px";menu.style.bottom="auto";
+  };
+  menu.addEventListener("beforetoggle",e=>{if(e.newState==="open")placeDockMenu();});
+  menu.addEventListener("toggle",e=>{if(e.newState==="open")placeDockMenu();});
 }
 const toolMenu=el("toolMenu");
 const toolMeta={
@@ -233,7 +241,7 @@ function placeToolMenu(){
   if(!toolMenuTarget)return;
   const r=toolMenuTarget.getBoundingClientRect();
   const top=Math.min(r.top,innerHeight-toolMenu.offsetHeight-8);
-  toolMenu.style.left=r.right+8+"px";toolMenu.style.top=Math.max(8,top)+"px";
+  toolMenu.style.left=dockPopoverLeft();toolMenu.style.top=Math.max(8,top)+"px";
 }
 function openToolMenu(tool,button){
   const meta=toolMeta[tool];
@@ -272,8 +280,29 @@ for(const b of document.querySelectorAll("#toolDock [data-tool]")){
   });
 }
 el("dockClearWalls").onclick=()=>{el("clearWalls").click();if(toolMenu.matches(":popover-open"))toolMenu.hidePopover();};
+el("wallTexture").onchange=e=>{refreshColors({obstacleShader:Number(e.target.value)});};
 for(const button of document.querySelectorAll("[data-symmetry]"))button.onclick=()=>{refreshColors({symmetry:button.dataset.symmetry});el("symmetryMenu").hidePopover();};
-el("dockRadius").oninput=e=>refreshColors({radius:e.target.valueAsNumber});
+let brushGizmoTimer=0, lastCanvasXY=null;
+function showBrushGizmo(atCenter=false){
+  const g=el("brushGizmo");
+  if(!g)return;
+  const box=canvas.getBoundingClientRect();
+  const v=viewMap(box);
+  const unit=Math.min(box.width/1.6/v.sx,box.height/v.sy);
+  const isWall=config.tool==="wall"||config.tool==="erase";
+  const rNorm=isWall?Math.max(0.012,((config.radius??4)/100)*0.55):((config.radius??4)/100);
+  const diam=Math.max(12,Math.round(rNorm*unit*2));
+  const x=!atCenter && lastCanvasXY ? lastCanvasXY[0] : box.width*0.5;
+  const y=!atCenter && lastCanvasXY ? lastCanvasXY[1] : box.height*0.5;
+  g.style.left=Math.round(x)+"px";g.style.top=Math.round(y)+"px";
+  g.style.setProperty("--d",diam+"px");
+  el("brushGizmoVal").textContent=String(config.radius??4).replace(".",",")+" %";
+  g.hidden=false;
+  clearTimeout(brushGizmoTimer);
+  brushGizmoTimer=setTimeout(()=>{g.hidden=true;},760);
+}
+el("dockRadius").oninput=e=>{refreshColors({radius:e.target.valueAsNumber});showBrushGizmo(true);};
+el("radius").addEventListener("input",()=>showBrushGizmo(true));
 el("dockInkColor").oninput=e=>refreshColors({inkColor:e.target.value});
 el("dockHue").onclick=()=>refreshColors({inkCycle:config.inkCycle===false});
 syncDock();
@@ -304,7 +333,7 @@ function placePopover(menu,anchor=popoverAnchors.get(menu)){
 }
 for(const button of document.querySelectorAll("[popovertarget]")){
   const menu=el(button.getAttribute("popovertarget"));
-  if(!menu)continue;
+  if(!menu || menu.classList.contains("dock-menu"))continue;
   button.addEventListener("click",()=>{popoverAnchors.set(menu,button);});
   menu.addEventListener("toggle",e=>{if(e.newState==="open")placePopover(menu);});
 }
@@ -714,6 +743,7 @@ canvas.addEventListener("pointerup",()=>{forceTouch=null;});
 function scaleBrush(factor){
   const radius=Math.round(Math.max(1,Math.min(12,(config.radius??4)*factor))*2)/2;
   if(radius!==config.radius){refreshColors({radius});drawMarks();}
+  showBrushGizmo(false);
 }
 canvas.addEventListener("wheel",e=>{if(!e.ctrlKey)return;e.preventDefault();scaleBrush(Math.exp(-e.deltaY*.012));},{passive:false});
 let gestureRadius=null;
@@ -734,14 +764,30 @@ function stampWall(start,end,eraser=false){
   dirty=true;
 }
 el("clearWalls").onclick=()=>{config.wallStrokes=[];config.wallVersion++;dirty=true;};
+function showGrabHand(clientX,clientY,active=true){
+  const hand=el("grabHand");
+  if(!hand)return;
+  const box=canvas.getBoundingClientRect();
+  hand.style.left=Math.round(clientX-box.left)+"px";
+  hand.style.top=Math.round(clientY-box.top)+"px";
+  hand.classList.toggle("active",active);
+  hand.hidden=false;
+}
+function hideGrabHand(){
+  const hand=el("grabHand");
+  if(hand)hand.hidden=true;
+  document.body.classList.remove("mpm-grabbing","grabbing-element");
+}
 canvas.onpointerdown=e=>{
+  const box=canvas.getBoundingClientRect();
+  lastCanvasXY=[e.clientX-box.left,e.clientY-box.top];
   if(sunArmed && e.button===0 && sunPointer===null){sunPointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);moveSun(e);return;}
   const penEraser=e.pointerType==="pen"&&e.button===5;
   if(sunArmed||(e.button!==0&&!penEraser))return;
-  if(config.tool==="move"){if(e.currentTarget===canvas)beginMove(e);return;}
+  if(config.tool==="move"){if(e.currentTarget===canvas){beginMove(e);if(dragging){document.body.classList.add("grabbing-element");showGrabHand(e.clientX,e.clientY,true);}}return;}
   if(e.currentTarget===canvas && !penEraser){
     const hit=hitTest(e.clientX,e.clientY,true);
-    if(hit){beginMove(e,hit);return;}
+    if(hit){beginMove(e,hit);if(dragging){document.body.classList.add("grabbing-element");showGrabHand(e.clientX,e.clientY,true);}return;}
     if(selected){selected=null;drawMarks();}
   }
   if(config.tool==="wall"||config.tool==="erase"){
@@ -762,17 +808,26 @@ canvas.onpointerdown=e=>{
   }
   stirring=null;
   activePointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);
+  if(!experiment && config.mpmEnabled){
+    document.body.classList.add("mpm-grabbing");
+    showGrabHand(e.clientX,e.clientY,true);
+  }
   lastPoint=position(e);config.brushStart=lastPoint;Object.assign(config,pen(e));input(lastPoint,performance.now());
 };
 canvas.onpointermove=e=>{
+  const box=canvas.getBoundingClientRect();
+  lastCanvasXY=[e.clientX-box.left,e.clientY-box.top];
   if(e.pointerId===sunPointer){moveSun(e);return;}
-  if(dragging && e.pointerId===dragging.id){updateMove(e);return;}
+  if(dragging && e.pointerId===dragging.id){updateMove(e);showGrabHand(e.clientX,e.clientY,true);return;}
   if(config.tool==="move"){if(e.currentTarget===canvas)hoverMove(e);return;}
   if(e.currentTarget===canvas && e.buttons===0 && activePointer===null && !placing && wallPointer===null)hoverMove(e,true);
   if(e.pointerId===wallPointer){const next=position(e);stampWall(wallLast,next,wallEraser);wallLast=next;return;}
   if(placing && e.pointerId===placing.id){placing.end=position(e);drawMarks();return;}
   if(paused)return;
-  if(e.pointerId===activePointer){Object.assign(config,pen(e));input(position(e),performance.now());return;}
+  if(e.pointerId===activePointer){
+    if(!experiment && config.mpmEnabled)showGrabHand(e.clientX,e.clientY,true);
+    Object.assign(config,pen(e));input(position(e),performance.now());return;
+  }
   const touch=touches.get(e.pointerId);if(!touch)return;
   const end=position(e),now=performance.now(),dt=Math.max(.008,(now-touch.at)/1000);
   touch.force=end.map((p,i)=>Math.max(-200,Math.min(200,(p-touch.end[i])*[320,200][i]/dt)));
@@ -780,10 +835,10 @@ canvas.onpointermove=e=>{
 };
 canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>{
   if(e.pointerId===sunPointer){cancelSun();return;}
-  if(dragging && e.pointerId===dragging.id){endMove();return;}
+  if(dragging && e.pointerId===dragging.id){endMove();hideGrabHand();return;}
   if(e.pointerId===wallPointer){wallPointer=null;wallLast=null;return;}
   if(placing && e.pointerId===placing.id){if(e.type==="pointercancel")placing=null;else commitElement();drawMarks();return;}
-  if(e.pointerId===activePointer)activePointer=null;
+  if(e.pointerId===activePointer){activePointer=null;hideGrabHand();}
   const touch=touches.get(e.pointerId);
   if(touch){touch.released=true;if(paused)touches.delete(e.pointerId);}
 };
@@ -1741,8 +1796,8 @@ const actions={
   faster:()=>setSpeed(speedSteps.find(x=>x>config.speed+1e-3)??2),
   perfMenu:()=>el("perfMenu").togglePopover(),
   deviceMenu:()=>el("deviceMenu").togglePopover(),
-  smaller:()=>refreshColors({radius:Math.max(1,(config.radius??4)-.5)}),
-  larger:()=>refreshColors({radius:Math.min(12,(config.radius??4)+.5)}),
+  smaller:()=>{refreshColors({radius:Math.max(1,(config.radius??4)-.5)});showBrushGizmo(false);},
+  larger:()=>{refreshColors({radius:Math.min(12,(config.radius??4)+.5)});showBrushGizmo(false);},
   symmetry:()=>refreshColors({symmetry:symmetryOrder[(symmetryOrder.indexOf(config.symmetry)+1)%symmetryOrder.length]}),
   hue:()=>refreshColors({inkCycle:config.inkCycle===false}),
 };

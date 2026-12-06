@@ -161,7 +161,7 @@ export function setupSettings(config,onChange,onPresetScene){
     bloomEnabled:true,raysEnabled:false,tunnel:false,obstacle:"none",obstacleText:"SILLAGE",tool:"fluid",
     pressureSolver:"jacobi",advectionScheme:"euler",
     symmetry:"none",toneMap:"classic",hdr:false,inkCycle:true,inkColor:"#d24a2c",audioBursts:true,
-    smokeRake:true,aeroHud:true,obstacleX:null,obstacleY:null,obstacleShader:0,swarm:false,swarmCount:262144,
+    smokeRake:true,aeroHud:true,obstacleX:null,obstacleY:null,obstacleShader:0,wallPhysics:0,swarm:false,swarmCount:262144,
     swarmShape:"star",swarmText:"SILLAGE",swarmFont:"sans",swarmLogoMask:"auto",
     rdEnabled:false,rdPreset:"coral",
     mpmEnabled:false,mpmMaterial:0,mpmCount:65536,
@@ -178,7 +178,7 @@ export function setupSettings(config,onChange,onPresetScene){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
   const checks=["auto","projection","vectors","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3],mpmCount:[32768,65536,131072],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],obstacleShader:[0,1,2,3,4]};
+  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3],mpmCount:[32768,65536,131072],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],

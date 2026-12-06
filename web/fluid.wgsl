@@ -429,6 +429,35 @@ fn sampleVAtFace(tex: texture_2d<f32>, pos: vec2f, h: vec2f) -> f32 {
     let cam=textureSampleLevel(pressure,linearSampler,uv,0);
     v+=(cam.xy-v)*(1.0-exp(-cfg.render.w*cam.z*dt*7.0));
   }
+  if (cfg.obstacleExtra.y > 0.5) {
+    let wallPhys = (u32(cfg.obstacleExtra.w) >> 10u) & 7u;
+    if (wallPhys > 0u) {
+      let sWall = sampleSolid(uv);
+      if (sWall.g > 0.0) {
+        if (wallPhys == 2u && sWall.g < 0.038) {
+          // Porous sponge: strongly damps momentum along the wall boundary.
+          let prox = 1.0 - sWall.g / 0.038;
+          v *= exp(-dt * 5.2 * prox);
+        } else if (wallPhys == 3u && sWall.g < 0.052) {
+          // Heated wall: radiates rising thermal plumes along the wall surface.
+          let prox = 1.0 - sWall.g / 0.052;
+          let flicker = 0.78 + 0.22 * sin(uv.x * 46.0 + cfg.step.y * 5.4);
+          v.y -= dt * 115.0 * prox * flicker;
+          v.x += dt * 18.0 * prox * cos(uv.y * 38.0 - cfg.step.y * 4.2);
+        } else if (wallPhys == 4u && sWall.g < 0.028) {
+          // Elastic wall: lively normal velocity bounce off the boundary.
+          let nLen = length(sWall.ba);
+          if (nLen > 1e-4) {
+            let nDir = sWall.ba / nLen;
+            let vn = dot(v, nDir);
+            if (vn < 0.0) {
+              v -= 1.85 * vn * nDir;
+            }
+          }
+        }
+      }
+    }
+  }
   v = enforceFaceBounds(p, vec2i(dims), v);
   textureStore(result,id.xy,vec4f(v,0,1));
 }
@@ -445,6 +474,7 @@ fn sampleVAtFace(tex: texture_2d<f32>, pos: vec2f, h: vec2f) -> f32 {
     return;
   }
   let tunnel = cfg.tunnel.x > 0.5;
+  let freeSlipWall = ((u32(cfg.obstacleExtra.w) >> 10u) & 7u) == 1u;
   let inflow = cfg.tunnel.y;
   let alpha = cfg.tunnel.z * cfg.step.x * f32(dims.y) * f32(dims.y);
   let rhsV = cell(vel, p).xy;
@@ -478,8 +508,8 @@ fn sampleVAtFace(tex: texture_2d<f32>, pos: vec2f, h: vec2f) -> f32 {
     if (p.y == 0) {
       if (!tunnel) { diagU += 2.0 * alpha; } // free-slip in tunnel, no-slip in closed box
     } else if (isSolidCell(p + vec2i(0, -1)) || (p.x + 1 < dims.x && isSolidCell(p + vec2i(1, -1)))) {
-      // No-slip ghost u_ghost = -u_c right at solid wall
-      diagU += 2.0 * alpha;
+      // No-slip ghost u_ghost = -u_c right at solid wall (skipped for free-slip wall composition)
+      if (!freeSlipWall) { diagU += 2.0 * alpha; }
     } else {
       sumU += cell(aux, p + vec2i(0, -1)).x;
       diagU += alpha;
@@ -488,7 +518,7 @@ fn sampleVAtFace(tex: texture_2d<f32>, pos: vec2f, h: vec2f) -> f32 {
     if (p.y + 1 == dims.y) {
       if (!tunnel) { diagU += 2.0 * alpha; }
     } else if (isSolidCell(p + vec2i(0, 1)) || (p.x + 1 < dims.x && isSolidCell(p + vec2i(1, 1)))) {
-      diagU += 2.0 * alpha;
+      if (!freeSlipWall) { diagU += 2.0 * alpha; }
     } else {
       sumU += cell(aux, p + vec2i(0, 1)).x;
       diagU += alpha;
@@ -507,7 +537,7 @@ fn sampleVAtFace(tex: texture_2d<f32>, pos: vec2f, h: vec2f) -> f32 {
       // Prescribed inlet v = 0 (or closed wall v = 0)
       diagV += 2.0 * alpha;
     } else if (isSolidCell(p + vec2i(-1, 0)) || isSolidCell(p + vec2i(-1, 1))) {
-      diagV += 2.0 * alpha;
+      if (!freeSlipWall) { diagV += 2.0 * alpha; }
     } else {
       sumV += cell(aux, p + vec2i(-1, 0)).y;
       diagV += alpha;
@@ -516,7 +546,7 @@ fn sampleVAtFace(tex: texture_2d<f32>, pos: vec2f, h: vec2f) -> f32 {
     if (p.x + 1 == dims.x) {
       if (!tunnel) { diagV += 2.0 * alpha; } // Neumann dv/dx = 0 at open outlet
     } else if (isSolidCell(p + vec2i(1, 0)) || isSolidCell(p + vec2i(1, 1))) {
-      diagV += 2.0 * alpha;
+      if (!freeSlipWall) { diagV += 2.0 * alpha; }
     } else {
       sumV += cell(aux, p + vec2i(1, 0)).y;
       diagV += alpha;
@@ -672,6 +702,22 @@ fn sampleDyeAt(t: texture_2d<f32>, p: vec2f) -> vec4f {
     let dose=dt*cfg.render.w*cam.z*2.2;
     heat+=dose;c+=pigment(dose,.5+.5*cos(.45*cfg.step.y),.55);
   }
+  if (cfg.obstacleExtra.y > 0.5) {
+    let wallPhys = (u32(cfg.obstacleExtra.w) >> 10u) & 7u;
+    if (wallPhys == 2u) {
+      let sW = sampleSolid(uv).g;
+      if (sW > 0.0 && sW < 0.034) {
+        let prox = 1.0 - sW / 0.034;
+        c *= exp(-dt * 3.6 * prox);
+      }
+    } else if (wallPhys == 3u) {
+      let sW = sampleSolid(uv).g;
+      if (sW > 0.0 && sW < 0.038) {
+        let prox = 1.0 - sW / 0.038;
+        heat += dt * 1.4 * prox;
+      }
+    }
+  }
   textureStore(result,id.xy,vec4f(c*min(1.0,8.0/max(c.x,0.0001)),min(heat,8.0)));
 }
 // ---------------------------------------------------------------------------
@@ -734,6 +780,10 @@ fn paperGrain(uv:vec2f)->f32{
     let dose=strokeDose(s,uv,dt);
     if(dose<=0){continue;}
     c+=dose*.42*settle*vec4f(-log(clamp(s.tint.rgb,vec3f(.025),vec3f(1))),1);
+  }
+  if (cfg.obstacleExtra.y > 0.5 && ((u32(cfg.obstacleExtra.w) >> 10u) & 7u) == 2u) {
+    let sW = sampleSolid(uv).g;
+    if (sW > 0.0 && sW < 0.034) { c *= exp(-dt * 3.6 * (1.0 - sW / 0.034)); }
   }
   textureStore(result,id.xy,clamp(c,vec4f(0),vec4f(14,14,14,4)));
 }
@@ -1719,6 +1769,37 @@ fn compositeSolid(base: vec3f, uv: vec2f, crisp: vec3f, aa: f32, isLightBg: bool
     let env = sampleStudioEnv(rDir, 0.10);
     solidColor = carbonBase * (0.55 + 0.65 * ndl) + env * (0.04 + 0.48 * fres) + vec3f(1.0, 0.98, 0.95) * clearSpec;
     solidColor = mix(solidColor, vec3f(0.65, 0.72, 0.82), edgeLine * 0.35);
+  } else if (shaderKind == 5u) {
+    // 5: Porous Stone / Organic Sponge (matte pumice micro-cavities)
+    let pS = uv * ASPECT * 95.0;
+    let cA = sin(pS.x + sin(pS.y * 1.3)) * cos(pS.y - cos(pS.x * 1.1));
+    let cB = sin(pS.x * 2.3 - pS.y * 1.7) * cos(pS.y * 2.1 + pS.x * 1.5);
+    let pore = smoothstep(-0.35, 0.55, cA * 0.6 + cB * 0.4);
+    let stoneA = vec3f(0.14, 0.13, 0.12);
+    let stoneB = vec3f(0.36, 0.33, 0.29);
+    let nPore = normalize(n3 + vec3f(cA * 0.18, cB * 0.18, 0.0));
+    let ndlP = clamp(dot(nPore, sunDir) * 0.72 + 0.28, 0.0, 1.0);
+    solidColor = mix(stoneA, stoneB, pore) * (0.55 + 0.65 * ndlP);
+    solidColor = mix(solidColor, vec3f(0.62, 0.58, 0.50), edgeLine * 0.32);
+  } else if (shaderKind == 6u) {
+    // 6: Volcanic Ember Rock (dark basalt crust split by pulsing magma fissures)
+    let pV = uv * ASPECT * 28.0;
+    let crack = abs(sin(pV.x + 1.4 * sin(pV.y * 1.2)) + cos(pV.y * 1.1 - 1.3 * cos(pV.x * 0.9)));
+    let fissure = exp(-crack * 6.5) * (0.72 + 0.28 * sin(cfg.step.y * 2.8 + pV.x * 0.4));
+    let basalt = vec3f(0.055, 0.048, 0.052) * (0.62 + 0.55 * ndl) + vec3f(0.28, 0.22, 0.20) * pow(ndh, 24.0) * 0.35;
+    let magma = mix(vec3f(0.95, 0.22, 0.03), vec3f(1.0, 0.82, 0.28), smoothstep(0.35, 0.95, fissure));
+    solidColor = basalt + magma * (fissure * 1.45 + edgeLine * 0.55);
+  } else if (shaderKind == 7u) {
+    // 7: Glacial Crystal Ice (frosted facet refraction + cyan rim)
+    let pI = uv * ASPECT * 42.0;
+    let facet = vec2f(sin(pI.x * 1.3 + pI.y * 0.7), cos(pI.y * 1.4 - pI.x * 0.8));
+    let rOff = (n2 * (rimFrac * 0.022 + 0.004)) + facet * 0.0028;
+    let bg = shade(clamp(uv - rOff, vec2f(0.001), vec2f(0.999))) * vec3f(0.84, 0.96, 1.08);
+    let nIce = normalize(n3 + vec3f(facet * 0.14, 0.0));
+    let rDir = reflect(-vDir, nIce);
+    let env = sampleStudioEnv(rDir, 0.16) * vec3f(0.78, 0.92, 1.0);
+    let spec = pow(max(dot(nIce, hVec), 0.0), 72.0) * 1.35;
+    solidColor = mix(bg + vec3f(0.08, 0.16, 0.22), env, 0.18 + 0.68 * fres) + vec3f(0.88, 0.97, 1.0) * (spec + edgeLine * 0.65);
   } else {
     // 0: Crisp Studio Graphite (default, zero center pinch!)
     let baseTone = select(vec3f(0.085, 0.095, 0.118), vec3f(0.14, 0.145, 0.16), isLightBg);

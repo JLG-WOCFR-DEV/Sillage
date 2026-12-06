@@ -411,14 +411,14 @@ fn p2g(@builtin(global_invocation_id) id: vec3u) {
   var tau1 = vec2f(0.0);
 
   if (matId == 0u) {
-    // 0: Eau libre — Tait equation of state + mild shear viscosity.
-    let jVal = clamp(finiteF32(p.f0.x, 1.0), 0.55, 1.5);
-    let bulkK = min(0.24 * stiffness, c2Cap / 7.5);
+    // 0: Eau libre — crisp low-viscosity incompressible Tait EOS water (zero syrupy drag!).
+    let jVal = clamp(finiteF32(p.f0.x, 1.0), 0.52, 1.55);
+    let bulkK = min(0.72 * stiffness, c2Cap / 4.2);
     let invJ7 = pow(jVal, -7.0);
-    // Clamp negative tension so splashes separate cleanly into lively droplets.
-    let press = clamp(bulkK * (invJ7 - 1.0), -0.02 * bulkK, 2.8);
-    // Shear viscosity proportional to symmetric part of affine velocity gradient C.
-    let viscMu = 0.00075 * (dx / 0.00625);
+    // Zero negative cohesion so splashes and droplets separate crisply in mid-air!
+    let press = clamp(bulkK * (invJ7 - 1.0), 0.0, 4.4);
+    // Ultra-low physical water shear viscosity (9x lighter than gel).
+    let viscMu = 0.00008 * (dx / 0.00625);
     let sym00 = 2.0 * c0.x;
     let sym11 = 2.0 * c1.y;
     let sym01 = c0.y + c1.x;
@@ -658,8 +658,8 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
     vel += (windV - vel) * dragAlpha;
   }
 
-  // Wall friction coefficient per material.
-  var muWall = 0.04;
+  // Wall friction coefficient per material (near-zero free-slip for crisp water).
+  var muWall = 0.003;
   if (matId == 1u) {
     muWall = 0.35;
   } else if (matId == 2u) {
@@ -733,7 +733,8 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
-  vel = clamp(finiteVec2(vel, vec2f(0.0)), vec2f(-4.5), vec2f(4.5));
+  let maxGridV = select(4.5, 6.8, matId == 0u);
+  vel = clamp(finiteVec2(vel, vec2f(0.0)), vec2f(-maxGridV), vec2f(maxGridV));
   gridVelRW[nodeIdx] = vec4f(vel, mass, 0.0);
 }
 
@@ -790,10 +791,12 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
-  // Tiny ambient damping for crisp settling without jitter.
-  newVel = clamp(finiteVec2(newVel, vec2f(0.0)) * 0.9994, vec2f(-4.5), vec2f(4.5));
-  newC0 = clamp(finiteVec2(newC0, vec2f(0.0)), vec2f(-80.0), vec2f(80.0));
-  newC1 = clamp(finiteVec2(newC1, vec2f(0.0)), vec2f(-80.0), vec2f(80.0));
+  // Near-zero ambient damping for water so waves and splashes stay snappy and lively.
+  let dampF = select(0.9994, 0.99992, matId == 0u);
+  let maxPartV = select(4.5, 6.8, matId == 0u);
+  newVel = clamp(finiteVec2(newVel, vec2f(0.0)) * dampF, vec2f(-maxPartV), vec2f(maxPartV));
+  newC0 = clamp(finiteVec2(newC0, vec2f(0.0)), vec2f(-90.0), vec2f(90.0));
+  newC1 = clamp(finiteVec2(newC1, vec2f(0.0)), vec2f(-90.0), vec2f(90.0));
 
   // Update deformation gradient F & plasticity projection.
   if (matId == 0u) {
@@ -1005,11 +1008,21 @@ fn blurSplatH(@builtin(global_invocation_id) id: vec3u) {
   if (p.x >= dims.x || p.y >= dims.y) {
     return;
   }
-  let weights = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
+  let matId = u32(cfg.physCfg.x + 0.5);
   var acc = vec4f(0.0);
-  for (var k = -2; k <= 2; k++) {
-    let q = vec2i(clamp(p.x + k, 0, dims.x - 1), p.y);
-    acc += textureLoad(surfaceSrcTex, q, 0) * weights[k + 2];
+  if (matId == 0u) {
+    // Tight 3-tap filter for water so splashes and flying droplets stay razor-sharp (never blobby gel!).
+    let w3 = array<f32, 3>(0.16, 0.68, 0.16);
+    for (var k = -1; k <= 1; k++) {
+      let q = vec2i(clamp(p.x + k, 0, dims.x - 1), p.y);
+      acc += textureLoad(surfaceSrcTex, q, 0) * w3[k + 1];
+    }
+  } else {
+    let weights = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
+    for (var k = -2; k <= 2; k++) {
+      let q = vec2i(clamp(p.x + k, 0, dims.x - 1), p.y);
+      acc += textureLoad(surfaceSrcTex, q, 0) * weights[k + 2];
+    }
   }
   textureStore(surfaceDstTex, id.xy, acc);
 }
@@ -1021,11 +1034,20 @@ fn blurSplatV(@builtin(global_invocation_id) id: vec3u) {
   if (p.x >= dims.x || p.y >= dims.y) {
     return;
   }
-  let weights = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
+  let matId = u32(cfg.physCfg.x + 0.5);
   var acc = vec4f(0.0);
-  for (var k = -2; k <= 2; k++) {
-    let q = vec2i(p.x, clamp(p.y + k, 0, dims.y - 1));
-    acc += textureLoad(surfaceSrcTex, q, 0) * weights[k + 2];
+  if (matId == 0u) {
+    let w3 = array<f32, 3>(0.16, 0.68, 0.16);
+    for (var k = -1; k <= 1; k++) {
+      let q = vec2i(p.x, clamp(p.y + k, 0, dims.y - 1));
+      acc += textureLoad(surfaceSrcTex, q, 0) * w3[k + 1];
+    }
+  } else {
+    let weights = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
+    for (var k = -2; k <= 2; k++) {
+      let q = vec2i(p.x, clamp(p.y + k, 0, dims.y - 1));
+      acc += textureLoad(surfaceSrcTex, q, 0) * weights[k + 2];
+    }
   }
   textureStore(surfaceDstTex, id.xy, acc);
 }
@@ -1074,25 +1096,35 @@ fn fragWater(v: WaterVert) -> @location(0) vec4f {
 
   let sCenter = textureSampleLevel(surfaceSrcTex, linSampler, uv, 0.0);
   let dens = sCenter.r;
-  if (dens < 0.035) {
+  if (dens < 0.022) {
     return vec4f(0.0);
   }
 
-  let texel = 1.25 / cfg.renderCfg.xy;
+  let texel = 1.05 / cfg.renderCfg.xy;
   let dL = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
   let dR = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
   let dU = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
   let dD = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
 
-  let hC = pow(clamp(dens, 0.0, 3.0), 0.65);
-  let hL = pow(clamp(dL, 0.0, 3.0), 0.65);
-  let hR = pow(clamp(dR, 0.0, 3.0), 0.65);
-  let hU = pow(clamp(dU, 0.0, 3.0), 0.65);
-  let hD = pow(clamp(dD, 0.0, 3.0), 0.65);
+  let hC = pow(clamp(dens, 0.0, 3.0), 0.58);
+  let hL = pow(clamp(dL, 0.0, 3.0), 0.58);
+  let hR = pow(clamp(dR, 0.0, 3.0), 0.58);
+  let hU = pow(clamp(dU, 0.0, 3.0), 0.58);
+  let hD = pow(clamp(dD, 0.0, 3.0), 0.58);
+
+  // Subtle velocity-advected capillary micro-ripples so water shimmers crisply instead of looking like thick plastic.
+  let tW = cfg.simCfg.y;
+  let spd = length(sCenter.gb);
+  let ripP = uv * vec2f(68.0, 42.0) - sCenter.gb * 2.4 + vec2f(tW * 2.2, -tW * 1.7);
+  let ripAmp = 0.055 * smoothstep(0.08, 0.85, spd) * smoothstep(0.04, 0.25, dens);
+  let ripX = cos(ripP.x + sin(ripP.y * 0.7)) * ripAmp;
+  let ripY = sin(ripP.y - cos(ripP.x * 0.8)) * ripAmp;
 
   let gradX = (hR - hL) * 0.5;
   let gradY = (hD - hU) * 0.5;
-  let surfN = normalize(vec3f(-gradX * 3.1, -gradY * 3.1, 0.34));
+  // Smooth deep interior normals while keeping thin crests and splashes razor-sharp.
+  let gradScale = mix(3.4, 1.35, smoothstep(0.45, 1.45, dens));
+  let surfN = normalize(vec3f(-gradX * gradScale + ripX, -gradY * gradScale + ripY, 0.36));
 
   // Sun direction mapped into domain UV space.
   let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
@@ -1105,54 +1137,55 @@ fn fragWater(v: WaterVert) -> @location(0) vec4f {
   let ndotv = max(dot(surfN, viewDir), 0.0);
   let ndoth = max(dot(surfN, halfVec), 0.0);
 
-  // Schlick Fresnel + sharp GGX specular + cool sky rim.
-  let fresnel = 0.04 + 0.96 * pow(clamp(1.0 - ndotv, 0.0, 1.0), 4.0);
-  let specSun = min(ggxSpec(ndoth, 0.10) * 0.20 * (0.25 + 0.75 * ndotl), 2.4);
+  // Schlick Fresnel + razor-sharp liquid GGX glint + cool sky rim.
+  let fresnel = 0.03 + 0.97 * pow(clamp(1.0 - ndotv, 0.0, 1.0), 4.5);
+  let specSun = min(ggxSpec(ndoth, 0.052) * 0.14 * (0.28 + 0.72 * ndotl), 3.0);
   let skyDir = normalize(vec3f(-0.35, -0.55, 0.76));
-  let specSky = pow(max(dot(surfN, normalize(skyDir + viewDir)), 0.0), 18.0) * 0.35;
+  let specSky = pow(max(dot(surfN, normalize(skyDir + viewDir)), 0.0), 28.0) * 0.42;
 
-  // Beer-Lambert depth absorption blending turquoise water with Sillage's active palette.
+  // Crystal-clear Beer-Lambert depth absorption: translucent aqua at thin edges, rich sapphire at depth.
   let phase = cfg.boundsCfg.w;
   let palShallow = samplePalette(0.28 + phase);
   let palDeep = samplePalette(0.06 + phase);
-  let shallowCol = mix(vec3f(0.14, 0.78, 0.88), palShallow * 1.15, 0.45);
-  let deepCol = mix(vec3f(0.012, 0.14, 0.29), palDeep * 0.55, 0.42);
-  let transmit = exp(-dens * 1.25);
+  let shallowCol = mix(vec3f(0.24, 0.86, 0.96), palShallow * 1.15, 0.35);
+  let deepCol = mix(vec3f(0.015, 0.19, 0.38), palDeep * 0.55, 0.35);
+  let transmit = exp(-dens * 1.05);
   var bodyCol = mix(deepCol, shallowCol, transmit);
 
-  // Subtle subsurface caustic glow on curved wave crests.
+  // Bright internal caustic shimmer on curved wave crests & droplets.
   let curv = clamp((hL + hR + hU + hD) * 0.25 - hC, -0.5, 0.5);
-  let caustic = max(-curv * 4.5, 0.0) * (0.35 + 0.65 * ndotl);
-  bodyCol = bodyCol * (0.48 + 0.72 * ndotl) + shallowCol * caustic * 0.55;
+  let caustic = max(-curv * 5.2, 0.0) * (0.4 + 0.6 * ndotl);
+  bodyCol = bodyCol * (0.52 + 0.68 * ndotl) + shallowCol * caustic * 0.68;
 
   // Subtle 2.5D self-shadowing from upstream density toward the sun.
-  let sunStep = normalize(toSun + vec2f(1e-5, 0.0)) * vec2f(0.625, 1.0) * 0.018;
+  let sunStep = normalize(toSun + vec2f(1e-5, 0.0)) * vec2f(0.625, 1.0) * 0.016;
   let dSun = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + sunStep, vec2f(0.0), vec2f(1.0)), 0.0).r;
-  let sunOcc = 1.0 - 0.32 * smoothstep(0.05, 0.65, dSun - dens);
+  let sunOcc = 1.0 - 0.26 * smoothstep(0.05, 0.65, dSun - dens);
   bodyCol *= sunOcc;
 
-  let envTint = mix(vec3f(0.62, 0.86, 1.0), vec3f(1.0, 0.98, 0.94), 0.35);
-  var rgb = bodyCol + fresnel * envTint * 0.55 + vec3f(1.0, 0.98, 0.92) * specSun + envTint * specSky;
+  let envTint = mix(vec3f(0.72, 0.92, 1.0), vec3f(1.0, 0.99, 0.96), 0.42);
+  var rgb = bodyCol + fresnel * envTint * 0.72 + vec3f(1.0, 0.99, 0.96) * specSun + envTint * specSky;
 
-  // White aerated foam on fast/thin splash regions & wave crests.
-  let spd = length(sCenter.gb);
+  // Crisp aerated white spray & frothy crest foam on fast water & flying droplets.
   let foamMem = sCenter.a;
-  let thinCrest = smoothstep(0.05, 0.36, dens) * (1.0 - smoothstep(0.36, 1.10, dens));
+  let thinSpray = smoothstep(0.025, 0.22, dens) * (1.0 - smoothstep(0.22, 0.78, dens));
   let foamMask = clamp(
-    smoothstep(0.45, 1.40, spd) * 0.72 +
-    smoothstep(0.30, 1.15, foamMem) * 0.52 +
-    thinCrest * smoothstep(0.18, 0.72, spd) * 0.75,
+    smoothstep(0.52, 1.65, spd) * 0.78 +
+    smoothstep(0.32, 1.10, foamMem) * 0.55 +
+    thinSpray * smoothstep(0.22, 0.85, spd) * 0.90,
     0.0,
     1.0
   );
-  let foamCol = vec3f(0.92, 0.97, 1.0) * (0.72 + 0.38 * ndotl);
-  rgb = mix(rgb, foamCol, foamMask * 0.82);
+  let foamCol = vec3f(0.95, 0.98, 1.0) * (0.78 + 0.34 * ndotl);
+  rgb = mix(rgb, foamCol, foamMask * 0.88);
 
   // Respect saturation & exposure settings gently.
   let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
   rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
 
-  let alpha = smoothstep(0.04, 0.24, dens) * clamp(cfg.optCfg.z, 0.0, 1.0);
+  // Thin water sheets stay glassy & translucent; foam & deep pools are crisply visible.
+  let depthAlpha = mix(0.56, 0.93, smoothstep(0.14, 1.15, dens));
+  let alpha = smoothstep(0.022, 0.14, dens) * max(depthAlpha, foamMask * 0.95) * clamp(cfg.optCfg.z, 0.0, 1.0);
   return vec4f(max(rgb, vec3f(0.0)), clamp(alpha, 0.0, 0.96));
 }
 
@@ -1468,6 +1501,7 @@ export async function makeMpm(device, format) {
       blurHGroup = device.createBindGroup({
         layout: blurHPipe.getBindGroupLayout(0),
         entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
           { binding: 7, resource: surfaceViewA },
           { binding: 8, resource: surfaceViewB }
         ]
@@ -1475,6 +1509,7 @@ export async function makeMpm(device, format) {
       blurVGroup = device.createBindGroup({
         layout: blurVPipe.getBindGroupLayout(0),
         entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
           { binding: 7, resource: surfaceViewB },
           { binding: 8, resource: surfaceViewA }
         ]
@@ -1681,15 +1716,16 @@ export async function makeMpm(device, format) {
     const needsSeedDispatch = needsFullSeed || count > initializedCount;
 
     const dtClamped = Math.min(Math.max(dt || 0, 0), 1 / 60);
-    const substeps = tier.substeps;
+    // Water runs 2 extra substeps for crisp, snappy pressure wave speed & energetic splashes.
+    const substeps = matId === 0 ? tier.substeps + 2 : tier.substeps;
     const dtSub = dtClamped / substeps;
     const dx = 1.0 / gridH;
     const invDx = gridH;
     // Grid-aware explicit CFL wave-speed ceiling so stiffness never explodes on any grid tier.
     const refDtSub = Math.max(dtSub, (1 / 60) / substeps);
-    const c2Cap = 0.42 * (dx / refDtSub) * (dx / refDtSub);
+    const c2Cap = 0.44 * (dx / refDtSub) * (dx / refDtSub);
 
-    const gravityY = (config.mpmGravity ?? 1.0) * 1.1;
+    const gravityY = (config.mpmGravity ?? 1.0) * (matId === 0 ? 3.2 : 2.1);
     const stiffness = config.mpmStiffness ?? 1.0;
     const safeStrokeCount = Math.min(256, Math.max(0, Math.floor(strokeCount ?? 0)));
 

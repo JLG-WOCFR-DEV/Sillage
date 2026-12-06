@@ -193,9 +193,11 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 .dock-menu-head{display:flex;align-items:center;gap:8px;padding:2px 2px 8px;margin-bottom:8px;border-bottom:1px solid #ffffff16;font-size:13px}
 .dock-menu-head .icon{width:15px;height:15px;color:#fff3a7}
 .dock-menu-head b{flex:1;font-weight:600}
-.tool-menu{width:252px;padding:10px 12px}
+.tool-menu{width:256px;padding:10px 12px}
 .tool-menu #toolHint{margin:0 0 10px;font-size:11.5px;line-height:1.4;color:#c7c9d2}
-.tool-menu .glass.full-btn{margin-top:6px;justify-content:center}
+.tool-menu .form-label{display:block;margin:8px 0 4px;font-size:11.5px;color:#c7c9d2}
+.tool-menu select{width:100%;margin-bottom:4px}
+.tool-menu .glass.full-btn{margin-top:8px;justify-content:center}
 .layers-menu{width:276px;padding:10px 10px 8px}
 .layers-list{display:flex;flex-direction:column;gap:4px;max-height:min(46dvh,320px);overflow-y:auto;margin-bottom:8px}
 .layers-empty{margin:10px 4px;font-size:11.5px;line-height:1.45;color:var(--muted);text-align:center}
@@ -336,6 +338,14 @@ body:not(.placing-elements):not(.moving-elements) .el-spin{opacity:.55}
 body:not(.placing-elements):not(.moving-elements) .el-mark{opacity:.72}
 body:not(.placing-elements):not(.moving-elements) .el-ring{opacity:.28}
 .moving-elements canvas{cursor:default}
+body.mpm-grab canvas{cursor:grab}
+body.mpm-grabbing canvas,body.grabbing-element canvas{cursor:grabbing!important}
+.brush-gizmo{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;z-index:4;transition:opacity .18s ease}
+.brush-gizmo .bg-ring{position:absolute;left:0;top:0;width:var(--d,64px);height:var(--d,64px);translate:-50% -50%;border-radius:50%;border:1.5px solid #fff3a7e6;background:radial-gradient(#fff3a71c 0%,transparent 72%);box-shadow:0 0 0 1px #0008,0 0 18px #fff3a744}
+.brush-gizmo b{position:absolute;left:0;top:calc(var(--d,64px)/2 + 10px);translate:-50% 0;padding:2px 7px;border-radius:6px;background:#0c0d12e0;border:1px solid #fff3a766;font:600 11px var(--mono);color:#fff7cf;white-space:nowrap}
+.grab-hand{position:absolute;left:0;top:0;translate:-50% -50%;width:34px;height:34px;display:grid;place-items:center;border-radius:50%;background:#0d0f16d6;border:1.5px solid #fff3a7cc;color:#fff7d1;box-shadow:0 4px 16px #000a,0 0 14px #fff3a738;pointer-events:none;z-index:5;transition:scale .1s ease}
+.grab-hand .icon{width:18px;height:18px}
+.grab-hand.active{scale:0.92}
 .model-box{position:absolute;border:1.5px dashed #fff3a799;border-radius:6px;box-shadow:0 0 0 1px #0006}
 .model-box.hover,.model-box.selected{border:1.5px solid #fff3a7;background:#fff3a70d}
 .model-box .el-label{top:auto;bottom:calc(100% + 6px);left:50%;display:flex;align-items:center;gap:5px}
