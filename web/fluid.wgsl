@@ -30,6 +30,7 @@ struct Settings {
   optLab:vec4f, // schlierenAngleRad, schlierenGain, licLength, licContrast
   material:vec4f, // matVariant, iorOrMagGain, dispersionOrSpikeFreq, roughnessOrCausticGain
   combustion:vec4f, // ignitionThresh, burnRate, tempScale, sootOpacity
+  vol25d:vec4f, // enabled (0/1), depthScale, camYawRad, camPitchRad
 }
 // Gestures, symmetric copies, comb tines and persistent elements share one list.
 // seg: start.xy end.xy · force: impulse.xy (cells/s) or unit axis, chirality, radius scale
@@ -1811,6 +1812,18 @@ fn compositeSolid(base: vec3f, uv: vec2f, crisp: vec3f, aa: f32, isLightBg: bool
 
   return mix(base, solidColor, mask);
 }
+fn sampleVolHeight(q: vec2f) -> f32 {
+  let cq = clamp(q, vec2f(0.001), vec2f(0.999));
+  if (cfg.flags.y == 15) {
+    return clamp(textureSampleLevel(extraTex, linearSampler, cq, 0).x * 0.85, 0.0, 1.0);
+  }
+  if (cfg.flags.y == 16) {
+    let cb = textureSampleLevel(aux, linearSampler, cq, 0);
+    return clamp((cb.g * 0.7 + cb.b * 0.55) * 0.75, 0.0, 1.0);
+  }
+  let d = textureSampleLevel(dye, linearSampler, cq, 0).x;
+  return clamp(log2(1.0 + max(d, 0.0) * 1.45) * 0.52, 0.0, 1.0);
+}
 @fragment fn display(in:Vertex)->@location(0) vec4f{
   let uv=viewUv(in.uv);
   let solidSample = sampleSolid(uv);
@@ -1848,21 +1861,72 @@ fn compositeSolid(base: vec3f, uv: vec2f, crisp: vec3f, aa: f32, isLightBg: bool
     }
     return vec4f(techCol,1);
   }
+  // Optional Volume 2.5D: 8-step Parallax Occlusion Mapping (POM) + soft cast shadow on fluid relief!
+  var sUv = uv;
+  var volShadow = 1.0;
+  var volRim = 0.0;
+  let volActive = cfg.vol25d.x > 0.5 && cfg.flags.y != 12 && cfg.flags.y != 13 && cfg.flags.y != 3 && cfg.flags.y != 10;
+  if (volActive) {
+    let dScale = clamp(cfg.vol25d.y, 0.2, 2.4);
+    let edgeFade = smoothstep(0.0, 0.06, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+    let viewTilt = vec2f(sin(cfg.vol25d.z), sin(cfg.vol25d.w)) + (uv - 0.5) * 0.44;
+    let raySpan = (viewTilt / ASPECT) * (0.040 * dScale * edgeFade);
+    var layerZ = 1.0;
+    let stepZ = 1.0 / 8.0;
+    var curUv = clamp(uv - raySpan * 0.45, vec2f(0.001), vec2f(0.999));
+    let deltaUv = raySpan * stepZ;
+    var prevH = 0.0;
+    var prevZ = 1.0;
+    var curH = sampleVolHeight(curUv);
+    for (var s = 0; s < 8; s++) {
+      if (layerZ <= curH) { break; }
+      prevH = curH;
+      prevZ = layerZ;
+      curUv = clamp(curUv + deltaUv, vec2f(0.001), vec2f(0.999));
+      layerZ -= stepZ;
+      curH = sampleVolHeight(curUv);
+    }
+    let afterD = curH - layerZ;
+    let beforeD = prevH - prevZ;
+    let wInterp = clamp(afterD / max(afterD - beforeD, 1e-4), 0.0, 1.0);
+    sUv = clamp(curUv - deltaUv * wInterp, vec2f(0.001), vec2f(0.999));
+
+    let baseH = sampleVolHeight(sUv);
+    let sunUv2 = viewUv(cfg.sun.xy);
+    let toSun = normalize((sunUv2 - sUv) * ASPECT + vec2f(1e-4, 0.0));
+    let shStep = (toSun / ASPECT) * (0.038 * dScale);
+    var shOcc = 0.0;
+    for (var k = 1; k <= 6; k++) {
+      let fk = f32(k) / 6.0;
+      let hS = sampleVolHeight(sUv + shStep * fk);
+      shOcc = max(shOcc, (hS - (baseH + fk * 0.44)) * (1.1 - 0.5 * fk));
+    }
+    volShadow = clamp(1.0 - shOcc * 1.95, 0.34, 1.0);
+    let hDx = sampleVolHeight(sUv + vec2f(0.003, 0.0)) - sampleVolHeight(sUv - vec2f(0.003, 0.0));
+    let hDy = sampleVolHeight(sUv + vec2f(0.0, 0.003)) - sampleVolHeight(sUv - vec2f(0.0, 0.003));
+    let nVol = normalize(vec3f(-hDx * 4.5 * dScale, -hDy * 4.5 * dScale, 1.0));
+    let lVol = normalize(vec3f(toSun, 0.62));
+    volRim = pow(1.0 - max(nVol.z, 0.0), 2.2) * max(dot(nVol, lVol), 0.0) * baseH * volShadow * 0.55;
+  }
+
   var c=vec3f(0);
   if(cfg.flags.y==12){
     c=schlierenShade(uv);
   }else if(cfg.flags.y==13){
     c=licShade(uv);
   }else if(cfg.flags.y==14){
-    c=causticsShade(uv);
+    c=causticsShade(sUv);
   }else if(cfg.flags.y==15){
-    c=ferroShade(uv);
+    c=ferroShade(sUv);
   }else if(cfg.flags.y==16){
-    c=combustShade(uv);
+    c=combustShade(sUv);
   }else if(cfg.flags.y>=10){
-    c=colourShade(uv);
+    c=colourShade(sUv);
   }else{
-    c=shade(uv);
+    c=shade(sUv);
+  }
+  if (volActive) {
+    c = c * mix(0.45, 1.08, volShadow) + vec3f(0.95, 0.97, 1.0) * volRim;
   }
 
   if(cfg.flags.y==1){

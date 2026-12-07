@@ -863,16 +863,57 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
   }
 
   // --- MODE 0: CELLULAR ACRYLIC POURING + 3 PBR FINISHES (5.1 + 5.2) ---
-  let hData = textureSampleLevel(heightTex, linSampler, uv, 0.0);
-  let ph = textureSampleLevel(phaseSrc, linSampler, uv, 0.0);
-  let vl = textureSampleLevel(veilSrc, linSampler, uv, 0.0);
+  // Optional Volume 2.5D: 10-step Parallax Occlusion Mapping (POM) + 6-step cast shadow on heightTex!
+  var pUv = uv;
+  var pomShadow = 1.0;
+  let volDepth = cfg.extraCfg.y;
+  if (volDepth > 0.001) {
+    let edgeFade = smoothstep(0.0, 0.06, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+    let viewTilt = vec2f(sin(cfg.extraCfg.z), sin(cfg.extraCfg.w)) + (uv - 0.5) * 0.42;
+    let raySpan = (viewTilt / ASPECT) * (0.042 * volDepth * edgeFade);
+    var layerZ = 1.0;
+    let stepZ = 1.0 / 10.0;
+    var curUv = clamp(uv - raySpan * 0.5, vec2f(0.001), vec2f(0.999));
+    let deltaUv = raySpan * stepZ;
+    var prevH = 0.0;
+    var prevZ = 1.0;
+    var curH = clamp(textureSampleLevel(heightTex, linSampler, curUv, 0.0).r * 0.85, 0.0, 1.0);
+    for (var s = 0; s < 10; s++) {
+      if (layerZ <= curH) { break; }
+      prevH = curH;
+      prevZ = layerZ;
+      curUv = clamp(curUv + deltaUv, vec2f(0.001), vec2f(0.999));
+      layerZ -= stepZ;
+      curH = clamp(textureSampleLevel(heightTex, linSampler, curUv, 0.0).r * 0.85, 0.0, 1.0);
+    }
+    let afterD = curH - layerZ;
+    let beforeD = prevH - prevZ;
+    let interpW = clamp(afterD / max(afterD - beforeD, 1e-4), 0.0, 1.0);
+    pUv = clamp(curUv - deltaUv * interpW, vec2f(0.001), vec2f(0.999));
+
+    // 6-step heightfield soft cast shadow toward the sun!
+    let baseH = clamp(textureSampleLevel(heightTex, linSampler, pUv, 0.0).r * 0.85, 0.0, 1.0);
+    let sDir = (lightDir.xy / ASPECT) * (0.036 * volDepth);
+    var shOcc = 0.0;
+    for (var k = 1; k <= 6; k++) {
+      let fk = f32(k) / 6.0;
+      let shH = clamp(textureSampleLevel(heightTex, linSampler, clamp(pUv + sDir * fk, vec2f(0.001), vec2f(0.999)), 0.0).r * 0.85, 0.0, 1.0);
+      let rayH = baseH + fk * 0.42;
+      shOcc = max(shOcc, (shH - rayH) * (1.15 - 0.55 * fk));
+    }
+    pomShadow = clamp(1.0 - shOcc * 2.2, 0.36, 1.0);
+  }
+
+  let hData = textureSampleLevel(heightTex, linSampler, pUv, 0.0);
+  let ph = textureSampleLevel(phaseSrc, linSampler, pUv, 0.0);
+  let vl = textureSampleLevel(veilSrc, linSampler, pUv, 0.0);
 
   // 2-layer optical parallax offset between pierced veil and deep pigment underlayer!
   let parallaxOff = -vec2f(hData.y, hData.z) * (0.0022 * (1.0 - ph.x) * cfg.optCfg.z);
-  let bs = textureSampleLevel(baseSrc, linSampler, clamp(uv + parallaxOff, vec2f(0.0), vec2f(1.0)), 0.0);
+  let bs = textureSampleLevel(baseSrc, linSampler, clamp(pUv + parallaxOff, vec2f(0.0), vec2f(1.0)), 0.0);
 
   var nSurf = normalize(vec3f(-hData.y, -hData.z, 1.0));
-  var ao = hData.a;
+  var ao = hData.a * mix(1.0, pomShadow, 0.72);
   let veilMask = smoothstep(0.38, 0.62, ph.x);
   let variant = u32(cfg.ctrlCfg.w + 0.5);
   let useDirectMix = variant == 2u || variant >= 7u;
@@ -1179,6 +1220,11 @@ export async function makePour(device, format = "rgba16float") {
     const dtClamped = Math.min(Math.max(dt, 0), 1 / 30);
     const subDt = dtClamped > 0 ? Math.min(0.18, dtClamped * 9.0 / substeps) : 0;
 
+    const volOn = !!config.volume25d;
+    const volDepth = volOn ? Math.max(0.2, Math.min(2.4, config.volumeDepth ?? 1.0)) : 0;
+    const camYaw = volOn ? ((config._camYaw ?? (config.volumeTiltX ?? 0)) * Math.PI) / 180 : 0;
+    const camPitch = volOn ? ((config._camPitch ?? (config.volumeTiltY ?? 0)) * Math.PI) / 180 : 0;
+
     paramData.set([
       dtClamped, time, pourMode, pourFinish,
       0.24, 0.28, config.pourTension ?? 1.0, config.pourSilicone ?? 0.7,
@@ -1187,7 +1233,7 @@ export async function makePour(device, format = "rgba16float") {
       aspect, tunnelShift, config.exposure ?? 1.0, config.saturation ?? 1.0,
       strokeCount ?? 0, solidActive ? 1 : 0, dropCount, variant,
       24.0, config.pourBubbles ?? 0.85, config.pourVeilDark ?? 0.85, subDt,
-      (config.phase ?? 0) / 360, 0, 0, 0
+      (config.phase ?? 0) / 360, volDepth, camYaw, camPitch
     ]);
     writeShiftedPalette(paramData, 32, colors, (config.phase ?? 0) / 360);
     device.queue.writeBuffer(paramBuf, 0, paramData);

@@ -145,6 +145,15 @@
         <fieldset><legend>Fond</legend><label class="switch">Couleur de fond<input id="background" type="color"></label><label class="switch">Fond transparent<input id="transparent" type="checkbox"></label></fieldset>
       </section>
       <section id="effects" hidden>
+        <fieldset><legend>Volume 2,5D</legend>
+          <label class="switch">Activer le volume 2,5D<input id="volume25d" type="checkbox"></label>
+          <div id="volumeControls" hidden>
+            <label class="switch">Parallaxe douce à la souris<input id="volumeParallax" type="checkbox"></label>
+            <div id="volumeRanges"></div>
+            <button id="volumeResetTilt" class="glass full-btn" type="button">Centrer la vue 2,5D</button>
+          </div>
+          <p class="effects-note">Tri en profondeur + 4 tranches d’ombres sur l’Essaim, et relief parallaxe (POM) sur Fluide, Ferrofluide et Coulée. Maintenez Alt + glisser pour incliner la vue. Désactivé par défaut pour les GPU modestes.</p>
+        </fieldset>
         <fieldset><legend>Bloom</legend>
           <label class="switch">Halo lumineux<input id="bloomEnabled" type="checkbox"></label>
           <div id="bloomRanges"></div></fieldset>
@@ -228,7 +237,7 @@
           <label class="switch">Activer l’essaim 2,5D<input id="swarm" type="checkbox"></label>
           <div id="swarmControls" hidden>
             <label class="form-label" for="swarmShape">Forme</label>
-            <select id="swarmShape"><option value="star">Étoile</option><option value="torus">Tore 2,5D</option><option value="galaxy">Galaxie</option><option value="rose">Rosace</option><option value="text">Texte</option><option value="logo">Logo SVG/PNG</option><option value="webcam">Silhouette Webcam</option></select>
+            <select id="swarmShape"><option value="star">Étoile</option><option value="torus">Tore 2,5D</option><option value="knot">Nœud 3D (tore)</option><option value="galaxy">Galaxie</option><option value="rose">Rosace</option><option value="text">Texte</option><option value="logo">Logo SVG/PNG</option><option value="webcam">Silhouette Webcam</option></select>
             <label class="form-label" for="swarmCount">Nombre de grains</label>
             <select id="swarmCount"><option value="131072">131 k (léger)</option><option value="262144">262 k (standard)</option><option value="524288">524 k (dense)</option><option value="1048576">1 M (ultra)</option></select>
             <div id="swarmTextGroup" hidden>

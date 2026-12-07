@@ -133,7 +133,7 @@ export async function makeSolver(canvas, onError) {
   }
 
   const resources = {
-    settings:{buffer:device.createBuffer({size:624, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})},
+    settings:{buffer:device.createBuffer({size:640, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})},
     strokes:{buffer:device.createBuffer({label:"gestes et éléments",size:maxStrokes*64, usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST})},
     sampler:device.createSampler({minFilter:"linear",magFilter:"linear"})
   };
@@ -155,7 +155,7 @@ export async function makeSolver(canvas, onError) {
     }
     return groups.get(key);
   }
-  const uniform = new Float32Array(156);
+  const uniform = new Float32Array(160);
   const strokeList = makeStrokeList();
   // Transported colour (c0/c1), an optional photo and the camera flow live beside the ink.
   let colourIdx = 0, colourReady = false, photoPending = false, photoSource = null;
@@ -396,6 +396,11 @@ export async function makeSolver(canvas, onError) {
       uniform.set([matVariant,config.ferroMag??1.2,config.ferroFreq??42,config.ferroRoughness??.14],148);
     }
     uniform.set([config.combIgnition??.35,config.combBurnRate??2.2,config.combTempScale??1.2,config.combSoot??1.1],152);
+    const volOn = !!config.volume25d;
+    const volDepth = volOn ? Math.max(0.2, Math.min(2.4, config.volumeDepth ?? 1.0)) : 0;
+    const camYaw = volOn ? ((config._camYaw ?? (config.volumeTiltX ?? 0)) * Math.PI) / 180 : 0;
+    const camPitch = volOn ? ((config._camPitch ?? (config.volumeTiltY ?? 0)) * Math.PI) / 180 : 0;
+    uniform.set([volOn ? 1 : 0, volDepth, camYaw, camPitch], 156);
     device.queue.writeBuffer(resources.settings.buffer,0,uniform);
 
     let needLicSeed = false;

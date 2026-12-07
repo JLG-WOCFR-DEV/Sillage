@@ -757,6 +757,14 @@ function input(point,now){
   lastInput=now;lastPoint=point;pulse=true;
 }
 let wallPointer=null, wallLast=null, wallEraser=false;
+let orbitPointer=null, orbitStart=null, camParTarget=[0,0], camParCurr=[0,0];
+el("volumeResetTilt").onclick=()=>refreshColors({volumeTiltX:0,volumeTiltY:0});
+window.addEventListener("pointermove",e=>{
+  if(!config.volume25d || !config.volumeParallax){camParTarget=[0,0];return;}
+  const nx=Math.max(-1,Math.min(1,(e.clientX/Math.max(1,innerWidth))*2-1));
+  const ny=Math.max(-1,Math.min(1,(e.clientY/Math.max(1,innerHeight))*2-1));
+  camParTarget=[nx*11,ny*9];
+},{passive:true});
 function stampWall(start,end,eraser=false){
   const mode=config.tool==="erase"||eraser?-1:1;
   const radius=Math.max(0.012,(config.radius/100)*0.55);
@@ -781,6 +789,12 @@ function hideGrabHand(){
 canvas.onpointerdown=e=>{
   const box=canvas.getBoundingClientRect();
   lastCanvasXY=[e.clientX-box.left,e.clientY-box.top];
+  if(e.altKey && config.volume25d && e.button===0){
+    orbitPointer=e.pointerId;
+    orbitStart={x:e.clientX,y:e.clientY,tx:config.volumeTiltX??0,ty:config.volumeTiltY??0};
+    e.currentTarget.setPointerCapture(e.pointerId);
+    return;
+  }
   if(sunArmed && e.button===0 && sunPointer===null){sunPointer=e.pointerId;e.currentTarget.setPointerCapture(e.pointerId);moveSun(e);return;}
   const penEraser=e.pointerType==="pen"&&e.button===5;
   if(sunArmed||(e.button!==0&&!penEraser))return;
@@ -817,6 +831,12 @@ canvas.onpointerdown=e=>{
 canvas.onpointermove=e=>{
   const box=canvas.getBoundingClientRect();
   lastCanvasXY=[e.clientX-box.left,e.clientY-box.top];
+  if(e.pointerId===orbitPointer && orbitStart){
+    const tx=Math.round(Math.max(-25,Math.min(25,orbitStart.tx+(e.clientX-orbitStart.x)*0.12)));
+    const ty=Math.round(Math.max(-25,Math.min(25,orbitStart.ty+(e.clientY-orbitStart.y)*0.12)));
+    refreshColors({volumeTiltX:tx,volumeTiltY:ty});
+    return;
+  }
   if(e.pointerId===sunPointer){moveSun(e);return;}
   if(dragging && e.pointerId===dragging.id){updateMove(e);showGrabHand(e.clientX,e.clientY,true);return;}
   if(config.tool==="move"){if(e.currentTarget===canvas)hoverMove(e);return;}
@@ -834,6 +854,7 @@ canvas.onpointermove=e=>{
   touch.end=end;touch.at=now;Object.assign(touch,pen(e));
 };
 canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>{
+  if(e.pointerId===orbitPointer){orbitPointer=null;orbitStart=null;return;}
   if(e.pointerId===sunPointer){cancelSun();return;}
   if(dragging && e.pointerId===dragging.id){endMove();hideGrabHand();return;}
   if(e.pointerId===wallPointer){wallPointer=null;wallLast=null;return;}
@@ -2027,6 +2048,16 @@ async function tick(now){
       if(sound.active){
         drawSpectrum(dt||1/60);
         el("meterBass").style.width=Math.round(sound.bass*100)+"%";el("meterMid").style.width=Math.round(sound.mid*100)+"%";el("meterHigh").style.width=Math.round(sound.high*100)+"%";
+      }
+      if(config.volume25d){
+        const k=1-Math.exp(-Math.min(0.05,elapsed||1/60)*8);
+        const tx=config.volumeParallax?camParTarget[0]:0, ty=config.volumeParallax?camParTarget[1]:0;
+        camParCurr[0]+=(tx-camParCurr[0])*k; camParCurr[1]+=(ty-camParCurr[1])*k;
+        live._camYaw=Math.max(-32,Math.min(32,(config.volumeTiltX??0)+camParCurr[0]));
+        live._camPitch=Math.max(-32,Math.min(32,(config.volumeTiltY??0)+camParCurr[1]));
+      }else{
+        camParCurr[0]*=0.85; camParCurr[1]*=0.85;
+        live._camYaw=0; live._camPitch=0;
       }
       if(experiment){
         solver.frame(comparisonConfig(live,experiment,false),dt,reset);
