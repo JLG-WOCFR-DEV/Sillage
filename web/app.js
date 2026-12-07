@@ -348,13 +348,13 @@ function sceneBase(scene){
     :{tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler",...coupledOff};
 }
 function placeScenes(){placePopover(scenes);}
-for(const id of ["sceneButton","presetButton"])el(id).addEventListener("click",()=>showSettings(false));
+el("closeScenes").onclick=()=>{if(scenes.matches(":popover-open"))scenes.hidePopover();};
 for(const button of scenes.querySelectorAll("[data-scene]")){
   button.onclick=()=>{
     leaveLook();setExperiment(null);el("looks").value="";el("experiment").value="";
     config.scene=Number(button.dataset.scene);el("sceneTitle").textContent=button.dataset.name;
     for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed",String(choice===button));
-    syncGallery();if(scenes.matches(":popover-open"))scenes.hidePopover();
+    syncGallery();
     refreshColors(sceneBase(config.scene));
     rememberView();syncHostState();bridge.haptic("selection");restart();forgetEdits();
   };
@@ -495,7 +495,6 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
       leaveLook();el("looks").value="";setExperiment(item);refreshColors({});
     }
     syncGallery();
-    if(scenes.matches(":popover-open"))scenes.hidePopover();
     rememberView();restart();forgetEdits();
     if(id==="looks" && item.burst && paused)toggle();
   };
@@ -1731,7 +1730,6 @@ function showSettings(open,which=openPanel??"create"){
   el("inspectorTitle").textContent=panelTitles[which];
   for(const tab of document.querySelectorAll(".sections [data-section]"))tab.hidden=tab.dataset.panel!==which;
   document.querySelector(`.sections [data-section="${lastSection[which]}"]`)?.click();
-  if(scenes.matches(":popover-open"))scenes.hidePopover();
 }
 function togglePanel(which){showSettings(panel.hidden || openPanel!==which,which);}
 // Effects are a tab of the creative panel: G opens it there, or closes the panel when already on it.
