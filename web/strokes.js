@@ -62,7 +62,7 @@ export function makeStrokeList() {
     };
     const transforms = copies(config.symmetry);
     const baseTint = config.inkCycle === false ? hexToRgb(config.inkColor) : null;
-    const tintFor = hue => baseTint ?? cyclingTint(time * .045 + hue * .16);
+    const tintFor = hue => baseTint ?? cyclingTint(time * .045 * (config.hueSpeed ?? 1) + hue * .16);
 
     const gestures = [];
     if (config.drawing) {
@@ -112,7 +112,7 @@ export function makeStrokeList() {
         const p = mapPoint(e.pos, t);
         const axis = mapVector(e.axis ?? [1, 0], t);
         push(p, p, [axis[0], axis[1], (t.flip ? -1 : 1) * (e.spin ?? 1), e.radius ?? 2.2],
-          [kind, e.load ?? 1, e.hue ?? 0, (e.strength ?? 1) * (config.elementStrength ?? 1)], e.tint ?? tintFor(e.hue ?? 0));
+          [kind, e.load ?? 1, e.hue ?? 0, (e.strength ?? 1) * (config.elementStrength ?? 1)], e.autoTint ? cyclingTint(time * .045 * (e.hueSpeed ?? config.hueSpeed ?? 1) + (e.hue ?? 0) * .16) : e.tint ?? tintFor(e.hue ?? 0));
       }
     }
     return count;

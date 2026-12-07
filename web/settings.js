@@ -135,6 +135,7 @@ const ranges={
   ],
   audioRanges:[["audioGain","Sensibilité au son",0,3,.05,1,"%"]],
   cameraRanges:[["cameraGain","Couplage caméra",0,3,.05,1,"%"],["cameraScale","Amplitude du flux",.25,3,.05,1,"×"]],
+  hueRanges:[["hueSpeed","Vitesse",.1,5,.1,1,"×"]],
   brushRanges:[
     ["radius","Rayon du pinceau",1,12,.5,4,"radius"],
     ["force","Force du geste",0,3,.05,1,"%"],

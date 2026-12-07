@@ -203,17 +203,23 @@ function syncDock(){
   const radius=config.radius??4;
   el("dockSizeBadge").textContent=String(radius).replace(".",",");
   el("dockRadius").value=radius;paintRange(el("dockRadius"));el("dockRadiusValue").value=String(radius).replace(".",",")+" %";
-  el("dockInkColor").value=config.inkColor??"#d24a2c";el("dockInkColor").disabled=config.inkCycle!==false;
-  el("dockHue").setAttribute("aria-pressed",String(config.inkCycle!==false));
+  const cycling=config.inkCycle!==false;
+  el("dockInkColor").value=config.inkColor??"#d24a2c";
+  el("dockHue").setAttribute("aria-pressed",String(cycling));
+  el("dockInk").classList.toggle("is-off",cycling);
+  el("dockColor").classList.toggle("cycling",cycling);el("hueRanges").hidden=!cycling;
+  // Brush colour only reaches the picture in the Couleur and Aquarelle views.
+  const colourShown=config.mode===10||config.mode===11;
+  el("dockColor").classList.toggle("no-effect",!colourShown);el("colorNoEffect").hidden=colourShown;el("dockColor").style.setProperty("--ink",config.inkColor??"#d24a2c");
   if(el("wallTexture"))el("wallTexture").value=String(config.obstacleShader??0);
   document.body.classList.toggle("mpm-grab",!experiment && !!config.mpmEnabled && (config.tool==="fluid"||config.tool==="comb"));
 }
-el("dockSymmetry").title="Symétrie (Y)";el("dockSize").title="Taille du pinceau ([ et ])";el("dockHue").title="Teinte cyclique (I)";
+el("dockSymmetry").title="Symétrie (Y)";el("dockSize").title="Taille du pinceau ([ et ])";el("dockHue").title="Couleur auto (I)";el("dockColor").title=el("dockColor").ariaLabel="Couleur du pinceau : fixe ou auto (I)";
 function dockPopoverLeft(){
   const dock=el("toolDock").getBoundingClientRect();
   return Math.round(dock.right+18)+"px";
 }
-for(const menu of [el("symmetryMenu"),el("sizeMenu"),el("layersMenu")]){
+for(const menu of [el("symmetryMenu"),el("sizeMenu"),el("colorMenu"),el("layersMenu")]){
   // Popovers open cleanly beside the dock outer edge without overlapping the toolbar.
   const placeDockMenu=()=>{
     const anchor=document.querySelector(`[popovertarget="${menu.id}"]`).getBoundingClientRect();
@@ -236,18 +242,25 @@ const toolMeta={
   wall:{title:"Peindre un mur",icon:"wall",group:"wall"},
   erase:{title:"Effacer les murs",icon:"eraser",group:"wall"}
 };
-let toolMenuTarget=null, toolMenuFor="";
+let toolMenuTarget=null, toolMenuFor="", toolMenuPoint=null;
 function placeToolMenu(){
+  if(toolMenuPoint){
+    // Opened from the canvas: beside the cursor, kept inside the window.
+    const w=toolMenu.offsetWidth,h=toolMenu.offsetHeight;
+    const left=toolMenuPoint.x+12+w>innerWidth-8?toolMenuPoint.x-12-w:toolMenuPoint.x+12;
+    toolMenu.style.left=Math.max(8,left)+"px";toolMenu.style.top=Math.max(8,Math.min(innerHeight-h-8,toolMenuPoint.y-16))+"px";
+    return;
+  }
   if(!toolMenuTarget)return;
   const r=toolMenuTarget.getBoundingClientRect();
   const top=Math.min(r.top,innerHeight-toolMenu.offsetHeight-8);
   toolMenu.style.left=dockPopoverLeft();toolMenu.style.top=Math.max(8,top)+"px";
 }
-function openToolMenu(tool,button){
+function openToolMenu(tool,button,point=null){
   const meta=toolMeta[tool];
   if(!meta)return;
   if(config.tool!==tool)refreshColors({tool});
-  toolMenuTarget=button;toolMenuFor=tool;
+  toolMenuTarget=button;toolMenuFor=tool;toolMenuPoint=point;
   el("toolMenuIcon").setAttribute("href","#i-"+meta.icon);
   el("toolMenuTitle").textContent=meta.title;
   for(const g of toolMenu.querySelectorAll("[data-tool-group]"))g.hidden=g.dataset.toolGroup!==meta.group;
@@ -303,7 +316,9 @@ function showBrushGizmo(atCenter=false){
 }
 el("dockRadius").oninput=e=>{refreshColors({radius:e.target.valueAsNumber});showBrushGizmo(true);};
 el("radius").addEventListener("input",()=>showBrushGizmo(true));
-el("dockInkColor").oninput=e=>refreshColors({inkColor:e.target.value});
+// Picking a fixed colour also leaves auto mode, so the choice shows at once.
+el("colorShowView").onclick=()=>{refreshColors({mode:11});el("colorMenu").hidePopover();};
+el("dockInkColor").oninput=e=>refreshColors({inkColor:e.target.value,inkCycle:false});
 el("dockHue").onclick=()=>refreshColors({inkCycle:config.inkCycle===false});
 syncDock();
 const scenes=el("scenes");
@@ -372,14 +387,16 @@ if(extraLooks.length){
   const target=resolvedCategories[0];
   for(const k of extraLooks){target.keys.push(k);lookCategoryByKey.set(k,target.id);}
 }
-const totalLooks=resolvedCategories.reduce((sum,cat)=>sum+cat.keys.length,0);
+// The four base scenes sit in the same filtered grid, as their own category.
+const sceneCount=scenes.querySelectorAll("[data-scene]").length;
+const totalLooks=sceneCount+resolvedCategories.reduce((sum,cat)=>sum+cat.keys.length,0);
 let activeLookCategory="all";
 try{
   const savedCat=localStorage.getItem("sillage.presetCat.v1");
-  if(savedCat==="all" || resolvedCategories.some(c=>c.id===savedCat))activeLookCategory=savedCat;
+  if(savedCat==="all" || savedCat==="scenes" || resolvedCategories.some(c=>c.id===savedCat))activeLookCategory=savedCat;
 }catch{}
 const lookTabsEl=el("lookTabs"), lookGridEl=el("lookGrid"), lookCountEl=el("lookCount");
-const catSections=[];
+const catSections=[...lookGridEl.querySelectorAll(".gallery-cat")];
 for(const cat of resolvedCategories){
   const sec=document.createElement("section");
   sec.className="gallery-cat";sec.dataset.cat=cat.id;
@@ -395,7 +412,7 @@ for(const cat of resolvedCategories){
   }
   sec.append(grid);lookGridEl.append(sec);catSections.push(sec);
 }
-const tabDefs=[{id:"all",label:"Toutes",count:totalLooks},...resolvedCategories.map(c=>({id:c.id,label:c.label,count:c.keys.length}))];
+const tabDefs=[{id:"all",label:"Toutes",count:totalLooks},{id:"scenes",label:"Scènes",count:sceneCount},...resolvedCategories.map(c=>({id:c.id,label:c.label,count:c.keys.length}))];
 const catTabs=[];
 function applyLookCategory(catId){
   activeLookCategory=catId;
@@ -407,7 +424,7 @@ function applyLookCategory(catId){
     sec.hidden=!visible;
     const head=sec.querySelector(".gallery-cat-head");
     if(head)head.hidden=catId!=="all";
-    if(visible)shown+=sec.querySelectorAll("[data-look]").length;
+    if(visible)shown+=sec.querySelectorAll("[data-look],[data-scene]").length;
   }
   if(lookCountEl)lookCountEl.textContent=catId==="all"?`${totalLooks}`:`${shown} / ${totalLooks}`;
 }
@@ -421,7 +438,7 @@ for(const t of tabDefs){
 applyLookCategory(activeLookCategory);
 function syncGallery(){
   const look=el("looks").value;
-  const activeCat=lookCategoryByKey.get(look)||"";
+  const activeCat=look?lookCategoryByKey.get(look)||"":(scenes.querySelector('[data-scene][aria-pressed="true"]')?"scenes":"");
   for(const card of lookCards)card.setAttribute("aria-pressed",String(card.dataset.look===look));
   for(const tab of catTabs)tab.classList.toggle("has-active",tab.dataset.cat!=="all" && tab.dataset.cat===activeCat);
 }
@@ -1045,8 +1062,11 @@ canvas.addEventListener("dblclick",e=>{
 });
 canvas.addEventListener("contextmenu",e=>{
   const hit=hitTest(e.clientX,e.clientY,config.tool!=="move");
-  if(hit?.type!=="element")return;
-  e.preventDefault();selected={type:"element",index:hit.index};drawMarks();
+  e.preventDefault();
+  if(hit?.type==="element"){selected={type:"element",index:hit.index};drawMarks();return;}
+  // Right click in empty space opens the current tool's settings at the cursor, as in Photoshop.
+  if(e.pointerType==="touch"||e.pointerType==="pen")return;
+  openToolMenu(config.tool,document.querySelector(`#toolDock [data-tool="${config.tool}"]`),{x:e.clientX,y:e.clientY});
 });
 function draftElement(){
   const {pos,end}=placing,kind=config.tool;
@@ -1070,6 +1090,9 @@ function drawMarks(){
     if(selected && selected.type!=="element")selected=null;
   }
   const {box,unit}=canvasBox(),brush=brushUnit();
+  // Marks are rebuilt on every hover change; a shared clock keeps the spin
+  // animation where it was instead of restarting it from zero.
+  const spinPhase=`-${(performance.now()/1000%6).toFixed(3)}s`;
   const items=config.elements.map((item,index)=>({...item,index}));
   if(placing)items.push({...draftElement(),draft:true,index:-1});
   const nodes=items.map(item=>{
@@ -1077,7 +1100,7 @@ function drawMarks(){
     const isSelected=selected?.type==="element"&&selected.index===item.index;
     const isHovered=hovered?.type==="element"&&hovered.index===item.index;
     mark.className="el-mark kind-"+item.kind+(item.draft?" draft":"")+(isSelected?" selected":"")+(isHovered?" hover":"")+((item.spin??1)<0?" reverse":"");
-    mark.style.cssText=`left:${x}px;top:${y}px;--r:${item.radius*brush*unit}px;--angle:${Math.atan2(item.axis[1],item.axis[0])}rad;--tint:rgb(${item.tint.map(c=>Math.round(c*255)).join(",")})`;
+    mark.style.cssText=`left:${x}px;top:${y}px;--r:${item.radius*brush*unit}px;--angle:${Math.atan2(item.axis[1],item.axis[0])}rad;--tint:rgb(${item.tint.map(c=>Math.round(c*255)).join(",")});--spin-phase:${spinPhase}`;
     let html='<span class="el-ring"></span>';
     if(item.kind==="vortex"||item.kind==="blackhole")html+='<svg class="el-spin" viewBox="-8 -8 116 116" aria-hidden="true"><path d="M54 3 A47 47 0 0 1 97 48 M91.5 41 L97 50 L102 41 M46 97 A47 47 0 0 1 3 52 M-2 59 L3 50 L8.5 59"/></svg>';
     if(item.kind==="jet"||item.kind==="source")html+='<span class="el-arrow"></span>';
@@ -1127,8 +1150,11 @@ function syncElementMenu(){
   el("emAngleRow").hidden=kind!=="jet"&&kind!=="source";
   el("emAngle").value=angle;el("emAngleOut").textContent=angle+"°";
   el("emColorRow").hidden=kind==="blackhole";el("emColor").value=toHex(item.tint);
+  el("emAutoColor").setAttribute("aria-pressed",String(!!item.autoTint));el("emColorRow").classList.toggle("auto",!!item.autoTint);
+  const hueSpeed=item.hueSpeed??config.hueSpeed??1;
+  el("emHueRow").hidden=kind==="blackhole"||!item.autoTint;el("emHueSpeed").value=hueSpeed;el("emHueSpeedOut").textContent="×"+hueSpeed.toFixed(1).replace(".",",");
   el("emFlip").hidden=kind!=="vortex"&&kind!=="blackhole";
-  for(const id of ["emRadius","emStrength","emAngle"])paintRange(el(id));
+  for(const id of ["emRadius","emStrength","emAngle","emHueSpeed"])paintRange(el(id));
   // The menu is placed when it opens and when its element moves, never while
   // the size, strength or direction change: the ring may grow under it.
   const {box}=canvasBox(),[x,y]=screenOf(item.pos);
@@ -1145,8 +1171,11 @@ function syncElementMenu(){
 }
 el("emRadius").oninput=e=>updateElement({radius:Number(e.target.value)});
 el("emStrength").oninput=e=>updateElement({strength:Number(e.target.value)});
+el("emHueSpeed").oninput=e=>updateElement({hueSpeed:Number(e.target.value)});
 el("emAngle").oninput=e=>{const a=Number(e.target.value)*Math.PI/180;updateElement({axis:[Math.cos(a),Math.sin(a)]});};
-el("emColor").oninput=e=>updateElement({tint:hexToRgb(e.target.value)});
+// Choosing a colour fixes it; the auto button lets the element walk the hue circle.
+el("emColor").oninput=e=>updateElement({tint:hexToRgb(e.target.value),autoTint:false});
+el("emAutoColor").onclick=()=>{updateElement({autoTint:!selectedElement()?.autoTint});syncElementMenu();};
 el("emFlip").onclick=()=>updateElement({spin:-(selectedElement().spin??1)});
 el("emDuplicate").onclick=()=>{
   const item=selectedElement();if(!item)return;
@@ -1179,7 +1208,7 @@ function syncElementSummary(){
       : (Math.round(Math.atan2(item.axis[1],item.axis[0])*180/Math.PI)+"°");
     const main=document.createElement("button");
     main.type="button";main.className="layer-main";
-    main.innerHTML=`<i class="layer-dot" style="--tint:${tint}"></i><svg class="icon" aria-hidden="true"><use href="#i-${item.kind}"/></svg><span>${elementLabels[item.kind]} #${i+1}<small>${meta} · ×${(item.strength??1).toFixed(1)}</small></span>`;
+    main.innerHTML=`<i class="layer-dot${item.autoTint?" auto":""}" style="--tint:${tint}"></i><svg class="icon" aria-hidden="true"><use href="#i-${item.kind}"/></svg><span>${elementLabels[item.kind]} #${i+1}<small>${meta} · ×${(item.strength??1).toFixed(1)}</small></span>`;
     main.onclick=()=>{selected={type:"element",index:i};drawMarks();};
     const flip=document.createElement("button");
     flip.type="button";flip.className="layer-btn";flip.title="Inverser";flip.setAttribute("aria-label","Inverser");
@@ -1580,7 +1609,7 @@ function advanceWaves(dt){
     wave.age+=dt;
     if(wave.age<0||wave.age>.3)continue;
     const end=wave.at.map((v,i)=>v+wave.force[i]*dt/[320,200][i]);
-    config.contacts.push({start:wave.at,end,force:wave.force,hue:(wave.tint-.045*simClock)/.16});wave.at=end;
+    config.contacts.push({start:wave.at,end,force:wave.force,hue:(wave.tint-.045*(config.hueSpeed??1)*simClock)/.16});wave.at=end;
   }
   waves=waves.filter(wave=>wave.age<=.3);
 }
@@ -1684,7 +1713,7 @@ function syncToolBadge(){
   const badge=el("toolBadge"),button=document.querySelector(`#toolDock [data-tool="${config.tool}"]`);
   if(!button||!button.offsetParent){badge.hidden=true;return;}
   const symmetry=config.symmetry&&config.symmetry!=="none"?document.querySelector(`[data-symmetry="${config.symmetry}"]`)?.lastChild?.textContent:"";
-  badge.textContent=button.title.replace(/\s*\(.*\)$/,"")+(symmetry?" · "+symmetry:"");
+  badge.textContent=(button.dataset.label??button.title).replace(/\s*\(.*\)$/,"")+(symmetry?" · "+symmetry:"");
   badge.hidden=false;
   const r=button.getBoundingClientRect(),dock=el("toolDock").getBoundingClientRect();
   badge.style.left=Math.round(dock.right+8)+"px";badge.style.top=Math.round(r.top+r.height/2)+"px";
@@ -1779,6 +1808,48 @@ el("exitZen").onclick=el("zen").onclick=toggleZen;
 const lastAction=new Map();
 const toolOrder=["fluid","comb","vortex","blackhole","jet","source","wall","erase"];
 document.querySelectorAll("#toolDock [data-tool]").forEach(b=>{const i=toolOrder.indexOf(b.dataset.tool);b.title+=i<0?" (V)":" ("+(i+1)+")";});
+// Hover cards for the dock: what each tool does, in a sentence. They replace
+// the native tooltip, whose label is kept for the tool badge.
+{
+  const tips={
+    move:"Attrape un élément posé, la maquette de la soufflerie ou le soleil pour le déplacer. Les poignées règlent la taille et la direction.",
+    fluid:"Glisse pour pousser le fluide et y déposer de l’encre. Un stylet règle la largeur par la pression.",
+    comb:"Tire plusieurs dents parallèles à travers l’encre déjà posée, comme pour marbrer un papier.",
+    dockSymmetry:"Répète chaque geste en miroir ou en rosace autour du centre.",
+    dockSize:"Largeur du pinceau et du peigne. Aussi au pincement du trackpad ou Ctrl + molette.",
+    dockColor:"Couleur de l’encre : fixe, ou auto pour parcourir le cercle des teintes. Visible en vue Couleur ou Aquarelle.",
+    vortex:"Tourbillon permanent : fait tourner le fluide autour d’un point, sans ajouter d’encre. Glisse vers la gauche pour l’inverser.",
+    blackhole:"Tourbillon plus lent qui avale l’encre qui s’approche. La distance du glissé règle sa taille.",
+    jet:"Souffle étroit et puissant dans une direction, qui injecte de l’encre en continu, comme une buse.",
+    source:"Fontaine douce et large : pousse un peu dans sa direction et répand beaucoup d’encre chaude qui monte.",
+    dockLayers:"Liste des vortex, trous noirs, jets et sources posés : les choisir, les inverser, les dupliquer ou les supprimer.",
+    wall:"Peins des murs solides que le fluide contourne.",
+    erase:"Efface les murs peints."
+  };
+  const card=document.createElement("div");card.id="dockTip";card.className="dock-tip";card.hidden=true;card.setAttribute("role","tooltip");
+  document.body.append(card);
+  let showTimer=0;
+  const hide=()=>{clearTimeout(showTimer);card.hidden=true;el("toolBadge").classList.remove("tip-open");};
+  for(const button of el("toolDock").querySelectorAll("button")){
+    const key=button.dataset.tool||button.id;
+    if(!tips[key])continue;
+    button.dataset.label=button.title;button.removeAttribute("title");
+    button.addEventListener("pointerenter",e=>{
+      if(e.pointerType!=="mouse")return;
+      clearTimeout(showTimer);
+      showTimer=setTimeout(()=>{
+        const label=button.dataset.label,shortcut=label.match(/\(([^)]*)\)\s*$/)?.[1];
+        card.innerHTML=`<b>${label.replace(/\s*\([^)]*\)\s*$/,"").replace(/ : .*/,"")}${shortcut?`<kbd>${shortcut}</kbd>`:""}</b><span>${tips[key]}</span>`;
+        card.hidden=false;el("toolBadge").classList.add("tip-open");
+        const r=button.getBoundingClientRect(),dock=el("toolDock").getBoundingClientRect();
+        const top=Math.max(8,Math.min(innerHeight-card.offsetHeight-8,r.top+r.height/2-card.offsetHeight/2));
+        card.style.left=Math.round(dock.right+10)+"px";card.style.top=Math.round(top)+"px";
+      },250);
+    });
+    button.addEventListener("pointerleave",hide);
+    button.addEventListener("pointerdown",hide);
+  }
+}
 const symmetryOrder=["none","mirror","r3","r4","r6","r8","k6"];
 async function toggleFullscreen(){
   const caps=bridge.getCapabilities();
@@ -1856,7 +1927,7 @@ const shortcuts=[
   ["mod+shift+g","perfMenu","Calcul et performances (compteur IPS)"],
   ["[","smaller","Pinceau plus petit"],["]","larger","Pinceau plus grand"],
   ["y","symmetry","Symétrie suivante"],
-  ["i","hue","Teinte cyclique"],
+  ["i","hue","Couleur auto du pinceau"],
   ["1-8","tool","Outils : pinceau, peigne, vortex, trou noir, jet, source, mur, gomme"],
   ["shift+?","help","Aide et raccourcis"],["f1","help",null],
   ["mod+p","toggle",null],["mod+b","stir",null],["mod+shift+h","zen",null],
@@ -2048,7 +2119,9 @@ async function tick(now){
         el("meterBass").style.width=Math.round(sound.bass*100)+"%";el("meterMid").style.width=Math.round(sound.mid*100)+"%";el("meterHigh").style.width=Math.round(sound.high*100)+"%";
       }
       if(config.volume25d){
-        const k=1-Math.exp(-Math.min(0.05,elapsed||1/60)*8);
+        // Smoothing follows wall-clock frame time, so the tilt eases the same when paused or slowed.
+        const frameTime=Math.max(0,(now-(previous||now-16.67))/1000);
+        const k=1-Math.exp(-Math.min(0.05,frameTime||1/60)*8);
         const tx=config.volumeParallax?camParTarget[0]:0, ty=config.volumeParallax?camParTarget[1]:0;
         camParCurr[0]+=(tx-camParCurr[0])*k; camParCurr[1]+=(ty-camParCurr[1])*k;
         live._camYaw=Math.max(-32,Math.min(32,(config.volumeTiltX??0)+camParCurr[0]));
