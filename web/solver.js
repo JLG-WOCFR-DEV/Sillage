@@ -347,7 +347,7 @@ export async function makeSolver(canvas, onError) {
     (config.contacts??[]).slice(0,4).forEach((touch,i)=>{
       uniform.set([...touch.start,...touch.end,...touch.force,1,0],68+i*8);
     });
-    uniform.set([config.vectors?1:0,config.transport===false?0:1,config.threshold??.50,config.colorRate??0],100);
+    uniform.set([(config.vectors?1:0)|(config.overlayWalls?2:0)|(config.overlayCurl?4:0)|(config.overlayHeat?8:0)|(config.overlayPressure?16:0)|(config.overlayStreams?32:0)|(config.overlayEddies?64:0)|(config.overlayError?128:0),config.transport===false?0:1,config.threshold??.50,config.colorRate??0],100);
     uniform.set([config.cellDiffusion??.4,config.implicit?1:0,config.film??0,config.filmThickness??480],104);
     uniform.set([config.phaseR??.31,config.phaseG??.52,config.phaseB??.57,config.selfAdvection===false?0:1],108);
     uniform.set([config.bloomKnee??.55,config.bloomRadius??.78,config.rayLength??.72,config.rayFalloff??1.25],112);
@@ -634,7 +634,7 @@ export async function makeSolver(canvas, onError) {
     fitTexture("sceneHDR",[canvas.width,canvas.height]);
     const pass=encoder.beginRenderPass({colorAttachments:[{view:resources.sceneHDR,
       clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]});
-    if((!swarm.isActive() && !pour.isActive()) || config.vectors || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive()){
+    if((!swarm.isActive() && !pour.isActive()) || config.vectors || config.overlayCurl || config.overlayHeat || config.overlayPressure || config.overlayStreams || config.overlayEddies || config.overlayError || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive()){
       let displayAux = colourReady ? "c" + colourIdx : "empty";
       let displayExtra = "empty";
       if (config.mode === 13 && licReady) displayExtra = "licNoise";
@@ -786,6 +786,28 @@ export async function makeSolver(canvas, onError) {
     return { w, h, strideHalf: stride / 2, raw };
   }
 
+  // One-texel readback under the cursor: velocity, pressure, ink and heat.
+  let probeBuf=null, probeBusy=false;
+  async function probe(uv) {
+    if (probeBusy || !profile) return null;
+    probeBusy = true;
+    try {
+      probeBuf ??= device.createBuffer({ size: 768, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      const enc = device.createCommandEncoder();
+      const fields = [textures[currentVelocity], textures.p0, textures["d" + ink]];
+      fields.forEach((tex, i) => {
+        const x = Math.max(0, Math.min(tex.width - 1, Math.floor(uv[0] * tex.width)));
+        const y = Math.max(0, Math.min(tex.height - 1, Math.floor(uv[1] * tex.height)));
+        enc.copyTextureToBuffer({ texture: tex, origin: [x, y] }, { buffer: probeBuf, offset: i * 256, bytesPerRow: 256 }, [1, 1]);
+      });
+      device.queue.submit([enc.finish()]);
+      await probeBuf.mapAsync(GPUMapMode.READ);
+      const raw = new Float16Array(probeBuf.getMappedRange().slice(0));
+      probeBuf.unmap();
+      return { vx: raw[0], vy: raw[1], pressure: raw[128] * .045, ink: raw[256], heat: raw[259] };
+    } catch { return null; } finally { probeBusy = false; }
+  }
+
   async function inspect(opts = {}) {
     await device.queue.onSubmittedWorkDone();
     const velData = await readTextureRGBA16(textures[currentVelocity]);
@@ -907,6 +929,7 @@ export async function makeSolver(canvas, onError) {
     clearHistory,
     historySize: () => history.length,
     inspect,
+    probe,
     aero,
     setPhoto,
     setCamera,

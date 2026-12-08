@@ -24,7 +24,7 @@ let placing=null, selected=null, hovered=null, hoverKey="", dragging=null, marks
 let simClock=0, aeroTick=0, tunnelLag=0, waveClock=0, waveNext=.2, waves=[], waveCount=0;
 // Undo history (see commitEdit): states before, current and undone.
 const edits={past:[],future:[],current:null,pending:null};
-const viewKeys=["tool","speed","vectors","quality","grid","iterations","hdr"];
+const viewKeys=["tool","speed","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","quality","grid","iterations","hdr"];
 let editTimer=0;
 const outputChannel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("sillage-output-v1"):null;
 let outputSubscribers=0, lastOutputSync=0;
@@ -1101,7 +1101,7 @@ function drawMarks(){
     const isHovered=hovered?.type==="element"&&hovered.index===item.index;
     mark.className="el-mark kind-"+item.kind+(item.draft?" draft":"")+(isSelected?" selected":"")+(isHovered?" hover":"")+((item.spin??1)<0?" reverse":"");
     mark.style.cssText=`left:${x}px;top:${y}px;--r:${item.radius*brush*unit}px;--angle:${Math.atan2(item.axis[1],item.axis[0])}rad;--tint:rgb(${item.tint.map(c=>Math.round(c*255)).join(",")});--spin-phase:${spinPhase}`;
-    let html='<span class="el-ring"></span>';
+    let html=(config.overlayInfluence?'<span class="el-influence"></span>':'')+'<span class="el-ring"></span>';
     if(item.kind==="vortex"||item.kind==="blackhole")html+='<svg class="el-spin" viewBox="-8 -8 116 116" aria-hidden="true"><path d="M54 3 A47 47 0 0 1 97 48 M91.5 41 L97 50 L102 41 M46 97 A47 47 0 0 1 3 52 M-2 59 L3 50 L8.5 59"/></svg>';
     if(item.kind==="jet"||item.kind==="source")html+='<span class="el-arrow"></span>';
     html+=`<span class="el-badge"><svg class="icon"><use href="#i-${item.kind}"/></svg></span>`;
@@ -1671,7 +1671,6 @@ el("speedDial").oninput=e=>{
 el("speedDial").onchange=()=>el("speed").dispatchEvent(new Event("change"));
 el("speedOut").onclick=()=>setSpeed([.5,1,2].find(x=>x>config.speed+1e-3)??.5);
 el("speedOut").ondblclick=e=>e.preventDefault();
-el("vectorsButton").onclick=()=>refreshColors({vectors:!config.vectors});
 // Left side: the counter opens the whole Calcul section, the profile is a
 // dropdown and the device button opens Appareil. The inspector on the right
 // keeps the creative settings and the effects.
@@ -1690,7 +1689,7 @@ function syncBar(){
   const label="×"+String(Math.round(speed*100)/100).replace(".",",");
   el("speedOut").textContent=label;dial.setAttribute("aria-valuetext",label);
   el("speedOut").classList.toggle("off",Math.abs(speed-1)>1e-3);
-  el("vectorsButton").setAttribute("aria-pressed",String(!!config.vectors));
+  el("vectorsButton").setAttribute("aria-pressed",String(["vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe"].some(k=>config[k])));
   el("perfProfileLabel").textContent=qualityProfiles[config.quality]?.label??"";
   const view=document.querySelector((config.tunnel?".view-modes ":"#viewList ")+`[data-mode="${config.mode}"]`)??document.querySelector(`#viewList [data-mode="${config.mode}"]`);
   el("viewLabel").textContent=view?.textContent.trim()||"Vue";
@@ -1719,6 +1718,25 @@ function syncToolBadge(){
   badge.style.left=Math.round(dock.right+8)+"px";badge.style.top=Math.round(r.top+r.height/2)+"px";
 }
 addEventListener("resize",syncToolBadge);
+// Probe overlay: values under the mouse, read back from the GPU ten times a second.
+const probeLabel=el("probeLabel");let probeAt=null;
+canvas.addEventListener("pointermove",e=>{if(e.pointerType==="mouse")probeAt={x:e.clientX,y:e.clientY};});
+canvas.addEventListener("pointerleave",()=>{probeAt=null;probeLabel.hidden=true;});
+setInterval(async()=>{
+  if(!config.overlayProbe||!probeAt||!solver||document.body.classList.contains("zen")){probeLabel.hidden=true;return;}
+  const uv=uvOf(probeAt.x,probeAt.y);
+  if(uv[0]<0||uv[0]>1||uv[1]<0||uv[1]>1){probeLabel.hidden=true;return;}
+  const r=await solver.probe(uv);
+  if(!r||!probeAt||!config.overlayProbe)return;
+  const f=(v,d=1)=>(Number.isFinite(v)?v:0).toLocaleString("fr-FR",{minimumFractionDigits:d,maximumFractionDigits:d});
+  const angle=Math.round(Math.atan2(r.vy,r.vx)*180/Math.PI);
+  probeLabel.innerHTML=`<span><i>Vitesse</i>${f(Math.hypot(r.vx,r.vy))} c/s<em style="rotate:${angle}deg">→</em></span>`
+    +`<span><i>Pression</i>${r.pressure>=0?"+":""}${f(r.pressure,2)}</span><span><i>Chaleur</i>${f(r.heat,2)}</span><span><i>Encre</i>${f(r.ink,2)}</span>`;
+  probeLabel.hidden=false;
+  const w=probeLabel.offsetWidth,h=probeLabel.offsetHeight;
+  probeLabel.style.left=Math.round(probeAt.x+18+w>innerWidth-8?probeAt.x-18-w:probeAt.x+18)+"px";
+  probeLabel.style.top=Math.round(Math.max(8,Math.min(innerHeight-h-8,probeAt.y+18)))+"px";
+},100);
 syncBar();syncEdits();
 // The scene title on the left yields to the centred bar.
 new ResizeObserver(([entry])=>document.querySelector(".bottom").style.setProperty("--pb-half",Math.ceil(entry.contentRect.width/2)+"px")).observe(document.querySelector(".playback"));
@@ -1881,7 +1899,7 @@ const actions={
   undo:()=>undoEdit(),
   redo:()=>redoEdit(),
   removeElement:()=>{if(config.elements.length)removeElement();},
-  vectors:()=>el("vectorsButton").click(),
+  vectors:()=>refreshColors({vectors:!config.vectors}),
   slower:()=>setSpeed(speedSteps[Math.max(0,speedSteps.findIndex(x=>x>=config.speed-1e-3)-1)]),
   faster:()=>setSpeed(speedSteps.find(x=>x>config.speed+1e-3)??2),
   perfMenu:()=>el("perfMenu").togglePopover(),

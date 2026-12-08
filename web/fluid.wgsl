@@ -1824,6 +1824,25 @@ fn sampleVolHeight(q: vec2f) -> f32 {
   let d = textureSampleLevel(dye, linearSampler, cq, 0).x;
   return clamp(log2(1.0 + max(d, 0.0) * 1.45) * 0.52, 0.0, 1.0);
 }
+// Velocity gradient (du/dx, du/dy, dv/dx, dv/dy) by centred differences, x in aspect units.
+fn velocityGradient(uv:vec2f)->vec4f{
+  let e=1.5/vec2f(textureDimensions(vel));
+  let dx=(faceVelocity(uv+vec2f(e.x,0))-faceVelocity(uv-vec2f(e.x,0)))/(2.0*e.x*1.6);
+  let dy=(faceVelocity(uv+vec2f(0,e.y))-faceVelocity(uv-vec2f(0,e.y)))/(2.0*e.y);
+  return vec4f(dx.x,dy.x,dx.y,dy.y);
+}
+// Discrete divergence of one cell, as the projection sees it (mode 7 uses the same stencil).
+fn cellDivergence(p:vec2i)->f32{
+  let dims=vec2i(textureDimensions(vel));
+  if(isSolidCell(p)){return 0.0;}
+  let tunnel=cfg.tunnel.x>0.5;
+  let v=cell(vel,p).xy;
+  let uR=select(v.x,0.0,(p.x+1==dims.x && !tunnel) || (p.x+1<dims.x && isSolidCell(p+vec2i(1,0))));
+  let uL=select(select(cell(vel,p-vec2i(1,0)).x,0.0,isSolidCell(p-vec2i(1,0))),select(0.0,cfg.tunnel.y,tunnel),p.x==0);
+  let vB=select(v.y,0.0,p.y+1==dims.y || isSolidCell(p+vec2i(0,1)));
+  let vT=select(cell(vel,p-vec2i(0,1)).y,0.0,p.y==0 || isSolidCell(p-vec2i(0,1)));
+  return (uR-uL)+(vB-vT);
+}
 @fragment fn display(in:Vertex)->@location(0) vec4f{
   let uv=viewUv(in.uv);
   let solidSample = sampleSolid(uv);
@@ -1939,7 +1958,118 @@ fn sampleVolHeight(q: vec2f) -> f32 {
     c.b=shade(uv-vec2f(fringe,0)).b;
     c*=.93+.07*cos(uv.y*1850.0);
   }
-  if(cfg.options.x>0){
+  // Analysis overlays, one bit each: 1 arrows, 2 wall behaviour, 4 rotation, 8 heat,
+  // 16 pressure, 32 streamlines, 64 closed eddies, 128 solver error.
+  let overlay=u32(cfg.options.x+.5);
+  if((overlay&16u)!=0u){
+    // Pressure relative to its surroundings (a ring of eight samples), so a
+    // background gradient such as the tunnel's inlet-to-outlet drop is removed:
+    // red where it pushes, blue where it pulls, with isobars.
+    var around=0.0;
+    for(var k=0;k<8;k++){
+      let a=f32(k)*.785398;
+      around+=textureSampleLevel(pressure,linearSampler,clamp(uv+vec2f(cos(a)/1.6,sin(a))*.14,vec2f(0),vec2f(1)),0).x;
+    }
+    let pr=(textureSampleLevel(pressure,linearSampler,uv,0).x-around/8.0)*.06;
+    let amount=1.0-exp(-abs(pr)*1.2);
+    let pTint=select(vec3f(.2,.55,1.0),vec3f(1.0,.35,.15),pr>0.0);
+    let isobar=smoothstep(.42,.49,abs(fract(pr*2.0)-.5))*smoothstep(.05,.3,abs(pr));
+    c=mix(c,mix(pTint,vec3f(1),.25*isobar),.5*amount+.35*isobar);
+  }
+  if((overlay&32u)!=0u){
+    // Streamlines: sparse noise smeared along the flow (line integral convolution).
+    var acc=0.0;var wsum=0.0;
+    for(var side=-1.0;side<=1.0;side+=2.0){
+      var q=uv;
+      for(var k=0;k<18;k++){
+        let v=faceVelocity(q);
+        let sp=length(v);
+        if(sp<1e-3){break;}
+        q+=side*(v/sp)*vec2f(1.0/1.6,1.0)*.0035;
+        let cellId=floor(q*vec2f(400.0,250.0));
+        let n=fract(sin(dot(cellId,vec2f(12.9898,78.233)))*43758.5453);
+        let wgt=1.0-f32(k)/18.0;
+        acc+=step(.985,n)*wgt;wsum+=wgt;
+      }
+    }
+    let flowSpeed=length(faceVelocity(uv));
+    let filament=clamp(acc/max(wsum,1e-3)*14.0,0.0,1.0)*smoothstep(.5,8.0,flowSpeed);
+    c=mix(c*(1.0-.25*filament),vec3f(.95,.98,1.0),.6*filament);
+  }
+  if((overlay&64u)!=0u){
+    // Closed eddies (Okubo-Weiss): where rotation beats strain, fluid loops back on itself.
+    let g=velocityGradient(uv);
+    let wz=g.z-g.y;let sn=g.x-g.w;let ss=g.z+g.y;
+    let ow=sn*sn+ss*ss-wz*wz;
+    let eddy=smoothstep(400.0,2500.0,-ow);
+    let hatch=smoothstep(.55,.75,fract((uv.x*1.6+uv.y)*90.0));
+    c=mix(c,vec3f(.78,.45,1.0),eddy*(.18+.55*hatch));
+  }
+  if((overlay&128u)!=0u){
+    // Solver error: what the pressure projection left of the divergence.
+    let dims=vec2i(textureDimensions(vel));
+    let div=cellDivergence(clamp(vec2i(uv*vec2f(dims)),vec2i(0),dims-1));
+    let err=1.0-exp(-max(abs(div)-.04,0.0)*10.0);
+    c=mix(c,vec3f(1.0,.2,.85),.8*err);
+  }
+  if((overlay&8u)!=0u){
+    // Isotherms: a warm wash plus lines of equal temperature.
+    let h=textureSampleLevel(dye,linearSampler,uv,0).w;
+    let warm=smoothstep(.04,2.5,h);
+    let heatTint=mix(vec3f(.25,.45,1.0),vec3f(1.0,.38,.08),warm);
+    let iso=smoothstep(.40,.48,abs(fract(h*2.5)-.5))*smoothstep(.02,.2,h);
+    c=mix(c,mix(heatTint*1.15,vec3f(1),.3*iso),.22*smoothstep(.02,.3,h)+.6*iso);
+  }
+  if((overlay&4u)!=0u){
+    // Signed vorticity from centred differences of the face velocities.
+    let e=1.5/vec2f(textureDimensions(vel));
+    let dvy=faceVelocity(uv+vec2f(e.x,0)).y-faceVelocity(uv-vec2f(e.x,0)).y;
+    let dvx=faceVelocity(uv+vec2f(0,e.y)).x-faceVelocity(uv-vec2f(0,e.y)).x;
+    let w=dvy/(2.0*e.x*1.6)-dvx/(2.0*e.y);
+    let amount=1.0-exp(-max(abs(w)-25.0,0.0)*.012);
+    let spinTint=select(vec3f(.2,.5,1.0),vec3f(1.0,.25,.2),w>0.0);
+    c=mix(c,spinTint,.62*amount);
+  }
+  if((overlay&2u)!=0u && cfg.obstacleExtra.y>0.5){
+    let sW=sampleSolid(uv);
+    let d=sW.g;
+    let phys=(u32(cfg.obstacleExtra.w)>>10u)&7u;
+    let reach=select(.026,.045,phys==3u);
+    if(d>0.0 && d<reach && length(sW.ba)>1e-4){
+      let n=normalize(sW.ba);let t=vec2f(-n.y,n.x);
+      let band=1.0-smoothstep(reach*.35,reach,d);
+      let v=faceVelocity(uv);
+      let vt=dot(v,t);let rub=smoothstep(.2,4.0,abs(vt));
+      let along=dot(uv*vec2f(1.6,1.0),t)*240.0;
+      let time=cfg.step.y;
+      var wallTint=vec3f(0);var wallMix=0.0;
+      if(phys==1u){
+        // Slippery: bright streaks sliding with the flow.
+        let streak=smoothstep(.75,1.0,fract(along*.22-time*1.6*sign(vt)));
+        wallTint=vec3f(.44,.89,1.0);wallMix=band*(.25+.75*streak)*(.35+.65*rub);
+      }else if(phys==2u){
+        // Porous: a spongy dot field that drinks the ink.
+        let cell=fract(uv*vec2f(176.0,110.0))-.5;
+        let dots=1.0-smoothstep(.16,.26,length(cell));
+        wallTint=vec3f(.89,.69,.29);wallMix=band*(.3+.6*dots);
+      }else if(phys==3u){
+        // Heated: flickering plumes that climb away from the wall.
+        let flame=.5+.5*sin(d*260.0-time*7.0+sin(along*.35)*2.0);
+        wallTint=mix(vec3f(1.0,.55,.1),vec3f(1.0,.18,.08),flame);wallMix=band*(.35+.55*flame);
+      }else if(phys==4u){
+        // Elastic: ripples that pulse harder where the flow hits the wall.
+        let hit=smoothstep(.2,3.0,max(-dot(v,n),0.0));
+        let ripple=.5+.5*cos(d*520.0-time*9.0);
+        wallTint=vec3f(.49,1.0,.6);wallMix=band*ripple*(.3+.7*hit);
+      }else{
+        // Solid (no-slip): comb teeth whose glow goes from cool to hot with the shear.
+        let tooth=smoothstep(.55,.7,fract(along*.5))*(1.0-smoothstep(reach*.5,reach*.8,d));
+        wallTint=mix(vec3f(.78,.8,.84),vec3f(1.0,.54,.24),rub);wallMix=band*(.18+.55*rub)+tooth*(.25+.5*rub);
+      }
+      c=mix(c,wallTint,clamp(wallMix,0.0,.9));
+    }
+  }
+  if((overlay&1u)!=0u){
     let grid=vec2f(32,20);let local=fract(uv*grid)-.5;
     let v=faceVelocity((floor(uv*grid)+.5)/grid);
     let direction=v/max(length(v),.001);let along=dot(local,direction);
