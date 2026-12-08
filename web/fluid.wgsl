@@ -780,6 +780,9 @@ fn paperGrain(uv:vec2f)->f32{
     if(kind==5u){c*=eraseFactor(s,uv,dt);continue;}
     let dose=strokeDose(s,uv,dt);
     if(dose<=0){continue;}
+    // Jets and sources pour without end: their fresh paint covers the old one, so a
+    // closed basin never saturates and an auto colour keeps showing its current hue.
+    if(kind==3u || kind==4u){c*=exp(-dose*1.6);}
     c+=dose*.42*settle*vec4f(-log(clamp(s.tint.rgb,vec3f(.025),vec3f(1))),1);
   }
   if (cfg.obstacleExtra.y > 0.5 && ((u32(cfg.obstacleExtra.w) >> 10u) & 7u) == 2u) {

@@ -1821,13 +1821,25 @@ window.addEventListener("keydown",event=>{
   if(event.key==="Escape" && !credits.open && !panel.hidden && !document.querySelector(":popover-open") && !selected) el("closeSettings").click();
 });
 el("shortcutsButton").onclick=()=>{credits.showModal();el("shortcutsTitle").scrollIntoView({block:"start"});};
-function toggleZen(){
+// Zen hides every panel; the transport button also goes full screen, and
+// leaving full screen (Escape) brings the interface back.
+let zenFullscreen=false;
+function toggleZen(withFullscreen=false){
   const zen=document.body.classList.toggle("zen");
   el("exitZen").hidden=!zen;
-  if(zen){showSettings(false);if(scenes.matches(":popover-open"))scenes.hidePopover();canvas.focus();}
-  else el("settingsButton").focus();
+  if(zen){
+    showSettings(false);if(scenes.matches(":popover-open"))scenes.hidePopover();canvas.focus();
+    if(withFullscreen && !document.fullscreenElement){zenFullscreen=true;bridge.setFullscreen(true).catch(()=>{zenFullscreen=false;});}
+  }else{
+    if(zenFullscreen)bridge.setFullscreen(false).catch(()=>{});
+    zenFullscreen=false;el("settingsButton").focus();
+  }
 }
-el("exitZen").onclick=el("zen").onclick=toggleZen;
+el("exitZen").onclick=el("zen").onclick=()=>toggleZen();
+el("zenButton").onclick=()=>toggleZen(true);
+document.addEventListener("fullscreenchange",()=>{
+  if(!document.fullscreenElement && zenFullscreen){zenFullscreen=false;if(document.body.classList.contains("zen"))toggleZen();}
+});
 // Actions shared by keyboard shortcuts and the native menu. A native accelerator
 // and the WebView may both see the same key: repeats within 250 ms are dropped.
 const lastAction=new Map();

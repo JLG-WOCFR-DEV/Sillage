@@ -41,7 +41,7 @@
     <div class="playback" role="toolbar" aria-label="Lecture et édition">
       <div class="pb-group" role="group" aria-label="Historique"><button id="undo" class="glass square" title="Annuler (Ctrl/⌘ + Z)" aria-label="Annuler" disabled><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button><button id="redo" class="glass square" title="Rétablir (Ctrl/⌘ + Maj + Z)" aria-label="Rétablir" disabled><svg class="icon" aria-hidden="true"><use href="#i-redo"/></svg></button></div>
       <div class="pb-stack"><div class="glass speed-dial" title="Vitesse du temps (− et +)"><svg class="icon" aria-hidden="true"><use href="#i-gauge"/></svg><input id="speedDial" type="range" min="-2" max="1" step="0.05" value="0" list="speedMarks" aria-label="Vitesse de la simulation" aria-valuetext="× 1"><datalist id="speedMarks"><option value="-1"></option><option value="0"></option><option value="1"></option></datalist><button id="speedOut" class="speed-out" title="×0,5, ×1, ×2" aria-label="Vitesse suivante">×1</button></div><div class="pb-group pb-transport" role="group" aria-label="Lecture"><button id="reset" class="glass square" title="Recommencer (R)" aria-label="Recommencer"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg></button><button id="stepBack" class="glass square" title="Reculer d’une image (←)" aria-label="Reculer d’une image" disabled><svg class="icon" aria-hidden="true"><use href="#i-step-back"/></svg></button><button id="play" class="glass square" title="Lecture (Espace)" aria-label="Lecture" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button><button id="pause" class="glass square" title="Pause (Espace)" aria-label="Pause" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg></button><button id="step" class="glass square" title="Avancer de 1/60 s (→)" aria-label="Avancer de 1/60 s"><svg class="icon" aria-hidden="true"><use href="#i-step"/></svg></button></div></div>
-      <button id="stir" class="glass" title="Brasser le fluide (B)"><svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg><span class="label">Brasser</span></button>
+      <div class="pb-stack pb-stir"><button id="zenButton" class="glass zen-button" title="Plein écran : rien que la simulation (H, Échap pour sortir)" aria-label="Plein écran sans interface"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><kbd class="zen-key" aria-hidden="true">H</kbd></button><button id="stir" class="glass" title="Brasser le fluide (B)"><svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg><span class="label">Brasser</span></button></div>
       <button id="resetAllButton" class="glass" popovertarget="resetMenu" title="Réinitialiser (Ctrl/⌘ + Maj + Retour arrière)" aria-label="Réinitialiser"><svg class="icon" aria-hidden="true"><use href="#i-restore"/></svg><span class="label">Réinitialiser</span></button>
     </div>
   </div>
@@ -307,6 +307,33 @@
     <div class="credits-body">
       <h3 id="shortcutsTitle">Raccourcis clavier</h3>
       <dl id="shortcutList" class="shortcut-list"></dl>
+      <h3 id="solverGuideTitle">Comprendre le calcul</h3>
+      <p class="guide-intro">À chaque image, le simulateur fait deux choses&nbsp;: il <b>transporte</b> la vitesse et l’encre le long du courant, puis il <b>corrige la pression</b> pour que le fluide ne se tasse nulle part. Ces réglages se trouvent dans le menu Calcul, en haut à gauche.</p>
+      <details class="guide"><summary>Transport de vitesse&nbsp;: Euler, RK2, MacCormack</summary>
+        <p>Pour savoir ce qui arrive dans une case, on remonte le courant pour voir d’où vient le fluide.</p>
+        <dl>
+          <dt>Euler (semi-lagrangien)</dt><dd>Remonte le courant en ligne droite, en un seul pas. Très stable et rapide, mais il lisse&nbsp;: les petits tourbillons s’effacent vite, comme une photo un peu floue.</dd>
+          <dt>RK2 (point milieu)</dt><dd>Remonte en deux petits pas et suit mieux les virages. Trajectoires plus justes dans les tourbillons, pour un coût un peu plus élevé.</dd>
+          <dt>MacCormack (limité)</dt><dd>Fait l’aller-retour, mesure l’erreur commise et la corrige. Il garde bien mieux les détails fins et les tourbillons nets. «&nbsp;Limité&nbsp;» veut dire qu’un garde-fou l’empêche de créer des valeurs aberrantes. Le plus fidèle&nbsp;; idéal en soufflerie.</dd>
+        </dl>
+      </details>
+      <details class="guide"><summary>Solveur de pression&nbsp;: Jacobi, SOR, Multigrille</summary>
+        <p>Un fluide comme l’eau ne se comprime pas&nbsp;: tout ce qui entre dans une case doit en ressortir. Le solveur cherche la pression qui rétablit cet équilibre, par essais successifs (les itérations).</p>
+        <dl>
+          <dt>Jacobi</dt><dd>Chaque case ajuste sa pression d’après ses voisines, toutes en même temps. Simple et rapide par itération, mais lent à converger&nbsp;: une correction n’avance que d’une case par itération.</dd>
+          <dt>Red-Black SOR</dt><dd>Les cases sont colorées en damier&nbsp;; on met à jour les rouges puis les noires avec les valeurs toutes fraîches, en corrigeant un peu plus que nécessaire. Converge nettement plus vite que Jacobi.</dd>
+          <dt>Multigrille (Galerkin F)</dt><dd>Règle d’abord les grandes masses sur des grilles grossières, puis affine les détails. Une correction traverse tout l’écran en quelques étapes. Le plus précis à coût égal&nbsp;: comparez avec le calque «&nbsp;Erreur du solveur&nbsp;».</dd>
+        </dl>
+      </details>
+      <details class="guide"><summary>Les autres réglages du calcul</summary>
+        <dl>
+          <dt>Calcul de pression</dt><dd>Le nombre d’itérations du solveur. Plus il y en a, plus le fluide est réellement incompressible, mais plus c’est lent.</dd>
+          <dt>Grille de vitesse</dt><dd>Le nombre de cases du calcul. Plus elle est fine, plus les tourbillons peuvent être petits&nbsp;; doubler la finesse coûte environ quatre fois plus.</dd>
+          <dt>Projection de pression</dt><dd>Désactivée, le fluide devient compressible&nbsp;: il s’accumule et se vide par endroits. Curieux à voir, mais plus physique.</dd>
+          <dt>Précision du calcul</dt><dd>Les profils (Éco, Équilibrée…) règlent d’un coup la finesse de l’encre, la pression et la taille de l’image.</dd>
+        </dl>
+        <p class="guide-tip"><b>Recettes&nbsp;:</b> fluide vif et détaillé → MacCormack + Multigrille. Machine modeste → Euler + Jacobi en profil Éco.</p>
+      </details>
       <h3>Inspirations</h3>
       <ul>
         <li><strong>Volodymyr Shcherbiuk (VlSch)</strong> — son <a href="https://vlsch.com/blog/fluid-simulation-navier-stokes" target="_blank" rel="noreferrer">article sur la simulation de fluides</a> a inspiré les expériences du laboratoire. Ses rendus sont visibles dans <a href="https://youtu.be/3gRDa1qe5sk" target="_blank" rel="noreferrer">Forma</a> et dans sa <a href="https://x.com/VL_Shch/status/2127848190577930744" target="_blank" rel="noreferrer">publication sur X</a>.</li>

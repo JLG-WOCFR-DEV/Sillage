@@ -76,6 +76,15 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 .credits-body li+li {margin-top:5px}
 .credits-body p {margin:0}
 .credits-body a {color:#dcdfc8;text-underline-offset:2px}
+/* Plain-language guide to the solver settings. */
+.credits-body .guide-intro{margin-bottom:8px;color:#d6d8de}
+.credits-body .guide{margin:6px 0;border:1px solid var(--line);border-radius:9px;background:#ffffff06}
+.credits-body .guide summary{padding:8px 11px;font-weight:600;font-size:13.5px;cursor:pointer}
+.credits-body .guide[open] summary{border-bottom:1px solid var(--line)}
+.credits-body .guide > p,.credits-body .guide dl{margin:8px 11px;font-size:13px}
+.credits-body .guide dt{margin-top:8px;font-weight:600;color:#fff3a7}
+.credits-body .guide dd{margin:2px 0 0;color:#c9ccd3;font:inherit;font-size:13px;line-height:1.5}
+.credits-body .guide-tip{padding:7px 9px;border-radius:7px;background:#fff3a712}
 @media(max-width:355px){.topbar .monitor{display:none}}
 @media(max-width:465px){#settingsButton{width:36px;padding:0;gap:0;font-size:0}}
 #failure {position:absolute;inset:30% 10% auto;z-index:4;padding:22px;border-radius:9px;background:#202126}
@@ -111,6 +120,7 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 .zen .topbar,.zen .bottom,.zen .case-label,.zen .stage::after{display:none}
 #exitZen{position:absolute;z-index:2;right:var(--pad);top:var(--top);opacity:.28}
 #exitZen:hover,#exitZen:focus-visible{opacity:1}
+.zen canvas:focus,.zen canvas:focus-visible{outline:none}
 .placing-sun canvas{cursor:crosshair}
 .painting-wall canvas{cursor:cell}
 .tools-grid{grid-template-columns:repeat(3,1fr);margin-bottom:10px}
@@ -647,6 +657,14 @@ button.monitor{white-space:nowrap}
 .pb-stack{display:flex;flex-direction:column;align-items:stretch;gap:6px}
 .pb-stack .speed-dial{min-height:32px;border-radius:9px}
 .pb-stack .speed-dial input{flex:1;width:auto;min-width:60px}
+/* Full screen sits above Brasser, at its width and at the speed dial height. */
+.pb-stir .zen-button{min-height:32px;border-radius:9px;justify-content:center;padding:0}
+.stage #zenButton.zen-button{gap:7px;background:#2f6fe0;border-color:#8fb6ff;color:#fff;box-shadow:0 0 14px #2f6fe055;backdrop-filter:none}
+.stage #zenButton.zen-button:hover{background:#3a7cf0}
+.zen-key{background:#ffffff26;border-color:#ffffff40;color:#fff;font-weight:600}
+/* The key hint is for keyboards: hidden on touch screens and when the button is icon-only. */
+@media(hover:none),(pointer:coarse){.zen-key{display:none}}
+@media(max-width:1440px){.zen-key{display:none}}
 @media(max-width:760px){.top-actions{flex-wrap:wrap;justify-content:flex-end;min-width:0;flex:1}.top-actions #vectorsButton{width:30px}}
 
 /* Left side menus: Calcul (counter), profile dropdown, Appareil */
