@@ -345,6 +345,17 @@ select{min-height:28px;font-size:12.5px}
 body:not(.placing-elements):not(.moving-elements) .el-spin{opacity:.55}
 .el-arrow{position:absolute;left:0;top:-1px;width:max(24px,var(--r));height:2px;background:linear-gradient(90deg,transparent 12px,var(--tint));transform-origin:0 50%;rotate:var(--angle);filter:drop-shadow(0 0 2px #000c)}
 .el-arrow::after{content:"";position:absolute;right:0;top:50%;width:7px;height:7px;border-top:2px solid var(--tint);border-right:2px solid var(--tint);translate:0 -50%;rotate:45deg}
+/* Jet: a narrow beam whose streaks race along it, as long as its real reach. */
+.el-jet{position:absolute;left:0;top:0;width:calc(var(--r)*3.6);height:max(18px,calc(var(--r)*1.1));translate:0 -50%;transform-origin:0 50%;rotate:var(--angle);clip-path:polygon(0 44%,100% 8%,100% 92%,0 56%);background:linear-gradient(90deg,#ffffffb0,color-mix(in srgb,var(--tint) 70%,white) 30%,color-mix(in srgb,var(--tint) 35%,transparent) 75%,transparent);opacity:.8;pointer-events:none}
+.el-jet::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 12px,#fff 12px 22px);mask:linear-gradient(90deg,#000 60%,transparent),repeating-linear-gradient(0deg,#000 0 2px,transparent 2px 6px);mask-composite:intersect;animation:jet-flow .5s linear infinite;animation-delay:var(--spin-phase,0s)}
+@keyframes jet-flow{to{background-position-x:22px}}
+/* Source: a soft round bloom with rings that spread slowly outward. */
+.el-source{position:absolute;left:0;top:0;width:calc(var(--r)*2.4);height:calc(var(--r)*2.4);translate:-50% -50%;border-radius:50%;background:radial-gradient(closest-side,color-mix(in srgb,var(--tint) 50%,transparent),color-mix(in srgb,var(--tint) 14%,transparent) 70%,transparent);pointer-events:none}
+.el-source::before,.el-source::after{content:"";position:absolute;inset:0;border-radius:50%;border:2.5px solid color-mix(in srgb,var(--tint) 55%,white);animation:source-pulse 2s ease-out infinite;animation-delay:var(--spin-phase,0s)}
+.el-source::after{animation-delay:calc(var(--spin-phase,0s) - 1s)}
+@keyframes source-pulse{from{scale:.25;opacity:1}to{scale:1;opacity:0}}
+.kind-source .el-arrow{height:3px;opacity:.7;width:max(22px,calc(var(--r)*.9))}
+.kind-jet .el-ring{opacity:.22}
 .el-badge{position:absolute;left:0;top:0;translate:-50% -50%;width:28px;height:28px;display:grid;place-items:center;border-radius:50%;background:#0d0f16c7;border:1.5px solid var(--tint);box-shadow:0 2px 10px #0009,inset 0 1px 0 #ffffff33;transition:scale .12s}
 .el-badge .icon{width:16px;height:16px;color:color-mix(in srgb,var(--tint) 45%,white)}
 .reverse.kind-vortex .el-badge .icon,.reverse.kind-blackhole .el-badge .icon{scale:-1 1}

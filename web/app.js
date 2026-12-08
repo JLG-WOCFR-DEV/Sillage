@@ -966,7 +966,12 @@ function hitTest(x,y,strict=false){
     if(item && near(handleOf(item),12))return {type:"element",index:selected.index,part:"handle"};
   }
   if(strict){
-    for(let i=config.elements.length-1;i>=0;i--)if(near(screenOf(config.elements[i].pos),17))return {type:"element",index:i,part:"center"};
+    // With a drawing tool, an element can be grabbed anywhere in the inner part of
+    // its ring, so a slightly off-centre grab moves it instead of painting.
+    for(let i=config.elements.length-1;i>=0;i--){
+      const item=config.elements[i];
+      if(near(screenOf(item.pos),Math.max(20,Math.min(34,ringOf(item)*.6))))return {type:"element",index:i,part:"center"};
+    }
     return null;
   }
   const rect=modelRect();
@@ -1103,7 +1108,9 @@ function drawMarks(){
     mark.style.cssText=`left:${x}px;top:${y}px;--r:${item.radius*brush*unit}px;--angle:${Math.atan2(item.axis[1],item.axis[0])}rad;--tint:rgb(${item.tint.map(c=>Math.round(c*255)).join(",")});--spin-phase:${spinPhase}`;
     let html=(config.overlayInfluence?'<span class="el-influence"></span>':'')+'<span class="el-ring"></span>';
     if(item.kind==="vortex"||item.kind==="blackhole")html+='<svg class="el-spin" viewBox="-8 -8 116 116" aria-hidden="true"><path d="M54 3 A47 47 0 0 1 97 48 M91.5 41 L97 50 L102 41 M46 97 A47 47 0 0 1 3 52 M-2 59 L3 50 L8.5 59"/></svg>';
-    if(item.kind==="jet"||item.kind==="source")html+='<span class="el-arrow"></span>';
+    // A jet is a narrow, fast beam; a source is a wide, gentle bloom that pulses outward.
+    if(item.kind==="jet")html+='<span class="el-jet"></span>';
+    if(item.kind==="source")html+='<span class="el-source"></span><span class="el-arrow"></span>';
     html+=`<span class="el-badge"><svg class="icon"><use href="#i-${item.kind}"/></svg></span>`;
     const spinGlyph=(item.kind==="vortex"||item.kind==="blackhole")?((item.spin??1)<0?" ↺":" ↻"):"";
     if(isSelected||isHovered||item.draft)html+=`<span class="el-label">${elementLabels[item.kind]}${spinGlyph}</span>`;
