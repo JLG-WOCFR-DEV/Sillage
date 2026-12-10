@@ -56,6 +56,7 @@ export function comparisonConfig(config, experiment, right) {
     pressureSolver:"jacobi",advectionScheme:"euler",wallStrokes:[],wallVersion:0,
     elements:[],symmetry:"none",camera:false,swarm:false,
     rdEnabled:false,physarum:false,mpmEnabled:false,petalsEnabled:false,pourEnabled:false,
+    rigidsEnabled:false,ribbonsEnabled:false,wavesEnabled:false,lightningEnabled:false,
     ...experiment[right?"right":"left"]};
 }
 
@@ -102,13 +103,20 @@ export const looks={
   opalcells:{name:"Vitrail Opale",blurb:"Cellules auréolées & résille noire",scene:0,initial:2,mode:0,pourEnabled:true,pourMode:0,pourFinish:0,pourTool:2,pourVariant:8,pourSilicone:.8,pourTension:1.2,pourRelief:1.55,pourMica:.25,pourSpin:0,palette:"orchid",toneMap:"agx",auto:false,deposit:0,curl:5,drag:.32,particles:0,bloomEnabled:true,bloom:.5,threshold:.74,raysEnabled:false},
   pearlfoam:{name:"Écume & Galets",blurb:"Dentelle crème & galets turquoise",scene:0,initial:2,mode:0,pourEnabled:true,pourMode:0,pourFinish:0,pourTool:1,pourVariant:9,pourSilicone:.9,pourTension:1.15,pourRelief:1.6,pourMica:.3,pourSpin:0,palette:"mineral",toneMap:"agx",auto:false,deposit:0,curl:6,drag:.3,particles:0,bloomEnabled:false,raysEnabled:false},
   solarcobalt:{name:"Vortex Solaire",blurb:"Résille or-orange sur cobalt vif",scene:0,initial:2,mode:0,pourEnabled:true,pourMode:0,pourFinish:0,pourTool:3,pourVariant:10,pourSilicone:.85,pourTension:1.25,pourRelief:1.5,pourMica:.35,pourSpin:.08,palette:"spectrum",toneMap:"agx",auto:false,deposit:0,curl:9,drag:.26,particles:0,bloomEnabled:true,bloom:.55,threshold:.72,raysEnabled:false},
-  geoderaku:{name:"Géode & Porcelaine",blurb:"Porcelaine craquelée & rivière turquoise",scene:0,initial:2,mode:0,pourEnabled:true,pourMode:0,pourFinish:0,pourTool:0,pourVariant:11,pourSilicone:.65,pourTension:1.0,pourRelief:1.45,pourMica:.55,pourSpin:0,palette:"mineral",toneMap:"agx",auto:false,deposit:0,curl:4,drag:.34,particles:0,bloomEnabled:false,raysEnabled:false}
+  geoderaku:{name:"Géode & Porcelaine",blurb:"Porcelaine craquelée & rivière turquoise",scene:0,initial:2,mode:0,pourEnabled:true,pourMode:0,pourFinish:0,pourTool:0,pourVariant:11,pourSilicone:.65,pourTension:1.0,pourRelief:1.45,pourMica:.55,pourSpin:0,palette:"mineral",toneMap:"agx",auto:false,deposit:0,curl:4,drag:.34,particles:0,bloomEnabled:false,raysEnabled:false},
+  turbine:{name:"Éolienne Kármán",blurb:"Roue à aubes couplée au sillage",scene:3,mode:0,rigidsEnabled:true,rigidsMode:0,rigidsCoupling:1.25,rigidsSize:1.05,palette:"aero",tunnel:true,obstacle:"none",inflow:74,viscosity:0.00026,curl:2,drag:0,decay:0.006,pressureSolver:"multigrid",advectionScheme:"maccormack",particles:0,bloomEnabled:true,bloom:.55,raysEnabled:false},
+  buoys:{name:"Billes flottantes",blurb:"16 corps rigides & collisions",scene:0,mode:0,rigidsEnabled:true,rigidsMode:1,rigidsCoupling:1.15,rigidsSize:1.0,palette:"tide",toneMap:"agx",auto:true,curl:12,drag:.14,decay:.05,particles:0,bloomEnabled:true,bloom:.5,raysEnabled:false},
+  silkflag:{name:"Drapeau au vent",blurb:"Tissu Verlet derrière un cylindre",scene:3,mode:0,ribbonsEnabled:true,ribbonsMode:0,ribbonsStiffness:1.1,ribbonsDrag:1.15,palette:"orchid",tunnel:true,obstacle:"cylinder",obstacleSize:0.10,inflow:72,viscosity:0.00028,curl:0,drag:0,decay:0.006,pressureSolver:"multigrid",advectionScheme:"maccormack",particles:0,bloomEnabled:true,bloom:.45,raysEnabled:false},
+  kelp:{name:"Rubans de soie",blurb:"Rubans Verlet entraînés par les vortex",scene:0,mode:0,ribbonsEnabled:true,ribbonsMode:1,ribbonsStiffness:.95,ribbonsDrag:1.2,palette:"boreal",toneMap:"agx",auto:true,curl:14,drag:.12,decay:.055,particles:0,bloomEnabled:true,bloom:.75,raysEnabled:false},
+  youngwaves:{name:"Ondes & Interférences",blurb:"Équation d’onde 2D & réflexions",scene:0,initial:2,mode:0,wavesEnabled:true,wavesMode:0,wavesFreq:5.2,wavesDamping:.010,palette:"tide",toneMap:"agx",auto:false,deposit:0,curl:4,drag:.18,particles:0,bloomEnabled:true,bloom:.55,raysEnabled:false},
+  chladni:{name:"Cymatique Chladni",blurb:"Plaque vibrante & 32k grains nodaux",scene:0,initial:2,mode:0,wavesEnabled:true,wavesMode:1,wavesFreq:4.5,wavesDamping:.014,chladniM:3,chladniN:5,palette:"ember",toneMap:"agx",auto:false,deposit:0,curl:4,drag:.2,particles:0,bloomEnabled:true,bloom:.5,raysEnabled:false},
+  plasmaarcs:{name:"Arcs Plasma",blurb:"Décharges Lichtenberg guidées par le flux",scene:0,mode:1,lightningEnabled:true,lightningIntensity:1.45,lightningBranches:4,lightningRate:1.35,palette:"boreal",toneMap:"agx",auto:true,curl:12,drag:.14,decay:.06,particles:0,bloomEnabled:true,bloom:1.25,threshold:.55,raysEnabled:false}
 };
 
 export const lookCategories=[
-  {id:"fluids",label:"Fluides & Encres",keys:["silk","dust","paper","foam","bathbomb","splash","plasma","lava","waves","orb","aurora","petals"]},
+  {id:"fluids",label:"Fluides & Encres",keys:["silk","dust","paper","foam","bathbomb","splash","plasma","lava","waves","orb","aurora","petals","silkflag","kelp"]},
   {id:"pour",label:"Coulées & Ebru",keys:["neonribbon","opalcells","pearlfoam","solarcobalt","geoderaku","lacingneon","swipeglitter","goldcobalt","emeraldfingers","blacklava","gelchrome","crackedclay","ebrustrata","turingink"]},
   {id:"swarm",label:"Essaim 2,5D",keys:["swarm","swarmknot","swarmtorus","swarmgalaxy","swarmtext"]},
-  {id:"optics",label:"Optique & Matières",keys:["schlieren","lic","caustics","mercury","ferrofluid","combustion"]},
-  {id:"physics",label:"Physique & Bio",keys:["karman","coral","physarum","mpmwater","mpmsand","mpmjelly"]}
+  {id:"optics",label:"Optique & Matières",keys:["schlieren","lic","caustics","mercury","ferrofluid","combustion","plasmaarcs"]},
+  {id:"physics",label:"Physique & Bio",keys:["karman","turbine","buoys","youngwaves","chladni","coral","physarum","mpmwater","mpmsand","mpmjelly"]}
 ];

@@ -451,3 +451,198 @@ export function buildLogoShape(imageSource, maskMode = "auto") {
     version: nextVersion++
   };
 }
+
+// ============================================================================
+// 3D Wavefront .OBJ Parser & Area-Weighted Surface Sampler (0 dependencies)
+// Precomputes (dstPos.x, dstPos.y, dstDepth, roleWeight) once on load -> 0 ms/frame!
+// ============================================================================
+
+export function parseObjMesh(objText) {
+  const rawVerts = [];
+  const rawTris = [];
+  const lines = String(objText || "").split(/\r?\n/);
+
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li].trim();
+    if (!line || line.charCodeAt(0) === 35) continue;
+    if (line.startsWith("v ")) {
+      const parts = line.split(/\s+/);
+      if (parts.length >= 4) {
+        const x = parseFloat(parts[1]);
+        const y = parseFloat(parts[2]);
+        const z = parseFloat(parts[3]);
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+          rawVerts.push(x, y, z);
+        }
+      }
+    } else if (line.startsWith("f ")) {
+      const parts = line.split(/\s+/).slice(1);
+      const vCount = rawVerts.length / 3;
+      if (parts.length < 3 || vCount < 3) continue;
+      const idxList = [];
+      for (let k = 0; k < parts.length; k++) {
+        const tok = parts[k].split("/")[0];
+        let vi = parseInt(tok, 10);
+        if (!Number.isFinite(vi) || vi === 0) continue;
+        vi = vi < 0 ? vCount + vi : vi - 1;
+        if (vi >= 0 && vi < vCount) idxList.push(vi);
+      }
+      for (let k = 1; k + 1 < idxList.length; k++) {
+        rawTris.push(idxList[0], idxList[k], idxList[k + 1]);
+      }
+    }
+  }
+
+  const vCount = rawVerts.length / 3;
+  if (vCount < 3) return null;
+
+  // Normalize mesh to centered bounding box fitting inside [-0.38, +0.38] (Y-up -> screen Y-down).
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < vCount; i++) {
+    const x = rawVerts[i * 3], y = rawVerts[i * 3 + 1], z = rawVerts[i * 3 + 2];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  const cx = 0.5 * (minX + maxX);
+  const cy = 0.5 * (minY + maxY);
+  const cz = 0.5 * (minZ + maxZ);
+  const span = Math.max(maxX - minX, maxY - minY, maxZ - minZ, 1e-5);
+  const scale = 0.76 / span;
+
+  const verts = new Float32Array(vCount * 3);
+  for (let i = 0; i < vCount; i++) {
+    verts[i * 3 + 0] = (rawVerts[i * 3 + 0] - cx) * scale;
+    verts[i * 3 + 1] = -(rawVerts[i * 3 + 1] - cy) * scale;
+    verts[i * 3 + 2] = (rawVerts[i * 3 + 2] - cz) * scale;
+  }
+
+  const triCount = rawTris.length / 3;
+  const tris = new Uint32Array(rawTris);
+  const triCdf = new Float32Array(Math.max(1, triCount));
+  let totalArea = 0;
+  for (let t = 0; t < triCount; t++) {
+    const i0 = tris[t * 3] * 3, i1 = tris[t * 3 + 1] * 3, i2 = tris[t * 3 + 2] * 3;
+    const ax = verts[i1] - verts[i0], ay = verts[i1 + 1] - verts[i0 + 1], az = verts[i1 + 2] - verts[i0 + 2];
+    const bx = verts[i2] - verts[i0], by = verts[i2 + 1] - verts[i0 + 1], bz = verts[i2 + 2] - verts[i0 + 2];
+    const nx = ay * bz - az * by;
+    const ny = az * bx - ax * bz;
+    const nz = ax * by - ay * bx;
+    totalArea += 0.5 * Math.hypot(nx, ny, nz);
+    triCdf[t] = totalArea;
+  }
+  if (totalArea > 1e-8) {
+    const inv = 1 / totalArea;
+    for (let t = 0; t < triCount; t++) triCdf[t] *= inv;
+    triCdf[triCount - 1] = 1.0;
+  }
+
+  return {
+    verts,
+    vCount,
+    tris,
+    triCount,
+    triCdf,
+    version: nextVersion++
+  };
+}
+
+// Built-in default 3D faceted icosahedron crystal so .obj mode looks sculptural right away!
+export function buildDefaultObjMesh() {
+  const phi = (1 + Math.sqrt(5)) * 0.5;
+  const v = [
+    [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
+    [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
+    [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1]
+  ];
+  const f = [
+    [1, 12, 6], [1, 6, 2], [1, 2, 8], [1, 8, 11], [1, 11, 12],
+    [2, 6, 10], [6, 12, 5], [12, 11, 3], [11, 8, 7], [8, 2, 9],
+    [4, 10, 5], [4, 5, 3], [4, 3, 7], [4, 7, 9], [4, 9, 10],
+    [5, 10, 6], [3, 5, 12], [7, 3, 11], [9, 7, 8], [10, 9, 2]
+  ];
+  const objText = [
+    ...v.map(([x, y, z]) => `v ${x} ${y} ${z}`),
+    ...f.map(([a, b, c]) => `f ${a} ${b} ${c}`)
+  ].join("\n");
+  return parseObjMesh(objText);
+}
+
+function hashF32(seed) {
+  let x = seed | 0;
+  x = Math.imul(x ^ (x >>> 16), 0x7feb352d);
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+
+export function sampleObjGoals(mesh, count) {
+  const out = new Float32Array(count * 4);
+  if (!mesh || mesh.vCount < 3) return out;
+  const { verts, vCount, tris, triCount, triCdf } = mesh;
+  const zScale = 2.4; // maps [-0.38, +0.38] nicely into [-0.92, +0.92] depth
+
+  for (let i = 0; i < count; i++) {
+    const rRole = hashF32(i * 17 + 3);
+    const u1 = hashF32(i * 31 + 11);
+    const u2 = hashF32(i * 47 + 23);
+    const u3 = hashF32(i * 61 + 37);
+    const base = i * 4;
+
+    if (rRole >= 0.94) {
+      // 6% macro bokeh dust hovering around the 3D bounding sphere
+      const ang = u1 * Math.PI * 2;
+      const rad = 0.36 + Math.pow(Math.max(u2, 1e-6), 1.4) * 0.24;
+      out[base + 0] = Math.cos(ang) * rad;
+      out[base + 1] = Math.sin(ang) * rad;
+      out[base + 2] = (u3 - 0.5) * 1.8;
+      out[base + 3] = 3.0;
+      continue;
+    }
+
+    if (triCount > 0) {
+      // Binary search area-weighted triangle CDF
+      let lo = 0, hi = triCount - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (triCdf[mid] < u1) lo = mid + 1;
+        else hi = mid;
+      }
+      const i0 = tris[lo * 3] * 3;
+      const i1 = tris[lo * 3 + 1] * 3;
+      const i2 = tris[lo * 3 + 2] * 3;
+
+      let w0, w1, w2;
+      if (rRole >= 0.82) {
+        // 12% crisp edge-filament grains along triangle borders (role = 1.0)
+        const edgePick = (i % 3);
+        if (edgePick === 0) { w0 = u2; w1 = 1 - u2; w2 = 0; }
+        else if (edgePick === 1) { w0 = 0; w1 = u2; w2 = 1 - u2; }
+        else { w0 = 1 - u2; w1 = 0; w2 = u2; }
+        out[base + 3] = 1.0;
+      } else {
+        // 82% uniform barycentric surface sampling (role = 0.0)
+        const s = Math.sqrt(u2);
+        w0 = 1 - s;
+        w1 = s * (1 - u3);
+        w2 = s * u3;
+        out[base + 3] = 0.0;
+      }
+
+      const px = verts[i0] * w0 + verts[i1] * w1 + verts[i2] * w2;
+      const py = verts[i0 + 1] * w0 + verts[i1 + 1] * w1 + verts[i2 + 1] * w2;
+      const pz = verts[i0 + 2] * w0 + verts[i1 + 2] * w1 + verts[i2 + 2] * w2;
+      out[base + 0] = px;
+      out[base + 1] = py;
+      out[base + 2] = Math.max(-0.98, Math.min(0.98, pz * zScale));
+    } else {
+      // Point-cloud fallback if .obj has vertices without faces
+      const vi = Math.floor(u1 * vCount) * 3;
+      out[base + 0] = verts[vi];
+      out[base + 1] = verts[vi + 1];
+      out[base + 2] = Math.max(-0.98, Math.min(0.98, verts[vi + 2] * zScale));
+      out[base + 3] = 0.0;
+    }
+  }
+  return out;
+}

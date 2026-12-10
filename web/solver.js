@@ -8,6 +8,10 @@ import {makePhysarum} from "./physarum.js";
 import {makeMpm} from "./mpm.js";
 import {makePetals} from "./petals.js";
 import {makePour} from "./pour.js";
+import {makeRigids} from "./rigids.js";
+import {makeRibbons} from "./ribbons.js";
+import {makeWaves} from "./waves.js";
+import {makeLightning} from "./lightning.js";
 
 const opticsQuality={eco:{width:320,levels:4,samples:24},standard:{width:640,levels:5,samples:48},ultra:{width:960,levels:6,samples:64}};
 export const qualityProfiles = {
@@ -111,7 +115,7 @@ export async function makeSolver(canvas, onError) {
           fragment:{module:shader,entryPoint:name==="finishFrameHDR"?"finishFrame":name,targets:[{format:renderTargets[name]??format}]},primitive:{topology:"triangle-list"}})
       : await device.createComputePipelineAsync({label:name,layout:"auto",compute:{module:shader,entryPoint:name}});
   }));
-  const [tracers, swarm, obstacles, pressureSolver, rd, physarum, mpm, petals, pour] = await Promise.all([
+  const [tracers, swarm, obstacles, pressureSolver, rd, physarum, mpm, petals, pour, rigids, ribbons, waves, lightning] = await Promise.all([
     makeTracers(device,"rgba16float"),
     makeSwarm(device,"rgba16float"),
     makeObstacles(device),
@@ -120,7 +124,11 @@ export async function makeSolver(canvas, onError) {
     makePhysarum(device,"rgba16float"),
     makeMpm(device,"rgba16float"),
     makePetals(device,"rgba16float"),
-    makePour(device,"rgba16float")
+    makePour(device,"rgba16float"),
+    makeRigids(device,"rgba16float"),
+    makeRibbons(device,"rgba16float"),
+    makeWaves(device,"rgba16float"),
+    makeLightning(device,"rgba16float")
   ]);
 
   // Hardware GPU timestamp-query instrumentation (6 timestamps: pre-pressure, pressure, post-pressure/dye).
@@ -269,7 +277,7 @@ export async function makeSolver(canvas, onError) {
     const nextProfile=qualityProfiles[quality];
     const optical=opticsQuality[quality];
     const schlierenMono=config.mode===12 && ((config.palette ?? "scene")==="scene" || config.palette==="graphite");
-    const artistic=(![3,7,8,9,10].includes(config.mode) && !schlierenMono) || !!config.swarm || !!config.rdEnabled || !!config.physarum || !!config.mpmEnabled || !!config.petalsEnabled || !!config.pourEnabled;
+    const artistic=(![3,7,8,9,10].includes(config.mode) && !schlierenMono) || !!config.swarm || !!config.rdEnabled || !!config.physarum || !!config.mpmEnabled || !!config.petalsEnabled || !!config.pourEnabled || !!config.rigidsEnabled || !!config.ribbonsEnabled || !!config.wavesEnabled || !!config.lightningEnabled;
     configureOutput(!!config.hdr);
     const colourActive=config.mode===10 || config.mode===11;
     const bloom=artistic && config.bloomEnabled!==false ? config.bloom??1 : 0;
@@ -524,6 +532,30 @@ export async function makeSolver(canvas, onError) {
           currentVelocity = nextVel;
         }
       }
+      if (rigids.isActive()) {
+        const rForce = rigids.getForceView();
+        if (rForce) {
+          if (resources.rigidsForce !== rForce) {
+            resources.rigidsForce = rForce;
+            groups.clear();
+          }
+          const nextVel = currentVelocity === "v0" ? "v1" : "v0";
+          run("applyExternalForce", {v: currentVelocity, x: "rigidsForce", out: nextVel});
+          currentVelocity = nextVel;
+        }
+      }
+      if (lightning.isActive()) {
+        const lForce = lightning.getForceView();
+        if (lForce) {
+          if (resources.lightningForce !== lForce) {
+            resources.lightningForce = lForce;
+            groups.clear();
+          }
+          const nextVel = currentVelocity === "v0" ? "v1" : "v0";
+          run("applyExternalForce", {v: currentVelocity, x: "lightningForce", out: nextVel});
+          currentVelocity = nextVel;
+        }
+      }
     }
     compute.end();
 
@@ -624,6 +656,10 @@ export async function makeSolver(canvas, onError) {
     mpm.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
     petals.update(compute,resources[currentVelocity],resources.curl,resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     pour.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,rd.getOutputView(),config,dt,time,reset,canvas,paletteSlice,solidActive);
+    rigids.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    ribbons.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    waves.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    lightning.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
     compute.end();
 
     if (recordTs) {
@@ -634,7 +670,7 @@ export async function makeSolver(canvas, onError) {
     fitTexture("sceneHDR",[canvas.width,canvas.height]);
     const pass=encoder.beginRenderPass({colorAttachments:[{view:resources.sceneHDR,
       clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]});
-    if((!swarm.isActive() && !pour.isActive()) || config.vectors || config.overlayCurl || config.overlayHeat || config.overlayPressure || config.overlayStreams || config.overlayEddies || config.overlayError || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive()){
+    if((!swarm.isActive() && !pour.isActive() && !waves.isActive()) || config.vectors || config.overlayCurl || config.overlayHeat || config.overlayPressure || config.overlayStreams || config.overlayEddies || config.overlayError || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive() || rigids.isActive() || ribbons.isActive() || lightning.isActive()){
       let displayAux = colourReady ? "c" + colourIdx : "empty";
       let displayExtra = "empty";
       if (config.mode === 13 && licReady) displayExtra = "licNoise";
@@ -650,11 +686,15 @@ export async function makeSolver(canvas, onError) {
     }
     if (!turingBridge) rd.draw(pass);
     pour.draw(pass);
+    waves.draw(pass);
     physarum.draw(pass);
     mpm.draw(pass);
     swarm.draw(pass);
     tracers.draw(pass);
+    ribbons.draw(pass);
+    rigids.draw(pass);
     petals.draw(pass);
+    lightning.draw(pass);
     pass.end();
 
     let halo="empty",shafts="empty";
@@ -935,6 +975,7 @@ export async function makeSolver(canvas, onError) {
     setCamera,
     dropMpmWave: (x, y) => mpm.dropWave(x, y),
     setSwarmLogo: (source, maskMode) => swarm.setLogo?.(source, maskMode),
+    setSwarmObj: (objText) => swarm.setObj?.(objText),
     resetPour: () => pour.resetPour(),
     hdrCapable: () => typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches,
     getGpuTiming: () => ({ ...gpuTiming }),

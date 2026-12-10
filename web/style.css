@@ -522,7 +522,7 @@ body.solid-ui .glass:hover{background:#2c2d34}
 .speed-out:hover{background:#ffffff14}.speed-out.off{color:#ffd166}
 #stir{gap:7px}
 #resetAllButton{gap:7px}#resetAllButton .icon{color:#ffc79a}
-@media(max-width:1440px){.playback :is(#stir,#resetAllButton) .label{display:none}.playback :is(#stir,#resetAllButton){width:40px;padding:0}}
+@media(max-width:1440px){.playback #stir .label{display:none}.playback #stir{width:40px;padding:0}}
 /* The scene title gives way to the centred bar (its half width comes from app.js). */
 @media(min-width:1001px){.scene-menu{min-width:0;max-width:calc(50% - var(--pb-half,330px) - 16px)}#sceneButton{max-width:100%}#sceneTitle{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:clamp(26px,2.7vw,50px)}}
 @media(max-width:1000px){.playback{position:static;translate:none;order:2;flex-wrap:wrap}.bottom{flex-direction:row;flex-wrap:wrap;align-items:end}.scene-menu{flex-basis:100%}}

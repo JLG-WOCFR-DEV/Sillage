@@ -40,9 +40,8 @@
     </div>
     <div class="playback" role="toolbar" aria-label="Lecture et édition">
       <div class="pb-group" role="group" aria-label="Historique"><button id="undo" class="glass square" title="Annuler (Ctrl/⌘ + Z)" aria-label="Annuler" disabled><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button><button id="redo" class="glass square" title="Rétablir (Ctrl/⌘ + Maj + Z)" aria-label="Rétablir" disabled><svg class="icon" aria-hidden="true"><use href="#i-redo"/></svg></button></div>
-      <div class="pb-stack"><div class="glass speed-dial" title="Vitesse du temps (− et +)"><svg class="icon" aria-hidden="true"><use href="#i-gauge"/></svg><input id="speedDial" type="range" min="-2" max="1" step="0.05" value="0" list="speedMarks" aria-label="Vitesse de la simulation" aria-valuetext="× 1"><datalist id="speedMarks"><option value="-1"></option><option value="0"></option><option value="1"></option></datalist><button id="speedOut" class="speed-out" title="×0,5, ×1, ×2" aria-label="Vitesse suivante">×1</button></div><div class="pb-group pb-transport" role="group" aria-label="Lecture"><button id="reset" class="glass square" title="Recommencer (R)" aria-label="Recommencer"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg></button><button id="stepBack" class="glass square" title="Reculer d’une image (←)" aria-label="Reculer d’une image" disabled><svg class="icon" aria-hidden="true"><use href="#i-step-back"/></svg></button><button id="play" class="glass square" title="Lecture (Espace)" aria-label="Lecture" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button><button id="pause" class="glass square" title="Pause (Espace)" aria-label="Pause" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg></button><button id="step" class="glass square" title="Avancer de 1/60 s (→)" aria-label="Avancer de 1/60 s"><svg class="icon" aria-hidden="true"><use href="#i-step"/></svg></button></div></div>
+      <div class="pb-stack"><div class="glass speed-dial" title="Vitesse du temps (− et +)"><svg class="icon" aria-hidden="true"><use href="#i-gauge"/></svg><input id="speedDial" type="range" min="-2" max="1" step="0.05" value="0" list="speedMarks" aria-label="Vitesse de la simulation" aria-valuetext="× 1"><datalist id="speedMarks"><option value="-1"></option><option value="0"></option><option value="1"></option></datalist><button id="speedOut" class="speed-out" title="×0,5, ×1, ×2" aria-label="Vitesse suivante">×1</button></div><div class="pb-group pb-transport" role="group" aria-label="Lecture"><button id="resetAllButton" class="glass square" popovertarget="resetMenu" title="Réinitialiser… (R recommence, Ctrl/⌘ + Maj + Retour arrière ouvre ce menu)" aria-label="Réinitialiser"><svg class="icon" aria-hidden="true"><use href="#i-restore"/></svg></button><button id="stepBack" class="glass square" title="Reculer d’une image (←)" aria-label="Reculer d’une image" disabled><svg class="icon" aria-hidden="true"><use href="#i-step-back"/></svg></button><button id="play" class="glass square" title="Lecture (Espace)" aria-label="Lecture" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button><button id="pause" class="glass square" title="Pause (Espace)" aria-label="Pause" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg></button><button id="step" class="glass square" title="Avancer de 1/60 s (→)" aria-label="Avancer de 1/60 s"><svg class="icon" aria-hidden="true"><use href="#i-step"/></svg></button></div></div>
       <div class="pb-stack pb-stir"><button id="zenButton" class="glass zen-button" title="Plein écran : rien que la simulation (H, Échap pour sortir)" aria-label="Plein écran sans interface"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg><kbd class="zen-key" aria-hidden="true">H</kbd></button><button id="stir" class="glass" title="Brasser le fluide (B)"><svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg><span class="label">Brasser</span></button></div>
-      <button id="resetAllButton" class="glass" popovertarget="resetMenu" title="Réinitialiser (Ctrl/⌘ + Maj + Retour arrière)" aria-label="Réinitialiser"><svg class="icon" aria-hidden="true"><use href="#i-restore"/></svg><span class="label">Réinitialiser</span></button>
     </div>
   </div>
   <div id="labBanner" class="lab-banner" hidden><svg class="icon" aria-hidden="true"><use href="#i-flask"/></svg><span>Laboratoire</span><b id="labBannerName"></b><button id="labQuit" class="chip"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Quitter</button></div>
@@ -211,6 +210,37 @@
             <button id="pourReset" class="glass full-btn" type="button">Nouvelle coulée</button>
           </div>
         </fieldset>
+        <fieldset><legend>Corps rigides &amp; Éolienne</legend>
+          <label class="switch">Activer les corps rigides<input id="rigidsEnabled" type="checkbox"></label>
+          <div id="rigidsControls" hidden>
+            <label class="form-label" for="rigidsMode">Objet</label>
+            <select id="rigidsMode"><option value="0">Éolienne / Turbine</option><option value="1">Bouées &amp; Billes flottantes</option><option value="2">Girouette / Aile articulée</option></select>
+            <div id="rigidsRanges"></div>
+          </div>
+        </fieldset>
+        <fieldset><legend>Tissu, Rubans &amp; Algues</legend>
+          <label class="switch">Activer le tissu Verlet<input id="ribbonsEnabled" type="checkbox"></label>
+          <div id="ribbonsControls" hidden>
+            <label class="form-label" for="ribbonsMode">Forme</label>
+            <select id="ribbonsMode"><option value="0">Drapeau dans le vent</option><option value="1">Rubans de soie</option><option value="2">Algues sous-marines</option></select>
+            <div id="ribbonsRanges"></div>
+          </div>
+        </fieldset>
+        <fieldset><legend>Ondes &amp; Cymatique</legend>
+          <label class="switch">Activer les ondes 2D<input id="wavesEnabled" type="checkbox"></label>
+          <div id="wavesControls" hidden>
+            <label class="form-label" for="wavesMode">Phénomène</label>
+            <select id="wavesMode"><option value="0">Ondes &amp; Interférences</option><option value="1">Cymatique (Chladni)</option></select>
+            <div id="wavesRanges"></div>
+            <div id="chladniRanges" hidden></div>
+          </div>
+        </fieldset>
+        <fieldset><legend>Arcs électriques &amp; Plasma</legend>
+          <label class="switch">Activer les décharges<input id="lightningEnabled" type="checkbox"></label>
+          <div id="lightningControls" hidden>
+            <div id="lightningRanges"></div>
+          </div>
+        </fieldset>
       </section>
       <section id="aero" hidden>
         <fieldset><legend>Maquette</legend>
@@ -248,7 +278,7 @@
           <label class="switch">Activer l’essaim 2,5D<input id="swarm" type="checkbox"></label>
           <div id="swarmControls" hidden>
             <label class="form-label" for="swarmShape">Forme</label>
-            <select id="swarmShape"><option value="star">Étoile</option><option value="torus">Tore 2,5D</option><option value="knot">Nœud 3D (tore)</option><option value="galaxy">Galaxie</option><option value="rose">Rosace</option><option value="text">Texte</option><option value="logo">Logo SVG/PNG</option><option value="webcam">Silhouette Webcam</option></select>
+            <select id="swarmShape"><option value="star">Étoile</option><option value="torus">Tore 2,5D</option><option value="knot">Nœud 3D (tore)</option><option value="obj">Modèle 3D (.obj)</option><option value="galaxy">Galaxie</option><option value="rose">Rosace</option><option value="text">Texte</option><option value="logo">Logo SVG/PNG</option><option value="webcam">Silhouette Webcam</option></select>
             <label class="form-label" for="swarmCount">Nombre de grains</label>
             <select id="swarmCount"><option value="131072">131 k (léger)</option><option value="262144">262 k (standard)</option><option value="524288">524 k (dense)</option><option value="1048576">1 M (ultra)</option></select>
             <div id="swarmTextGroup" hidden>
@@ -267,6 +297,11 @@
             <div id="swarmWebcamGroup" hidden>
               <button id="swarmCamBtn" class="glass full-btn" type="button">Activer la caméra</button>
               <div id="swarmWebcamRanges"></div>
+            </div>
+            <div id="swarmObjGroup" hidden>
+              <button id="swarmObjBtn" class="glass full-btn" type="button">Charger un modèle 3D (.obj)</button>
+              <input id="swarmObjFile" type="file" accept=".obj,text/plain" hidden>
+              <p class="effects-note" id="swarmObjStatus">Cristal 3D par défaut. Glissez un fichier .obj sur la toile.</p>
             </div>
             <div id="swarmRanges"></div>
             <p class="effects-note">Nuée volumétrique 2,5D auto-ombrée par lancer de rayons. Déplacez le soleil avec l’outil Déplacer (V) pour faire tourner les ombres.</p>

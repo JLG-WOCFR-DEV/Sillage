@@ -112,6 +112,27 @@ const ranges={
     ["pourTiltX","Inclinaison X",-1.5,1.5,.05,0,""],
     ["pourTiltY","Inclinaison Y",-1.5,1.5,.05,0,""]
   ],
+  rigidsRanges:[
+    ["rigidsCoupling","Couplage fluide",0,2,.05,1,"×"],
+    ["rigidsSize","Taille",.5,1.8,.05,1,"×"]
+  ],
+  ribbonsRanges:[
+    ["ribbonsStiffness","Rigidité",.3,2,.05,1,"×"],
+    ["ribbonsDrag","Traînée fluide",.2,2,.05,1,"×"]
+  ],
+  wavesRanges:[
+    ["wavesFreq","Fréquence",1,12,.1,4.5," Hz"],
+    ["wavesDamping","Amortissement",.002,.06,.001,.012,""]
+  ],
+  chladniRanges:[
+    ["chladniM","Mode M",1,9,1,3,""],
+    ["chladniN","Mode N",1,9,1,5,""]
+  ],
+  lightningRanges:[
+    ["lightningIntensity","Intensité",.2,2.5,.05,1.2,"×"],
+    ["lightningBranches","Ramifications",1,5,1,3,""],
+    ["lightningRate","Cadence",.2,3,.05,1.2,"×"]
+  ],
   solverRanges:[["retention","Mémoire de pression",0,1,.05,1,"%"]],
   renderRanges:[["fringe","Aberration des tourbillons",0,2,.05,0,"%"],["hdrPeak","Crête HDR",1,6,.1,2.5,"×"]],
   volumeRanges:[
@@ -174,6 +195,10 @@ export function setupSettings(config,onChange,onPresetScene){
     physarum:false,physarumCount:262144,
     petalsEnabled:false,petalShape:0,
     pourEnabled:false,pourMode:0,pourFinish:0,pourTool:0,pourVariant:0,
+    rigidsEnabled:false,rigidsMode:0,
+    ribbonsEnabled:false,ribbonsMode:0,
+    wavesEnabled:false,wavesMode:0,
+    lightningEnabled:false,
     volume25d:false,volumeParallax:true,
     autoVj:false,vjAutoScene:true,vjAutoPalette:true,vjAutoSymmetry:true,vjAutoBursts:true,
     schlierenSource:0,licTint:0,licAnimate:true,causticsSource:0,ferroPreset:0
@@ -184,15 +209,15 @@ export function setupSettings(config,onChange,onPresetScene){
   function read(key,fallback){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
-  const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3],mpmCount:[32768,65536,131072],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
+  const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
+  const selects={grid:[64,128,320,512],iterations:[0,4,12,20,36,60],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3],mpmCount:[32768,65536,131072],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
     advectionScheme:["euler","rk2","maccormack"],
     symmetry:["none","mirror","r3","r4","r6","r8","k6"],
     toneMap:["classic","agx"],
-    swarmShape:["star","torus","knot","galaxy","rose","text","logo","webcam"],
+    swarmShape:["star","torus","knot","galaxy","rose","text","logo","webcam","obj"],
     swarmFont:["sans","serif","mono"],
     swarmLogoMask:["auto","alpha","luma","edges"],
     rdPreset:["coral","mitosis","labyrinth","spots","waves"]
@@ -295,14 +320,20 @@ export function setupSettings(config,onChange,onPresetScene){
     el("swarmTextGroup").hidden=config.swarmShape!=="text";
     el("swarmLogoGroup").hidden=config.swarmShape!=="logo";
     el("swarmWebcamGroup").hidden=config.swarmShape!=="webcam";
+    el("swarmObjGroup").hidden=config.swarmShape!=="obj";
     el("rdControls").hidden=!config.rdEnabled;
     el("mpmControls").hidden=!config.mpmEnabled;
     el("physarumControls").hidden=!config.physarum;
     el("petalsControls").hidden=!config.petalsEnabled;
     el("pourControls").hidden=!config.pourEnabled;
+    el("rigidsControls").hidden=!config.rigidsEnabled;
+    el("ribbonsControls").hidden=!config.ribbonsEnabled;
+    el("wavesControls").hidden=!config.wavesEnabled;
+    el("chladniRanges").hidden=!config.wavesEnabled || Number(config.wavesMode??0)!==1;
+    el("lightningControls").hidden=!config.lightningEnabled;
     el("volumeControls").hidden=!config.volume25d;
     el("autoVjControls").hidden=!config.autoVj;
-    el("field").textContent=el("experiment").value?"COMPARAISON":config.pourEnabled?["COULÉE 2,5D","MARBRURE EBRU","ENCRE TURING"][config.pourMode??0]:config.swarm?"ESSAIM 2,5D":config.mpmEnabled?"MLS-MPM":config.physarum?"PHYSARUM":config.rdEnabled?"TURING":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR","SCHLIEREN","LIC","CAUSTIQUES","FERROFLUIDE","COMBUSTION"][config.mode];
+    el("field").textContent=el("experiment").value?"COMPARAISON":config.pourEnabled?["COULÉE 2,5D","MARBRURE EBRU","ENCRE TURING"][config.pourMode??0]:config.wavesEnabled?(Number(config.wavesMode??0)===1?"CHLADNI":"ONDES 2D"):config.lightningEnabled?"PLASMA":config.rigidsEnabled?"CORPS RIGIDES":config.ribbonsEnabled?"TISSU VERLET":config.swarm?"ESSAIM 2,5D":config.mpmEnabled?"MLS-MPM":config.physarum?"PHYSARUM":config.rdEnabled?"TURING":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR","SCHLIEREN","LIC","CAUSTIQUES","FERROFLUIDE","COMBUSTION"][config.mode];
     const profile=qualityProfiles[config.quality];
     el("qualityInk").textContent=profile.ink.join(" × ");
     el("qualityPressure").textContent=config.pressureSolver==="multigrid"?(config.retention>0?"1 cycle F":"2 cycles F"):(config.iterations||profile.pressure);

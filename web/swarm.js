@@ -10,7 +10,7 @@
 //   06. 20-step Beer-Lambert volumetric self-shadowing toward the movable sun + sculptural normals
 //   07. Energy-conserving analytic swept-disc motion blur + macro depth-of-field bokeh
 
-import { buildTextShape, buildLogoShape, SHAPE_W, SHAPE_H } from "./swarm-shapes.js";
+import { buildTextShape, buildLogoShape, parseObjMesh, buildDefaultObjMesh, sampleObjGoals, SHAPE_W, SHAPE_H } from "./swarm-shapes.js";
 
 export const maxSwarmGrains = 1048576;
 const SPLAT_W = 320;
@@ -26,7 +26,8 @@ const SHAPE_IDS = {
   text: 4,
   logo: 5,
   webcam: 6,
-  knot: 7
+  knot: 7,
+  obj: 8
 };
 
 const swarmShader = `
@@ -712,8 +713,8 @@ fn animateGoalPos(basePos: vec2f, roleVal: f32, shapeId: i32, i: u32, t: f32, ph
     let breathe = 1.0 + 0.010 * sin(t * 0.85 + phase * 0.2);
     return basePos * breathe;
   }
-  if (shapeId == 7) {
-    // 3D Torus Knot slow organic rotation & breath
+  if (shapeId == 7 || shapeId == 8) {
+    // 3D Torus Knot / Imported .OBJ slow organic rotation & breath
     let ang = t * select(0.14, 0.22, roleVal > 2.5);
     let breathe = 1.0 + 0.022 * sin(t * 0.78 + phase * 0.2);
     return rot2(basePos, ang) * breathe;
@@ -1361,7 +1362,7 @@ fn paintSwarm(s: VSOut) -> @location(0) vec4f {
 
 function resolveShapeId(rawShape) {
   if (typeof rawShape === "number" && Number.isFinite(rawShape)) {
-    return Math.max(0, Math.min(7, Math.round(rawShape)));
+    return Math.max(0, Math.min(8, Math.round(rawShape)));
   }
   return SHAPE_IDS[rawShape] ?? 0;
 }
@@ -1624,6 +1625,8 @@ export async function makeSwarm(device, format) {
   let logoShape = null;
   let logoDirty = false;
   let camHasValidGoals = false;
+  let objMesh = null;
+  let objUploadedKey = "";
 
   function rebuildRenderBgs() {
     if (!grainBuf) return;
@@ -1803,8 +1806,9 @@ export async function makeSwarm(device, format) {
     goalBuf = device.createBuffer({
       label: "swarmGoals",
       size: capacity * 16,
-      usage: GPUBufferUsage.STORAGE
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
     });
+    objUploadedKey = "";
     buildGeoBg = device.createBindGroup({
       layout: buildGeoPipe.getBindGroupLayout(0),
       entries: [
@@ -1954,6 +1958,14 @@ export async function makeSwarm(device, format) {
     return logoShape;
   }
 
+  function setObj(objText) {
+    const parsed = parseObjMesh(objText);
+    if (!parsed) return null;
+    objMesh = parsed;
+    objUploadedKey = "";
+    return { vCount: parsed.vCount, triCount: parsed.triCount };
+  }
+
   function update(pass, velocityView, config, dt, time, reset, canvas, colors, camView = null, camFresh = false) {
     const enabled = !!config.swarm;
     if (!enabled) {
@@ -2071,6 +2083,16 @@ export async function makeSwarm(device, format) {
           needGeoBuild = true;
           if (!shouldInit && shapeChanged) startMorph = true;
         }
+      }
+    } else if (shapeId === 8) {
+      // Imported 3D .OBJ mesh (pre-sampled once on CPU, 0 ms/frame afterwards!)
+      if (!objMesh) objMesh = buildDefaultObjMesh();
+      const objKey = `${objMesh.version}|${count}`;
+      if (shouldInit || shapeChanged || objUploadedKey !== objKey) {
+        const sampled = sampleObjGoals(objMesh, count);
+        device.queue.writeBuffer(goalBuf, 0, sampled);
+        objUploadedKey = objKey;
+        if (!shouldInit) startMorph = true;
       }
     }
 
@@ -2242,5 +2264,5 @@ export async function makeSwarm(device, format) {
     pass.draw(6, activeCount);
   }
 
-  return { update, draw, isActive: () => activeCount > 0, setLogo };
+  return { update, draw, isActive: () => activeCount > 0, setLogo, setObj };
 }

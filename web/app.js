@@ -87,7 +87,7 @@ function restart(){
 }
 el("pause").onclick=toggle;
 el("play").onclick=()=>{if(paused)toggle();};
-el("reset").onclick=restart;
+
 // Step forward: pauses if needed, then advances 1/60 s.
 el("step").onclick=()=>{if(!paused)toggle();stepOnce=true;dirty=true;};
 // Step back: puts back the state the solver kept before the last simulated
@@ -357,7 +357,7 @@ el("sceneButton").dataset.align="start";
 popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));popoverAnchors.set(el("exportMenu"),el("exportButton"));popoverAnchors.set(el("perfMenu"),el("perfButton"));popoverAnchors.set(el("viewMenu"),el("viewButton"));popoverAnchors.set(el("profileMenu"),el("perfProfile"));popoverAnchors.set(el("deviceMenu"),el("deviceButton"));popoverAnchors.set(el("mediaMenu"),el("mediaButton"));
 // Physics each scene starts from; a variation applies its own values on top.
 function sceneBase(scene){
-  const coupledOff={initial:0,swarm:false,rdEnabled:false,physarum:false,mpmEnabled:false,petalsEnabled:false,pourEnabled:false};
+  const coupledOff={initial:0,swarm:false,rdEnabled:false,physarum:false,mpmEnabled:false,petalsEnabled:false,pourEnabled:false,rigidsEnabled:false,ribbonsEnabled:false,wavesEnabled:false,lightningEnabled:false};
   return scene===3
     ?{tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack",...coupledOff}
     :{tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler",...coupledOff};
@@ -1387,6 +1387,19 @@ function useSwarmLogo(file){
 }
 el("swarmLogoBtn").onclick=()=>el("swarmLogoFile").click();
 el("swarmLogoFile").onchange=e=>{useSwarmLogo(e.target.files[0]);e.target.value="";};
+async function useSwarmObj(file){
+  if(!file || !solver)return;
+  try{
+    const text=await file.text();
+    const info=solver.setSwarmObj?.(text);
+    if(!info){window.alert("Fichier .obj invalide ou vide.");return;}
+    el("swarmObjStatus").textContent=`${file.name} (${info.vCount.toLocaleString("fr-FR")} sommets, ${info.triCount.toLocaleString("fr-FR")} triangles)`;
+    refreshColors({swarm:true,swarmShape:"obj",volume25d:true});
+    dirty=true;
+  }catch(error){window.alert("Modèle .obj illisible : "+error.message);}
+}
+el("swarmObjBtn").onclick=()=>el("swarmObjFile").click();
+el("swarmObjFile").onchange=e=>{useSwarmObj(e.target.files[0]);e.target.value="";};
 el("mpmDrop").onclick=()=>{
   if(!config.mpmEnabled)refreshColors({mpmEnabled:true});
   const aspect=canvas.width/Math.max(1,canvas.height);
@@ -1419,7 +1432,8 @@ window.addEventListener("drop",e=>{
   e.preventDefault();dragDepth=0;el("dropHint").hidden=true;
   const file=[...(e.dataTransfer?.files??[])].find(f=>f.type.startsWith("image/") || /\.(svg|png|webp|jpe?g)$/i.test(f.name||""));
   if(!file)return;
-  if(config.swarm && config.swarmShape==="logo")useSwarmLogo(file);
+  if(/\.obj$/i.test(file.name||""))useSwarmObj(file);
+  else if(config.swarm && config.swarmShape==="logo")useSwarmLogo(file);
   else usePhoto(file);
 });
 
@@ -1897,7 +1911,7 @@ const actions={
   toggle:()=>toggle(),
   step:()=>el("step").click(),
   stepBack:()=>{if(!el("stepBack").disabled)el("stepBack").click();},
-  reset:()=>el("reset").click(),
+  reset:()=>restart(),
   stir:()=>el("stir").click(),
   zen:()=>toggleZen(),
   fullscreen:()=>toggleFullscreen(),
