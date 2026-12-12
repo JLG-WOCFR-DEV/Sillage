@@ -143,3 +143,22 @@ Mesures sur la machine de développement (GPU NVIDIA, écran 165 Hz). Les tests 
 | Soufflerie lente | Rattrapage borné à trois pas de 1/60 s par image, avec une dette plafonnée à 4/60 s. Les pas silencieux ne dessinent pas et ne rejouent pas le pinceau. Le panneau aéro signale quand l’affichage ne suit plus. | `soufflerie_lente` : à 30 Hz, 0,99 × le temps réel sans avertissement. À 15 Hz, 0,56 × le temps réel avec l’avertissement. |
 
 Profil **Auto** : non engagé. Aucune mesure ne montre de besoin sur cette machine. À réévaluer avec des mesures sur un GPU intégré et sur un téléphone.
+
+## Suivi d’exécution — lots 1 à 3, 5 et 6 (Opus)
+
+- **Lots 1 et 2** — Les sorties sont couvertes par des tests :
+  - Coulée en panne (`coulee_en_panne`) ;
+  - perte du périphérique sans rechargement en boucle (`perte_gpu`) ;
+  - refus de la caméra et réponse tardive après annulation (`camera_refus`) ;
+  - préférence des mesures aéro conservée après rechargement (`soufflerie`) ;
+  - unicité des identifiants du DOM (`demarrage`).
+- **Lot 3** — Un pas en arrière restaure exactement l’état d’avant le pas : énergie identique au bit près (`retour`).
+- **Lot 5** :
+  - galerie : onglet « Mes créations » avec vignette capturée à l’enregistrement, recherche et suppression ; Échap ferme la galerie et rend le focus au bouton (`creations`) ;
+  - outils : le coin marqué d’un bouton d’outil ouvre ses réglages, au toucher comme à la souris (`coin_outil`) ;
+  - Calques : survoler une ligne éclaire l’élément sur la toile, et inversement (`calques`).
+- **Lot 6a** — Les murs et les éléments mal formés sont refusés avec un message. Avant, un mur invalide arrêtait le moteur. La photo fait l’aller-retour dans le projet (`projet`).
+- **Lot 6b** :
+  - à réglages identiques, les deux vues donnent le même champ, avec un écart mesuré nul et une tolérance documentée de 1e-4 (`comparer_identique`) ;
+  - la caméra, la photo et le logo ou le modèle 3D de l’essaim n’alimentent que la vue A ; le Labo le signale (`labo_avertissement`).
+- **Reste à valider sur du matériel réel** : téléphone WebGPU, aperçu T3, coque native Windows, GPU intégré et macOS. Il faut aussi faire la série de référence du lot 4a sur ces machines : trois séries de 30 s, médiane et 95e centile.

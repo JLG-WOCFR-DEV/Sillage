@@ -54,6 +54,17 @@ function scheduleSecondaryRelease(){
     old.ready().catch(()=>{}).then(()=>old.release());
   },secondaryKeep);
 }
+// Inputs that only view A receives: the comparison is not fair while they are on.
+function syncLabWarn(){
+  const box=el("labWarn");
+  if(!experiment){box.hidden=true;return;}
+  const only=[];
+  if(camera)only.push("la caméra");
+  if(!el("clearPhoto").disabled && [10,11,14].includes(config.mode))only.push("la photo");
+  if(config.swarm && ["logo","obj"].includes(config.swarmShape))only.push(config.swarmShape==="obj"?"le modèle 3D de l’essaim":"le logo de l’essaim");
+  box.hidden=!only.length;
+  if(only.length)box.textContent="Seule la vue A reçoit "+only.join(", ").replace(/, ([^,]*)$/," et $1")+" : l’écart entre A et B ne vient alors plus seulement du réglage comparé.";
+}
 function setExperiment(next) {
   experiment=next;
   scheduleSecondaryRelease();
@@ -70,6 +81,7 @@ function setExperiment(next) {
     if(!paused)toggle();
   }
   resizeCanvas();
+  syncLabWarn();
 }
 
 function syncHostState(){
@@ -224,7 +236,7 @@ let pendingShareImage = false;
 probeHardwareVideo().then(info => bridge.setMediaCapabilities({ hardwareVideo: info, systemAudio: audio.systemAudioAvailable() }));
 let pendingCopyImage = false;
 el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
-const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();broadcastOutputState?.();syncEngineNotice();if(solver){renderAero();syncStepBack();}},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
+const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();broadcastOutputState?.();syncEngineNotice();syncLabWarn();if(solver){renderAero();syncStepBack();}},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
 
 // Floating tool dock: tools, symmetry, brush size, ink colour, undo. Tool
 // buttons share [data-tool] with the panel, so settings.js highlights both.
@@ -308,11 +320,14 @@ function openToolMenu(tool,button,point=null){
 }
 toolMenu.addEventListener("toggle",e=>{if(e.newState==="open")placeToolMenu();else toolMenuFor="";});
 for(const b of document.querySelectorAll("#toolDock [data-tool]")){
-  let wasActive=false, holdTimer=0, longPressed=false;
+  let wasActive=false, holdTimer=0, longPressed=false, onCorner=false;
   b.addEventListener("contextmenu",e=>{e.preventDefault();openToolMenu(b.dataset.tool,b);});
   b.addEventListener("pointerdown",e=>{
     if(e.button!==0)return;
     wasActive=config.tool===b.dataset.tool;
+    // The small corner mark is a target of its own: it opens the settings at once.
+    const r=b.getBoundingClientRect(),corner=e.pointerType==="mouse"?14:20;
+    onCorner=e.clientX>r.right-corner&&e.clientY>r.bottom-corner;
     longPressed=false;
     clearTimeout(holdTimer);
     if(e.pointerType!=="mouse"){
@@ -331,6 +346,7 @@ for(const b of document.querySelectorAll("#toolDock [data-tool]")){
   b.addEventListener("pointerleave",cancelHold);
   b.addEventListener("click",()=>{
     if(longPressed){longPressed=false;return;}
+    if(onCorner&&!wasActive){onCorner=false;openToolMenu(b.dataset.tool,b);return;}
     if(wasActive){
       if(toolMenu.matches(":popover-open") && toolMenuFor===b.dataset.tool)toolMenu.hidePopover();
       else openToolMenu(b.dataset.tool,b);
@@ -1431,7 +1447,13 @@ function syncElementSummary(){
   const rows=config.elements.map((item,i)=>{
     const row=document.createElement("div");
     const isSel=selected?.type==="element"&&selected.index===i;
-    row.className="layer-row"+(isSel?" selected":"");
+    const isHover=hovered?.type==="element"&&hovered.index===i;
+    row.className="layer-row"+(isSel?" selected":"")+(isHover?" hover":"");
+    // Pointing at a layer lights its mark on the canvas (and the canvas lights the row).
+    // The mark's class is toggled directly: redrawing would rebuild the row under the pointer.
+    const markOf=()=>el("elementMarks").querySelectorAll(".el-mark:not(.draft)")[i];
+    row.onpointerenter=()=>markOf()?.classList.add("hover");
+    row.onpointerleave=()=>{if(!(hovered?.type==="element"&&hovered.index===i))markOf()?.classList.remove("hover");};
     const tint=`rgb(${item.tint.map(c=>Math.round(c*255)).join(",")})`;
     const isSpin=item.kind==="vortex"||item.kind==="blackhole";
     const meta=isSpin
@@ -1626,7 +1648,7 @@ async function usePhoto(file){
     const bitmap=await createImageBitmap(file);
     await keepProjectPhoto(bitmap);
     solver.setPhoto(bitmap);bitmap.close();
-    el("clearPhoto").disabled=false;
+    el("clearPhoto").disabled=false;syncLabWarn();
     if(config.mode!==10 && config.mode!==11 && config.mode!==14)refreshColors({mode:11});
     dirty=true;
   }catch(error){window.alert("Image illisible : "+error.message);}
@@ -1678,7 +1700,7 @@ el("pourReset").onclick=()=>{
 el("loadPhoto").onclick=()=>el("photoFile").click();
 el("causticsPhoto").onclick=()=>el("photoFile").click();
 el("photoFile").onchange=e=>{usePhoto(e.target.files[0]);e.target.value="";};
-el("clearPhoto").onclick=()=>{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;restart();};
+el("clearPhoto").onclick=()=>{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;syncLabWarn();restart();};
 let dragDepth=0;
 window.addEventListener("dragenter",e=>{
   if(e.dataTransfer?.types.includes("Files")){
@@ -1761,7 +1783,7 @@ function syncSwarmCamBtn(){
 // One place starts and stops the webcam so the checkbox, the Swarm button and the monitor agree.
 // A late answer to a request the user already cancelled is dropped and its stream closed.
 let cameraTicket=0;
-function syncCameraUi(){el("cameraEnabled").checked=!!camera;syncSwarmCamBtn();}
+function syncCameraUi(){el("cameraEnabled").checked=!!camera;syncSwarmCamBtn();syncLabWarn();}
 async function setCameraEnabled(on){
   const ticket=++cameraTicket;
   if(on){
@@ -2332,7 +2354,7 @@ el("resetEverything").onclick=()=>{
   if(recording?.recorder.state==="recording")recording.recorder.stop();
   audio.stop();autoVj.reset();syncAutoVjHud(autoVj.getState());showAudio();
   setCameraEnabled(false);
-  solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;
+  solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;syncLabWarn();
   config.elements=[];config.wallStrokes=[];config.wallVersion++;selected=null;hovered=null;
   cancelSun();
   if(document.body.classList.contains("zen"))toggleZen();
@@ -2404,8 +2426,8 @@ async function applyProject(p){
   config.elements=p.elements.map(e=>({...e,pos:[...e.pos],axis:[...e.axis],tint:[...e.tint]}));
   config.wallStrokes=p.walls;config.wallVersion++;
   selected=null;hovered=null;
-  if(bitmap){await keepProjectPhoto(bitmap);solver?.setPhoto(bitmap);bitmap.close();el("clearPhoto").disabled=false;}
-  else{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;}
+  if(bitmap){await keepProjectPhoto(bitmap);solver?.setPhoto(bitmap);bitmap.close();el("clearPhoto").disabled=false;syncLabWarn();}
+  else{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;syncLabWarn();}
   restart();drawMarks();forgetEdits();
 }
 el("saveProject").onclick=async()=>{

@@ -234,7 +234,7 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 .layers-list{display:flex;flex-direction:column;gap:4px;max-height:min(46dvh,320px);overflow-y:auto;margin-bottom:8px}
 .layers-empty{margin:10px 4px;font-size:11.5px;line-height:1.45;color:var(--muted);text-align:center}
 .layer-row{display:flex;align-items:center;gap:2px;padding:2px 3px;border-radius:8px;background:#ffffff08;border:1px solid transparent}
-.layer-row:hover{background:#ffffff12}
+.layer-row:hover,.layer-row.hover{background:#ffffff12}
 .layer-row.selected{background:#fff3a718;border-color:#fff3a780}
 .dock-menu .layer-main{flex:1;min-width:0;display:flex;align-items:center;gap:7px;padding:5px 6px;border-radius:6px;background:none;font-size:12px;text-align:left}
 .dock-menu .layer-main:hover{background:none}
@@ -756,3 +756,7 @@ button.monitor{white-space:nowrap}
 #scenes .gallery-grid img.no-thumb{background:linear-gradient(135deg,#1d2c4a,#3a1f44 55%,#0d0e14)}
 #scenes .gallery-grid button.fav.del{font-size:17px}
 #scenes .gallery-grid button.fav.del:hover{color:#ffb4a8;border-color:#ff8a7a88}
+/* Tool settings mark: larger and clearer where there is no hover */
+@media(pointer:coarse){.dock button[data-has-menu]::after{right:3px;bottom:3px;border-left-width:6px;border-bottom-width:6px;opacity:.6}}
+.lab-warn{margin:-4px 0 12px;padding:7px 10px;border-radius:8px;background:#3a2a18cc;border:1px solid #ffc18844;color:#ffe2c4;font-size:12px;line-height:1.4}
+.lab-warn[hidden]{display:none}

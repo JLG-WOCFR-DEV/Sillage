@@ -65,6 +65,39 @@ scenarios.camera = async () => {
   } finally { await page.close(); }
 };
 
+// Refused permission, and an answer arriving after the user changed their mind.
+const mediaPatch = body => ({ "index.html": html => html.replace("<head>", `<head><script>{const gum=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=c=>{${body}};}</script>`) });
+scenarios.camera_refus = async () => {
+  let page = await launch({ rewrite: mediaPatch(`return Promise.reject(new DOMException("Permission refusée","NotAllowedError"))`) });
+  try {
+    await page.open();
+    await page.ev(`cameraEnabled.click()`); await wait(800);
+    const c = await page.ev(`({checked:cameraEnabled.checked,cfg:__sillage.config.camera,status:cameraStatus.textContent,failed:!failure.hidden})`);
+    t.check("caméra refusée : décochée et expliquée, atelier intact", !c.checked && !c.cfg && /indisponible/.test(c.status) && !c.failed, c.status);
+  } finally { await page.close(); }
+  page = await launch({ rewrite: mediaPatch(`return new Promise(r=>setTimeout(r,1500)).then(()=>gum(c))`) });
+  try {
+    await page.open();
+    await page.ev(`cameraEnabled.click()`); await wait(300);
+    await page.ev(`if(cameraEnabled.checked)cameraEnabled.click();else cameraEnabled.dispatchEvent(new Event("change",{bubbles:true}))`); await wait(2500);
+    const c = await page.ev(`({checked:cameraEnabled.checked,cfg:__sillage.config.camera,monitor:!cameraMonitor.hidden})`);
+    t.check("caméra tardive : la réponse après annulation est ignorée", !c.checked && !c.cfg && !c.monitor, JSON.stringify(c));
+  } finally { await page.close(); }
+};
+
+// A lost GPU device shows the explanation once, without reloading in a loop.
+scenarios.perte_gpu = async () => {
+  const page = await launch({ rewrite: { "solver.js": js => js.replace("const context = canvas.getContext(\"webgpu\");", "window.__device = device;\n  const context = canvas.getContext(\"webgpu\");") } });
+  try {
+    await page.open();
+    const origin = await page.ev(`performance.timeOrigin`);
+    await page.ev(`__device.destroy()`); await wait(3000);
+    const f = await page.ev(`({failed:!failure.hidden,text:failure.innerText.slice(0,200),origin:performance.timeOrigin,retry:!!failure.querySelector("button")})`);
+    t.check("perte GPU : message affiché avec Réessayer", f.failed && /perdu|graphique/i.test(f.text) && f.retry, f.text.replace(/\s+/g, " "));
+    t.check("perte GPU : pas de rechargement en boucle", f.origin === origin);
+  } finally { await page.close(); }
+};
+
 scenarios.soufflerie = async () => {
   const page = await launch();
   try {
@@ -77,6 +110,10 @@ scenarios.soufflerie = async () => {
     t.check("soufflerie : décocher masque les mesures", !a.panel && !a.box, JSON.stringify(a));
     await page.ev(`aeroHud.click()`); await wait(300); a = await aero();
     t.check("soufflerie : recocher les réaffiche", a.panel && a.box, JSON.stringify(a));
+    await page.ev(`aeroHud.click()`); await wait(400);
+    await page.open();
+    await page.ev(`document.querySelector('[data-scene="3"]').click()`); await wait(2000); a = await aero();
+    t.check("soufflerie : préférence gardée après rechargement", !a.panel && !a.box, JSON.stringify(a));
   } finally { await page.close(); }
 };
 
@@ -212,6 +249,14 @@ scenarios.retour = async () => {
     await page.ev(`stepBack.click()`); await wait(200);
     const after = await page.ev(`({n:__sillage.solver.historySize(),title:stepBack.title})`);
     t.check("retour : reculer consomme une image", after.n === before.n - 1, `${before.n} → ${after.n}`);
+    // Fidelity: the state restored by one step back equals the state before that step.
+    const ke = () => page.ev(`__sillage.solver.inspect({}).then(r=>r.meanKE)`);
+    const ref = await ke();
+    await page.ev(`step.click()`); await wait(150);
+    const moved = await ke();
+    await page.ev(`stepBack.click()`); await wait(150);
+    const back = await ke();
+    t.check("retour : l’état restauré égale l’état d’avant le pas", back === ref && moved !== ref, `${ref} → ${moved} → ${back}`);
     await page.ev(`play.click()`); await wait(800);
     t.check("retour : la lecture reprend", await page.ev(`pause.getAttribute("aria-pressed")==="false"`));
     await look("mpmjelly");
@@ -316,6 +361,44 @@ scenarios.comparer_identique = async () => {
     await page.ev(`(()=>{const x=__sillage.experiment;x.right={...x.left};})()`);
     const same = await run();
     t.check("comparer identique : mêmes réglages, même champ à 1e-4 près", same.a > 0 && rel(same) < 1e-4 && Math.abs(same.da - same.db) <= 1e-4 * Math.max(1e-9, same.da) + 1e-9, JSON.stringify(same) + " · écart " + rel(same).toExponential(1));
+  } finally { await page.close(); }
+};
+
+scenarios.labo_avertissement = async () => {
+  const page = await launch();
+  try {
+    await page.open();
+    await page.ev(`labToggle.click()`); await wait(2500);
+    t.check("labo : pas d’avertissement sans entrée propre à A", await page.ev(`labWarn.hidden`));
+    await page.ev(`cameraEnabled.click()`); await wait(2500);
+    t.check("labo : la caméra (vue A seule) est signalée", await page.ev(`!labWarn.hidden && /caméra/.test(labWarn.textContent)`), await page.ev(`labWarn.textContent`));
+    await page.ev(`cameraEnabled.click()`); await wait(400);
+    t.check("labo : l’avertissement disparaît avec la caméra", await page.ev(`labWarn.hidden`));
+  } finally { await page.close(); }
+};
+
+scenarios.coin_outil = async () => {
+  const page = await launch();
+  try {
+    await page.open();
+    const r = await page.ev(`(()=>{const b=document.querySelector('#toolDock [data-tool="comb"]');const r=b.getBoundingClientRect();return {x:r.right-5,y:r.bottom-5,cx:r.left+r.width/2,cy:r.top+r.height/2}})()`);
+    await page.mouse("mousePressed", r.x, r.y); await page.mouse("mouseReleased", r.x, r.y); await wait(300);
+    t.check("outil : le coin ouvre les réglages", await page.ev(`toolMenu.matches(":popover-open") && __sillage.config.tool==="comb"`));
+    await page.ev(`toolMenu.hidePopover();document.querySelector('#toolDock [data-tool="fluid"]').click()`); await wait(200);
+    await page.mouse("mousePressed", r.cx, r.cy); await page.mouse("mouseReleased", r.cx, r.cy); await wait(300);
+    t.check("outil : le centre choisit l’outil sans ouvrir le menu", await page.ev(`!toolMenu.matches(":popover-open") && __sillage.config.tool==="comb"`));
+  } finally { await page.close(); }
+};
+
+scenarios.calques = async () => {
+  const page = await launch();
+  try {
+    await page.open();
+    await page.ev(`(()=>{const c=__sillage.config;const e=(x)=>({kind:"vortex",pos:[x,.5],axis:[1,0],radius:3,strength:1,spin:1,hue:1,load:1,tint:[.9,.4,.2]});return __sillageProject.open({...__sillageProject.data(),elements:[e(.3),e(.7)]}).then(()=>document.getElementById("dockLayers").click());})()`); await wait(600);
+    const row = await page.ev(`(()=>{const r=document.querySelectorAll("#layersList .layer-row")[1].getBoundingClientRect();return {x:r.left+20,y:r.top+r.height/2}})()`);
+    await page.mouse("mouseMoved", row.x, row.y); await wait(200);
+    const lit = await page.ev(`[...document.querySelectorAll("#elementMarks .el-mark")].map(m=>m.classList.contains("hover"))`);
+    t.check("calques : survoler une ligne éclaire son élément", JSON.stringify(lit) === "[false,true]", JSON.stringify(lit));
   } finally { await page.close(); }
 };
 
