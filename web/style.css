@@ -752,3 +752,7 @@ button.monitor{white-space:nowrap}
 /* The scene title stays readable on bright looks. */
 #sceneTitle{text-shadow:0 1px 2px #0009,0 0 18px #0006}
 .aero-behind{margin:6px 0 0;font-size:11px;line-height:1.35;color:#f0b46a}
+/* "Mes créations": saved presets, with a delete button in place of the star */
+#scenes .gallery-grid img.no-thumb{background:linear-gradient(135deg,#1d2c4a,#3a1f44 55%,#0d0e14)}
+#scenes .gallery-grid button.fav.del{font-size:17px}
+#scenes .gallery-grid button.fav.del:hover{color:#ffb4a8;border-color:#ff8a7a88}

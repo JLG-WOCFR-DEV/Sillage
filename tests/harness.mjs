@@ -81,7 +81,7 @@ export async function launch({ width = 1280, height = 800, mobile = false, touch
       await wait(settle);
     },
     async key(key, { code = key, keyCode = 0, modifiers = 0 } = {}) {
-      const text = key.length === 1 ? key : undefined;
+      const text = key.length === 1 ? key : key === "Enter" ? "\r" : undefined;
       await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers, text });
       await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers });
     },

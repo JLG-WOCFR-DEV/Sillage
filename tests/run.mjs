@@ -171,6 +171,33 @@ scenarios.galerie = async () => {
   }
 };
 
+// Saved presets appear in the gallery as "Mes créations", with a thumbnail of the image.
+scenarios.creations = async () => {
+  const page = await launch();
+  try {
+    await page.open();
+    await page.ev(`window.confirm=()=>true;document.activeElement.blur()`);
+    await page.key("p", { code: "KeyP", keyCode: 80 }); await wait(400);
+    t.check("créations : P ouvre la galerie", await page.ev(`scenes.matches(":popover-open")`));
+    await page.ev(`document.querySelector('#lookTabs [data-cat="mine"]').click()`);
+    t.check("créations : état vide expliqué", await page.ev(`!lookEmpty.hidden && /Aucune création/.test(lookEmptyText.textContent)`));
+    await page.ev(`userPresets.open=true;presetName.value="Mon essai";presetName.dispatchEvent(new Event("input"));savePreset.click()`); await wait(1200);
+    const card = await page.ev(`(()=>{const c=document.querySelector("[data-preset]");return c&&{name:c.textContent,thumb:(c.querySelector("img").src||"").slice(0,15),visible:!c.parentElement.hidden,empty:!lookEmpty.hidden}})()`);
+    t.check("créations : la vignette apparaît avec une image", card && /Mon essai/.test(card.name) && card.thumb.startsWith("data:image/jp") && card.visible && !card.empty, JSON.stringify(card));
+    await page.ev(`lookSearch.value="essai";lookSearch.dispatchEvent(new Event("input"));document.querySelector('#lookTabs [data-cat="all"]').click()`);
+    t.check("créations : retrouvée par la recherche", await page.ev(`!document.querySelector("[data-preset]").parentElement.hidden`));
+    await page.ev(`lookSearch.value="";lookSearch.dispatchEvent(new Event("input"))`);
+    await page.ev(`__sillage.config.curl=3;document.querySelector("[data-preset]").click()`); await wait(400);
+    t.check("créations : un clic la rouvre", await page.ev(`__sillage.config.curl!==3`));
+    await page.ev(`document.querySelector("[data-preset]").parentElement.querySelector(".del").click()`); await wait(200);
+    t.check("créations : supprimer la retire", await page.ev(`!document.querySelector("[data-preset]") && savedPresets.disabled`));
+    await page.ev(`scenes.hidePopover();presetButton.focus()`); await page.key("Enter", { code: "Enter", keyCode: 13 }); await wait(300);
+    t.check("créations : Entrée sur le bouton ouvre la galerie", await page.ev(`scenes.matches(":popover-open")`), await page.ev(`document.activeElement?.id||document.activeElement?.tagName`));
+    await page.key("Escape", { code: "Escape", keyCode: 27 }); await wait(300);
+    t.check("créations : Échap ferme et rend le focus au bouton", await page.ev(`!scenes.matches(":popover-open") && document.activeElement===presetButton`), await page.ev(`document.activeElement?.id||document.activeElement?.tagName`));
+  } finally { await page.close(); }
+};
+
 scenarios.retour = async () => {
   const page = await launch();
   try {
@@ -211,11 +238,12 @@ scenarios.projet = async () => {
       const c=__sillage.config;
       const el=(kind,x,y)=>({kind,pos:[x,y],axis:[1,0],radius:3,strength:1.2,spin:1,tint:[.9,.3,.2]});
       c.elements=[el("vortex",.3,.4),el("vortex",.6,.5),el("jet",.5,.7)];
-      c.wallStrokes=[{points:[[.2,.2],[.4,.25]],radius:.01}];c.wallVersion++;
+      c.wallStrokes=[{start:[.2,.2],end:[.4,.25],radius:.012,mode:1}];c.wallVersion++;
       const cv=document.createElement("canvas");cv.width=64;cv.height=40;const g=cv.getContext("2d");g.fillStyle="#e33";g.fillRect(0,0,64,40);
       const blob=await new Promise(r=>cv.toBlob(r,"image/png"));
       const file=new File([blob],"rouge.png",{type:"image/png"});
-      const input=document.getElementById("photoFile")??null;
+      const dt=new DataTransfer();dt.items.add(file);photoFile.files=dt.files;photoFile.dispatchEvent(new Event("change"));
+      await new Promise(r=>setTimeout(r,600));
       return JSON.stringify(__sillageProject.data());
     })()`);
     const before = JSON.parse(saved);
@@ -228,6 +256,11 @@ scenarios.projet = async () => {
       const after = JSON.parse(await page2.ev(`JSON.stringify(__sillageProject.data())`));
       t.check("projet : éléments et murs restaurés", JSON.stringify(after.elements) === JSON.stringify(before.elements) && JSON.stringify(after.walls) === JSON.stringify(before.walls));
       t.check("projet : scène restaurée", after.scene === before.scene && after.look === before.look);
+      const red = await page2.ev(`(async()=>{const p=__sillageProject.data().photo;if(!p)return null;const i=new Image();i.src=p;await i.decode();const c=document.createElement("canvas");c.width=i.width;c.height=i.height;const g=c.getContext("2d");g.drawImage(i,0,0);const d=g.getImageData(i.width>>1,i.height>>1,1,1).data;return {w:i.width,h:i.height,rgb:[...d.slice(0,3)],clear:!clearPhoto.disabled}})()`);
+      t.check("projet : la photo revient avec le projet", before.photo?.startsWith("data:image/jpeg") && red && red.w === 64 && red.rgb[0] > 200 && red.rgb[1] < 80 && red.clear, JSON.stringify(red));
+      t.check("projet : le moteur tourne après réouverture", await page2.ev(`failure.hidden`));
+      const badWall = await page2.ev(`(async()=>{try{await __sillageProject.open({...__sillageProject.data(),walls:[{points:[[0,0],[1,1]]}]});return "ouvert"}catch(e){return e.message}})()`);
+      t.check("projet : mur mal formé refusé", /mur/.test(badWall) && await page2.ev(`failure.hidden`), badWall);
       const broken = await page2.ev(`(async()=>{try{await __sillageProject.open({format:"sillage-projet",version:1,scene:9});return "ouvert"}catch(e){return e.message}})()`);
       const still = JSON.parse(await page2.ev(`JSON.stringify(__sillageProject.data())`));
       t.check("projet : fichier invalide refusé, travail intact", /scène inconnue/.test(broken) && still.elements.length === 3, broken);
@@ -260,6 +293,29 @@ scenarios.comparer = async () => {
     await page.ev(`undo.click()`); await wait(600);
     t.check("comparer : Annuler revient au réglage d’origine", (await page.ev(`__sillage.config.advectionScheme`)) === before);
     t.check("comparer : aucune exception", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
+// With identical settings both Lab views must receive the same inputs and steps:
+// on the same GPU their fields agree to within a documented tolerance (1e-4 relative).
+scenarios.comparer_identique = async () => {
+  const page = await launch();
+  try {
+    await page.open();
+    await page.ev(`(()=>{const c=__sillage.config;c.elements=[{kind:"vortex",pos:[.4,.5],axis:[1,0],radius:3,strength:1,spin:1,hue:1,load:1,tint:[.9,.4,.2]},{kind:"jet",pos:[.2,.6],axis:[1,0],radius:1.6,strength:1,spin:1,hue:2,load:1,tint:[.2,.6,.9]}];})()`);
+    await page.ev(`labButton.click();mineParam.value="curl";mineParam.dispatchEvent(new Event("change"));mineValue.selectedIndex=mineValue.options.length-1;mineStart.click()`); await wait(2500);
+    const run = async () => {
+      await page.ev(`(()=>{if(pause.getAttribute("aria-pressed")!=="true")pause.click();__sillage.restart();})()`); await wait(300);
+      for (let i = 0; i < 40; i++) { await page.ev(`step.click()`); await wait(40); }
+      await wait(300);
+      return page.ev(`Promise.all([__sillage.solver.inspect({}),__sillage.secondary.solver.inspect({})]).then(([a,b])=>({a:a.meanKE,b:b.meanKE,da:a.rmsDiv,db:b.rmsDiv}))`);
+    };
+    const differ = await run();
+    const rel = r => Math.abs(r.a - r.b) / Math.max(1e-12, Math.abs(r.a));
+    t.check("comparer identique : un réglage différent donne bien deux résultats", differ.a > 0 && rel(differ) > 1e-3, JSON.stringify(differ));
+    await page.ev(`(()=>{const x=__sillage.experiment;x.right={...x.left};})()`);
+    const same = await run();
+    t.check("comparer identique : mêmes réglages, même champ à 1e-4 près", same.a > 0 && rel(same) < 1e-4 && Math.abs(same.da - same.db) <= 1e-4 * Math.max(1e-9, same.da) + 1e-9, JSON.stringify(same) + " · écart " + rel(same).toExponential(1));
   } finally { await page.close(); }
 };
 

@@ -37,7 +37,7 @@ function queueMarks(){
   requestAnimationFrame(()=>{marksQueued=false;drawMarks();});
 }
 const secondary=el("secondary");
-let secondaryOpenMs=0;
+let secondaryOpenMs=0, pendingThumb=null;
 let experiment=null, secondarySolver=null, pendingCapture=false, recording=null;
 // The Lab's second view owns a whole GPU device (its fields, history, engines).
 // It is released a while after leaving the Lab; a quick return reuses it.
@@ -416,7 +416,16 @@ function sceneBase(scene){
     :{tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler",...coupledOff};
 }
 function placeScenes(){placePopover(scenes);}
-el("closeScenes").onclick=()=>{if(scenes.matches(":popover-open"))scenes.hidePopover();};
+// The gallery is a manual popover (it stays open while scenes are tried), so
+// Escape is handled here; focus goes back to the button that opened it.
+function closeGallery(){
+  if(!scenes.matches(":popover-open"))return false;
+  const inside=scenes.contains(document.activeElement)||document.activeElement===el("presetButton");
+  scenes.hidePopover();
+  if(inside)el("presetButton").focus();
+  return true;
+}
+el("closeScenes").onclick=()=>closeGallery();
 for(const button of scenes.querySelectorAll("[data-scene]")){
   button.onclick=()=>{
     leaveLook();setExperiment(null);el("looks").value="";el("experiment").value="";
@@ -446,9 +455,14 @@ const totalLooks=sceneCount+resolvedCategories.reduce((sum,cat)=>sum+cat.keys.le
 let activeLookCategory="all";
 try{
   const savedCat=localStorage.getItem("sillage.presetCat.v1");
-  if(savedCat==="all" || savedCat==="scenes" || resolvedCategories.some(c=>c.id===savedCat))activeLookCategory=savedCat;
+  if(["all","scenes","mine","favorites","recents"].includes(savedCat) || resolvedCategories.some(c=>c.id===savedCat))activeLookCategory=savedCat;
 }catch{}
 const lookTabsEl=el("lookTabs"), lookGridEl=el("lookGrid"), lookCountEl=el("lookCount");
+// "Mes créations": the presets saved on this device, first in the gallery.
+const mineSection=document.createElement("section");
+mineSection.className="gallery-cat";mineSection.dataset.cat="mine";
+mineSection.innerHTML=`<div class="gallery-cat-head"><h4>Mes créations</h4><small>0</small></div><div class="gallery-grid"></div>`;
+lookGridEl.prepend(mineSection);
 const catSections=[...lookGridEl.querySelectorAll(".gallery-cat")];
 for(const cat of resolvedCategories){
   const sec=document.createElement("section");
@@ -485,11 +499,32 @@ for(const card of galleryCards){
   star.onclick=e=>{e.stopPropagation();const id=cardId(card);favorites.has(id)?favorites.delete(id):favorites.add(id);writeList("sillage.favorites.v1",[...favorites]);sync();applyLookCategory(activeLookCategory);};
   sync();wrap.append(star);
 }
+function renderMine(){
+  const list=refreshColors.presets.list();
+  const grid=mineSection.querySelector(".gallery-grid");
+  grid.replaceChildren();
+  list.forEach((preset,index)=>{
+    const wrap=document.createElement("div");wrap.className="gallery-card";
+    const card=document.createElement("button");card.type="button";card.dataset.preset=String(index);
+    const when=preset.saved?new Date(preset.saved).toLocaleDateString("fr-FR",{day:"numeric",month:"short"}):"";
+    card.innerHTML=`<img alt="" ${preset.thumb?"":"class=\"no-thumb\""}><span></span>`;
+    if(preset.thumb)card.querySelector("img").src=preset.thumb;
+    const label=card.querySelector("span");label.textContent=preset.name;
+    const small=document.createElement("small");small.textContent=["Ma création",when].filter(Boolean).join(" · ");label.append(small);
+    card.dataset.search=fold(preset.name+" ma creation mes creations");
+    card.onclick=()=>refreshColors.presets.load(index);
+    const del=document.createElement("button");del.type="button";del.className="fav del";del.textContent="×";
+    del.title="Supprimer ce préréglage";del.setAttribute("aria-label","Supprimer le préréglage : "+preset.name);
+    del.onclick=e=>{e.stopPropagation();if(refreshColors.presets.remove(index))(lookGridEl.querySelector("[data-preset]")??searchInput).focus();};
+    wrap.append(card,del);grid.append(wrap);
+  });
+  mineSection.querySelector(".gallery-cat-head small").textContent=list.length;
+}
 const searchInput=el("lookSearch");
 let searchText="";
 try{searchText=sessionStorage.getItem("sillage.presetSearch.v1")??"";}catch{}
 searchInput.value=searchText;
-const tabDefs=[{id:"all",label:"Toutes",count:totalLooks},{id:"favorites",label:"★ Favoris"},{id:"recents",label:"Récents"},{id:"scenes",label:"Scènes",count:sceneCount},...resolvedCategories.map(c=>({id:c.id,label:c.label,count:c.keys.length}))];
+const tabDefs=[{id:"all",label:"Toutes",count:totalLooks},{id:"mine",label:"Mes créations"},{id:"favorites",label:"★ Favoris"},{id:"recents",label:"Récents"},{id:"scenes",label:"Scènes",count:sceneCount},...resolvedCategories.map(c=>({id:c.id,label:c.label,count:c.keys.length}))];
 const catTabs=[];
 function applyLookCategory(catId){
   activeLookCategory=catId;
@@ -501,7 +536,7 @@ function applyLookCategory(catId){
   let shown=0;
   for(const sec of catSections){
     let visibleInSection=0;
-    for(const card of sec.querySelectorAll("[data-look],[data-scene]")){
+    for(const card of sec.querySelectorAll("[data-look],[data-scene],[data-preset]")){
       const id=cardId(card);
       const ok=(catId==="all"||catId==="favorites"||catId==="recents"||sec.dataset.cat===catId)
         &&(catId!=="favorites"||favorites.has(id))&&(catId!=="recents"||recentSet.has(id))
@@ -514,13 +549,15 @@ function applyLookCategory(catId){
     if(head)head.hidden=!mixed;
     shown+=visibleInSection;
   }
-  for(const tab of catTabs)if(tab.dataset.cat==="favorites"||tab.dataset.cat==="recents"){
-    const n=tab.dataset.cat==="favorites"?favorites.size:recents.length;tab.querySelector("small").textContent=n;
+  const mineCount=refreshColors.presets.list().length;
+  for(const tab of catTabs)if(["favorites","recents","mine"].includes(tab.dataset.cat)){
+    const n=tab.dataset.cat==="favorites"?favorites.size:tab.dataset.cat==="recents"?recents.length:mineCount;tab.querySelector("small").textContent=n;
   }
-  if(lookCountEl)lookCountEl.textContent=shown===totalLooks?`${totalLooks}`:`${shown} / ${totalLooks}`;
+  const total=totalLooks+mineCount;
+  if(lookCountEl)lookCountEl.textContent=shown===total?`${total}`:`${shown} / ${total}`;
   const empty=el("lookEmpty");
   empty.hidden=shown>0;
-  if(!shown)el("lookEmptyText").textContent=catId==="favorites"&&!query.length?"Aucun favori pour l’instant : touchez ☆ sur une vignette.":catId==="recents"&&!query.length?"Aucune scène ouverte récemment.":"Aucun préréglage ne correspond.";
+  if(!shown)el("lookEmptyText").textContent=catId==="favorites"&&!query.length?"Aucun favori pour l’instant : touchez ☆ sur une vignette.":catId==="recents"&&!query.length?"Aucune scène ouverte récemment.":catId==="mine"&&!query.length?"Aucune création pour l’instant : enregistrez vos réglages sous « Mes préréglages », en bas de la galerie.":"Aucun préréglage ne correspond.";
 }
 for(const t of tabDefs){
   const tab=document.createElement("button");
@@ -530,13 +567,15 @@ for(const t of tabDefs){
   lookTabsEl.append(tab);catTabs.push(tab);
 }
 searchInput.oninput=()=>{searchText=searchInput.value;try{sessionStorage.setItem("sillage.presetSearch.v1",searchText);}catch{}applyLookCategory(activeLookCategory);};
-searchInput.onkeydown=e=>{if(e.key==="Escape"&&searchInput.value){e.preventDefault();e.stopPropagation();searchInput.value="";searchInput.oninput();}};
+searchInput.onkeydown=e=>{if(e.key!=="Escape")return;e.preventDefault();e.stopPropagation();if(searchInput.value){searchInput.value="";searchInput.oninput();}else closeGallery();};
 el("lookClearFilter").onclick=()=>{searchInput.value="";searchText="";try{sessionStorage.removeItem("sillage.presetSearch.v1");}catch{}applyLookCategory("all");searchInput.focus();};
 // The gallery reopens where it was left: same filter, same scroll position.
 let galleryScroll=0;
 scenes.addEventListener("scroll",()=>{galleryScroll=scenes.scrollTop;},{passive:true});
 scenes.addEventListener("toggle",e=>{if(e.newState==="open")requestAnimationFrame(()=>{scenes.scrollTop=galleryScroll;});});
+renderMine();
 applyLookCategory(activeLookCategory);
+document.addEventListener("sillage:presets",()=>{renderMine();applyLookCategory(activeLookCategory);});
 let lastRecent=null;
 function syncGallery(){
   const look=el("looks").value;
@@ -717,6 +756,17 @@ function composite(target){
   }
   return target;
 }
+// A small JPEG of the current image, cropped to the gallery's 16:10 cards.
+function thumbnailOf(source){
+  const t=document.createElement("canvas");t.width=240;t.height=150;
+  const ratio=t.width/t.height,sw=Math.min(source.width,source.height*ratio),sh=sw/ratio;
+  t.getContext("2d").drawImage(source,(source.width-sw)/2,(source.height-sh)/2,sw,sh,0,0,t.width,t.height);
+  try{return t.toDataURL("image/jpeg",.72);}catch{return null;}
+}
+refreshColors.thumbnail=()=>new Promise(resolve=>{
+  pendingThumb=resolve;dirty=true;
+  setTimeout(()=>{if(pendingThumb===resolve){pendingThumb=null;resolve(null);}},800);
+});
 function newComposite(){const target=document.createElement("canvas");target.width=0;return target;}
 el("record").disabled=!window.MediaRecorder || !canvas.captureStream;
 // Export preferences, kept per browser.
@@ -2237,6 +2287,8 @@ window.addEventListener("keydown",e=>{
   if(e.target.matches?.("input[type=range]") && /^(Arrow|Home$|End$|Page)/.test(e.key))return;
   if(e.target.matches?.("input[type=checkbox],input[type=radio]") && e.key===" ")return;
   if(e.key==="Escape"){
+    // The topmost auto popover closes natively first; the gallery only after it.
+    if(!document.querySelector(":popover-open:not(#scenes)") && closeGallery()){e.preventDefault();return;}
     cancelSun();
     if(selected){selected=null;drawMarks();}
     if(document.body.classList.contains("zen"))toggleZen();
@@ -2332,9 +2384,12 @@ function validateProject(p){
   if(!p.values||typeof p.values!=="object"||Array.isArray(p.values))return "réglages illisibles.";
   if(!Array.isArray(p.elements)||p.elements.length>maxElements)return "liste d’éléments illisible.";
   for(const e of p.elements){
-    if(!e||!Object.hasOwn(elementLabels,e.kind)||!point(e.pos)||!point(e.axis)||!Array.isArray(e.tint)||!finite(e.radius))return "un élément est incomplet.";
+    if(!e||!Object.hasOwn(elementLabels,e.kind)||!point(e.pos)||!point(e.axis)||!Array.isArray(e.tint)||e.tint.length<3||!e.tint.slice(0,3).every(finite)||!finite(e.radius))return "un élément est incomplet.";
+    for(const key of ["strength","spin","hue","load"])if(e[key]!==undefined&&!finite(e[key]))return "un élément est incomplet.";
   }
-  if(!Array.isArray(p.walls))return "murs illisibles.";
+  // Each wall is one brush segment, as drawn: start, end, radius and mode (draw or erase).
+  if(!Array.isArray(p.walls)||p.walls.length>20000)return "murs illisibles.";
+  for(const w of p.walls)if(!w||!point(w.start)||!point(w.end)||!finite(w.radius)||!finite(w.mode))return "un tracé de mur est illisible.";
   if(p.photo!==null&&p.photo!==undefined&&!(typeof p.photo==="string"&&p.photo.startsWith("data:image/")))return "image jointe illisible.";
   return null;
 }
@@ -2575,6 +2630,7 @@ async function tick(now){
       if(recording)composite(recording.target);
       if(camera)cameraHud.draw(hudOn,hudOn.has("fluid")?canvas:null,config.cameraGain??1);
       if(pendingCapture){pendingCapture=false;exportFrame();}
+      if(pendingThumb){const done=pendingThumb;pendingThumb=null;done(thumbnailOf(composite(newComposite())));}
       if(pendingCopyImage){
         pendingCopyImage=false;
         bridge.copyImage(composite(newComposite())).then(()=>flashLabel(el("copyImage"),"Image copiée")).catch(()=>flashLabel(el("copyImage"),"Copie refusée"));
@@ -2614,7 +2670,7 @@ async function tick(now){
 }
 try{
   solver=await makeSolver(canvas,failure);
-  window.__sillage={get solver(){return solver;},get config(){return config;},get simClock(){return simClock;},get secondary(){return {alive:!!secondarySolver,openMs:secondaryOpenMs};}};
+  window.__sillage={get solver(){return solver;},get config(){return config;},get simClock(){return simClock;},get secondary(){return {alive:!!secondarySolver,openMs:secondaryOpenMs,solver:secondarySolver};},get experiment(){return experiment;},restart};
   document.querySelector(".engine").title=solver.adapter;el("perfAdapter").textContent=solver.adapter;
   bridge.setGpuCapabilities(solver.gpuInfo);
   el("hdrNote").textContent=solver.hdrCapable()?"Écran HDR détecté : les hautes lumières dépassent le blanc SDR.":"Aucun écran HDR détecté : la sortie reste identique en SDR.";

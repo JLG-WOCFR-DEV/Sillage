@@ -423,30 +423,54 @@ export function setupSettings(config,onChange,onPresetScene){
     select.replaceChildren(new Option(presets.length?"Choisir…":"Aucun préréglage",""));
     presets.forEach((p,i)=>select.add(new Option(p.name,String(i))));
     select.disabled=!presets.length;
+    // The gallery shows the same list as "Mes créations".
+    document.dispatchEvent(new CustomEvent("sillage:presets"));
+  }
+  // Writes the whole library or nothing; the caller keeps the old list on failure.
+  function writePresets(next){
+    try{localStorage.setItem(presetsKey,JSON.stringify(next));return true;}
+    catch{
+      // Full storage: thumbnails are the first thing to give up.
+      try{localStorage.setItem(presetsKey,JSON.stringify(next.map(({thumb,...rest})=>rest)));next.forEach(p=>delete p.thumb);return true;}
+      catch{return false;}
+    }
   }
   listPresets();
   el("presetName").oninput=e=>{el("savePreset").disabled=!e.target.value.trim();};
-  el("savePreset").onclick=()=>{
+  el("savePreset").onclick=async()=>{
     const name=el("presetName").value.trim();
     if(!name)return;
-    const preset={name,scene:config.scene,values:snapshot()};
     const previous=presets.findIndex(p=>p.name===name);
     if(previous>=0 && !window.confirm(`Un préréglage s’appelle déjà « ${name} ». Le remplacer ?`))return;
+    const preset={name,scene:config.scene,values:snapshot(),saved:Date.now()};
+    const thumb=await apply.thumbnail?.().catch(()=>null);
+    if(thumb)preset.thumb=thumb;
     const next=[...presets];
     if(previous<0)next.push(preset);else next[previous]=preset;
     // Nothing changes on screen unless the browser really kept it (private mode, full storage).
-    try{localStorage.setItem(presetsKey,JSON.stringify(next));}
-    catch(error){window.alert("Préréglage non enregistré : le stockage du navigateur est plein ou désactivé ("+(error?.name??"erreur")+"). Vos préréglages existants sont intacts.");return;}
+    if(!writePresets(next)){window.alert("Préréglage non enregistré : le stockage du navigateur est plein ou désactivé. Vos préréglages existants sont intacts.");return;}
     presets.length=0;presets.push(...next);
     listPresets();el("savedPresets").value=String(presets.indexOf(preset));
-    const button=el("savePreset"),label=button.textContent;button.textContent="Enregistré";setTimeout(()=>{button.textContent=label;},1400);
+    const button=el("savePreset"),label="Enregistrer";button.textContent="Enregistré";setTimeout(()=>{button.textContent=label;},1400);
   };
-  el("savedPresets").onchange=e=>{
-    if(e.target.value==="")return;
-    const preset=presets[Number(e.target.value)];
+  function loadPreset(index){
+    const preset=presets[index];
+    if(!preset)return;
     onPresetScene(preset.scene);
     restore(preset.values);el("presetName").value=preset.name;
     el("savePreset").disabled=false;sync();save();
+  }
+  function removePreset(index){
+    const preset=presets[index];
+    if(!preset || !window.confirm(`Supprimer le préréglage « ${preset.name} » ?`))return false;
+    const next=presets.filter((_,i)=>i!==index);
+    if(!writePresets(next)){window.alert("Suppression impossible : le stockage du navigateur est désactivé.");return false;}
+    presets.length=0;presets.push(...next);listPresets();
+    return true;
+  }
+  el("savedPresets").onchange=e=>{
+    if(e.target.value==="")return;
+    loadPreset(Number(e.target.value));
   };
   sync();
   const apply=overrides=>{
@@ -454,6 +478,7 @@ export function setupSettings(config,onChange,onPresetScene){
     else refreshColors();
   };
   apply.snapshot=snapshot;
+  apply.presets={list:()=>presets,load:loadPreset,remove:removePreset};
   apply.restore=values=>{restore(values);sync();save();};
   apply.resetDefaults=()=>{
     Object.assign(config,defaults);custom=[...palettes.mineral];
