@@ -15,9 +15,9 @@ import {makeLightning} from "./lightning.js";
 
 const opticsQuality={eco:{width:320,levels:4,samples:24},standard:{width:640,levels:5,samples:48},ultra:{width:960,levels:6,samples:64}};
 export const qualityProfiles = {
-  eco: { label:"Éco", ink:[640,400], pressure:12, maxPixels:1280, dpr:1 },
-  standard: { label:"Équilibrée", ink:[1280,800], pressure:20, maxPixels:2048, dpr:1.5 },
-  ultra: { label:"Ultra", ink:[2048,1280], pressure:32, maxPixels:4096, dpr:2 }
+  eco: { label:"Éco", ink:[640,400], pressure:12, maxPixels:1280, dpr:1, history:48 },
+  standard: { label:"Équilibrée", ink:[1280,800], pressure:20, maxPixels:2048, dpr:1.5, history:160 },
+  ultra: { label:"Ultra", ink:[2048,1280], pressure:32, maxPixels:4096, dpr:2, history:320 }
 };
 export const palettes = {
   mineral:["#03061a","#0b26ad","#00b0f7","#82fcf0","#ffca45","#ff520b","#9e0721","#1a062e"],
@@ -87,8 +87,10 @@ export async function makeSolver(canvas, onError) {
   if (!adapter) throw Error("Aucun adaptateur WebGPU disponible. Vérifiez l’accélération graphique du navigateur.");
   const hasTimestamps = adapter.features.has("timestamp-query");
   const device = await adapter.requestDevice(hasTimestamps ? { requiredFeatures: ["timestamp-query"] } : undefined);
-  device.addEventListener("uncapturederror", event => onError(event.error.message));
-  device.lost.then(info => onError("Périphérique graphique perdu. Rechargez la page. " + info.message));
+  // A solver released on purpose (the Lab's second view) must not look like a crash.
+  let released = false;
+  device.addEventListener("uncapturederror", event => { if (!released) onError(event.error.message); });
+  device.lost.then(info => { if (!released) onError("Périphérique graphique perdu. Rechargez la page. " + info.message); });
   const context = canvas.getContext("webgpu");
   const format = navigator.gpu.getPreferredCanvasFormat();
   context.configure({device, format, alphaMode:"premultiplied"});
@@ -115,29 +117,63 @@ export async function makeSolver(canvas, onError) {
           fragment:{module:shader,entryPoint:name==="finishFrameHDR"?"finishFrame":name,targets:[{format:renderTargets[name]??format}]},primitive:{topology:"triangle-list"}})
       : await device.createComputePipelineAsync({label:name,layout:"auto",compute:{module:shader,entryPoint:name}});
   }));
-  const [tracers, swarm, obstacles, pressureSolver, rd, physarum, mpm, petals, pour, rigids, ribbons, waves, lightning] = await Promise.all([
-    makeTracers(device,"rgba16float"),
-    makeSwarm(device,"rgba16float"),
-    makeObstacles(device),
-    makePressureSolver(device),
-    makeReactionDiffusion(device,"rgba16float"),
-    makePhysarum(device,"rgba16float"),
-    makeMpm(device,"rgba16float"),
-    makePetals(device,"rgba16float"),
-    makePour(device,"rgba16float"),
-    makeRigids(device,"rgba16float"),
-    makeRibbons(device,"rgba16float"),
-    makeWaves(device,"rgba16float"),
-    makeLightning(device,"rgba16float")
-  ]);
+  // Optional engines load on their own: one that fails to compile becomes an inert stub
+  // instead of taking the whole studio down. `unavailable` tells the interface which ones.
+  const unavailable = {};
+  // "then" stays undefined so awaiting the stub does not hang on a fake thenable.
+  const inert = new Proxy({}, { get: (_, key) => key === "then" ? undefined : () => null });
+  const engineMakers = {
+    tracers: () => makeTracers(device,"rgba16float"),
+    swarm: () => makeSwarm(device,"rgba16float"),
+    rd: () => makeReactionDiffusion(device,"rgba16float"),
+    physarum: () => makePhysarum(device,"rgba16float"),
+    mpm: () => makeMpm(device,"rgba16float"),
+    petals: () => makePetals(device,"rgba16float"),
+    pour: () => makePour(device,"rgba16float"),
+    rigids: () => makeRigids(device,"rgba16float"),
+    ribbons: () => makeRibbons(device,"rgba16float"),
+    waves: () => makeWaves(device,"rgba16float"),
+    lightning: () => makeLightning(device,"rgba16float")
+  };
+  const markUnavailable = (name, error) => {
+    unavailable[name] = error?.message || String(error);
+    console.warn("Sillage · " + name + " indisponible :", unavailable[name]);
+  };
+  // Fast path: every engine compiles in parallel under one validation scope.
+  device.pushErrorScope("validation");
+  const [obstacles, pressureSolver] = await Promise.all([makeObstacles(device), makePressureSolver(device)]);
+  const names = Object.keys(engineMakers);
+  const settled = await Promise.allSettled(names.map(name => engineMakers[name]()));
+  const scoped = await device.popErrorScope().catch(() => null);
+  const engines = {};
+  names.forEach((name, i) => {
+    if (settled[i].status === "fulfilled") engines[name] = settled[i].value;
+    else { markUnavailable(name, settled[i].reason); engines[name] = inert; }
+  });
+  // A validation error no engine owned up to: rebuild them one by one, each in its own
+  // scope, to find the culprit. Slower, but only on a browser that rejected something.
+  if (scoped && !Object.keys(unavailable).length) {
+    for (const name of names) {
+      device.pushErrorScope("validation");
+      let engine = null, error = null;
+      try { engine = await engineMakers[name](); } catch (e) { error = e; }
+      error ??= await device.popErrorScope().catch(() => null);
+      if (error) { markUnavailable(name, error); engines[name] = inert; } else engines[name] = engine;
+    }
+    if (!Object.keys(unavailable).length) throw Error(scoped.message);
+  }
+  const { tracers, swarm, rd, physarum, mpm, petals, pour, rigids, ribbons, waves, lightning } = engines;
 
   // Hardware GPU timestamp-query instrumentation (6 timestamps: pre-pressure, pressure, post-pressure/dye).
   let querySet = null, resolveBuf = null, readBuf = null, readPending = false;
-  const gpuTiming = { supported: hasTimestamps, simMs: 0, pressureMs: 0, totalMs: 0, samples: 0 };
+  // Five measured ranges: pre-pressure, pressure, post-pressure (simulation), scene render, post-processing
+  // (halo and rays, then the final pass). totalMs keeps its meaning (simulation incl. pressure);
+  // frameMs adds rendering so the readout covers every GPU pass of a frame.
+  const gpuTiming = { supported: hasTimestamps, simMs: 0, pressureMs: 0, totalMs: 0, renderMs: 0, postMs: 0, frameMs: 0, samples: 0 };
   if (hasTimestamps) {
-    querySet = device.createQuerySet({ type: "timestamp", count: 6 });
-    resolveBuf = device.createBuffer({ size: 6 * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
-    readBuf = device.createBuffer({ size: 6 * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    querySet = device.createQuerySet({ type: "timestamp", count: 12 });
+    resolveBuf = device.createBuffer({ size: 12 * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+    readBuf = device.createBuffer({ size: 12 * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   }
 
   const resources = {
@@ -224,7 +260,11 @@ export async function makeSolver(canvas, onError) {
   // Step back: GPU copies of the transported state (ink, colour, velocity and
   // pressure) taken before simulated steps, as many as fit in the budget. The
   // grains and the swarm are not part of it: they keep their positions.
-  const history=[], historyPool=[], historyBudget=160*2**20;
+  const history=[], historyPool=[];
+  // MiB of copies per profile, halved on phones and small-memory machines
+  // where the same GPU memory is shared with the system.
+  const lightDevice=(navigator.deviceMemory??8)<=4 || matchMedia("(pointer: coarse)").matches;
+  const historyBudget=()=>(profile?.history??160)*2**20*(lightDevice?.5:1);
   function historyFields(){
     const fields={ink:"d"+ink,velocity:currentVelocity,pressure:"p0"};
     if(colourReady)fields.colour="c"+colourIdx;
@@ -241,7 +281,10 @@ export async function makeSolver(canvas, onError) {
     const key=historyKey(fields);
     if(history.length && history.at(-1).key!==key)clearHistory();
     const bytes=Object.values(fields).reduce((sum,name)=>sum+textures[name].width*textures[name].height*8,0);
-    const capacity=Math.max(4,Math.min(90,Math.floor(historyBudget/bytes)));
+    // History and its spare entries share one budget; a frame too large for it is not kept at all.
+    const capacity=Math.min(90,Math.floor(historyBudget()/bytes));
+    if(capacity<1){clearHistory();return false;}
+    while(history.length+historyPool.length>capacity){const spare=historyPool.pop()??history.shift();dropEntry(spare);}
     let entry=history.length>=capacity?history.shift():historyPool.pop();
     if(entry && entry.key!==key){dropEntry(entry);entry=null;}
     if(!entry){
@@ -253,7 +296,7 @@ export async function makeSolver(canvas, onError) {
     const encoder=device.createCommandEncoder();
     for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:textures[name]},{texture:entry.textures[field]},[textures[name].width,textures[name].height]);
     device.queue.submit([encoder.finish()]);
-    Object.assign(entry,{time,diffusionClock,meta});
+    Object.assign(entry,{time,diffusionClock,meta,bytes});
     history.push(entry);
     return true;
   }
@@ -272,7 +315,8 @@ export async function makeSolver(canvas, onError) {
     return entry.meta;
   }
 
-  function frame(config, dt, reset) {
+  // render:false advances the simulation without drawing (extra catch-up steps of the wind tunnel).
+  function frame(config, dt, reset, { render = true } = {}) {
     const quality=config.quality ?? defaultQuality;
     const nextProfile=qualityProfiles[quality];
     const optical=opticsQuality[quality];
@@ -428,7 +472,7 @@ export async function makeSolver(canvas, onError) {
       combAllocated = ensureCombustion(combSize);
     }
     const encoder=device.createCommandEncoder();
-    const recordTs = hasTimestamps && !readPending && dt > 0;
+    const recordTs = hasTimestamps && !readPending && dt > 0 && render;
     if (reset || gridChanged) {
       encoder.beginRenderPass({colorAttachments:[{view:resources.p0,clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]}).end();
     }
@@ -662,14 +706,12 @@ export async function makeSolver(canvas, onError) {
     lightning.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
     compute.end();
 
-    if (recordTs) {
-      encoder.resolveQuerySet(querySet, 0, 6, resolveBuf, 0);
-      encoder.copyBufferToBuffer(resolveBuf, 0, readBuf, 0, 6 * 8);
-    }
-
+    let halo="empty",shafts="empty",opticsTimed=false;
+    if (render) {
     fitTexture("sceneHDR",[canvas.width,canvas.height]);
     const pass=encoder.beginRenderPass({colorAttachments:[{view:resources.sceneHDR,
-      clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]});
+      clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}],
+      ...(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 6, endOfPassWriteIndex: 7 } } : {})});
     if((!swarm.isActive() && !pour.isActive() && !waves.isActive()) || config.vectors || config.overlayCurl || config.overlayHeat || config.overlayPressure || config.overlayStreams || config.overlayEddies || config.overlayError || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive() || rigids.isActive() || ribbons.isActive() || lightning.isActive()){
       let displayAux = colourReady ? "c" + colourIdx : "empty";
       let displayExtra = "empty";
@@ -697,11 +739,11 @@ export async function makeSolver(canvas, onError) {
     lightning.draw(pass);
     pass.end();
 
-    let halo="empty",shafts="empty";
     if(bloom>0 || rays>0){
       const scale=Math.min(.5,optical.width/Math.max(canvas.width,canvas.height));
       const size=[Math.max(1,Math.round(canvas.width*scale)),Math.max(1,Math.round(canvas.height*scale))];
-      compute=encoder.beginComputePass();
+      compute=encoder.beginComputePass(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 8, endOfPassWriteIndex: 9 } } : undefined);
+      opticsTimed=recordTs;
       if(bloom>0){
         const pyramid=[size];
         for(let level=1;level<optical.levels && Math.min(...pyramid[level-1])>2;level++){
@@ -734,29 +776,42 @@ export async function makeSolver(canvas, onError) {
       compute.end();
     }
     const output=encoder.beginRenderPass({colorAttachments:[{view:context.getCurrentTexture().createView(),
-      clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]});
+      clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}],
+      ...(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 10, endOfPassWriteIndex: 11 } } : {})});
     const finish=outputHDR?"finishFrameHDR":"finishFrame";
     output.setPipeline(pipelines[finish]);
     output.setBindGroup(0,bindings(finish,{d:"sceneHDR",a:halo,v:shafts,p:"curl"}));
     output.draw(3);
     output.end();
+    }
+    if (recordTs) {
+      encoder.resolveQuerySet(querySet, 0, 12, resolveBuf, 0);
+      encoder.copyBufferToBuffer(resolveBuf, 0, readBuf, 0, 12 * 8);
+    }
     device.queue.submit([encoder.finish()]);
 
     if (recordTs) {
       readPending = true;
+      const timedOptics = opticsTimed;
       readBuf.mapAsync(GPUMapMode.READ).then(() => {
         const ts = new BigInt64Array(readBuf.getMappedRange());
         const preMs = Number(ts[1] - ts[0]) / 1e6;
         const pMs = Number(ts[3] - ts[2]) / 1e6;
         const postMs = Number(ts[5] - ts[4]) / 1e6;
+        const renderMs = Number(ts[7] - ts[6]) / 1e6;
+        const effectsMs = (timedOptics ? Number(ts[9] - ts[8]) / 1e6 : 0) + Number(ts[11] - ts[10]) / 1e6;
         readBuf.unmap();
         readPending = false;
         const tot = preMs + pMs + postMs;
-        if (tot >= 0 && tot < 500) {
+        if (tot >= 0 && tot < 500 && renderMs >= 0 && effectsMs >= 0 && renderMs + effectsMs < 500) {
           const alpha = gpuTiming.samples < 8 ? 1 / (gpuTiming.samples + 1) : 0.12;
-          gpuTiming.simMs = gpuTiming.samples ? gpuTiming.simMs * (1 - alpha) + (preMs + postMs) * alpha : (preMs + postMs);
-          gpuTiming.pressureMs = gpuTiming.samples ? gpuTiming.pressureMs * (1 - alpha) + pMs * alpha : pMs;
+          const ease = (old, v) => gpuTiming.samples ? old * (1 - alpha) + v * alpha : v;
+          gpuTiming.simMs = ease(gpuTiming.simMs, preMs + postMs);
+          gpuTiming.pressureMs = ease(gpuTiming.pressureMs, pMs);
+          gpuTiming.renderMs = ease(gpuTiming.renderMs, renderMs);
+          gpuTiming.postMs = ease(gpuTiming.postMs, effectsMs);
           gpuTiming.totalMs = gpuTiming.simMs + gpuTiming.pressureMs;
+          gpuTiming.frameMs = gpuTiming.totalMs + gpuTiming.renderMs + gpuTiming.postMs;
           gpuTiming.samples++;
         }
       }).catch(() => { readPending = false; });
@@ -963,11 +1018,22 @@ export async function makeSolver(canvas, onError) {
   }
 
   return {
+    // Frees the device and every texture on it; the solver is unusable afterwards.
+    release() {
+      if (released) return;
+      released = true;
+      try { context.unconfigure(); } catch {}
+      device.destroy();
+    },
     frame,
     snapshot,
     stepBack,
     clearHistory,
     historySize: () => history.length,
+    // Oldest simulated time still restorable, and the GPU memory history holds (copies and spares).
+    historyOldest: () => history[0]?.meta?.simClock ?? null,
+    historyBytes: () => [...history, ...historyPool].reduce((sum, e) => sum + (e.bytes ?? 0), 0),
+    unavailable: () => ({ ...unavailable }),
     inspect,
     probe,
     aero,

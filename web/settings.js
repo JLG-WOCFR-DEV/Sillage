@@ -431,9 +431,15 @@ export function setupSettings(config,onChange,onPresetScene){
     if(!name)return;
     const preset={name,scene:config.scene,values:snapshot()};
     const previous=presets.findIndex(p=>p.name===name);
-    if(previous<0)presets.push(preset);else presets[previous]=preset;
-    try{localStorage.setItem(presetsKey,JSON.stringify(presets));}catch{}
+    if(previous>=0 && !window.confirm(`Un préréglage s’appelle déjà « ${name} ». Le remplacer ?`))return;
+    const next=[...presets];
+    if(previous<0)next.push(preset);else next[previous]=preset;
+    // Nothing changes on screen unless the browser really kept it (private mode, full storage).
+    try{localStorage.setItem(presetsKey,JSON.stringify(next));}
+    catch(error){window.alert("Préréglage non enregistré : le stockage du navigateur est plein ou désactivé ("+(error?.name??"erreur")+"). Vos préréglages existants sont intacts.");return;}
+    presets.length=0;presets.push(...next);
     listPresets();el("savedPresets").value=String(presets.indexOf(preset));
+    const button=el("savePreset"),label=button.textContent;button.textContent="Enregistré";setTimeout(()=>{button.textContent=label;},1400);
   };
   el("savedPresets").onchange=e=>{
     if(e.target.value==="")return;

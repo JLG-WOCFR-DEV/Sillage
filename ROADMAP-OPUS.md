@@ -1,0 +1,145 @@
+# Sillage — Roadmap pour Claude Opus
+
+Audit du 12 décembre 2026 sur `main` à `7a739e1`. Les repères de lignes renvoient à cette révision. L’ancienne [roadmap](ROADMAP.md) décrit `d48e8d2`. Relever les dépendances dans le code actuel avant de reprendre ses hypothèses techniques.
+
+## Direction produit
+
+La force de Sillage est de pouvoir passer d’une image spectaculaire à une expérience de physique en quelques gestes. Je garderais la toile immersive, la galerie illustrée, les commandes de lecture fixes et le bouton orange de réinitialisation. Aujourd’hui, plusieurs commandes annoncent un état différent de celui du moteur. C’est la première chose à corriger.
+
+Le parcours à réussir est simple. Je choisis une scène, je pose un vortex, je règle sa force, je compare deux variantes et je rouvre mon travail demain. Chaque lot doit améliorer une étape de ce parcours sans alourdir la toile.
+
+| Ordre | Lot | Résultat vérifiable |
+| --- | --- | --- |
+| 1 · P0 | Compatibilité WebGPU | La scène par défaut démarre sur les deux hôtes de référence. Une panne de Coulée reste locale. |
+| 2 · P1 | Commandes et menus | Caméra, mesures, clavier et galerie passent leurs tests de régression. |
+| 3 · P1 | Retour arrière | Le bouton décrit exactement ce qu’il restaure. Le budget mémoire est respecté. |
+| 4 · P1 | Performances | Les mesures couvrent les passes annoncées. Chaque optimisation conserve le rendu et la réactivité. |
+| 5 · P2 | Interface et accessibilité | On trouve une scène et on règle un objet à la souris, au clavier et au toucher. |
+| 6 · P2 | Projets puis comparaison A/B | Une composition se rouvre et deux variantes se comparent avec les mêmes gestes. |
+
+**Consigne d’exécution pour Opus** — Commencer par 1a et les tests du lot 2, livrer de petits changements indépendants. Distinguer à chaque livraison le problème reproduit, le changement, les preuves avant/après et les hôtes non testés. Garder la version WebGPU autonome et le pont natif. Aucun changement de framework, de modèle physique ou de format de sauvegarde dans les lots de correction.
+
+## 1 · Démarrage et confinement des erreurs
+
+### 1a · Corriger le shader de Coulée
+
+**Observé selon l’hôte.** L’aperçu T3 a signalé une erreur de compilation dans `pour.wgsl` vers la ligne 483 sur une écriture dans `bs.rgb`. Chrome 159 sous Windows, adaptateur NVIDIA, a démarré sur **Soie irisée** avec les sources inchangées. Le navigateur, sa version et le moteur WebGPU de l’hôte doivent figurer dans le rapport de reproduction.
+
+- Dans [pour.js](web/pour.js#L511), réécrire les deux affectations des lignes 511 et 514 sous la forme `bs = vec4f(mixKubelkaMunk(…), bs.a)`. Garder les deux coefficients actuels et l’alpha.
+- Vérifier le démarrage à froid sur l’hôte qui échouait et sur Chrome. Compiler aussi les variantes facultatives lors des tests. Capturer deux images différentes en lecture, vérifier un trait de pinceau, puis ouvrir une Coulée et Encre Turing. Une page chargée avec le statut « En direct » ne suffit pas.
+
+### 1b · Éviter qu’un effet optionnel bloque tout l’atelier
+
+**Confirmé dans le code.** [solver.js](web/solver.js#L118) attend treize fabriques ensemble. Le rejet de l’une d’elles rejoint [failure](web/app.js#L2111), qui désactive presque toutes les commandes.
+
+- Garder le noyau, la pression et les dépendances indispensables au démarrage. Isoler d’abord Coulée. Créer une promesse par module et par périphérique, avec états « chargement », « prêt » et « indisponible ». Étendre le mécanisme progressivement, en mesurant le premier usage de chaque effet.
+- Traiter les erreurs de validation WebGPU dans le module concerné. Réserver la panne globale aux erreurs du noyau et à la perte du périphérique. Afficher un diagnostic copiable, une action de reprise et une scène sûre. Conserver le projet et les préférences.
+- Cartographier les dépendances, notamment [Encre Turing](web/solver.js#L652) qui combine réaction-diffusion et Coulée. Ignorer une ancienne réponse si la scène a changé pendant le chargement. Vérifier le Laboratoire et la fenêtre de projection.
+
+**Test de sortie** — Provoquer en test un rejet de Coulée. Soie reste animée, les outils fonctionnent, les scènes concernées expliquent leur indisponibilité. Enchaîner dix changements rapides de scène et simuler une perte du périphérique sans boucle de tentatives.
+
+## 2 · Corriger les commandes avant de réorganiser l’interface
+
+Les quatre cas suivants ont été reproduits dans Chrome 159 sur la révision auditée.
+
+| Problème et reproduction | Cause et intervention | Critère de sortie |
+| --- | --- | --- |
+| **Caméra** — Activer la webcam puis modifier « Couplage caméra ». La piste passe de `live` à `ended`, la case reste cochée. La croix laisse aussi la case cochée. Test avec source vidéo simulée. | [index.html](web/index.html#L116) donne l’identifiant `camera` à la section et à la case. [app.js](web/app.js#L1497) reçoit aussi les changements des curseurs. Conserver l’identifiant de section pour les onglets, nommer la case `cameraEnabled` et centraliser activation, arrêt et synchronisation. | Les deux curseurs laissent la piste active. Croix, Essaim et réinitialisation arrêtent la piste et synchronisent tous les témoins. Tester également refus et réponse tardive après annulation. |
+| **Soufflerie** — Ouvrir la scène puis décocher « Mesures sur la toile ». Le graphique reste affiché. | `aeroHud` désigne le graphique et la case aux lignes [11](web/index.html#L11) et [264](web/index.html#L264). [settings.js](web/settings.js#L366) lie le changement au premier. Renommer le conteneur et adapter [renderAero](web/app.js#L1356), conserver la clé de réglage. | L’état initial correspond au visuel. Deux clics masquent puis réaffichent les mesures. Après rechargement, la préférence est respectée. Vérifier automatiquement l’unicité des identifiants du DOM. |
+| **Clavier** — En lecture, donner le focus à la vitesse ×1 et presser →. La simulation se met en pause et la valeur reste à 0 sur l’échelle logarithmique. Sur la toile, → déclenche aussi la pause. | [Gestionnaire global](web/app.js#L2005) et [toile](web/app.js#L882) traitent la même touche. Respecter `defaultPrevented`, les dialogues et les contrôles natifs. Donner ensuite priorité à la sélection, à la toile puis aux raccourcis globaux. | → règle le curseur sans pause, Espace coche une case, une flèche déplace une sélection sans peindre. Sur la toile en lecture, le pinceau répond seul. En pause sans sélection, → avance de 1/60 s. Une action par frappe, y compris en natif. |
+| **Galerie** — Ouvrir « Préréglages » sous le logo et descendre tout en bas. Le panneau finit à 822 px sur 800 et à 866 px sur 844, soit environ 22 px hors écran dans les deux cas. | [placePopover](web/app.js#L341) choisit le côté sans borner la hauteur restante. Remplacer la déduction fixe de [style.css](web/style.css#L472) par la hauteur disponible entre l’ancre et le bord visible, avec défilement interne. | Marge de 8 px en haut et en bas, dernière action entièrement accessible depuis les deux points d’ouverture. Recalculer au redimensionnement, au changement d’orientation et à l’ouverture du clavier virtuel. |
+
+Les dimensions vérifiées sont 1280 × 800 et 390 × 844 en fenêtre simulée, DPR 1. Refaire le parcours sur téléphone physique avant de valider le tactile.
+
+## 3 · Rendre le retour arrière fiable
+
+**Constat dans le code.** [snapshot et stepBack](web/solver.js#L227) recopient l’encre, la vitesse, la pression et, selon les allocations, la couleur et la combustion. Les états des grains, de la gelée MPM, des corps rigides ou des vagues ne sont pas inclus. [La boucle](web/app.js#L2196) capture avant un pas manuel et espace les captures automatiques d’au moins 1/30 s simulée. La promesse « Reculer d’une image » peut donc être trompeuse. La fidélité de restauration de chaque mode reste à tester.
+
+1. Déclarer les capacités de restauration par mode. Garder la commande fixe, la griser avec une raison explicite si une couche active ne se restaure pas intégralement. Éviter les copies inutiles dans ce cas. Distinguer « Annuler la modification » et « Revenir à l’état précédent ».
+2. Pour les modes compatibles, afficher le temps réellement disponible à partir des horodatages. Mettre à jour le bouton immédiatement après ajout, retour, réinitialisation ou changement de profil. Invalider les états incompatibles, y compris les textures en réserve.
+3. Corriger le minimum forcé de quatre entrées. En Ultra avec encre et couleur à 2048 × 1280, vitesse et pression à 320 × 200, quatre instantanés en `rgba16float` occupent **163,9 Mio** pour un budget de 160 Mio. C’est le volume théorique des textures, hors surcoût du pilote. Compter l’historique et sa réserve ensemble, y compris quand il reste moins de quatre places.
+
+**Test de sortie** — Sur une scène de fluide seul, avancer d’un pas puis revenir, comparer les champs à la référence et reprendre la lecture. Tester aussi le passage Éco → Ultra → Éco, la réinitialisation en pause, la gelée et la sortie du Laboratoire. Aucune restauration partielle silencieuse. Journaliser les octets alloués et libérés.
+
+## 4 · Mesurer puis optimiser
+
+### 4a · Définir les indicateurs
+
+**Sondage local.** Windows, Chrome 159 sans fenêtre, adaptateur annoncé NVIDIA, page visible pour le navigateur, toile 1280 × 800, DPR 1, profil Équilibrée. Soie irisée, Gelée élastique, Encre Turing, Éolienne Kármán puis retour à Soie. Après 2,5 s de stabilisation par scène, 7 s de mesure sans geste. Environ **165 appels de `tick` par seconde**, intervalle médian de 6,1 ms, 95e centile de 6,2 ms, aucun intervalle supérieur à 33,3 ms. Cette cadence proche d’un plafond ne permet ni de classer les scènes par coût GPU ni de déduire la fréquence réelle de présentation sur écran ou sur mobile.
+
+**Problème confirmé.** Le « total » affiché additionne les trois plages de calcul [avant, pendant et après la pression](web/solver.js#L745). Les requêtes sont résolues [avant le rendu](web/solver.js#L663). Elles excluent notamment la scène HDR, le halo, les rayons, la passe finale et les copies d’historique séparées.
+
+- Renommer immédiatement la valeur « Calcul GPU mesuré » puis instrumenter séparément simulation, pression incluse, rendu et post-traitement. Éviter de compter deux fois la pression. Indiquer séparément les copies en Mio et leur fréquence. Afficher « non mesuré » sans `timestamp-query`.
+- Relever le délai jusqu’au premier mouvement, le coût de la première activation d’un effet, les intervalles entre images, la latence du pinceau et le temps CPU. Distinguer une toile et les deux côtés du Laboratoire. Exclure les onglets masqués.
+- Constituer une référence reproductible par machine. Fixer version, GPU, fréquence écran, taille, DPR, profil, scène, graine et gestes. Faire trois séries de 30 s après 5 s de chauffe et trois démarrages à froid. Relever médiane, 95e centile et part des images au-delà de 33 ms. Ajouter Essaim, Laboratoire et export au sondage ci-dessus.
+- **Cibles proposées** sur la machine de référence en Équilibrée à 1280 × 800 et écran ≥ 60 Hz — viser 60 images/s, un 95e centile ≤ 18 ms et moins de 1 % des intervalles au-delà de 33 ms. Reprendre la cible historique de 10 ms GPU seulement une fois le périmètre instrumenté. Publier des résultats distincts pour le GPU intégré et le téléphone.
+
+### 4b · Expériences classées par priorité
+
+Ces pistes sont à mesurer. Garder un changement si son gain dépasse la variabilité des séries et si la qualité, les commandes et les mesures physiques restent stables.
+
+| Expérience | Modification isolée | Validation |
+| --- | --- | --- |
+| Coût de l’historique | Comparer capture active et suspendue sur la même séquence, puis appliquer le lot 3. | Mesurer mémoire, copies/s et 95e centile en Couleur Ultra. Vérifier la durée de retour réellement offerte. |
+| Attente GPU par image | [tick](web/app.js#L2234) attend [la fin de la file](web/solver.js#L982) avant de demander l’image suivante. Comparer à une file bornée à deux images avec freinage si le GPU prend du retard. | Mesurer aussi la latence geste → image. Garder la synchronisation stricte pour les lectures GPU, les pas manuels et l’export. Revenir à une image si la réactivité baisse. |
+| Repos et gros dessins | [commitEdit](web/app.js#L1641) sérialise réglages, murs et objets lors du contrôle périodique de [280 ms](web/app.js#L2121). Signaler les modifications au moment de l’édition et regrouper les gestes. | En pause sans action, zéro sérialisation d’édition après stabilisation. Un déplacement continu équivaut à une annulation. Tester 100 modifications et rétablissements. |
+| Laboratoire | [Le deuxième solveur](web/app.js#L2122) est créé au premier usage. Inventorier ses ressources après fermeture et comparer conservation, libération différée et recréation. | Faire dix allers-retours. Mesurer mémoire résiduelle et délai de réouverture. Libérer explicitement si le coût le justifie. |
+| Soufflerie lente | [Le pas fixe](web/app.js#L2188) exécute au plus un pas de 1/60 s par image avec maquette. Comparer 30, 60 et 120 Hz à vitesse ×1. | Comparer temps simulé et temps réel, fréquence de détachement et traînée à temps simulé égal. Si nécessaire, rattrapage borné avec pas fixe. Signaler le retard si le matériel sature. |
+
+Si les mesures montrent un besoin, proposer un profil **Auto** réversible qui réduit d’abord les effets optiques, puis la résolution de présentation, avec un délai avant remontée. Toujours indiquer la qualité effective. Conserver la grille physique, le pas et les paramètres choisis pour le Laboratoire, la soufflerie et les exports.
+
+## 5 · UX et UI
+
+### Retrouver une scène en quelques secondes
+
+La galerie réunit quatre scènes et cinquante variations réparties en [cinq familles](web/experiments.js#L116). Garder les vignettes. Mettre la recherche et les filtres en tête, puis « Mes créations », les favoris et les récents. Mémoriser le filtre et le défilement. Une recherche sans accents comme « eolienne » doit retrouver « Éolienne Kármán ». Prévoir un état vide avec effacement du filtre.
+
+**Validation** — Ouvrir la galerie au clavier, filtrer, choisir une scène, revenir au même endroit et fermer avec Échap. Le focus revient au déclencheur. Vérifier le dernier champ de sauvegarde avec le clavier virtuel ouvert.
+
+### Savoir ce que l’on modifie
+
+- **Objet sélectionné** — Afficher son nom et ses réglages à proximité de la sélection. Séparer explicitement « ce vortex » et « prochain vortex ». Dans Calques, synchroniser la surbrillance, ajouter nom et verrouillage, préserver les commandes d’inversion et de duplication et intégrer les changements à Annuler.
+- **Outil** — Conserver le clic droit et l’appui long existants. Rendre leur accès visible par un petit chevron activable au clavier et au toucher. Réserver trois réglages principaux à la première vue et ranger le reste sous « Avancé ». Pendant le réglage de taille, conserver le cercle d’aperçu.
+- **Lecture** — Garder les commandes à position fixe et la réinitialisation orange unique. Clarifier [Zen et plein écran](web/app.js#L1838). Aujourd’hui H masque l’interface et le bouton demande aussi le plein écran. Rendre le raccourci affiché fidèle au clic et laisser une sortie évidente au toucher.
+- **Mobile** — À 390 px, les treize commandes du rail et la rangée supérieure occupent beaucoup de place. Tester des zones tactiles de 44 px, un rail défilable qui garde l’outil courant visible et une feuille basse pour les réglages. Préserver la zone de dessin, le mode de couleur et l’état de lecture. Renforcer localement le contraste du titre sur fond clair et respecter la réduction des animations pour les repères.
+
+**Validation** — Poser un vortex, le déplacer sans émettre d’encre, inverser son sens, le verrouiller, sélectionner un jet et annuler. Répéter à la souris, au clavier et au toucher. Comparer les captures sur une scène sombre et une scène claire, en portrait et paysage. Vérifier que le focus reste visible et que les menus ne se chevauchent pas.
+
+## 6 · Deux évolutions à forte valeur
+
+### 6a · Rouvrir sa composition
+
+[Les préréglages](web/settings.js#L432) et [le lien](web/app.js#L2085) reposent sur les réglages. Les éléments et murs sont gérés séparément. Une écriture locale peut échouer silencieusement. Corriger d’abord ce retour utilisateur et avertir avant d’écraser un nom existant.
+
+Ajouter un projet versionné contenant scène, réglages, palette, éléments, murs, graine et ressources importées explicitement choisies. Valider intégralement le fichier avant de remplacer la composition. Ne conserver ni flux caméra ni permissions. Distinguer dans l’interface le lien de réglages, le projet éditable et une éventuelle sauvegarde future de l’état GPU exact.
+
+**Test** — Exporter une scène avec deux vortex, un jet, un mur et une image. Réimporter dans un profil vierge et comparer la composition. Un fichier invalide, une ressource absente ou un stockage plein doit produire un message exploitable et laisser le travail courant intact.
+
+### 6b · « Comparer ma scène » dans le Laboratoire
+
+C’est l’évolution que je prioriserais après la fiabilisation. Dupliquer la composition dans le Laboratoire, lier graine, temps et gestes, puis faire varier un seul paramètre. Exemple pédagogique proposé, Euler à gauche et MacCormack à droite avec un trait identique. Afficher le paramètre qui diffère, permettre de permuter A et B puis d’adopter la variante choisie en une action annulable.
+
+**Test** — À réglages identiques, les deux côtés reçoivent la même série d’entrées et avancent du même nombre de pas. Sur le même matériel, contrôler l’écart d’image avec une tolérance documentée. Désactiver ou signaler les entrées non reproductibles. Quitter sans appliquer doit conserver l’original.
+
+## Livraison et garde-fous
+
+- Partir de `node serve.mjs` à la racine. Si un nouveau module web est créé, vérifier la liste des fichiers servis dans [serve.mjs](serve.mjs#L3), la distribution statique et l’intégration native.
+- Versionner dans `tests/` les scénarios minimaux de démarrage, d’unicité des identifiants, de caméra factice, de soufflerie, de clavier et de géométrie des menus. Les scripts locaux de `.runtime/` sont ignorés par Git. Vérifier leurs sélecteurs, notamment le bouton unique `#resetAllButton`.
+- Pour chaque lot, joindre la révision, le protocole, les résultats, les captures pertinentes et une procédure de retour arrière. Séparer tests automatisés, rendu WebGPU observé et validation sur matériel réel.
+- Avant diffusion, vérifier Chrome, l’aperçu T3 concerné, la coque native Windows et un téléphone WebGPU. Ajouter un GPU intégré et macOS selon disponibilité. Tester aussi le refus d’accès caméra, la perte du périphérique, le partage de réglages, la projection et un export. Signaler les environnements encore à couvrir.
+
+**Premier jalon utilisable** — Une ouverture fiable, quatre interactions réparées et couvertes par des tests, un retour arrière honnête et une mesure GPU correctement nommée. Évaluer alors les performances avant d’engager les changements de file GPU ou de qualité automatique.
+
+## Suivi d’exécution — lot 4b (Opus)
+
+Mesures sur la machine de développement (GPU NVIDIA, écran 165 Hz). Les tests sont dans `tests/run.mjs`.
+
+| Expérience | Décision | Preuve |
+| --- | --- | --- |
+| Coût de l’historique | Le budget dépend du profil : Éco 48 Mio, Équilibrée 160 Mio, Ultra 320 Mio. Il est divisé par deux sur un téléphone ou une machine de 4 Go ou moins. | `retour` : Ultra 314,6 Mio pour 15 copies, soit environ 0,5 s. Éco 46,9 Mio pour 16 copies. |
+| Attente GPU par image | Pas de changement. Toutes les scènes plafonnent à environ 165 images/s, limitées par la synchronisation verticale, avec 1 à 1,5 ms de GPU même en Ultra 2560 × 1440. Le gain d’une file à deux images ne peut pas être mesuré ici. | `node tests/bench.mjs` : Silk 0,93 ms, Turbine 1,36 ms, gelée MPM 1,54 ms. À refaire sur un GPU intégré. |
+| Repos et gros dessins | `commitEdit` ne sérialise plus pendant un geste en cours. La comparaison ne se fait qu’après la fin du geste ou si le numéro des murs a changé. | Scénarios `retour` et `projet`. |
+| Laboratoire | La seconde vue libère son périphérique GPU 20 s après la sortie du Labo. Un aller-retour plus rapide la réutilise. | `labo_memoire` : première ouverture 108 ms, réouverture après libération 55 ms, sans erreur. |
+| Soufflerie lente | Rattrapage borné à trois pas de 1/60 s par image, avec une dette plafonnée à 4/60 s. Les pas silencieux ne dessinent pas et ne rejouent pas le pinceau. Le panneau aéro signale quand l’affichage ne suit plus. | `soufflerie_lente` : à 30 Hz, 0,99 × le temps réel sans avertissement. À 15 Hz, 0,56 × le temps réel avec l’avertissement. |
+
+Profil **Auto** : non engagé. Aucune mesure ne montre de besoin sur cette machine. À réévaluer avec des mesures sur un GPU intégré et sur un téléphone.

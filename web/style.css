@@ -87,7 +87,11 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 .credits-body .guide-tip{padding:7px 9px;border-radius:7px;background:#fff3a712}
 @media(max-width:355px){.topbar .monitor{display:none}}
 @media(max-width:465px){#settingsButton{width:36px;padding:0;gap:0;font-size:0}}
-#failure {position:absolute;inset:30% 10% auto;z-index:4;padding:22px;border-radius:9px;background:#202126}
+#failure {position:absolute;inset:22% 50% auto;transform:translateX(-50%);width:min(460px,calc(100vw - 32px));z-index:40;padding:22px;border-radius:12px;background:#202126;border:1px solid #ffffff1f;box-shadow:0 18px 48px #0009;display:grid;gap:10px}
+#failure b{font-size:16px}#failure p{margin:0;color:#c9cbd0;line-height:1.5}
+#failure details{font-size:12px;color:#9fa1a6}#failure pre{white-space:pre-wrap;max-height:160px;overflow:auto;margin:8px 0 0;font-size:11px;user-select:text}
+#failure .failure-actions{display:flex;gap:8px;flex-wrap:wrap}#failure .failure-actions button{min-height:36px;padding:0 14px}
+.engine-failed .monitor i{background:#ff6b6b}
 @media(max-width:620px) {.monitor {padding-left:7px;gap:4px}.identity {gap:5px}.identity b {font-size:18px}#state {position:absolute;clip-path:inset(50%)}.bottom {align-items:start;flex-direction:column;gap:8px}#settings {max-height:calc(100% - var(--top) - var(--bottom) - 105px)}.transport .glass,.transport .light {min-height:38px}}
 
 #surfaces {position:absolute;inset:0;display:flex}
@@ -664,7 +668,8 @@ button.monitor{white-space:nowrap}
 .zen-key{background:#ffffff26;border-color:#ffffff40;color:#fff;font-weight:600}
 /* The key hint is for keyboards: hidden on touch screens and when the button is icon-only. */
 @media(hover:none),(pointer:coarse){.zen-key{display:none}}
-@media(max-width:1440px){.zen-key{display:none}}
+/* Narrow button: icon and key still fit side by side. */
+@media(max-width:1440px){.stage #zenButton.zen-button{gap:3px}.zen-key{padding:0 3px;font-size:9.5px}}
 @media(max-width:760px){.top-actions{flex-wrap:wrap;justify-content:flex-end;min-width:0;flex:1}.top-actions #vectorsButton{width:30px}}
 
 /* Left side menus: Calcul (counter), profile dropdown, Appareil */
@@ -693,3 +698,57 @@ button.monitor{white-space:nowrap}
 #swarmText{width:100%;padding:6px 8px;margin-bottom:8px;border:1px solid var(--line);border-radius:6px;background:#292a30;font-size:13px;letter-spacing:.04em}
 #swarmControls select,#rdControls select,#mpmControls select,#physarumControls select,#petalsControls select{margin-bottom:8px}
 #exportMenu{max-height:min(82dvh,720px);overflow-y:auto;scrollbar-width:thin}
+
+.engine-notice{position:fixed;top:120px;left:50%;transform:translateX(-50%);z-index:12;max-width:min(520px,calc(100vw - 32px));padding:8px 14px;border-radius:9px;background:#3a2a18ee;border:1px solid #ffc18855;color:#ffe2c4;font-size:12.5px;line-height:1.4;pointer-events:none}
+
+/* Gallery search, favourites and empty state */
+.gallery-search{position:sticky;top:-12px;z-index:3;display:flex;align-items:center;gap:8px;margin:0 -2px 2px;padding:6px 10px;border-radius:9px;background:#1b1c22f2;border:1px solid #ffffff1c}
+.gallery-search .icon{width:15px;height:15px;opacity:.7;flex:none}
+#scenes .gallery-search input{flex:1;min-width:0;height:28px;border:0;background:none;color:inherit;font:inherit;font-size:13px;outline:none}
+.gallery-search:focus-within{border-color:#fff3a7a0;box-shadow:0 0 0 2px #fff3a733}
+.gallery-tabs{top:32px}
+.gallery-card{position:relative;display:grid}
+.gallery-card[hidden]{display:none}
+#scenes .gallery-grid button.fav{position:absolute;top:8px;right:8px;width:26px;height:26px;padding:0;display:grid;place-items:center;border-radius:50%;background:#0d0e14b8;border:1px solid #ffffff2e;color:#fff;font-size:14px;line-height:1;opacity:0;transform:none;transition:opacity .12s}
+#scenes .gallery-card:hover button.fav,#scenes .gallery-grid button.fav:focus-visible,#scenes .gallery-grid button.fav[aria-pressed=true]{opacity:1}
+#scenes .gallery-grid button.fav[aria-pressed=true]{color:#ffd76a;border-color:#ffd76a88}
+@media(hover:none){#scenes .gallery-grid button.fav{opacity:1;width:32px;height:32px}}
+.gallery-empty{display:grid;justify-items:center;gap:10px;padding:28px 8px;color:var(--muted);text-align:center}
+.gallery-empty[hidden]{display:none}.gallery-empty p{margin:0}
+#scenes .gallery-empty .chip{width:auto}
+
+/* Reduced motion: element gizmos stop spinning and pulsing, menus appear without sliding. */
+@media (prefers-reduced-motion: reduce){
+  .el-mark *,.el-mark *::before,.el-mark *::after{animation:none!important}
+  *,*::before,*::after{transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
+
+.layer-main .layer-name{width:auto;text-align:left;font:inherit;font-weight:600;letter-spacing:0;text-transform:none;color:inherit;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.layer-rename{width:100%;min-width:0;height:22px;padding:0 6px;border-radius:5px;border:1px solid #fff3a7a0;background:#0d0e14;color:inherit;font:inherit;font-size:12.5px}
+.layer-btn.on{color:#ffd76a;border-color:#ffd76a66}
+
+/* Lab: compare my scene */
+.lab-mine{margin:8px 4px 10px;padding:10px;border-radius:10px;background:#ffffff08;border:1px solid #ffffff14;display:grid;gap:8px}
+.lab-mine h3{margin:0;font:600 11px var(--mono);letter-spacing:1.2px;text-transform:uppercase;color:#c3c4c9}
+.lab-mine p{margin:0;font-size:12px;line-height:1.45;color:var(--muted)}
+.lab-mine-row{display:flex;gap:6px;flex-wrap:wrap}
+.lab-mine-row select{flex:1;min-width:0}
+.lab-mine-row button{min-height:32px;padding:0 12px;flex:1 1 auto}
+#mineStart{background:#2f6fe0;border-color:#8fb6ff;color:#fff}
+
+/* Touch screens: 44 px targets in the tool rail (which scrolls), taller transport buttons,
+   and tool settings as a sheet along the bottom edge on phones. */
+@media (pointer:coarse){
+  .dock{gap:3px}
+  .dock button,.dock label{width:44px;height:44px}
+  .dock hr{width:28px}
+  .playback .pb-transport .glass.square,.playback .pb-group .glass.square{min-height:44px}
+  .playback #stir{min-height:44px}
+}
+@media (pointer:coarse) and (max-width:620px){
+  #toolMenu.dock-menu,.dock-menu{left:8px!important;right:8px!important;top:auto!important;bottom:calc(env(safe-area-inset-bottom) + 8px)!important;width:auto;min-width:0;max-height:min(60dvh,460px);overflow:auto;border-radius:16px;padding:10px 12px 12px}
+  .dock-menu::before{content:"";display:block;width:36px;height:4px;margin:0 auto 8px;border-radius:2px;background:#ffffff40}
+}
+/* The scene title stays readable on bright looks. */
+#sceneTitle{text-shadow:0 1px 2px #0009,0 0 18px #0006}
+.aero-behind{margin:6px 0 0;font-size:11px;line-height:1.35;color:#f0b46a}

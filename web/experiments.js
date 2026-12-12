@@ -49,6 +49,8 @@ export const experiments = {
 };
 
 export function comparisonConfig(config, experiment, right) {
+  // "Compare my scene": both sides keep the user's own composition; only one parameter differs.
+  if (experiment.own) return {...config, ...experiment.base, ...experiment[right?"right":"left"]};
   // Preserve closed-box baseline for original experiments; tunnel experiments explicitly opt in.
   return {...config,scene:0,initial:experiment.initial,mode:3,auto:experiment.initial===5,
     decay:0.017,curl:3,diffusion:0,buoyancy:0,vectors:false,projection:true,

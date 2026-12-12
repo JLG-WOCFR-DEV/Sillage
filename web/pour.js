@@ -508,10 +508,10 @@ fn advectPour(@builtin(global_invocation_id) id: vec3u) {
         // Dutch Pour / Souffle: thins veil & exposes vivid base petals outward.
         ph.z = max(0.12, ph.z - fall * 0.18);
         ph.x = mix(ph.x, 0.12, fall * 0.42);
-        bs.rgb = mixKubelkaMunk(bs.rgb, st.tint.rgb, fall * 0.25);
+        bs = vec4f(mixKubelkaMunk(bs.rgb, st.tint.rgb, fall * 0.25), bs.a);
       } else {
         // Spin Table / Tilt: subtle pigment refresh on touch.
-        bs.rgb = mixKubelkaMunk(bs.rgb, st.tint.rgb, fall * 0.30);
+        bs = vec4f(mixKubelkaMunk(bs.rgb, st.tint.rgb, fall * 0.30), bs.a);
         ph.z = clamp(ph.z + fall * 0.12, 0.15, 1.5);
       }
     }

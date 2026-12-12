@@ -21,7 +21,8 @@ const touches=new Map();
 // Move tool and element marks: selection, hover and the drag in progress.
 let placing=null, selected=null, hovered=null, hoverKey="", dragging=null, marksQueued=false;
 // Wind-tunnel loads: simulated time and the running coefficients.
-let simClock=0, aeroTick=0, tunnelLag=0, waveClock=0, waveNext=.2, waves=[], waveCount=0;
+let editHint=true, editWallVersion=-1;
+let simClock=0, aeroTick=0, tunnelLag=0, tunnelBehind=0, tunnelBehindShown=false, waveClock=0, waveNext=.2, waves=[], waveCount=0;
 // Undo history (see commitEdit): states before, current and undone.
 const edits={past:[],future:[],current:null,pending:null};
 const viewKeys=["tool","speed","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","quality","grid","iterations","hdr"];
@@ -36,9 +37,26 @@ function queueMarks(){
   requestAnimationFrame(()=>{marksQueued=false;drawMarks();});
 }
 const secondary=el("secondary");
+let secondaryOpenMs=0;
 let experiment=null, secondarySolver=null, pendingCapture=false, recording=null;
+// The Lab's second view owns a whole GPU device (its fields, history, engines).
+// It is released a while after leaving the Lab; a quick return reuses it.
+const secondaryKeep=20000;
+let secondaryRelease=0;
+function scheduleSecondaryRelease(){
+  clearTimeout(secondaryRelease);secondaryRelease=0;
+  if(experiment||!secondarySolver)return;
+  secondaryRelease=setTimeout(()=>{
+    secondaryRelease=0;
+    if(experiment||!secondarySolver)return;
+    const old=secondarySolver;secondarySolver=null;
+    // Waits for submitted work so the device is not destroyed mid-frame.
+    old.ready().catch(()=>{}).then(()=>old.release());
+  },secondaryKeep);
+}
 function setExperiment(next) {
   experiment=next;
+  scheduleSecondaryRelease();
   document.body.classList.toggle("comparing",!!next);
   el("secondSurface").hidden=!next;el("caseA").hidden=!next;
   el("labInfo").hidden=!next;el("stabilityControls").hidden=next!==experiments.stability;
@@ -76,6 +94,7 @@ function toggle(){paused=!paused; showState(); previous=0; broadcastOutputState?
 function restart(){
   reset=true;dirty=true;stepOnce=false;jets=[];stirring=null;stirCount=0;pulse=false;
   simClock=0;lastSnapshot=-1;solver?.clearHistory?.();resetAero();waveClock=0;waveNext=.2;waves=[];waveCount=0;
+  if(solver)syncStepBack();
   broadcastOutputState?.(true);
   // Looks that start on black open with a volley of splats, like the classic WebGL demo.
   const opening=!experiment && appearance && looks[appearance]?.burst;
@@ -93,13 +112,27 @@ el("step").onclick=()=>{if(!paused)toggle();stepOnce=true;dirty=true;};
 // Step back: puts back the state the solver kept before the last simulated
 // step (see solver.snapshot), as far as its memory budget goes.
 let lastSnapshot=-1;
+// Step back restores the fluid fields only. Engines with their own GPU state (grains, jelly,
+// rigid bodies, waves…) would come back half-rewound, so the button says why it is off instead.
+const unrestorable=[["swarm","l’Essaim"],["particles","les grains"],["mpmEnabled","la matière MPM"],["rigidsEnabled","les corps rigides"],["ribbonsEnabled","les rubans"],["wavesEnabled","les ondes"],["lightningEnabled","les arcs"],["petalsEnabled","les pétales"],["physarum","le Physarum"],["rdEnabled","la réaction-diffusion"],["pourEnabled","la Coulée"]];
+function historyBlocker(){
+  if(experiment)return "indisponible dans le Laboratoire";
+  const active=unrestorable.filter(([key])=>config[key]).map(([,label])=>label);
+  return active.length?"indisponible avec "+active.join(", "):null;
+}
 function syncStepBack(){
-  const button=el("stepBack"),count=experiment||!solver?.historySize?0:solver.historySize();
+  const button=el("stepBack"),blocker=historyBlocker();
+  if(blocker && solver?.historySize?.())solver.clearHistory();
+  const count=blocker||!solver?.historySize?0:solver.historySize();
   button.disabled=!count;
-  button.title=count?`Reculer d’une image (←) · ${count} en mémoire`:"Reculer d’une image (←) · rien en mémoire";
+  const oldest=count?solver.historyOldest?.():null;
+  const span=oldest!==null&&oldest!==undefined?Math.max(0,simClock-oldest):0;
+  const memory=span?` · ${span.toLocaleString("fr-FR",{maximumFractionDigits:1,minimumFractionDigits:1})} s en mémoire`:count?` · ${count} en mémoire`:"";
+  button.title=blocker?`Reculer d’une image (←) · ${blocker}`:count?`Reculer d’une image (←)${memory}`:"Reculer d’une image (←) · rien en mémoire";
+  button.setAttribute("aria-label",button.title);
 }
 el("stepBack").onclick=()=>{
-  if(experiment||!solver)return;
+  if(!solver||historyBlocker()){syncStepBack();return;}
   if(!paused)toggle();
   const meta=solver.stepBack();
   if(meta){simClock=meta.simClock??simClock;waveClock=meta.waveClock??waveClock;lastSnapshot=simClock;dirty=true;}
@@ -191,11 +224,17 @@ let pendingShareImage = false;
 probeHardwareVideo().then(info => bridge.setMediaCapabilities({ hardwareVideo: info, systemAudio: audio.systemAudioAvailable() }));
 let pendingCopyImage = false;
 el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
-const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();broadcastOutputState?.();},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
+const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();broadcastOutputState?.();syncEngineNotice();if(solver){renderAero();syncStepBack();}},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
 
 // Floating tool dock: tools, symmetry, brush size, ink colour, undo. Tool
 // buttons share [data-tool] with the panel, so settings.js highlights both.
+// On a short screen the tool rail scrolls: keep the current tool in view.
+function revealCurrentTool(){
+  const b=document.querySelector(`#toolDock [data-tool="${config.tool}"]`),dock=el("toolDock");
+  if(b&&dock.scrollHeight>dock.clientHeight+1)b.scrollIntoView({block:"nearest",inline:"nearest"});
+}
 function syncDock(){
+  queueMicrotask(revealCurrentTool);
   const symmetryBadges={none:"",mirror:"⇋",r3:"×3",r4:"×4",r6:"×6",r8:"×8",k6:"✳"};
   el("dockSymmetryBadge").textContent=symmetryBadges[config.symmetry]??"";
   el("dockSymmetry").setAttribute("aria-pressed",String(config.symmetry!=="none"));
@@ -262,7 +301,7 @@ function openToolMenu(tool,button,point=null){
   if(config.tool!==tool)refreshColors({tool});
   toolMenuTarget=button;toolMenuFor=tool;toolMenuPoint=point;
   el("toolMenuIcon").setAttribute("href","#i-"+meta.icon);
-  el("toolMenuTitle").textContent=meta.title;
+  el("toolMenuTitle").textContent={vortex:"Prochain vortex",blackhole:"Prochain trou noir",jet:"Prochain jet",source:"Prochaine source"}[tool]??meta.title;
   for(const g of toolMenu.querySelectorAll("[data-tool-group]"))g.hidden=g.dataset.toolGroup!==meta.group;
   if(!toolMenu.matches(":popover-open"))toolMenu.showPopover();
   placeToolMenu();
@@ -279,6 +318,12 @@ for(const b of document.querySelectorAll("#toolDock [data-tool]")){
     if(e.pointerType!=="mouse"){
       holdTimer=setTimeout(()=>{longPressed=true;openToolMenu(b.dataset.tool,b);},420);
     }
+  });
+  // Keyboard: Enter on the active tool, →, the menu key or Maj+F10 open its settings.
+  b.setAttribute("aria-haspopup","dialog");
+  b.addEventListener("keydown",e=>{
+    if(e.key==="Enter"||e.key===" ")wasActive=config.tool===b.dataset.tool;
+    if(e.key==="ArrowRight"||e.key==="ContextMenu"||(e.key==="F10"&&e.shiftKey)){e.preventDefault();e.stopPropagation();openToolMenu(b.dataset.tool,b);toolMenu.querySelector("input,select,button")?.focus();}
   });
   const cancelHold=()=>clearTimeout(holdTimer);
   b.addEventListener("pointerup",cancelHold);
@@ -343,9 +388,17 @@ function placePopover(menu,anchor=popoverAnchors.get(menu)){
   const r=anchor.getBoundingClientRect(),w=menu.offsetWidth||320;
   const center=anchor.dataset.align==="start"?r.left+w/2:r.left+r.width/2;
   menu.style.left=Math.round(Math.max(8,Math.min(innerWidth-w-8,center-w/2)))+"px";menu.style.right="auto";
-  if(r.top<innerHeight/2){menu.style.top=Math.round(r.bottom+8)+"px";menu.style.bottom="auto";}
-  else{menu.style.bottom=Math.round(innerHeight-r.top+8)+"px";menu.style.top="auto";}
+  // The visible height shrinks when a virtual keyboard opens; keep an 8 px margin on both edges.
+  const vh=Math.min(innerHeight,(visualViewport?.height??innerHeight)+(visualViewport?.offsetTop??0));
+  let room;
+  if(r.top<innerHeight/2){menu.style.top=Math.round(r.bottom+8)+"px";menu.style.bottom="auto";room=vh-r.bottom-16;}
+  else{menu.style.bottom=Math.round(innerHeight-r.top+8)+"px";menu.style.top="auto";room=r.top-16;}
+  menu.style.maxHeight=Math.max(160,Math.floor(room))+"px";
+  if(getComputedStyle(menu).overflowY==="visible")menu.style.overflowY="auto";
 }
+function placeOpenPopovers(){for(const menu of popoverAnchors.keys())if(menu.matches(":popover-open"))placePopover(menu);}
+addEventListener("resize",placeOpenPopovers);addEventListener("orientationchange",placeOpenPopovers);
+visualViewport?.addEventListener("resize",placeOpenPopovers);
 for(const button of document.querySelectorAll("[popovertarget]")){
   const menu=el(button.getAttribute("popovertarget"));
   if(!menu || menu.classList.contains("dock-menu"))continue;
@@ -412,35 +465,89 @@ for(const cat of resolvedCategories){
   }
   sec.append(grid);lookGridEl.append(sec);catSections.push(sec);
 }
-const tabDefs=[{id:"all",label:"Toutes",count:totalLooks},{id:"scenes",label:"Scènes",count:sceneCount},...resolvedCategories.map(c=>({id:c.id,label:c.label,count:c.keys.length}))];
+// Favourites and recently opened presets, kept on this device.
+const fold=text=>String(text??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+const readList=key=>{try{const v=JSON.parse(localStorage.getItem(key));return Array.isArray(v)?v:[];}catch{return [];}};
+const writeList=(key,list)=>{try{localStorage.setItem(key,JSON.stringify(list));}catch{}};
+const favorites=new Set(readList("sillage.favorites.v1"));
+let recents=readList("sillage.recents.v1");
+const cardId=card=>card.dataset.look?"look:"+card.dataset.look:"scene:"+card.dataset.scene;
+// Every card gets a wrapper holding a favourite star beside it (a button cannot nest a button).
+const galleryCards=[...lookGridEl.querySelectorAll("[data-look],[data-scene]")];
+for(const card of galleryCards){
+  const wrap=document.createElement("div");wrap.className="gallery-card";
+  card.replaceWith(wrap);wrap.append(card);
+  card.dataset.search=fold(card.textContent);
+  const star=document.createElement("button");
+  star.type="button";star.className="fav";
+  const name=card.querySelector("span")?.firstChild?.textContent?.trim()||card.dataset.name||"";
+  const sync=()=>{const on=favorites.has(cardId(card));star.setAttribute("aria-pressed",String(on));star.title=on?"Retirer des favoris":"Ajouter aux favoris";star.setAttribute("aria-label",(on?"Retirer des favoris : ":"Ajouter aux favoris : ")+name);star.textContent=on?"★":"☆";};
+  star.onclick=e=>{e.stopPropagation();const id=cardId(card);favorites.has(id)?favorites.delete(id):favorites.add(id);writeList("sillage.favorites.v1",[...favorites]);sync();applyLookCategory(activeLookCategory);};
+  sync();wrap.append(star);
+}
+const searchInput=el("lookSearch");
+let searchText="";
+try{searchText=sessionStorage.getItem("sillage.presetSearch.v1")??"";}catch{}
+searchInput.value=searchText;
+const tabDefs=[{id:"all",label:"Toutes",count:totalLooks},{id:"favorites",label:"★ Favoris"},{id:"recents",label:"Récents"},{id:"scenes",label:"Scènes",count:sceneCount},...resolvedCategories.map(c=>({id:c.id,label:c.label,count:c.keys.length}))];
 const catTabs=[];
 function applyLookCategory(catId){
   activeLookCategory=catId;
   try{localStorage.setItem("sillage.presetCat.v1",catId);}catch{}
   for(const tab of catTabs)tab.setAttribute("aria-selected",String(tab.dataset.cat===catId));
+  const query=fold(searchText).trim().split(/\s+/).filter(Boolean);
+  const recentSet=new Set(recents);
+  const mixed=catId==="all"||catId==="favorites"||catId==="recents"||query.length>0;
   let shown=0;
   for(const sec of catSections){
-    const visible=catId==="all" || sec.dataset.cat===catId;
-    sec.hidden=!visible;
+    let visibleInSection=0;
+    for(const card of sec.querySelectorAll("[data-look],[data-scene]")){
+      const id=cardId(card);
+      const ok=(catId==="all"||catId==="favorites"||catId==="recents"||sec.dataset.cat===catId)
+        &&(catId!=="favorites"||favorites.has(id))&&(catId!=="recents"||recentSet.has(id))
+        &&query.every(word=>card.dataset.search.includes(word));
+      card.parentElement.hidden=!ok;
+      if(ok)visibleInSection++;
+    }
+    sec.hidden=!visibleInSection;
     const head=sec.querySelector(".gallery-cat-head");
-    if(head)head.hidden=catId!=="all";
-    if(visible)shown+=sec.querySelectorAll("[data-look],[data-scene]").length;
+    if(head)head.hidden=!mixed;
+    shown+=visibleInSection;
   }
-  if(lookCountEl)lookCountEl.textContent=catId==="all"?`${totalLooks}`:`${shown} / ${totalLooks}`;
+  for(const tab of catTabs)if(tab.dataset.cat==="favorites"||tab.dataset.cat==="recents"){
+    const n=tab.dataset.cat==="favorites"?favorites.size:recents.length;tab.querySelector("small").textContent=n;
+  }
+  if(lookCountEl)lookCountEl.textContent=shown===totalLooks?`${totalLooks}`:`${shown} / ${totalLooks}`;
+  const empty=el("lookEmpty");
+  empty.hidden=shown>0;
+  if(!shown)el("lookEmptyText").textContent=catId==="favorites"&&!query.length?"Aucun favori pour l’instant : touchez ☆ sur une vignette.":catId==="recents"&&!query.length?"Aucune scène ouverte récemment.":"Aucun préréglage ne correspond.";
 }
 for(const t of tabDefs){
   const tab=document.createElement("button");
   tab.type="button";tab.role="tab";tab.dataset.cat=t.id;tab.setAttribute("aria-selected",String(t.id===activeLookCategory));
-  tab.innerHTML=`${t.label}<small>${t.count}</small>`;
+  tab.innerHTML=`${t.label}<small>${t.count??0}</small>`;
   tab.onclick=()=>applyLookCategory(t.id);
   lookTabsEl.append(tab);catTabs.push(tab);
 }
+searchInput.oninput=()=>{searchText=searchInput.value;try{sessionStorage.setItem("sillage.presetSearch.v1",searchText);}catch{}applyLookCategory(activeLookCategory);};
+searchInput.onkeydown=e=>{if(e.key==="Escape"&&searchInput.value){e.preventDefault();e.stopPropagation();searchInput.value="";searchInput.oninput();}};
+el("lookClearFilter").onclick=()=>{searchInput.value="";searchText="";try{sessionStorage.removeItem("sillage.presetSearch.v1");}catch{}applyLookCategory("all");searchInput.focus();};
+// The gallery reopens where it was left: same filter, same scroll position.
+let galleryScroll=0;
+scenes.addEventListener("scroll",()=>{galleryScroll=scenes.scrollTop;},{passive:true});
+scenes.addEventListener("toggle",e=>{if(e.newState==="open")requestAnimationFrame(()=>{scenes.scrollTop=galleryScroll;});});
 applyLookCategory(activeLookCategory);
+let lastRecent=null;
 function syncGallery(){
   const look=el("looks").value;
   const activeCat=look?lookCategoryByKey.get(look)||"":(scenes.querySelector('[data-scene][aria-pressed="true"]')?"scenes":"");
   for(const card of lookCards)card.setAttribute("aria-pressed",String(card.dataset.look===look));
   for(const tab of catTabs)tab.classList.toggle("has-active",tab.dataset.cat!=="all" && tab.dataset.cat===activeCat);
+  const current=look?"look:"+look:scenes.querySelector('[data-scene][aria-pressed="true"]')?"scene:"+scenes.querySelector('[data-scene][aria-pressed="true"]').dataset.scene:null;
+  if(current&&current!==lastRecent){
+    lastRecent=current;recents=[current,...recents.filter(id=>id!==current)].slice(0,12);writeList("sillage.recents.v1",recents);
+    if(activeLookCategory==="recents"||activeLookCategory==="all")applyLookCategory(activeLookCategory);
+  }
 }
 // Laboratory: an explicit on/off switch, a list of phenomena and a banner on
 // the canvas while it runs, with a button to leave.
@@ -467,12 +574,22 @@ for(const [title,keys] of labGroups){
 }
 function labKey(){return Object.keys(experiments).find(key=>experiments[key]===experiment)??"";}
 function labOn(key=lastLab){
-  if(!Object.hasOwn(experiments,key))key="karman";
+  if(!Object.hasOwn(experiments,key)||experiments[key]?.own)key="karman";
   lastLab=key;try{localStorage.setItem("sillage.lab.v1",key);}catch{}
   el("experiment").value=key;el("experiment").dispatchEvent(new Event("change"));
 }
 function labOff(){
   if(!experiment)return;
+  if(experiment.own && mineReturn){
+    // Quitting without adopting keeps the original untouched.
+    const back=mineReturn;mineReturn=null;
+    setExperiment(null);el("experiment").value="";
+    if(back.look){el("looks").value=back.look;el("looks").dispatchEvent(new Event("change"));}
+    else scenes.querySelector('[data-scene="'+back.scene+'"]').click();
+    refreshColors.restore(back.values);config.elements=back.elements;config.wallStrokes=back.walls;config.wallVersion++;
+    drawMarks();forgetEdits();syncMineButtons();
+    return;
+  }
   scenes.querySelector('[data-scene="'+config.scene+'"]').click();
 }
 function syncLab(){
@@ -485,6 +602,58 @@ function syncLab(){
   el("labBanner").hidden=!on;
   if(on)el("labBannerName").textContent=experiments[key].name;
 }
+// Compare my scene: a lab experiment built from the current composition. Only the chosen
+// parameter differs between A and B; "Adopter B" keeps B's value and leaves the lab (Ctrl+Z undoes it).
+const mineChoices={
+  advectionScheme:{label:"Transport",values:[["euler","Euler"],["rk2","RK2"],["maccormack","MacCormack"]],format:v=>({euler:"Euler",rk2:"RK2",maccormack:"MacCormack"})[v]??v},
+  pressureSolver:{label:"Pression",values:[["jacobi","Jacobi"],["sor","SOR"],["multigrid","Multigrille"]],format:v=>({jacobi:"Jacobi",sor:"SOR",multigrid:"Multigrille"})[v]??v},
+  viscosity:{label:"Viscosité",values:[[0,"0 (fluide parfait)"],[.0002,"0,0002"],[.0008,"0,0008"],[.002,"0,002 (sirupeux)"]],format:v=>String(v).replace(".",",")},
+  curl:{label:"Tourbillons",values:[[0,"0"],[6,"6"],[20,"20"],[45,"45"]],format:v=>String(v)},
+  iterations:{label:"Itérations",values:[[8,"8"],[20,"20"],[40,"40"],[80,"80"]],format:v=>String(v)}
+};
+const currentValue=key=>key==="iterations"?(config.iterations||qualityProfiles[config.quality]?.pressure||20):config[key];
+function fillMineValues(){
+  const key=el("mineParam").value,choice=mineChoices[key],now=currentValue(key);
+  el("mineValue").replaceChildren(...choice.values.map(([v,label])=>{const o=new Option("B : "+label,JSON.stringify(v));return o;}));
+  const different=choice.values.find(([v])=>v!==now)??choice.values[0];
+  el("mineValue").value=JSON.stringify(different[0]);
+}
+el("mineParam").onchange=fillMineValues;fillMineValues();
+function startMine(key,a,b){
+  const choice=mineChoices[key];
+  // Swapping or restarting keeps the composition captured when the comparison began.
+  const values=experiment?.own?experiments.mine.base:refreshColors.snapshot();
+  const base=experiment?.own?experiments.mine.base:{...values,scene:config.scene,elements:config.elements,wallStrokes:config.wallStrokes,wallVersion:config.wallVersion};
+  if(!experiment?.own)mineReturn={look:appearance,values,elements:config.elements,walls:config.wallStrokes,scene:config.scene};
+  experiments.mine={own:true,name:"Ma scène · "+choice.label,a:"A · "+choice.format(a),b:"B · "+choice.format(b),param:key,valueA:a,valueB:b,base,left:{[key]:a},right:{[key]:b}};
+  if(![...el("experiment").options].some(o=>o.value==="mine"))el("experiment").add(new Option("Ma scène","mine"));
+  el("experiment").value="mine";el("experiment").dispatchEvent(new Event("change"));
+  el("labInfo").textContent=`Seul « ${choice.label} » change : ${choice.format(a)} à gauche, ${choice.format(b)} à droite. Dessinez : le même geste part des deux côtés.`;
+  syncMineButtons();
+}
+let mineReturn=null;
+function syncMineButtons(){
+  const on=experiment?.own===true;
+  el("mineSwap").hidden=el("mineAdopt").hidden=!on;
+  el("mineStart").textContent=on?"Relancer":"Comparer";
+}
+el("mineStart").onclick=()=>{
+  const key=el("mineParam").value;
+  startMine(key,experiment?.own?experiment.valueA:currentValue(key),JSON.parse(el("mineValue").value));
+};
+el("mineSwap").onclick=()=>{if(experiment?.own)startMine(experiment.param,experiment.valueB,experiment.valueA);};
+el("mineAdopt").onclick=()=>{
+  if(!experiment?.own||!mineReturn)return;
+  const {param,valueB}=experiment,back=mineReturn;mineReturn=null;
+  // Leave the lab back onto the original composition, then apply B's value as one undoable edit.
+  setExperiment(null);el("experiment").value="";
+  if(back.look){el("looks").value=back.look;el("looks").dispatchEvent(new Event("change"));}
+  else scenes.querySelector('[data-scene="'+back.scene+'"]').click();
+  refreshColors.restore(back.values);config.elements=back.elements;config.wallStrokes=back.walls;config.wallVersion++;
+  drawMarks();forgetEdits();
+  refreshColors({[param]:valueB});commitEdit(true);
+  el("labMenu").hidePopover?.();syncMineButtons();
+};
 el("labToggle").onchange=e=>{if(e.target.checked)labOn();else labOff();};
 el("labQuit").onclick=()=>labOff();
 for(const [id,items] of [["looks",looks],["experiment",experiments]]){
@@ -509,6 +678,7 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
       refreshColors({...style,scene});
       for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed","false");
     }else{
+      if(!item.own)mineReturn=null;
       leaveLook();el("looks").value="";setExperiment(item);refreshColors({});
     }
     syncGallery();
@@ -963,13 +1133,14 @@ function hitTest(x,y,strict=false){
   const {box}=canvasBox(),lx=x-box.left,ly=y-box.top,near=(p,r)=>Math.hypot(lx-p[0],ly-p[1])<=r;
   if(selected?.type==="element"){
     const item=config.elements[selected.index];
-    if(item && near(handleOf(item),12))return {type:"element",index:selected.index,part:"handle"};
+    if(item && !item.locked && near(handleOf(item),12))return {type:"element",index:selected.index,part:"handle"};
   }
   if(strict){
     // With a drawing tool, an element can be grabbed anywhere in the inner part of
     // its ring, so a slightly off-centre grab moves it instead of painting.
     for(let i=config.elements.length-1;i>=0;i--){
       const item=config.elements[i];
+      if(item.locked)continue;
       if(near(screenOf(item.pos),Math.max(20,Math.min(34,ringOf(item)*.6))))return {type:"element",index:i,part:"center"};
     }
     return null;
@@ -979,6 +1150,7 @@ function hitTest(x,y,strict=false){
   if((config.raysEnabled || config.swarm) && near([(config.sunX??.5)*box.width,(config.sunY??.27)*box.height],18))return {type:"sun",part:"center"};
   for(let i=config.elements.length-1;i>=0;i--){
     const item=config.elements[i];
+    if(item.locked)continue;
     if(near(screenOf(item.pos),Math.max(16,Math.min(40,ringOf(item)))))return {type:"element",index:i,part:"center"};
   }
   if(rect && lx>=rect.left-6 && lx<=rect.right+6 && ly>=rect.top-6 && ly<=rect.bottom+6)return {type:"model",part:"center"};
@@ -1041,7 +1213,7 @@ function hoverMove(e,strict=false){
 function nudge(dir,step){
   if(selected.type==="element"){
     const i=selected.index,item=config.elements[i];
-    if(!item)return;
+    if(!item||item.locked)return;
     const pos=item.pos.map((v,k)=>Math.max(.01,Math.min(.99,v+dir[k]*step*(k===0?1/1.6:1))));
     config.elements=config.elements.map((x,k)=>k===i?{...x,pos}:x);dirty=true;
   }else if(selected.type==="model"){
@@ -1088,6 +1260,7 @@ function commitElement(){
   config.elements=[...config.elements,element].slice(-maxElements);dirty=true;
 }
 function drawMarks(){
+  editHint=true;
   syncDock();
   const moving=config.tool==="move";
   if(!moving){
@@ -1150,7 +1323,8 @@ function syncElementMenu(){
   const item=selectedElement();
   if(!item||dragging?.moved||placing||document.body.classList.contains("zen")){elementMenu.hidden=true;menuAnchor="";return;}
   const kind=item.kind,angle=Math.round(Math.atan2(item.axis[1],item.axis[0])*180/Math.PI);
-  el("emIcon").setAttribute("href","#i-"+kind);el("emTitle").textContent=elementLabels[kind];
+  // "Ce vortex" edits the one on the canvas; the dock's menu sets up the next one.
+  el("emIcon").setAttribute("href","#i-"+kind);el("emTitle").textContent=item.name||{vortex:"Ce vortex",blackhole:"Ce trou noir",jet:"Ce jet",source:"Cette source"}[kind];
   elementMenu.style.setProperty("--tint",`rgb(${item.tint.map(c=>Math.round(c*255)).join(",")})`);
   el("emRadius").value=item.radius;el("emRadiusOut").textContent=item.radius.toFixed(1);
   el("emStrength").value=item.strength??1;el("emStrengthOut").textContent="×"+(item.strength??1).toFixed(2);
@@ -1215,8 +1389,38 @@ function syncElementSummary(){
       : (Math.round(Math.atan2(item.axis[1],item.axis[0])*180/Math.PI)+"°");
     const main=document.createElement("button");
     main.type="button";main.className="layer-main";
-    main.innerHTML=`<i class="layer-dot${item.autoTint?" auto":""}" style="--tint:${tint}"></i><svg class="icon" aria-hidden="true"><use href="#i-${item.kind}"/></svg><span>${elementLabels[item.kind]} #${i+1}<small>${meta} · ×${(item.strength??1).toFixed(1)}</small></span>`;
+    const label=item.name||`${elementLabels[item.kind]} #${i+1}`;
+    main.innerHTML=`<i class="layer-dot${item.autoTint?" auto":""}" style="--tint:${tint}"></i><svg class="icon" aria-hidden="true"><use href="#i-${item.kind}"/></svg><span><b class="layer-name"></b><small>${meta} · ×${(item.strength??1).toFixed(1)}${item.locked?" · verrouillé":""}</small></span>`;
+    main.querySelector(".layer-name").textContent=label;
+    main.title="Sélectionner · double-clic pour renommer";
     main.onclick=()=>{selected={type:"element",index:i};drawMarks();};
+    // Double-click (or F2) renames the layer in place.
+    const rename=()=>{
+      const field=document.createElement("input");
+      field.className="layer-rename";field.value=item.name??"";field.placeholder=`${elementLabels[item.kind]} #${i+1}`;field.maxLength=32;field.setAttribute("aria-label","Nom du calque");
+      const nameEl=main.querySelector(".layer-name");nameEl.replaceWith(field);field.focus();field.select();
+      let done=false;
+      const commit=save=>{
+        if(done)return;done=true;
+        if(save){const name=field.value.trim();config.elements=config.elements.map((x,k)=>k!==i?x:{...x,name:name||undefined});}
+        drawMarks();
+      };
+      field.onkeydown=e=>{e.stopPropagation();if(e.key==="Enter")commit(true);if(e.key==="Escape"){e.preventDefault();commit(false);}};
+      field.onclick=e=>e.stopPropagation();
+      field.onblur=()=>commit(true);
+    };
+    main.ondblclick=e=>{e.preventDefault();rename();};
+    main.onkeydown=e=>{if(e.key==="F2"){e.preventDefault();rename();}};
+    const lock=document.createElement("button");
+    lock.type="button";lock.className="layer-btn"+(item.locked?" on":"");
+    lock.title=item.locked?"Déverrouiller : on peut de nouveau le déplacer sur la toile":"Verrouiller : impossible à déplacer par erreur sur la toile";
+    lock.setAttribute("aria-label",item.locked?"Déverrouiller":"Verrouiller");lock.setAttribute("aria-pressed",String(!!item.locked));
+    lock.innerHTML=`<svg class="icon" aria-hidden="true"><use href="#i-${item.locked?"lock":"unlock"}"/></svg>`;
+    lock.onclick=e=>{
+      e.stopPropagation();
+      config.elements=config.elements.map((x,k)=>k!==i?x:{...x,locked:!x.locked||undefined});
+      drawMarks();
+    };
     const flip=document.createElement("button");
     flip.type="button";flip.className="layer-btn";flip.title="Inverser";flip.setAttribute("aria-label","Inverser");
     flip.innerHTML='<svg class="icon" aria-hidden="true"><use href="#i-flip"/></svg>';
@@ -1247,7 +1451,7 @@ function syncElementSummary(){
       }
       dirty=true;drawMarks();
     };
-    row.append(main,flip,dup,del);
+    row.append(main,lock,flip,dup,del);
     return row;
   });
   list.replaceChildren(...rows);
@@ -1353,15 +1557,24 @@ function renderAero(){
   const thumb=modelActive()?modelPreview(config.obstacle,48,24):"";
   if(el("aeroThumb").dataset.model!==(thumb?config.obstacle:"")){el("aeroThumb").dataset.model=thumb?config.obstacle:"";el("aeroThumb").src=thumb;el("aeroThumb").hidden=!thumb;}
   el("aeroSpeed").textContent=(config.inflow??70)+" c/s";
-  el("aeroHud").hidden=!active || config.aeroHud===false;
-  if(!el("aeroHud").hidden)drawAeroGraph();
+  el("aeroPanel").hidden=!active || config.aeroHud===false;
+  if(!el("aeroPanel").hidden)drawAeroGraph();
 }
 
 // Transported colour: a dropped or chosen photo becomes pigment.
+// The last photo dropped in is kept (downscaled) so a saved project can carry it.
+let projectPhoto=null;
+async function keepProjectPhoto(bitmap){
+  const scale=Math.min(1,1280/Math.max(bitmap.width,bitmap.height));
+  const c=document.createElement("canvas");c.width=Math.round(bitmap.width*scale);c.height=Math.round(bitmap.height*scale);
+  c.getContext("2d").drawImage(bitmap,0,0,c.width,c.height);
+  projectPhoto=c.toDataURL("image/jpeg",.86);
+}
 async function usePhoto(file){
   if(!file || !file.type.startsWith("image/") || !solver)return;
   try{
     const bitmap=await createImageBitmap(file);
+    await keepProjectPhoto(bitmap);
     solver.setPhoto(bitmap);bitmap.close();
     el("clearPhoto").disabled=false;
     if(config.mode!==10 && config.mode!==11 && config.mode!==14)refreshColors({mode:11});
@@ -1415,7 +1628,7 @@ el("pourReset").onclick=()=>{
 el("loadPhoto").onclick=()=>el("photoFile").click();
 el("causticsPhoto").onclick=()=>el("photoFile").click();
 el("photoFile").onchange=e=>{usePhoto(e.target.files[0]);e.target.value="";};
-el("clearPhoto").onclick=()=>{solver?.setPhoto(null);el("clearPhoto").disabled=true;restart();};
+el("clearPhoto").onclick=()=>{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;restart();};
 let dragDepth=0;
 window.addEventListener("dragenter",e=>{
   if(e.dataTransfer?.types.includes("Files")){
@@ -1430,9 +1643,11 @@ window.addEventListener("dragleave",()=>{if(--dragDepth<=0){dragDepth=0;el("drop
 window.addEventListener("dragover",e=>{if(e.dataTransfer?.types.includes("Files"))e.preventDefault();});
 window.addEventListener("drop",e=>{
   e.preventDefault();dragDepth=0;el("dropHint").hidden=true;
-  const file=[...(e.dataTransfer?.files??[])].find(f=>f.type.startsWith("image/") || /\.(svg|png|webp|jpe?g)$/i.test(f.name||""));
+  // Images, .obj models and .sillage.json projects can all be dropped on the window.
+  const file=[...(e.dataTransfer?.files??[])].find(f=>f.type.startsWith("image/") || /\.(svg|png|webp|jpe?g|obj|json)$/i.test(f.name||""));
   if(!file)return;
-  if(/\.obj$/i.test(file.name||""))useSwarmObj(file);
+  if(/\.json$/i.test(file.name||""))openProjectFile(file);
+  else if(/\.obj$/i.test(file.name||""))useSwarmObj(file);
   else if(config.swarm && config.swarmShape==="logo")useSwarmLogo(file);
   else usePhoto(file);
 });
@@ -1493,26 +1708,33 @@ function syncSwarmCamBtn(){
   const btn=el("swarmCamBtn");
   if(btn)btn.textContent=camera?"Couper la caméra":"Activer la caméra";
 }
-el("swarmCamBtn").onclick=()=>{
-  const camInput=document.querySelector('#camera input[type="checkbox"]');
-  if(!camInput)return;
-  camInput.checked=!camInput.checked;
-  camInput.dispatchEvent(new Event("change",{bubbles:true}));
-};
-el("camera").onchange=async e=>{
-  if(e.target.checked){
+// One place starts and stops the webcam so the checkbox, the Swarm button and the monitor agree.
+// A late answer to a request the user already cancelled is dropped and its stream closed.
+let cameraTicket=0;
+function syncCameraUi(){el("cameraEnabled").checked=!!camera;syncSwarmCamBtn();}
+async function setCameraEnabled(on){
+  const ticket=++cameraTicket;
+  if(on){
+    if(camera){syncCameraUi();return;}
+    el("cameraStatus").textContent="Autorisation de la caméra…";
     try{
-      camera=await startCamera();config.camera=true;el("cameraStatus").textContent="Caméra active. Bougez lentement devant l’objectif.";
+      const started=await startCamera();
+      if(ticket!==cameraTicket){started.stop();return;}
+      camera=started;config.camera=true;el("cameraStatus").textContent="Caméra active. Bougez lentement devant l’objectif.";
       cameraHud.reset();el("cameraView").replaceChildren(camera.canvas,cameraHud.canvas);el("cameraMonitor").hidden=false;
+    }catch(error){
+      if(ticket!==cameraTicket)return;
+      camera=null;config.camera=false;el("cameraStatus").textContent="Caméra indisponible : "+error.message;
     }
-    catch(error){e.target.checked=false;el("cameraStatus").textContent="Caméra indisponible : "+error.message;}
   }else{
     camera?.stop();camera=null;config.camera=false;solver?.setCamera(null);el("cameraMonitor").hidden=true;
     el("cameraStatus").textContent="Vos mouvements devant la caméra poussent le fluide. L’image reste sur cet appareil.";
   }
-  syncSwarmCamBtn();
+  syncCameraUi();
   dirty=true;
-};
+}
+el("swarmCamBtn").onclick=()=>setCameraEnabled(!camera);
+el("cameraEnabled").onchange=e=>setCameraEnabled(e.target.checked);
 
 // Bubble bath (after haxiomic's GPU Fluid Experiments) is a full look: dark smoke, foam grains.
 el("foamPreset").onclick=()=>{el("looks").value="foam";el("looks").dispatchEvent(new Event("change"));};
@@ -1532,7 +1754,7 @@ el("cameraExpand").onclick=()=>{
   el("cameraExpand").querySelector("use").setAttribute("href",big?"#i-shrink":"#i-expand");
   el("cameraExpand").title=big?"Réduire":"Agrandir";
 };
-el("cameraClose").onclick=()=>{el("camera").checked=false;el("camera").dispatchEvent(new Event("change"));};
+el("cameraClose").onclick=()=>setCameraEnabled(false);
 
 // Gesture takes: timestamped inputs, replayed step by step from a reset.
 const take=makeGestureTake();
@@ -1684,9 +1906,13 @@ function setSpeed(value,commit=true){
   input.value=Math.max(.25,Math.min(2,value));input.dispatchEvent(new Event("input"));
   if(commit)input.dispatchEvent(new Event("change"));
 }
+// Dragging snaps to ×0.5, ×1 and ×2; the keyboard moves freely, or ×1 would swallow every arrow press.
+let dialDragging=false;
+el("speedDial").addEventListener("pointerdown",()=>dialDragging=true);
+addEventListener("pointerup",()=>dialDragging=false);
 el("speedDial").oninput=e=>{
   let v=e.target.valueAsNumber;
-  for(const snap of [-1,0,1])if(Math.abs(v-snap)<.1){v=snap;e.target.value=snap;}
+  if(dialDragging)for(const snap of [-1,0,1])if(Math.abs(v-snap)<.1){v=snap;e.target.value=snap;}
   setSpeed(2**v,false);
 };
 el("speedDial").onchange=()=>el("speed").dispatchEvent(new Event("change"));
@@ -1913,7 +2139,8 @@ const actions={
   stepBack:()=>{if(!el("stepBack").disabled)el("stepBack").click();},
   reset:()=>restart(),
   stir:()=>el("stir").click(),
-  zen:()=>toggleZen(),
+  // H does exactly what the blue button does: no interface, full screen.
+  zen:()=>toggleZen(true),
   fullscreen:()=>toggleFullscreen(),
   capture:()=>el("capture").click(),
   copyImage:()=>{if(!el("copyImage").hidden)el("copyImage").click();},
@@ -1957,7 +2184,7 @@ const shortcuts=[
   ["r","reset","Recommencer la scène"],
   ["b","stir","Brasser le fluide"],
   ["f11","fullscreen","Plein écran"],["f","fullscreen",null],
-  ["h","zen","Mode Zen (sans interface)"],
+  ["h","zen","Plein écran sans interface (Échap pour sortir)"],
   ["mod+s","capture","Enregistrer l’image PNG"],
   ["mod+shift+c","copyImage","Copier l’image"],
   ["mod+shift+s","shareImage","Partager l’image (macOS)"],
@@ -1971,7 +2198,7 @@ const shortcuts=[
   ["m","mediaPanel","Son et caméra"],
   ["mod+shift+backspace","resetMenu","Réinitialiser…"],
   ["v","moveTool","Outil Déplacer : éléments, maquette, soleil"],
-  ["mod+z","undo","Annuler"],["mod+shift+z","redo","Rétablir"],["mod+y","redo",null],
+  ["mod+z","undo","Annuler la modification"],["mod+shift+z","redo","Rétablir la modification"],["mod+y","redo",null],
   ["delete","removeElement","Supprimer l’élément choisi, sinon le dernier posé"],["backspace","removeElement",null],
   ["a","vectors","Flèches de direction du courant"],
   ["-","slower","Ralentir le temps"],["+","faster","Accélérer le temps"],["=","faster",null],["shift++","faster",null],
@@ -2003,8 +2230,12 @@ el("shortcutList").replaceChildren(...shortcuts.filter(s=>s[2]).map(([keys,,text
   dd.textContent=text;row.append(dt,dd);return row;
 }));
 window.addEventListener("keydown",e=>{
+  // A key the canvas, a selection or a native control already used is not a shortcut too.
+  if(e.defaultPrevented)return;
   if(e.repeat && !["[","]"].includes(e.key))return;
-  if(e.target.matches?.("input:not([type=range]):not([type=checkbox]),textarea,select"))return;
+  if(e.target.matches?.("input:not([type=range]):not([type=checkbox]),textarea,select,[contenteditable]"))return;
+  if(e.target.matches?.("input[type=range]") && /^(Arrow|Home$|End$|Page)/.test(e.key))return;
+  if(e.target.matches?.("input[type=checkbox],input[type=radio]") && e.key===" ")return;
   if(e.key==="Escape"){
     cancelSun();
     if(selected){selected=null;drawMarks();}
@@ -2048,8 +2279,8 @@ el("resetEverything").onclick=()=>{
   loopExportController?.abort();
   if(recording?.recorder.state==="recording")recording.recorder.stop();
   audio.stop();autoVj.reset();syncAutoVjHud(autoVj.getState());showAudio();
-  if(camera){const camInput=document.querySelector('#camera input[type="checkbox"]');if(camInput){camInput.checked=false;camInput.dispatchEvent(new Event("change",{bubbles:true}));}}
-  solver?.setPhoto(null);el("clearPhoto").disabled=true;
+  setCameraEnabled(false);
+  solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;
   config.elements=[];config.wallStrokes=[];config.wallVersion++;selected=null;hovered=null;
   cancelSun();
   if(document.body.classList.contains("zen"))toggleZen();
@@ -2080,6 +2311,68 @@ el("surprise").onclick=()=>{
   el("looks").value=look;el("looks").dispatchEvent(new Event("change"));
   refreshColors({phase:Math.floor(Math.random()*360),curl:look==="karman"?0:4+Math.floor(Math.random()*12),film:look==="silk"?.85:0});
 };
+// Projects: the whole composition in one file (scene, look or lab, settings, elements, walls and
+// the imported photo), unlike the share link which only carries settings. The camera stream and
+// permissions are never saved. A file is validated completely before anything on screen changes.
+const projectFormat="sillage-projet";
+function projectData(){
+  return {format:projectFormat,version:1,savedAt:new Date().toISOString(),
+    name:el("sceneTitle").textContent,scene:config.scene,look:appearance||null,lab:el("experiment").value||null,
+    values:refreshColors.snapshot(),elements:config.elements,walls:config.wallStrokes,photo:projectPhoto};
+}
+function validateProject(p){
+  const finite=v=>typeof v==="number"&&Number.isFinite(v);
+  const point=v=>Array.isArray(v)&&v.length>=2&&finite(v[0])&&finite(v[1]);
+  if(!p||typeof p!=="object")return "ce n’est pas un fichier de projet.";
+  if(p.format!==projectFormat)return "ce fichier ne vient pas de Sillage.";
+  if(p.version!==1)return `version ${p.version} non prise en charge par cette version de Sillage.`;
+  if(![0,1,2,3].includes(p.scene))return "scène inconnue.";
+  if(p.look!==null&&!Object.hasOwn(looks,p.look))return `préréglage « ${p.look} » absent de cette version.`;
+  if(p.lab!==null&&!Object.hasOwn(experiments,p.lab))return `expérience « ${p.lab} » absente de cette version.`;
+  if(!p.values||typeof p.values!=="object"||Array.isArray(p.values))return "réglages illisibles.";
+  if(!Array.isArray(p.elements)||p.elements.length>maxElements)return "liste d’éléments illisible.";
+  for(const e of p.elements){
+    if(!e||!Object.hasOwn(elementLabels,e.kind)||!point(e.pos)||!point(e.axis)||!Array.isArray(e.tint)||!finite(e.radius))return "un élément est incomplet.";
+  }
+  if(!Array.isArray(p.walls))return "murs illisibles.";
+  if(p.photo!==null&&p.photo!==undefined&&!(typeof p.photo==="string"&&p.photo.startsWith("data:image/")))return "image jointe illisible.";
+  return null;
+}
+async function applyProject(p){
+  // Decode the photo first: a broken image must not leave a half-applied project.
+  let bitmap=null;
+  if(p.photo){const blob=await (await fetch(p.photo)).blob();bitmap=await createImageBitmap(blob);}
+  if(p.lab){el("experiment").value=p.lab;el("experiment").dispatchEvent(new Event("change"));}
+  else if(p.look){el("looks").value=p.look;el("looks").dispatchEvent(new Event("change"));}
+  else scenes.querySelector('[data-scene="'+p.scene+'"]').click();
+  refreshColors.restore(p.values);
+  config.elements=p.elements.map(e=>({...e,pos:[...e.pos],axis:[...e.axis],tint:[...e.tint]}));
+  config.wallStrokes=p.walls;config.wallVersion++;
+  selected=null;hovered=null;
+  if(bitmap){await keepProjectPhoto(bitmap);solver?.setPhoto(bitmap);bitmap.close();el("clearPhoto").disabled=false;}
+  else{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;}
+  restart();drawMarks();forgetEdits();
+}
+el("saveProject").onclick=async()=>{
+  el("exportMenu").hidePopover?.();
+  const data=JSON.stringify(projectData());
+  const name=(el("sceneTitle").textContent||"projet").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^\w-]+/g,"-").toLowerCase();
+  const blob=new Blob([data],{type:"application/json"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`${name}.sillage.json`;
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+};
+el("openProject").onclick=()=>{el("exportMenu").hidePopover?.();el("projectFile").click();};
+async function openProjectFile(file){
+  if(!file)return;
+  let data;
+  try{data=JSON.parse(await file.text());}catch{window.alert("Projet non ouvert : le fichier n’est pas lisible (JSON invalide). Votre travail en cours est intact.");return;}
+  const problem=validateProject(data);
+  if(problem){window.alert("Projet non ouvert : "+problem+" Votre travail en cours est intact.");return;}
+  try{await applyProject(data);}
+  catch(error){window.alert("Projet non ouvert : l’image jointe est illisible ("+error.message+"). Votre travail en cours est intact.");}
+}
+el("projectFile").onchange=e=>{openProjectFile(e.target.files[0]);e.target.value="";};
+window.__sillageProject={data:projectData,open:p=>{const problem=validateProject(p);if(problem)throw Error(problem);return applyProject(p);}};
 el("share").onclick=async()=>{
   const url=new URL(location.href);
   url.hash=new URLSearchParams({atelier:JSON.stringify({scene:config.scene,lab:el("experiment").value,values:refreshColors.snapshot()})});
@@ -2108,20 +2401,71 @@ function resizeCanvas(){
   if(scenes.matches(":popover-open"))placeScenes();
 }
 new ResizeObserver(resizeCanvas).observe(canvas);
+// Optional engines that failed to build stay inert; say so instead of showing a silent scene.
+const engineNames={swarm:["swarm","l’Essaim"],rd:["rdEnabled","la réaction-diffusion"],physarum:["physarum","le Physarum"],mpm:["mpmEnabled","la matière MPM"],petals:["petalsEnabled","les pétales"],pour:["pourEnabled","la Coulée"],rigids:["rigidsEnabled","les corps rigides"],ribbons:["ribbonsEnabled","les rubans"],waves:["wavesEnabled","les ondes"],lightning:["lightningEnabled","les arcs électriques"]};
+// Shown when even three steps per image cannot keep the tunnel in real time.
+function syncTunnelBehind(){
+  const on=tunnelBehindShown?tunnelBehind>.3:tunnelBehind>.6;
+  if(on===tunnelBehindShown)return;
+  tunnelBehindShown=on;
+  el("aeroBehind").hidden=!on;
+}
+function syncEngineNotice(){
+  const notice=el("engineNotice");if(!notice||!solver?.unavailable)return;
+  const missing=solver.unavailable();
+  const names=Object.entries(engineNames).filter(([engine,[flag]])=>missing[engine]&&config[flag]).map(([,[,label]])=>label);
+  notice.hidden=!names.length;
+  if(names.length)notice.textContent="Indisponible sur ce navigateur : "+names.join(", ")+". Le reste de la scène fonctionne.";
+}
 function failure(message){
-  failed=true;el("failure").hidden=false;el("failure").textContent=message;
-  el("state").textContent="INDISPONIBLE";el("fps").textContent="— IPS";
-  document.querySelectorAll("button:not(#creditsButton, #credits button),input,select").forEach(control=>control.disabled=true);
+  if(failed)return;
+  failed=true;
+  const box=el("failure"),lost=/^Périphérique graphique perdu/.test(message),noGpu=/^(WebGPU est indisponible|Aucun adaptateur)/.test(message);
+  box.replaceChildren();
+  const title=document.createElement("b");
+  title.textContent=lost?"La carte graphique a interrompu Sillage.":noGpu?"Ce navigateur ne peut pas lancer la simulation.":"Le moteur de simulation s’est arrêté.";
+  const help=document.createElement("p");
+  help.textContent=lost?"Cela arrive après une veille, un changement d’écran ou une surcharge du pilote. Recharger relance l’atelier ; vos réglages sont conservés."
+    :noGpu?"Sillage a besoin de WebGPU : utilisez une version récente de Chrome, Edge ou Safari, et vérifiez que l’accélération matérielle est activée."
+    :"Recharger relance l’atelier avec vos réglages. Si l’erreur revient, copiez le diagnostic pour le signaler.";
+  const details=document.createElement("details");
+  const summary=document.createElement("summary");summary.textContent="Détails techniques";
+  const pre=document.createElement("pre");pre.textContent=message;
+  details.append(summary,pre);
+  const actions=document.createElement("div");actions.className="failure-actions";
+  const retry=document.createElement("button");retry.className="glass";retry.textContent="Réessayer";retry.onclick=()=>location.reload();
+  const copy=document.createElement("button");copy.className="glass";copy.textContent="Copier le diagnostic";
+  copy.onclick=async()=>{
+    const report=["Sillage · diagnostic",new Date().toISOString(),navigator.userAgent,"GPU : "+(solver?.adapter??"inconnu"),"Scène : "+el("sceneTitle").textContent,"",message].join("\n");
+    try{await navigator.clipboard.writeText(report);copy.textContent="Copié";}catch{pre.textContent=report;details.open=true;copy.textContent="Sélectionnez le texte ci-dessus";}
+  };
+  actions.append(retry,copy);
+  box.append(title,help,details,actions);box.hidden=false;
+  document.body.classList.add("engine-failed");
+  el("state").textContent="INDISPONIBLE";el("fps").textContent="Arrêt";
+  document.querySelectorAll("button:not(#creditsButton, #credits button, #failure button),input,select").forEach(control=>control.disabled=true);
   window.nsh?.postMessage("Erreur WebGPU");
 }
 let lastEditCheck=0;
 async function tick(now){
   if(failed)return;
   try{
-    if(now-lastEditCheck>280){lastEditCheck=now;commitEdit();}
-    if(experiment&&!secondarySolver)secondarySolver=await makeSolver(secondary,failure);
+    // Edits are serialised only after something may have changed (marks redrawn, walls painted,
+    // a gesture in progress): an idle studio does no JSON work at all.
+    if(config.wallVersion!==editWallVersion){editWallVersion=config.wallVersion;editHint=true;}
+    if((editHint||edits.pending!==null) && now-lastEditCheck>280){
+      lastEditCheck=now;
+      editHint=activePointer!==null||wallPointer!==null||!!dragging||!!placing;
+      commitEdit();
+    }
+    if(experiment&&!secondarySolver){
+      const started=performance.now();
+      secondarySolver=await makeSolver(secondary,failure);
+      secondaryOpenMs=performance.now()-started;
+    }
     if(!paused||dirty||reset||take.playing){
-      let dt=reset?0:stepOnce?1/60:paused?0:Math.min((now-(previous||now-16.67))/1000,1/30)*config.speed;
+      const elapsed=(now-(previous||now-16.67))/1000;
+      let dt=reset?0:stepOnce?1/60:paused?0:Math.min(elapsed,1/30)*config.speed;
       config.singleStep=stepOnce;
       config.drawing=pulse||activePointer!==null||!!stirring||wanderActive();
       if(now-lastInput>70){config.brush[2]=0;config.brush[3]=0;}
@@ -2189,21 +2533,38 @@ async function tick(now){
         // diffuses a little at every step, so at 165 Hz the effective Reynolds
         // number drops and the von Kármán street dies out; a fixed step keeps
         // the measured coefficients independent of the display rate.
+        // On a slow display (30 Hz, 45 Hz…) the tunnel catches up with up to
+        // three silent steps per image, so the flow keeps real time; past that
+        // it slows down rather than piling up work.
+        let steps=1;
         if(live.tunnel&&live.obstacle!=="none"&&!take.playing&&dt>0){
-          tunnelLag=Math.min(tunnelLag+dt,3/60);
-          if(tunnelLag>=1/60-1e-4){tunnelLag=Math.max(0,tunnelLag-1/60);dt=1/60;}else dt=0;
-        }else tunnelLag=0;
-        // Keeps the state before simulated steps for the step-back button:
-        // every step taken by hand, otherwise one every 1/30 s.
-        if(dt>0 && !reset && !take.playing && (stepOnce || simClock-lastSnapshot>=1/30-1e-6)){
-          if(solver.snapshot({simClock,waveClock}))lastSnapshot=simClock;
-        }
-        solver.frame(live,dt,reset);
-        simClock+=dt;
-        // Loads at 15 Hz: enough for a wake that sheds about once a second.
-        if(dt>0 && aeroWanted() && ++aeroTick%4===0){
-          const t=simClock;
-          solver.aero()?.then(result=>updateAero(result,t));
+          // The tunnel owes the full elapsed time, not the 1/30 s cap of other scenes.
+          const owed=tunnelLag+(stepOnce?1/60:Math.min(elapsed,.25)*config.speed);
+          tunnelLag=Math.min(owed,4/60);
+          steps=Math.min(3,Math.floor((tunnelLag+1e-4)*60));
+          tunnelLag=Math.max(0,tunnelLag-steps/60);
+          dt=steps?1/60:0;
+          // Time dropped by the cap is time the tunnel could not simulate.
+          tunnelBehind=tunnelBehind*.95+(owed>4/60+1e-4?.05:0);
+          if(!steps)steps=1;
+        }else{tunnelLag=0;tunnelBehind=0;}
+        syncTunnelBehind();
+        for(let i=0;i<steps;i++){
+          const last=i===steps-1;
+          // Keeps the state before simulated steps for the step-back button:
+          // every step taken by hand, otherwise one every 1/30 s.
+          if(dt>0 && !reset && !take.playing && !historyBlocker() && (stepOnce || simClock-lastSnapshot>=1/30-1e-6)){
+            if(solver.snapshot({simClock,waveClock}))lastSnapshot=simClock;
+          }
+          // Brush strokes and touches belong to the image, not to each step.
+          solver.frame(last?live:{...live,drawing:false,contacts:[]},dt,reset,{render:last});
+          reset=false;
+          simClock+=dt;
+          // Loads at 15 Hz: enough for a wake that sheds about once a second.
+          if(dt>0 && aeroWanted() && ++aeroTick%4===0){
+            const t=simClock;
+            solver.aero()?.then(result=>updateAero(result,t));
+          }
         }
       }
       syncOrb();
@@ -2236,9 +2597,12 @@ async function tick(now){
       el("perfFps").textContent=paused?"pause":String(Math.round(frames*1000/(now-windowStart)));
       const gpu=solver.getGpuTiming?.();
       if(gpu?.supported && gpu.samples>0){
-        el("qualityGpu").textContent=`${gpu.totalMs.toFixed(2)} ms / ${gpu.pressureMs.toFixed(2)} ms`;
-        el("perfGpu").textContent=`${gpu.totalMs.toFixed(2)} ms`;
-      }else if(!gpu?.supported)el("perfGpu").textContent="non mesuré";
+        el("qualityGpu").textContent=`${gpu.simMs.toFixed(2)} · ${gpu.pressureMs.toFixed(2)} · ${gpu.renderMs.toFixed(2)} · ${gpu.postMs.toFixed(2)} ms`;
+        el("perfGpu").textContent=`${gpu.frameMs.toFixed(2)} ms`;
+      }else if(!gpu?.supported){el("perfGpu").textContent="non mesuré";el("qualityGpu").textContent="non mesuré";}
+      // History copies are GPU work the timer does not see: report their memory beside it.
+      const historyMiB=(solver.historyBytes?.()??0)/2**20;
+      el("perfHistory").textContent=historyMiB?`${historyMiB.toLocaleString("fr-FR",{maximumFractionDigits:0})} Mio`:"aucune";
       if(take.playing||take.recording)showTake();
       syncStepBack();
       renderAero();
@@ -2250,10 +2614,12 @@ async function tick(now){
 }
 try{
   solver=await makeSolver(canvas,failure);
+  window.__sillage={get solver(){return solver;},get config(){return config;},get simClock(){return simClock;},get secondary(){return {alive:!!secondarySolver,openMs:secondaryOpenMs};}};
   document.querySelector(".engine").title=solver.adapter;el("perfAdapter").textContent=solver.adapter;
   bridge.setGpuCapabilities(solver.gpuInfo);
   el("hdrNote").textContent=solver.hdrCapable()?"Écran HDR détecté : les hautes lumières dépassent le blanc SDR.":"Aucun écran HDR détecté : la sortie reste identique en SDR.";
   showTake();drawMarks();
+  syncEngineNotice();
   showState();windowStart=performance.now();requestAnimationFrame(tick);
 }catch(e){failure(e.message);}
 
