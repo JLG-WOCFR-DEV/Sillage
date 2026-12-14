@@ -1,18 +1,20 @@
 // 2D Free-Surface MLS-MPM Physics Engine (Hu et al. 2018) in pure WGSL WebGPU.
-// Supports 4 unified constitutive models:
+// Supports 6 unified constitutive & multiphase models:
 //   0 = Eau libre (Tait EOS + shear viscosity + 2.5D free-surface liquid shading & foam)
 //   1 = Gelée élastique (Corotated / Neo-Hookean elasticity via exact 2x2 analytic SVD)
 //   2 = Sable granulaire (Drucker-Prager plasticity, Klar et al. 2016, phi = 30 deg)
 //   3 = Neige / Mousse (Stomakhin et al. 2013 singular-value clamping + exp hardening)
+//   4 = Barrage bicolore (Two-phase Dam Break, sharp direct particle rendering, up to 500k)
+//   5 = Rayleigh-Taylor (Multi-density two-fluid instability, sharp plumes, up to 500k)
 // Strictly lazy-allocated: zero GPU memory and zero dispatches when !config.mpmEnabled.
 
-export const maxMpmParticles = 131072;
+export const maxMpmParticles = 524288;
 
 const SPLAT_W = 320;
 const SPLAT_H = 200;
 
 const QUALITY_TIERS = {
-  eco: { gridW: 160, gridH: 100, defaultCount: 32768, maxCount: 32768, substeps: 4 },
+  eco: { gridW: 160, gridH: 100, defaultCount: 32768, maxCount: 65536, substeps: 4 },
   standard: { gridW: 256, gridH: 160, defaultCount: 65536, maxCount: maxMpmParticles, substeps: 6 },
   ultra: { gridW: 320, gridH: 200, defaultCount: 131072, maxCount: maxMpmParticles, substeps: 6 }
 };
@@ -250,6 +252,9 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
   var pos = vec2f(0.8, 0.5);
   var vel = vec2f(0.0, 0.0);
   var hue = fract(u3 * 0.65 + 0.15);
+  var mVal = 1.0;
+  var jInit = 1.0;
+  let visTop = clamp(cfg.dropBox.w, 0.0, 0.55);
 
   if (matId == 0u) {
     // Eau libre: dramatic dam-break reservoir on the left + suspended splash wave on right.
@@ -281,7 +286,7 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
     pos = vec2f(0.52 + u1 * 0.56, 0.14 + u2 * 0.44);
     vel = vec2f(0.0, 0.04);
     hue = fract(u2 * 0.4 + u3 * 0.6);
-  } else {
+  } else if (matId == 3u) {
     // Neige / Mousse: two colliding powdery snowballs that compact and fracture.
     let halfN = total / 2u;
     let ang = u1 * 6.2831853;
@@ -295,11 +300,78 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
       vel = vec2f(-0.42, 0.06);
       hue = fract(0.60 + u3 * 0.25);
     }
+  } else if (matId == 4u) {
+    // Barrage bicolore (Dam Break): stratified lattice of two adjacent columns (gold + silver).
+    // Even/odd interleaving ensures unbiased draw order along thin filaments.
+    let isPhaseB = (i & 1u) == 1u;
+    let phaseTotal = select((total + 1u) / 2u, total / 2u, isPhaseB);
+    let localK = i / 2u;
+    let yMin = visTop + (1.0 - visTop) * 0.24;
+    let yMax = 1.0 - 2.3 * dx;
+    let hCol = max(yMax - yMin, 0.1);
+    let xMin = select(2.3 * dx, 0.43, isPhaseB);
+    let xMax = select(0.43, 0.86, isPhaseB);
+    let wCol = max(xMax - xMin, 0.05);
+    let cols = max(1u, u32(round(sqrt(f32(phaseTotal) * (wCol / hCol)))));
+    let rows = max(1u, (phaseTotal + cols - 1u) / cols);
+    let cIdx = localK % cols;
+    let rIdx = min(localK / cols, rows - 1u);
+    let uLat = (f32(cIdx) + 0.5 + (u1 - 0.5) * 0.22) / f32(cols);
+    let vLat = (f32(rIdx) + 0.5 + (u2 - 0.5) * 0.22) / f32(rows);
+    pos = vec2f(mix(xMin, xMax, clamp(uLat, 0.0, 1.0)), mix(yMin, yMax, clamp(vLat, 0.0, 1.0)));
+    vel = vec2f(0.0, 0.0);
+    mVal = 1.0;
+    hue = select(0.15, 0.85, isPhaseB);
+    // Hydrostatic pre-compression via inverse Tait EOS eliminates frame-0 vertical bounce.
+    let depth = max(0.0, pos.y - yMin);
+    let bulkRef = max(min(1.05 * clamp(cfg.physCfg.z, 0.25, 3.0), cfg.optCfg.w / 7.0), 0.15);
+    let pHydro = abs(cfg.physCfg.y) * depth;
+    jInit = clamp(pow(1.0 + pHydro / bulkRef, -1.0 / 7.0), 0.80, 1.0);
+  } else {
+    // Rayleigh-Taylor (Bifluide multi-densité): heavy silver layer over light gold layer.
+    // Top/bottom interleaving balances draw order across mushroom interfaces.
+    let halfN = total / 2u;
+    let k = select(i / 2u, min(halfN + i / 2u, total - 1u), (i & 1u) == 1u);
+    let xMin = 2.3 * dx;
+    let xMax = 1.6 - 2.3 * dx;
+    let yMin = visTop + (1.0 - visTop) * 0.18;
+    let yMax = 1.0 - 2.3 * dx;
+    let wTank = max(xMax - xMin, 0.1);
+    let hTank = max(yMax - yMin, 0.1);
+    let cols = max(1u, u32(round(sqrt(f32(total) * (wTank / hTank)))));
+    let rows = max(1u, (total + cols - 1u) / cols);
+    let cIdx = k % cols;
+    let rIdx = min(k / cols, rows - 1u);
+    let uLat = (f32(cIdx) + 0.5 + (u1 - 0.5) * 0.20) / f32(cols);
+    let vLat = (f32(rIdx) + 0.5 + (u2 - 0.5) * 0.20) / f32(rows);
+    pos = vec2f(mix(xMin, xMax, clamp(uLat, 0.0, 1.0)), mix(yMin, yMax, clamp(vLat, 0.0, 1.0)));
+    vel = vec2f(0.0, 0.0);
+
+    // Multi-harmonic perturbed interface triggers graceful multi-plume Rayleigh-Taylor mushrooms.
+    let xn = clamp((pos.x - xMin) / wTank, 0.0, 1.0);
+    let amp = hTank * 0.028;
+    let yBase = mix(yMin, yMax, 0.50);
+    let yInt = yBase
+      + amp * sin(xn * 6.2831853 * 5.0 + 0.35)
+      + amp * 0.48 * cos(xn * 6.2831853 * 7.0 - 0.75)
+      + amp * 0.25 * sin(xn * 6.2831853 * 3.0 + 1.10);
+    let isHeavy = pos.y < yInt;
+    mVal = select(1.0, 1.48, isHeavy);
+    hue = select(0.15, 0.85, isHeavy);
+
+    // Exact two-layer hydrostatic pre-compression keeps the top surface dead flat at t=0.
+    let gAbs = abs(cfg.physCfg.y);
+    let bulkRef = max(min(1.05 * clamp(cfg.physCfg.z, 0.25, 3.0), cfg.optCfg.w / 7.0), 0.15);
+    let pHydro = select(
+      1.48 * gAbs * max(0.0, yInt - yMin) + 1.0 * gAbs * max(0.0, pos.y - yInt),
+      1.48 * gAbs * max(0.0, pos.y - yMin),
+      isHeavy
+    );
+    jInit = clamp(pow(1.0 + pHydro / bulkRef, -1.0 / 7.0), 0.82, 1.0);
   }
 
   // Keep initial spawn cleanly inside the visible vertical band on ultrawide monitors.
-  let visTop = clamp(cfg.dropBox.w, 0.0, 0.55);
-  if (visTop > 0.01) {
+  if (matId < 4u && visTop > 0.01) {
     pos.y = visTop + 0.05 + pos.y * (1.0 - visTop - 0.08);
   }
   pos = findClearSpawn(pos, seed + 911u, dx);
@@ -309,12 +381,12 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
   p.vel = vel;
   p.c0 = vec2f(0.0);
   p.c1 = vec2f(0.0);
-  p.f0 = vec2f(1.0, 0.0);
+  p.f0 = vec2f(jInit, 0.0);
   p.f1 = vec2f(0.0, 1.0);
-  p.jp = select(1.0, 0.0, matId == 0u);
+  p.jp = select(1.0, 0.0, matId == 0u || matId >= 4u);
   p.matKind = f32(matId);
   p.huePhase = hue;
-  p.mass = 1.0;
+  p.mass = mVal;
   particlesRW[i] = p;
 }
 
@@ -355,6 +427,7 @@ fn dropParticles(@builtin(global_invocation_id) id: vec3u) {
   let spreadX = (u1 - 0.5) * select(0.18, 0.36, matId == 0u);
   let dropVel = vec2f(spreadX, 0.32 * gSign);
 
+  let isAltDrop = (u32(cfg.dropBox.z) & 1u) == 1u;
   var p: MpmParticle;
   p.pos = pos;
   p.vel = dropVel;
@@ -362,10 +435,10 @@ fn dropParticles(@builtin(global_invocation_id) id: vec3u) {
   p.c1 = vec2f(0.0);
   p.f0 = vec2f(1.0, 0.0);
   p.f1 = vec2f(0.0, 1.0);
-  p.jp = select(1.0, 0.35, matId == 0u);
+  p.jp = select(1.0, select(0.0, 0.35, matId == 0u), matId == 0u || matId >= 4u);
   p.matKind = f32(matId);
-  p.huePhase = fract(u3 * 0.7 + cfg.boundsCfg.w);
-  p.mass = 1.0;
+  p.huePhase = select(fract(u3 * 0.7 + cfg.boundsCfg.w), select(0.15, 0.85, isAltDrop), matId >= 4u);
+  p.mass = select(1.0, select(1.0, 1.48, isAltDrop), matId == 5u);
   particlesRW[idx] = p;
 }
 
@@ -404,21 +477,24 @@ fn p2g(@builtin(global_invocation_id) id: vec3u) {
   let c0 = clamp(finiteVec2(p.c0, vec2f(0.0)), vec2f(-80.0), vec2f(80.0));
   let c1 = clamp(finiteVec2(p.c1, vec2f(0.0)), vec2f(-80.0), vec2f(80.0));
   let mass = clamp(finiteF32(p.mass, 1.0), 0.1, 4.0);
-  let vol0 = mass; // rho0 = 1.0 => V_p^0 = m_p / rho0
+  // Multi-density bifluid keeps identical reference volume V_p^0 = 1.0 so rho_p = mass / vol0 drives buoyancy.
+  let vol0 = select(mass, 1.0, matId >= 4u);
 
   // Compute Kirchhoff stress tau = J * sigma = P * transpose(F), stored by columns (tau0, tau1).
   var tau0 = vec2f(0.0);
   var tau1 = vec2f(0.0);
 
-  if (matId == 0u) {
-    // 0: Eau libre — crisp low-viscosity incompressible Tait EOS water (zero syrupy drag!).
-    let jVal = clamp(finiteF32(p.f0.x, 1.0), 0.52, 1.55);
-    let bulkK = min(0.72 * stiffness, c2Cap / 4.2);
+  if (matId == 0u || matId >= 4u) {
+    // 0 / 4 / 5: Free-surface & multi-density Tait EOS liquid.
+    let isBi = matId >= 4u;
+    let jVal = clamp(finiteF32(p.f0.x, 1.0), select(0.52, 0.58, isBi), select(1.55, 1.45, isBi));
+    let bulkK = select(min(0.72 * stiffness, c2Cap / 4.2), min(1.05 * stiffness, c2Cap / 7.0), isBi);
     let invJ7 = pow(jVal, -7.0);
-    // Zero negative cohesion so splashes and droplets separate crisply in mid-air!
-    let press = clamp(bulkK * (invJ7 - 1.0), 0.0, 4.4);
-    // Ultra-low physical water shear viscosity (9x lighter than gel).
-    let viscMu = 0.00008 * (dx / 0.00625);
+    // Zero negative cohesion so splashes and droplets separate crisply in mid-air.
+    let press = clamp(bulkK * (invJ7 - 1.0), 0.0, 5.0);
+    // Low physical shear viscosity keeps Dam Break roll-ups crisp and RT mushroom stems cohesive.
+    let biVisc = select(0.000032, 0.000095, matId == 5u) * (dx / 0.0045);
+    let viscMu = select(0.00008 * (dx / 0.00625), biVisc, isBi);
     let sym00 = 2.0 * c0.x;
     let sym11 = 2.0 * c1.y;
     let sym01 = c0.y + c1.x;
@@ -658,8 +734,8 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
     vel += (windV - vel) * dragAlpha;
   }
 
-  // Wall friction coefficient per material (near-zero free-slip for crisp water).
-  var muWall = 0.003;
+  // Wall friction coefficient per material (near-zero free-slip for crisp water & bifluid).
+  var muWall = select(0.003, 0.001, matId >= 4u);
   if (matId == 1u) {
     muWall = 0.35;
   } else if (matId == 2u) {
@@ -733,7 +809,7 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
-  let maxGridV = select(4.5, 6.8, matId == 0u);
+  let maxGridV = select(4.5, 6.8, matId == 0u || matId >= 4u);
   vel = clamp(finiteVec2(vel, vec2f(0.0)), vec2f(-maxGridV), vec2f(maxGridV));
   gridVelRW[nodeIdx] = vec4f(vel, mass, 0.0);
 }
@@ -791,25 +867,34 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
-  // Near-zero ambient damping for water so waves and splashes stay snappy and lively.
-  let dampF = select(0.9994, 0.99992, matId == 0u);
-  let maxPartV = select(4.5, 6.8, matId == 0u);
+  // Near-zero ambient damping for fluid modes so waves, splashes & plumes stay lively.
+  let isFluid = matId == 0u || matId >= 4u;
+  let dampF = select(0.9994, select(0.99992, 0.99997, matId >= 4u), isFluid);
+  let maxPartV = select(4.5, 6.8, isFluid);
   newVel = clamp(finiteVec2(newVel, vec2f(0.0)) * dampF, vec2f(-maxPartV), vec2f(maxPartV));
   newC0 = clamp(finiteVec2(newC0, vec2f(0.0)), vec2f(-90.0), vec2f(90.0));
   newC1 = clamp(finiteVec2(newC1, vec2f(0.0)), vec2f(-90.0), vec2f(90.0));
 
   // Update deformation gradient F & plasticity projection.
-  if (matId == 0u) {
+  if (isFluid) {
     let trC = newC0.x + newC1.y;
-    let jNext = clamp(finiteF32(p.f0.x, 1.0) * (1.0 + dtSub * trC), 0.55, 1.5);
+    let jMin = select(0.55, 0.58, matId >= 4u);
+    let jMax = select(1.50, 1.45, matId >= 4u);
+    let jNext = clamp(finiteF32(p.f0.x, 1.0) * (1.0 + dtSub * trC), jMin, jMax);
     p.f0 = vec2f(jNext, 0.0);
     p.f1 = vec2f(0.0, 1.0);
-    // Track aerated splash foam memory in jp.
-    let spd = length(newVel);
-    let shear = length(newC0) + length(newC1);
-    let foamPulse = smoothstep(0.45, 1.55, spd) + 0.45 * smoothstep(7.0, 28.0, shear);
-    let prevFoam = clamp(finiteF32(p.jp, 0.0), 0.0, 1.5);
-    p.jp = clamp(mix(prevFoam * exp(-dtSub * 2.4), max(prevFoam, foamPulse), 0.25), 0.0, 1.5);
+    if (matId == 0u) {
+      // Track aerated splash foam memory in jp.
+      let spd = length(newVel);
+      let shear = length(newC0) + length(newC1);
+      let foamPulse = smoothstep(0.45, 1.55, spd) + 0.45 * smoothstep(7.0, 28.0, shear);
+      let prevFoam = clamp(finiteF32(p.jp, 0.0), 0.0, 1.5);
+      p.jp = clamp(mix(prevFoam * exp(-dtSub * 2.4), max(prevFoam, foamPulse), 0.25), 0.0, 1.5);
+    } else {
+      // Subtle flow-depth cue (compression + speed) for razor-sharp bifluid internal contrast.
+      let cue = clamp((1.0 - jNext) * 4.0 + length(newVel) * 0.16, -0.20, 0.55);
+      p.jp = mix(clamp(finiteF32(p.jp, 0.0), -0.25, 0.60), cue, 0.22);
+    }
   } else {
     let m0 = vec2f(1.0 + dtSub * newC0.x, dtSub * newC0.y);
     let m1 = vec2f(dtSub * newC1.x, 1.0 + dtSub * newC1.y);
@@ -1340,6 +1425,67 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
   let alpha = smoothstep(1.0, edgeSoft, sqrt(r2)) * g.baseColor.a;
   return vec4f(max(rgb, vec3f(0.0)), alpha);
 }
+
+// Ultra-fast direct particle pipeline for two-phase Dam Break (4) & Rayleigh-Taylor (5).
+// Zero texture fetches: keeps 500k particles crisp, sharp and fast.
+struct BifluidVert {
+  @builtin(position) pos: vec4f,
+  @location(0) localUv: vec2f,
+  @location(1) tint: vec4f,
+}
+
+@vertex
+fn vertBifluid(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u32) -> BifluidVert {
+  let p = particlesRO[iIdx];
+  let corners = array<vec2f, 6>(
+    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
+    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0)
+  );
+  let corner = corners[vIdx % 6u];
+
+  let uv = clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(1.0));
+  let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
+  let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
+  let shift = vec2f(0.0, (1.0 - scale.y) * 0.5);
+
+  let radPx = max(cfg.renderCfg.z, 1.05);
+  let px = uv + (corner * radPx) * scale / max(cfg.viewCfg.xy, vec2f(1.0));
+  let ndc = (px - 0.5 - shift) * vec2f(2.0, -2.0) / scale;
+
+  let matId = u32(cfg.physCfg.x + 0.5);
+  let isPhaseB = p.huePhase > 0.5;
+  let cue = clamp(finiteF32(p.jp, 0.0), -0.20, 0.55);
+  let spd = clamp(length(p.vel) * 0.42, 0.0, 1.0);
+
+  // Iconic vibrant golden-yellow vs luminous silver-slate in linear HDR space (AgX-friendly).
+  let goldBase = vec3f(1.06, 0.62, 0.004) * (0.90 + 0.22 * cue + 0.14 * spd);
+  let slateLow = select(vec3f(0.32, 0.35, 0.42), vec3f(0.26, 0.29, 0.35), matId == 5u);
+  let slateHigh = select(vec3f(0.84, 0.87, 0.92), vec3f(0.38, 0.41, 0.48), matId == 5u);
+  let slateBase = mix(slateLow, slateHigh, clamp(0.28 + 0.72 * cue + 0.50 * spd, 0.0, 1.0));
+
+  let palA = samplePalette(0.62 + cfg.boundsCfg.w);
+  let palB = samplePalette(0.28 + cfg.boundsCfg.w);
+  var rgb = select(mix(goldBase, palA * 0.95, 0.14), mix(slateBase, palB * 0.85, 0.12), isPhaseB);
+
+  let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+  rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
+
+  return BifluidVert(
+    vec4f(ndc, 0.0, 1.0),
+    corner,
+    vec4f(max(rgb, vec3f(0.0)), clamp(cfg.optCfg.z, 0.0, 1.0))
+  );
+}
+
+@fragment
+fn fragBifluid(b: BifluidVert) -> @location(0) vec4f {
+  let r2 = dot(b.localUv, b.localUv);
+  if (r2 > 1.0) {
+    discard;
+  }
+  let alpha = smoothstep(1.0, 0.58, sqrt(r2)) * b.tint.a;
+  return vec4f(b.tint.rgb, alpha);
+}
 `;
 
 export async function makeMpm(device, format) {
@@ -1371,7 +1517,8 @@ export async function makeMpm(device, format) {
     blurHPipe,
     blurVPipe,
     waterPipe,
-    grainsPipe
+    grainsPipe,
+    bifluidPipe
   ] = await Promise.all([
     device.createComputePipelineAsync({ label: "mpmSeed", layout: "auto", compute: { module: shader, entryPoint: "seedParticles" } }),
     device.createComputePipelineAsync({ label: "mpmDrop", layout: "auto", compute: { module: shader, entryPoint: "dropParticles" } }),
@@ -1395,6 +1542,12 @@ export async function makeMpm(device, format) {
       layout: "auto",
       vertex: { module: shader, entryPoint: "vertGrain" },
       fragment: { module: shader, entryPoint: "fragGrain", targets: [{ format, blend }] }
+    }),
+    device.createRenderPipelineAsync({
+      label: "mpmDrawBifluid",
+      layout: "auto",
+      vertex: { module: shader, entryPoint: "vertBifluid" },
+      fragment: { module: shader, entryPoint: "fragBifluid", targets: [{ format, blend }] }
     })
   ]);
 
@@ -1428,6 +1581,7 @@ export async function makeMpm(device, format) {
   let blurHGroup = null;
   let blurVGroup = null;
   let grainsGroup = null;
+  let bifluidGroup = null;
 
   let seedGroup = null;
   let dropGroup = null;
@@ -1521,7 +1675,10 @@ export async function makeMpm(device, format) {
     if (particlesBuf && requestedCount <= particleCapacity) {
       return false;
     }
-    const nextCap = requestedCount > 65536 ? maxMpmParticles : 65536;
+    const nextCap = requestedCount > 262144 ? maxMpmParticles
+      : requestedCount > 131072 ? 262144
+      : requestedCount > 65536 ? 131072
+      : 65536;
     particlesBuf = device.createBuffer({
       label: "mpmParticles",
       size: nextCap * 64,
@@ -1537,6 +1694,7 @@ export async function makeMpm(device, format) {
     g2pGroup = null;
     splatGroup = null;
     grainsGroup = null;
+    bifluidGroup = null;
     return true;
   }
 
@@ -1661,6 +1819,15 @@ export async function makeMpm(device, format) {
         ]
       });
     }
+    if (!bifluidGroup) {
+      bifluidGroup = device.createBindGroup({
+        layout: bifluidPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 2, resource: { buffer: particlesBuf } }
+        ]
+      });
+    }
 
     let updateGridGroup = updateGridGroups.get(velocityView);
     if (!updateGridGroup) {
@@ -1697,27 +1864,45 @@ export async function makeMpm(device, format) {
     const tier = QUALITY_TIERS[config.quality] ?? QUALITY_TIERS.standard;
     const requested = Math.floor(config.mpmCount ?? tier.defaultCount);
     const count = Math.min(tier.maxCount, maxMpmParticles, Math.max(1024, requested));
-    const matId = Math.max(0, Math.min(3, Math.floor(config.mpmMaterial ?? 0)));
+    const matId = Math.max(0, Math.min(5, Math.floor(config.mpmMaterial ?? 0)));
+    const isBi = matId >= 4;
+
+    let targetW = tier.gridW;
+    let targetH = tier.gridH;
+    if (isBi) {
+      if (config.quality === "eco") {
+        targetW = 192; targetH = 120;
+      } else if (config.quality === "ultra") {
+        targetW = count >= 262144 ? 384 : 320;
+        targetH = count >= 262144 ? 240 : 200;
+      } else {
+        targetW = count >= 262144 ? 352 : 288;
+        targetH = count >= 262144 ? 220 : 180;
+      }
+    }
 
     ensureBaseResources();
     ensureParticleBuffer(count);
-    ensureGridBuffers(tier.gridW, tier.gridH);
+    ensureGridBuffers(targetW, targetH);
 
     const strokeBuf = strokesBuffer?.buffer ?? strokesBuffer ?? emptyStrokesBuf;
     const updateGridGroup = ensureBindGroups(velocityView, solidView, strokeBuf);
 
     const matChanged = matId !== currentMatId && initializedCount > 0;
+    const countChangedBi = isBi && count !== activeCount && initializedCount > 0;
     currentMatId = matId;
     activeCount = count;
     enabled = true;
 
-    const needsFullSeed = !!reset || initializedCount === 0 || matChanged;
+    const needsFullSeed = !!reset || initializedCount === 0 || matChanged || countChangedBi;
     const initFrom = needsFullSeed ? 0 : initializedCount;
     const needsSeedDispatch = needsFullSeed || count > initializedCount;
 
     const dtClamped = Math.min(Math.max(dt || 0, 0), 1 / 60);
-    // Water runs 2 extra substeps for crisp, snappy pressure wave speed & energetic splashes.
-    const substeps = matId === 0 ? tier.substeps + 2 : tier.substeps;
+    // Water runs 2 extra substeps; high-resolution bifluid uses 8..12 substeps for crisp CFL stability.
+    const substeps = isBi
+      ? (config.quality === "eco" ? 8 : config.quality === "ultra" ? 12 : 10)
+      : (matId === 0 ? tier.substeps + 2 : tier.substeps);
     const dtSub = dtClamped / substeps;
     const dx = 1.0 / gridH;
     const invDx = gridH;
@@ -1725,14 +1910,17 @@ export async function makeMpm(device, format) {
     const refDtSub = Math.max(dtSub, (1 / 60) / substeps);
     const c2Cap = 0.44 * (dx / refDtSub) * (dx / refDtSub);
 
-    const gravityY = (config.mpmGravity ?? 1.0) * (matId === 0 ? 3.2 : 2.1);
+    const gravityScale = matId === 0 ? 3.2 : matId === 4 ? 1.45 : matId === 5 ? 0.65 : 2.1;
+    const gravityY = (config.mpmGravity ?? 1.0) * gravityScale;
     const stiffness = config.mpmStiffness ?? 1.0;
     const safeStrokeCount = Math.min(256, Math.max(0, Math.floor(strokeCount ?? 0)));
 
     const dpr = canvas.width / (canvas.clientWidth || canvas.width || 1);
-    // Scale grain radius smoothly with DPR and particle count so Sand/Jelly/Snow stay cohesive.
+    // Scale grain radius smoothly with DPR and particle count so every density stays cohesive and sharp.
     const densityScale = Math.sqrt(65536 / count);
-    const grainRadiusPx = (config.mpmGrainSize ?? 3.6) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
+    const grainRadiusPx = isBi
+      ? Math.max(1.45, dpr * Math.min(3.1, Math.max(1.45, Math.sqrt(262144 / count) * 1.95)))
+      : (config.mpmGrainSize ?? 3.6) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
 
     let runDrop = false;
     let dropStart = 0;
@@ -1824,8 +2012,8 @@ export async function makeMpm(device, format) {
       }
     }
 
-    // Refresh 320x200 density/height map whenever physics ran or particles were seeded/dropped.
-    if (dtSub > 0 || needsSeedDispatch || runDrop) {
+    // Refresh 320x200 density/height map only for surface/grain materials (skipped for direct bifluid).
+    if (!isBi && (dtSub > 0 || needsSeedDispatch || runDrop)) {
       const clearSplatWG = Math.ceil((SPLAT_W * SPLAT_H * 4) / 256);
       const splatWGX = Math.ceil(SPLAT_W / 8);
       const splatWGY = Math.ceil(SPLAT_H / 8);
@@ -1861,6 +2049,11 @@ export async function makeMpm(device, format) {
       pass.setPipeline(waterPipe);
       pass.setBindGroup(0, waterGroup);
       pass.draw(3);
+    } else if (currentMatId >= 4) {
+      if (!bifluidGroup) return;
+      pass.setPipeline(bifluidPipe);
+      pass.setBindGroup(0, bifluidGroup);
+      pass.draw(6, activeCount);
     } else {
       if (!grainsGroup) return;
       pass.setPipeline(grainsPipe);
