@@ -121,6 +121,39 @@ C’est l’évolution que je prioriserais après la fiabilisation. Dupliquer la
 
 **Test** — À réglages identiques, les deux côtés reçoivent la même série d’entrées et avancent du même nombre de pas. Sur le même matériel, contrôler l’écart d’image avec une tolérance documentée. Désactiver ou signaler les entrées non reproductibles. Quitter sans appliquer doit conserver l’original.
 
+## 7 · Étalonner les solveurs contre une référence
+
+[PhysStudio](https://github.com/zju3dv/PhysStudio) sert ici d’étalon hors ligne. Il ne devient pas une dépendance : ni code ni ressources de ce dépôt n’entrent dans Sillage.
+
+- **Ce que c’est.** Des solveurs Warp/CUDA de publications récentes, sous licence Apache-2.0. Révision 70338d9 du 16 décembre 2026.
+- **Où il tourne.** L’environnement `physstudio-bh` est installé dans WSL2 sur le PC Windows.
+- **Pourquoi une adaptation.** Ses scènes sont en 3D et Sillage est en 2D. On compare donc des lois et des ordres de grandeur, pas des images.
+
+### 7a · Lois de comportement MPM
+
+[mpm.js](web/mpm.js) applique quatre lois :
+
+- l’eau, par l’équation de Tait ;
+- la gelée, néo-hookéenne et corotationnelle ;
+- le sable, par Drucker-Prager ;
+- la neige, par le modèle de Stomakhin, avec écrêtage θc/θs et durcissement.
+
+Les modules `snowy_gs/mpm.py`, `water_sand`, `implicit_mixture` et `magnetic_mpm` implémentent les mêmes modèles.
+
+**Test** — Extraire une table d’entrées `F` et `Jp` (compression, cisaillement, traction, cas proches de la singularité). Passer cette table dans la projection plastique WGSL, en compute WebGPU sans fenêtre, puis dans la fonction Python ou Warp correspondante, restreinte à 2×2. Comparer Σ projeté, `Jp` et la contrainte. Tolérance : relative 1e-4 en f32, sur les cas non dégénérés.
+
+### 7b · Scènes analytiques avant les scènes spectaculaires
+
+- **Effondrement d’un barrage d’eau.** Comparer la position du front au cours du temps à la courbe de Martin et Moyce. Comparer aussi à une simulation de référence de même rapport hauteur/largeur.
+- **Tas de sable.** Comparer l’angle de repos obtenu à l’angle de frottement réglé.
+- **Ferrofluide (mode 15).** Comparer l’espacement des pics à la longueur d’onde de Rosensweig, λ = 2π·√(σ/(ρg)). Utiliser `magnetic_mpm` comme référence qualitative.
+
+### 7c · Livraison
+
+Enregistrer pour chaque loi trois éléments : le script de comparaison, la révision PhysStudio et l’écart obtenu. Les ranger dans `tests/` et `.runtime/physstudio/`.
+
+Corriger uniquement les écarts qui changent le comportement visible. Ne pas viser l’exactitude au détriment du budget GPU de la §6.2 de [ROADMAP.md](ROADMAP.md).
+
 ## Livraison et garde-fous
 
 - Partir de `node serve.mjs` à la racine. Si un nouveau module web est créé, vérifier la liste des fichiers servis dans [serve.mjs](serve.mjs#L3), la distribution statique et l’intégration native.
