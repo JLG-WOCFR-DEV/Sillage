@@ -444,6 +444,8 @@ export async function makeSolver(canvas, onError) {
     const matVariant=config.mode===12?(config.schlierenSource??0):config.mode===13?(config.licTint??0):config.mode===14?(config.causticsSource??0):config.mode===15?(config.ferroPreset??0):0;
     if(config.mode===14){
       uniform.set([matVariant,config.causticIor??1.33,config.causticDispersion??.65,config.causticGain??1.2],148);
+    }else if(config.mode===4){
+      uniform.set([config.smokeShadow??1,config.smokeDensity??1,config.smokeBillows??.6,config.smokeTint??.65],148);
     }else{
       uniform.set([matVariant,config.ferroMag??1.2,config.ferroFreq??42,config.ferroRoughness??.14],148);
     }

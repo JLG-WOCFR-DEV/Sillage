@@ -31,6 +31,12 @@ const ranges={
     ["ferroFreq","Fréquence des pics",15,90,1,42,""],
     ["ferroRoughness","Rugosité",.03,.55,.01,.14,""]
   ],
+  smokeRanges:[
+    ["smokeShadow","Ombre propre",0,2,.05,1,"×"],
+    ["smokeDensity","Densité",.2,3,.05,1,"×"],
+    ["smokeBillows","Volutes fines",0,1.5,.05,.6,"×"],
+    ["smokeTint","Couleur de la palette",0,1,.05,.65,"%"]
+  ],
   combustionRanges:[
     ["combIgnition","Seuil d’ignition",.1,1.2,.02,.35,""],
     ["combBurnRate","Vitesse de combustion",.5,5,.1,2.2,""],
@@ -315,6 +321,7 @@ export function setupSettings(config,onChange,onPresetScene){
     el("causticsGroup").hidden=config.mode!==14;
     el("ferroGroup").hidden=config.mode!==15;
     el("combustionGroup").hidden=config.mode!==16;
+    el("smokeGroup").hidden=config.mode!==4;
     el("swarmControls").hidden=!config.swarm;
     el("swarmText").value=config.swarmText;
     el("swarmTextGroup").hidden=config.swarmShape!=="text";

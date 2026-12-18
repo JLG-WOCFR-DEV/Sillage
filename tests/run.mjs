@@ -402,6 +402,33 @@ scenarios.calques = async () => {
   } finally { await page.close(); }
 };
 
+scenarios.fumee = async () => {
+  const page = await launch();
+  try {
+    await page.open();
+    await page.ev(`looks.value="panache";looks.dispatchEvent(new Event("change"))`); await wait(2500);
+    const s = await state(page);
+    const c = await page.ev(`({mode:__sillage.config.mode,obstacle:__sillage.config.obstacle,sources:__sillage.config.elements.filter(e=>e.kind==="source").length,group:!smokeGroup.hidden,controls:smokeRanges.querySelectorAll("input").length})`);
+    t.check("fumée : le panache s’ouvre sans panne", !s.failed && s.scene === "Panache de fumée", s.fps);
+    t.check("fumée : vue Fumée, sphère et deux sources", c.mode === 4 && c.obstacle === "cylinder" && c.sources === 2, JSON.stringify(c));
+    t.check("fumée : réglages de fumée visibles", c.group && c.controls >= 4, `${c.controls} réglages`);
+    t.check("fumée : la toile s’anime", await frameDiffers(page));
+    // Moving the light must change the shading of a paused frame.
+    await page.ev(`pause.click()`); await wait(300);
+    const grab = async () => (await page.send("Page.captureScreenshot", { format: "jpeg", quality: 70, clip: { x: 300, y: 150, width: 600, height: 450, scale: .5 } })).data;
+    const a = await grab();
+    await page.ev(`placeSmokeLight.click()`); await wait(150);
+    await page.mouse("mousePressed", 900, 300); await page.mouse("mouseReleased", 900, 300); await wait(500);
+    const b = await grab();
+    const l = await page.ev(`({x:__sillage.config.sunX,rays:__sillage.config.raysEnabled})`);
+    t.check("fumée : la lumière se place d’un clic sans allumer les rayons", Math.abs(l.x - 900 / 1280) < .03 && !l.rays, JSON.stringify(l));
+    t.check("fumée : déplacer la lumière change l’éclairage", a !== b);
+    await page.ev(`looks.value="dust";looks.dispatchEvent(new Event("change"))`); await wait(800);
+    t.check("fumée : Poussière boréale garde son rendu d’origine", await page.ev(`__sillage.config.smokeShadow===0&&__sillage.config.smokeBillows===0`));
+    t.check("fumée : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
 scenarios.tactile = async () => {
   const page = await launch({ width: 390, height: 844, mobile: true, touch: true });
   try {

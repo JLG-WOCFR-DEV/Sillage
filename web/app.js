@@ -968,10 +968,16 @@ let sunArmed=false,sunPointer=null;
 function moveSun(e){
   const box=e.currentTarget.getBoundingClientRect();
   const fraction=n=>Math.max(0,Math.min(1,Math.round(n*100)/100));
-  refreshColors({sunX:fraction((e.clientX-box.left)/box.width),sunY:fraction((e.clientY-box.top)/box.height),raysEnabled:true});
+  const place={sunX:fraction((e.clientX-box.left)/box.width),sunY:fraction((e.clientY-box.top)/box.height)};
+  const smokeLight=sunArmed==="smoke"||(!sunArmed&&config.mode===4&&!config.raysEnabled&&!config.swarm);
+  refreshColors(smokeLight?place:{...place,raysEnabled:true});
 }
 function cancelSun(){sunArmed=false;sunPointer=null;document.body.classList.remove("placing-sun");}
-el("placeSun").onclick=()=>{sunArmed=true;showSettings(false);document.body.classList.add("placing-sun");canvas.focus();};
+function armSun(kind){sunArmed=kind;showSettings(false);document.body.classList.add("placing-sun");canvas.focus();}
+el("placeSun").onclick=()=>armSun("rays");
+el("placeSmokeLight").onclick=()=>armSun("smoke");
+// The light handle shows wherever a light is in use: rays, the swarm, or the lit smoke view.
+const lightInUse=()=>config.raysEnabled||config.swarm||(config.mode===4&&((config.smokeShadow??1)>0||(config.smokeBillows??.6)>0));
 function position(e){
   const box=e.currentTarget.getBoundingClientRect(),v=viewMap(box);
   const clip=x=>Math.max(0,Math.min(1,x));
@@ -1213,7 +1219,7 @@ function hitTest(x,y,strict=false){
   }
   const rect=modelRect();
   if(rect && selected?.type==="model" && near([rect.right,rect.top],12))return {type:"model",part:"handle"};
-  if((config.raysEnabled || config.swarm) && near([(config.sunX??.5)*box.width,(config.sunY??.27)*box.height],18))return {type:"sun",part:"center"};
+  if(lightInUse() && near([(config.sunX??.5)*box.width,(config.sunY??.27)*box.height],18))return {type:"sun",part:"center"};
   for(let i=config.elements.length-1;i>=0;i--){
     const item=config.elements[i];
     if(item.locked)continue;
@@ -1365,7 +1371,7 @@ function drawMarks(){
     frame.innerHTML=`<span class="el-label"><img class="model-mini" src="${modelPreview(config.obstacle,48,24)}" alt="">${modelName()}</span><span class="model-handle"></span>`;
     nodes.push(frame);
   }
-  if(moving && (config.raysEnabled || config.swarm)){
+  if(moving && lightInUse()){
     const sun=document.createElement("div");
     sun.className="sun-mark"+(selected?.type==="sun"?" selected":"")+(hovered?.type==="sun"?" hover":"");
     sun.style.cssText=`left:${(config.sunX??.5)*box.width}px;top:${(config.sunY??.27)*box.height}px`;

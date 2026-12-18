@@ -1170,6 +1170,72 @@ fn spectrum(phase:f32)->vec3f{
   let u=fract(phase)*8.0;let i=u32(u);
   return mix(cfg.colors[i].rgb,cfg.colors[(i+1u)%8u].rgb,smoothstep(0.0,1.0,fract(u)));
 }
+// Fine billows carried by the flow: two noise layers slide along the local velocity
+// and cross-fade, so the detail moves with the smoke without stretching forever.
+fn smokeBillows(uv:vec2f)->f32{
+  let period=.7;
+  var drift=faceVelocity(uv)*cfg.options.y/vec2f(320,200)*period;
+  drift*=min(1.0,.09/max(length(drift),1e-5));
+  let t=cfg.step.y/period;
+  var sum=0.0;
+  for(var layer=0;layer<2;layer++){
+    let phase=fract(t+.5*f32(layer));
+    let cycle=floor(t+.5*f32(layer));
+    let q=(uv-drift*(phase-.5))*ASPECT*16.0+vec2f(cycle*17.31,cycle*-9.77)+f32(layer)*41.3;
+    let n=.62*valueNoise(q)+.38*valueNoise(q*2.13+3.7);
+    sum+=(1.0-abs(2.0*phase-1.0))*n;
+  }
+  return sum;
+}
+// Volumetric-looking smoke: each pixel looks towards a point light through the ink
+// (Beer-Lambert), with a multiple-scattering tail, a shadowing ambient term and
+// solids that block the light. material = self-shadow, density, billows, colour.
+fn smokeShade(uv:vec2f,depth:f32,tint:vec3f,grad:vec2f)->vec3f{
+  let sm=cfg.material;
+  let sigma=max(sm.y,.05);
+  // Smoke has no hard edge: soften the ink with a small cross blur before shading it.
+  let px=2.2/vec2f(textureDimensions(dye));
+  let soft=.4*depth+.15*(textureSampleLevel(dye,linearSampler,uv+vec2f(px.x,0),0).x+textureSampleLevel(dye,linearSampler,uv-vec2f(px.x,0),0).x
+    +textureSampleLevel(dye,linearSampler,uv+vec2f(0,px.y),0).x+textureSampleLevel(dye,linearSampler,uv-vec2f(0,px.y),0).x);
+  let billow=mix(1.0,.35+1.3*smokeBillows(uv),clamp(sm.z,0.0,1.5)*smoothstep(.02,.5,soft));
+  let dense=soft*max(billow,0.0);
+  let alpha=1.0-exp(-.85*sigma*dense);
+  let lightUv=viewUv(cfg.sun.xy);
+  let toLight=(lightUv-uv)*ASPECT;
+  let dist=length(toLight);
+  let dir=toLight/max(dist,1e-4);
+  let lightCol=vec3f(1.0,.93,.82);
+  // Glow of the light itself, drawn even where there is no smoke.
+  let core=lightCol*(1.1*exp(-dist*dist/.00009)+.05*exp(-dist*dist/.012));
+  if(alpha<.001){return core;}
+  let reach=min(dist,.42);
+  let steps=16;
+  let ds=reach/f32(steps);
+  let jitter=.5;
+  var od=0.0;
+  let solids=cfg.obstacleExtra.y>.5;
+  for(var i=0;i<steps;i++){
+    let p=uv+dir*ds*(f32(i)+jitter)/ASPECT;
+    od+=textureSampleLevel(dye,linearSampler,p,0).x;
+    if(solids && sampleSolid(p).g<=0.0){od+=6.0;}
+  }
+  let tau=sm.x*sigma*13.0*od*ds;
+  // Multiple scattering keeps the far side of thick smoke from going pitch black.
+  let scatter=exp(-tau)+.5*exp(-.35*tau)+.22*exp(-.12*tau);
+  let falloff=1.0/(1.0+3.5*dist*dist);
+  let gl=length(grad);
+  let facing=mix(1.0,.6+.4*dot(-grad/max(gl,1e-5),dir),smoothstep(.04,.6,gl)*min(sm.x,1.0));
+  var ring=0.0;
+  for(var k=0;k<8;k++){
+    let a=f32(k)*.785398+.3;
+    ring+=textureSampleLevel(dye,linearSampler,uv+vec2f(cos(a),sin(a))*.028/ASPECT,0).x;
+  }
+  let ambient=vec3f(.30,.32,.38)*(.35+.65*exp(-.3*sigma*ring));
+  let peakTint=max(max(tint.r,tint.g),max(tint.b,.18));
+  let albedo=mix(vec3f(.80,.82,.88),.92*tint/peakTint,clamp(sm.w,0.0,1.0));
+  let direct=lightCol*1.9*scatter*falloff*facing;
+  return albedo*(direct+ambient)*alpha+core*(1.0-alpha);
+}
 fn shade(uv:vec2f)->vec3f {
   if(cfg.flags.y==2){
     let v=faceVelocity(uv);let angle=atan2(v.y,v.x)/6.28318;
@@ -1188,6 +1254,7 @@ fn shade(uv:vec2f)->vec3f {
   let coverage=smoothstep(.008,.20,depth);
   if(cfg.flags.y==3){return mix(vec3f(.975,.959,.919),vec3f(.055,.058,.068),1.0-exp(-2.6*depth));}
   if(cfg.flags.y==4){
+    if(cfg.material.x>0.0||cfg.material.z>0.0){return smokeShade(uv,depth,tint,grad);}
     let gas=1.0-exp(-1.85*depth);
     return gas*(.15+.95*sqrt(max(tint,vec3f(0))))*(.76+.24*tracers.y);
   }
