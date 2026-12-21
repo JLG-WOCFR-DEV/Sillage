@@ -22,7 +22,8 @@ Plan proposé le 20 décembre 2026 à partir de `1eb7be0` · WebGPU dans le navi
 | **G2** · Panaches & fumée | **Partiel (découplé)** | Activation explicite `smokeVolumetric` découplée des curseurs (bit `8192` de `extraFlag`), migration explicite de *Poussière boréale* et *Bain moussant* (`web/fluid.wgsl`, `web/solver.js`, `web/experiments.js`) | 3 recettes supplémentaires + prototype ombre demi-résolution |
 | **A3 + P3** · Validation & VRAM | **Correctifs cœur faits** | Dépilage garanti de `popErrorScope()` (`web/solver.js`), allocation paresseuse des textures de surface MPM hors bifluide, plafond Éco cohérent `32 768` (`web/mpm.js`, `web/app.js`) | Registre complet des 11 moteurs + inventaire VRAM global |
 | **C2** · Variations dirigées | **Partiel (cœur + UI)** | Générateur déterministe `generateVariations` (A Couleur, B Lumière, C Mouvement), panneau **Variations A/B/C** dans la galerie avec verrous et annulation en 1 clic (`Ctrl+Z`), testé sur 100 tirages (`web/contracts.js`, `web/app.js`, `web/index.html`, `tests/inventory.mjs`) | Miniatures visuelles pré-calculées au repos |
-| **J2–J6** · Refactoring, Timeline, Labo | **À faire** | — | A1, A2, C1, C3–C5, G3–G4, P1–P2, Q1, E2–E3, V1 |
+| **C3** · Partition temporelle | **Partiel (v1 livrée)** | Tiroir Timeline 4/6/8 s (`#timelineDrawer`, 4 pistes : Lumière X/Y, Densité, Phase en arc court), exemple **« Phare »** 6 s, lecture live, évaluation dans l’export de boucle et sauvegarde/validation dans `.sillage.json` (`web/contracts.js`, `web/app.js`, `web/index.html`) | Pistes de force par identifiant d’élément & journal étendu des prises |
+| **J2–J6** · Refactoring, Labo & Sorties | **À faire** | — | A1, A2, C1, C4–C5, G3–G4, P1–P2, Q1, E2–E3, V1 |
 
 <a id="jalons"></a>
 ## 1. Jalons et décisions

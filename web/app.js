@@ -9,7 +9,7 @@ import { createBridge } from "./bridge.js";
 import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js";
 import { makeAutoVj } from "./autovj.js";
 import { exportSeamlessLoop } from "./loop-export.js";
-import { exportSubstepPlan, generateVariations } from "./contracts.js";
+import { exportSubstepPlan, generateVariations, createEmptyTimeline, evaluateTimeline, upsertKeyframe, removeKeyframe, buildLighthouseTimeline, validateTimeline } from "./contracts.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
@@ -870,6 +870,8 @@ async function runLoopExport(format){
   try{
     const durationSec=Number(exportPrefs.loopDuration)||6;
     const fps=format==="gif"?24:(Number(exportPrefs.videoFps)||30);
+    let exportTlClock=0;
+    const exportHasTl=timelineHasKeys();
     const result=await exportSeamlessLoop({
       canvas,
       durationSec,
@@ -885,8 +887,10 @@ async function runLoopExport(format){
         const {subN,stepDt}=exportSubstepPlan(dt,1/60);
         for(let s=0;s<subN;s++){
           advanceJets(stepDt);advanceStir(stepDt);advanceWander(stepDt);advanceWaves(stepDt);
-          solver.frame(config,stepDt,false,{render:s===subN-1});
+          const frameCfg=exportHasTl?{...config,...evaluateTimeline(timeline,exportTlClock)}:config;
+          solver.frame(frameCfg,stepDt,false,{render:s===subN-1});
           simClock+=stepDt;
+          exportTlClock+=stepDt;
         }
         await solver.ready();
       }
@@ -2441,15 +2445,84 @@ el("variationsToggle").onclick=()=>{
 };
 el("variationsRoll").onclick=()=>{variationSeed=(variationSeed+1)&0x7fffffff;renderVariations();};
 for(const id of ["lockVarColor","lockVarLight","lockVarMotion"])el(id).onchange=renderVariations;
+
+// C3 · Partition temporelle (Timeline 4/6/8 s): keyframes for light, density, and phase, saved in projects.
+let timeline=createEmptyTimeline(6);
+let timelineTime=0;
+let timelinePlaying=false;
+function timelineHasKeys(){return timeline.tracks.some(tr=>tr.keys.length>0);}
+function syncTimelineUi(){
+  const dur=timeline.duration;
+  el("tlDuration").value=String(dur);
+  el("tlScrub").max=String(dur);
+  el("tlScrub").value=timelineTime.toFixed(2);
+  paintRange(el("tlScrub"));
+  el("tlTime").textContent=`${timelineTime.toFixed(2).replace(".",",")} s / ${dur.toFixed(2).replace(".",",")} s`;
+  el("tlPlay").textContent=timelinePlaying?"■ Stop":"▶ Lire la partition";
+  el("tlPlay").setAttribute("aria-pressed",String(timelinePlaying));
+  const box=el("tlTracks");
+  box.replaceChildren(...timeline.tracks.map(tr=>{
+    const row=document.createElement("div");row.className="tl-track";
+    const lbl=document.createElement("span");lbl.textContent=tr.label;
+    const lane=document.createElement("div");lane.className="tl-lane";
+    for(const k of tr.keys){
+      const dot=document.createElement("button");dot.type="button";dot.className="tl-key";
+      dot.style.left=(k.t/dur*100).toFixed(2)+"%";
+      dot.title=`${tr.label} à ${k.t.toFixed(2)} s = ${k.v.toFixed(2)} (clic : aller · double-clic : supprimer)`;
+      dot.onclick=()=>{timelineTime=k.t;const p=evaluateTimeline(timeline,timelineTime);if(Object.keys(p).length){refreshColors(p);dirty=true;}syncTimelineUi();};
+      dot.ondblclick=()=>{timeline=removeKeyframe(timeline,tr.key,k.t);syncTimelineUi();};
+      lane.append(dot);
+    }
+    row.append(lbl,lane);return row;
+  }));
+}
+el("timelineButton").onclick=()=>{
+  const drawer=el("timelineDrawer");
+  const open=drawer.hidden;
+  drawer.hidden=!open;
+  el("timelineButton").setAttribute("aria-expanded",String(open));
+  if(open)syncTimelineUi();
+};
+el("tlClose").onclick=()=>{el("timelineDrawer").hidden=true;el("timelineButton").setAttribute("aria-expanded","false");};
+el("tlDuration").onchange=()=>{
+  const d=Number(el("tlDuration").value)||6;
+  timeline={duration:d,tracks:timeline.tracks.map(tr=>({...tr,keys:tr.keys.filter(k=>k.t<=d)}))};
+  timelineTime=Math.min(timelineTime,d);
+  syncTimelineUi();
+};
+el("tlScrub").oninput=()=>{
+  timelineTime=el("tlScrub").valueAsNumber;
+  const p=evaluateTimeline(timeline,timelineTime);
+  if(Object.keys(p).length){refreshColors(p);dirty=true;}
+  el("tlTime").textContent=`${timelineTime.toFixed(2).replace(".",",")} s / ${timeline.duration.toFixed(2).replace(".",",")} s`;
+};
+el("tlPlay").onclick=()=>{timelinePlaying=!timelinePlaying;if(timelinePlaying&&paused)toggle();syncTimelineUi();};
+el("tlAddKey").onclick=()=>{
+  for(const tr of timeline.tracks){
+    const val=config[tr.key];
+    if(typeof val==="number" && Number.isFinite(val))timeline=upsertKeyframe(timeline,tr.key,timelineTime,val);
+  }
+  syncTimelineUi();
+};
+el("tlLighthouse").onclick=()=>{
+  if(appearance!=="panache"){el("looks").value="panache";el("looks").dispatchEvent(new Event("change"));}
+  timeline=buildLighthouseTimeline();
+  timelineTime=0;
+  timelinePlaying=true;
+  if(paused)toggle();
+  syncTimelineUi();
+};
+el("tlClear").onclick=()=>{timeline=createEmptyTimeline(timeline.duration);timelinePlaying=false;timelineTime=0;syncTimelineUi();};
 // Projects: the whole composition in one file (scene, look or lab, settings, elements, walls and
 // the imported photo), unlike the share link which only carries settings. The camera stream and
 // permissions are never saved. A file is validated completely before anything on screen changes.
 const projectFormat="sillage-projet";
 function projectData(){
   const mine=experiment?.own?{param:experiment.param,valueA:experiment.valueA,valueB:experiment.valueB}:null;
+  const tl=timelineHasKeys()?timeline:null;
   return {format:projectFormat,version:1,savedAt:new Date().toISOString(),
     name:el("sceneTitle").textContent,scene:config.scene,look:appearance||null,lab:el("experiment").value||null,
-    ...(mine?{mine}:{}),
+    ...(mine?{mine}:{}),...(tl?{timeline:tl}:{}),
     values:refreshColors.snapshot(),elements:config.elements,walls:config.wallStrokes,photo:projectPhoto};
 }
 function validateProject(p){
@@ -2473,6 +2546,8 @@ function validateProject(p){
   if(!Array.isArray(p.walls)||p.walls.length>20000)return "murs illisibles.";
   for(const w of p.walls)if(!w||!point(w.start)||!point(w.end)||!finite(w.radius)||!finite(w.mode))return "un tracé de mur est illisible.";
   if(p.photo!==null&&p.photo!==undefined&&!(typeof p.photo==="string"&&p.photo.startsWith("data:image/")))return "image jointe illisible.";
+  const tlErr=validateTimeline(p.timeline);
+  if(tlErr)return tlErr;
   return null;
 }
 async function applyProject(p){
@@ -2497,6 +2572,9 @@ async function applyProject(p){
     config.wallStrokes=p.walls;config.wallVersion++;
   }
   selected=null;hovered=null;
+  timeline=p.timeline?{duration:p.timeline.duration,tracks:p.timeline.tracks.map(tr=>({...tr,keys:tr.keys.map(k=>({...k}))}))}:createEmptyTimeline(6);
+  timelineTime=0;timelinePlaying=false;
+  if(!el("timelineDrawer").hidden)syncTimelineUi();
   if(bitmap){await keepProjectPhoto(bitmap);solver?.setPhoto(bitmap);bitmap.close();el("clearPhoto").disabled=false;syncLabWarn();}
   else{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;syncLabWarn();}
   restart();drawMarks();rememberView();forgetEdits();
@@ -2653,6 +2731,16 @@ async function tick(now){
           overrides={drawing:step.drawing,brush:step.brush,brushStart:step.brushStart,contacts:step.contacts,
             pressure:step.pressure,tilt:step.tilt,eraser:!!step.eraser,barrel:!!step.barrel,tool:step.tool,symmetry:step.symmetry,elements:replayElements??[],...step.modulation};
         }else{replayElements=null;showTake();}
+      }
+      if(timelinePlaying && timelineHasKeys() && !take.playing && !reset){
+        timelineTime=(timelineTime+dt)%timeline.duration;
+        const tlPatch=evaluateTimeline(timeline,timelineTime);
+        overrides=overrides?{...overrides,...tlPatch}:tlPatch;
+        if(!el("timelineDrawer").hidden){
+          el("tlScrub").value=timelineTime.toFixed(2);
+          paintRange(el("tlScrub"));
+          el("tlTime").textContent=`${timelineTime.toFixed(2).replace(".",",")} s / ${timeline.duration.toFixed(2).replace(".",",")} s`;
+        }
       }
       const live=overrides?{...config,...overrides}:config;
       take.capture(live,dt,take.playing?null:audioModulation(config,sound));

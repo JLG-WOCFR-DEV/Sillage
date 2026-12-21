@@ -211,3 +211,125 @@ export function generateVariations(config, seed = 1, lockedKeys = []) {
     { id: "C", label: "C · Mouvement", blurb: "Mêmes teintes, autre dynamique", patch: patchC, summary: notesC.join(" · ") || "Verrouillé" }
   ];
 }
+
+export const TIMELINE_TRACK_DEFS = [
+  { key: "sunX", label: "Lumière X", min: 0.05, max: 0.95, circular: 0 },
+  { key: "sunY", label: "Lumière Y", min: 0.05, max: 0.95, circular: 0 },
+  { key: "smokeDensity", label: "Densité fumée", min: 0.1, max: 2.5, circular: 0 },
+  { key: "phase", label: "Phase couleur", min: 0, max: 360, circular: 360 }
+];
+
+export function createEmptyTimeline(duration = 6) {
+  const safeDur = [4, 6, 8].includes(Number(duration)) ? Number(duration) : 6;
+  return {
+    duration: safeDur,
+    tracks: TIMELINE_TRACK_DEFS.map(d => ({ key: d.key, label: d.label, circular: d.circular, keys: [] }))
+  };
+}
+
+/**
+ * Shortest-arc circular interpolation (e.g. hue phase in degrees [0, 360)).
+ */
+export function lerpCircular(a, b, u, period = 360) {
+  const half = period * 0.5;
+  const delta = ((((b - a) % period) + period + half) % period) - half;
+  return (((a + delta * u) % period) + period) % period;
+}
+
+/**
+ * Pure C3 Timeline evaluator with smooth cosine ease and shortest-arc circular phase.
+ */
+export function evaluateTimeline(timeline, timeSec) {
+  const patch = {};
+  if (!timeline || !Array.isArray(timeline.tracks)) return patch;
+  const dur = Math.max(0.5, Number(timeline.duration) || 6);
+  const t = (((Number(timeSec) || 0) % dur) + dur) % dur;
+
+  for (const track of timeline.tracks) {
+    if (!track || !Array.isArray(track.keys) || !track.keys.length) continue;
+    const sorted = [...track.keys].sort((a, b) => a.t - b.t);
+    if (sorted.length === 1) {
+      patch[track.key] = sorted[0].v;
+      continue;
+    }
+    let k0 = sorted[0], k1 = sorted[sorted.length - 1];
+    if (t <= sorted[0].t) {
+      patch[track.key] = sorted[0].v;
+      continue;
+    }
+    if (t >= sorted[sorted.length - 1].t) {
+      patch[track.key] = sorted[sorted.length - 1].v;
+      continue;
+    }
+    for (let i = 0; i < sorted.length - 1; i++) {
+      if (t >= sorted[i].t && t <= sorted[i + 1].t) {
+        k0 = sorted[i]; k1 = sorted[i + 1]; break;
+      }
+    }
+    const span = Math.max(1e-6, k1.t - k0.t);
+    const rawU = Math.max(0, Math.min(1, (t - k0.t) / span));
+    const u = 0.5 - 0.5 * Math.cos(Math.PI * rawU);
+    patch[track.key] = track.circular > 0
+      ? lerpCircular(k0.v, k1.v, u, track.circular)
+      : k0.v + (k1.v - k0.v) * u;
+  }
+  return patch;
+}
+
+export function upsertKeyframe(timeline, key, timeSec, value, tol = 0.08) {
+  const dur = Math.max(0.5, Number(timeline?.duration) || 6);
+  const t = Math.round(Math.max(0, Math.min(dur, Number(timeSec) || 0)) * 20) / 20;
+  const v = Number(value);
+  if (!Number.isFinite(v)) return timeline;
+  return {
+    duration: dur,
+    tracks: (timeline?.tracks ?? createEmptyTimeline(dur).tracks).map(tr => {
+      if (tr.key !== key) return tr;
+      const kept = tr.keys.filter(k => Math.abs(k.t - t) > tol);
+      kept.push({ t, v });
+      kept.sort((a, b) => a.t - b.t);
+      return { ...tr, keys: kept };
+    })
+  };
+}
+
+export function removeKeyframe(timeline, key, timeSec, tol = 0.08) {
+  if (!timeline) return timeline;
+  return {
+    ...timeline,
+    tracks: timeline.tracks.map(tr => tr.key !== key ? tr : { ...tr, keys: tr.keys.filter(k => Math.abs(k.t - timeSec) > tol) })
+  };
+}
+
+/**
+ * Roadmap C3 "Phare" 6-second lighthouse sequence.
+ */
+export function buildLighthouseTimeline() {
+  return {
+    duration: 6,
+    tracks: [
+      { key: "sunX", label: "Lumière X", circular: 0, keys: [{ t: 0, v: 0.24 }, { t: 1.5, v: 0.54 }, { t: 3, v: 0.80 }, { t: 4.5, v: 0.52 }, { t: 6, v: 0.24 }] },
+      { key: "sunY", label: "Lumière Y", circular: 0, keys: [{ t: 0, v: 0.42 }, { t: 1.5, v: 0.24 }, { t: 3, v: 0.36 }, { t: 4.5, v: 0.26 }, { t: 6, v: 0.42 }] },
+      { key: "smokeDensity", label: "Densité fumée", circular: 0, keys: [{ t: 0, v: 1.1 }, { t: 3, v: 1.35 }, { t: 4.5, v: 0.72 }, { t: 6, v: 1.1 }] },
+      { key: "phase", label: "Phase couleur", circular: 360, keys: [{ t: 0, v: 0 }, { t: 3, v: 170 }, { t: 6, v: 0 }] }
+    ]
+  };
+}
+
+/**
+ * Fail-closed validator for timeline payloads stored inside .sillage.json projects.
+ */
+export function validateTimeline(tl) {
+  if (tl === null || tl === undefined) return null;
+  if (typeof tl !== "object" || Array.isArray(tl)) return "partition temporelle illisible.";
+  if (![4, 6, 8].includes(tl.duration)) return "durée de partition non prise en charge.";
+  if (!Array.isArray(tl.tracks) || tl.tracks.length > 16) return "pistes de partition illisibles.";
+  const allowedKeys = new Set(TIMELINE_TRACK_DEFS.map(d => d.key));
+  for (const tr of tl.tracks) {
+    if (!tr || typeof tr !== "object" || !allowedKeys.has(tr.key) || !Array.isArray(tr.keys) || tr.keys.length > 128) return "piste de partition invalide.";
+    for (const k of tr.keys) {
+      if (!k || typeof k.t !== "number" || !Number.isFinite(k.t) || k.t < 0 || k.t > tl.duration || typeof k.v !== "number" || !Number.isFinite(k.v)) return "image clé invalide.";
+    }
+  }
+  return null;
+}

@@ -15,7 +15,13 @@ import {
   strokeGroupBudget,
   bifluidRadiusPx,
   mpmAtomicBoundCheck,
-  generateVariations
+  generateVariations,
+  lerpCircular,
+  evaluateTimeline,
+  upsertKeyframe,
+  removeKeyframe,
+  buildLighthouseTimeline,
+  validateTimeline
 } from "../web/contracts.js";
 
 let passed = 0, failed = 0;
@@ -169,6 +175,28 @@ check("serve.mjs : tous les modules JS importés sont dans la liste blanche", mi
     }
   }
   check("contrat C2 : clés verrouillées inchangées sur 100 tirages", lockOk);
+}
+
+// 8. C3 Timeline: shortest-arc phase interpolation, Lighthouse sequence, fail-closed validation
+{
+  const mid = lerpCircular(350, 10, 0.5, 360);
+  const wrapOk = Math.abs(mid - 0) < 1e-6 || Math.abs(mid - 360) < 1e-6;
+  check("contrat C3 : interpolation circulaire par l’arc court (350° → 10° passe par 0°)", wrapOk, `mid=${mid}`);
+
+  let tl = buildLighthouseTimeline();
+  const at0 = evaluateTimeline(tl, 0);
+  const at3 = evaluateTimeline(tl, 3);
+  const at6 = evaluateTimeline(tl, 6);
+  check("contrat C3 : séquence Phare boucle proprement (t=0 === t=6, t=3 déplace lumière)",
+    Math.abs(at0.sunX - at6.sunX) < 1e-6 && at3.sunX > 0.75 && at0.sunX < 0.3,
+    `sunX(0)=${at0.sunX} sunX(3)=${at3.sunX}`);
+
+  tl = upsertKeyframe(tl, "sunX", 2.0, 0.62);
+  const at2 = evaluateTimeline(tl, 2.0);
+  tl = removeKeyframe(tl, "sunX", 2.0);
+  const validOk = validateTimeline(tl) === null;
+  const badRejected = validateTimeline({ duration: 99, tracks: [] }) !== null && validateTimeline({ duration: 6, tracks: [{ key: "badKey", keys: [] }] }) !== null;
+  check("contrat C3 : ajout/suppression clé et validation fail-closed", Math.abs(at2.sunX - 0.62) < 1e-6 && validOk && badRejected);
 }
 
 console.log(`\n${passed}/${passed + failed} vérifications d’inventaire et de contrats réussies`);
