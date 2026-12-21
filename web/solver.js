@@ -12,7 +12,7 @@ import {makeRigids} from "./rigids.js";
 import {makeRibbons} from "./ribbons.js";
 import {makeWaves} from "./waves.js";
 import {makeLightning} from "./lightning.js";
-import {withErrorScope} from "./contracts.js";
+import {withErrorScope, computePercentiles} from "./contracts.js";
 
 const opticsQuality={eco:{width:320,levels:4,samples:24},standard:{width:640,levels:5,samples:48},ultra:{width:960,levels:6,samples:64}};
 export const qualityProfiles = {
@@ -168,7 +168,9 @@ export async function makeSolver(canvas, onError) {
   // Five measured ranges: pre-pressure, pressure, post-pressure (simulation), scene render, post-processing
   // (halo and rays, then the final pass). totalMs keeps its meaning (simulation incl. pressure);
   // frameMs adds rendering so the readout covers every GPU pass of a frame.
-  const gpuTiming = { supported: hasTimestamps, simMs: 0, pressureMs: 0, totalMs: 0, renderMs: 0, postMs: 0, frameMs: 0, samples: 0 };
+  const gpuTiming = { supported: hasTimestamps, simMs: 0, pressureMs: 0, totalMs: 0, renderMs: 0, postMs: 0, frameMs: 0, samples: 0, droppedQueries: 0 };
+  const rawGpuRing = [];
+  const MAX_RAW_GPU = 240;
   if (hasTimestamps) {
     querySet = device.createQuerySet({ type: "timestamp", count: 12 });
     resolveBuf = device.createBuffer({ size: 12 * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
@@ -509,6 +511,7 @@ export async function makeSolver(canvas, onError) {
     }
     const encoder=device.createCommandEncoder();
     const recordTs = hasTimestamps && !readPending && dt > 0 && render;
+    if (hasTimestamps && readPending && dt > 0 && render) gpuTiming.droppedQueries++;
     if (reset || gridChanged) {
       encoder.beginRenderPass({colorAttachments:[{view:resources.p0,clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]}).end();
     }
@@ -849,6 +852,9 @@ export async function makeSolver(canvas, onError) {
           gpuTiming.totalMs = gpuTiming.simMs + gpuTiming.pressureMs;
           gpuTiming.frameMs = gpuTiming.totalMs + gpuTiming.renderMs + gpuTiming.postMs;
           gpuTiming.samples++;
+          const rawSim = preMs + postMs;
+          rawGpuRing.push({ simMs: rawSim, pressureMs: pMs, renderMs, postMs: effectsMs, frameMs: rawSim + pMs + renderMs + effectsMs });
+          if (rawGpuRing.length > MAX_RAW_GPU) rawGpuRing.shift();
         }
       }).catch(() => { readPending = false; });
     }
@@ -1085,6 +1091,17 @@ export async function makeSolver(canvas, onError) {
     resetPour: () => pour.resetPour(),
     hdrCapable: () => typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches,
     getGpuTiming: () => ({ ...gpuTiming }),
+    getGpuStats: () => ({
+      supported: hasTimestamps,
+      samples: gpuTiming.samples,
+      droppedQueries: gpuTiming.droppedQueries,
+      window: rawGpuRing.length,
+      frame: computePercentiles(rawGpuRing.map(r => r.frameMs)),
+      sim: computePercentiles(rawGpuRing.map(r => r.simMs)),
+      pressure: computePercentiles(rawGpuRing.map(r => r.pressureMs)),
+      render: computePercentiles(rawGpuRing.map(r => r.renderMs)),
+      post: computePercentiles(rawGpuRing.map(r => r.postMs))
+    }),
     getStrokeStats: () => strokeList.stats(),
     ready: () => device.queue.onSubmittedWorkDone(),
     adapter: adapter.info?.description || adapter.info?.vendor || "WebGPU",

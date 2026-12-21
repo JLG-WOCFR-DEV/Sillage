@@ -25,7 +25,8 @@ import {
   validateTimeline,
   computeCropRect,
   LAB_GUIDED_TRACKS,
-  formatMeasurementsCsv
+  formatMeasurementsCsv,
+  computePercentiles
 } from "../web/contracts.js";
 
 let passed = 0, failed = 0;
@@ -254,6 +255,12 @@ check("serve.mjs : tous les modules JS importés sont dans la liste blanche", mi
   check("sentinelle A2 : struct Settings WGSL === Float32Array JS & struct Stroke === 64 octets",
     wgslFloats > 0 && wgslFloats === jsFloats && strokeVec4s === 4,
     `Settings=${wgslFloats}f (${wgslFloats * 4} B), Stroke=${strokeVec4s * 16} B`);
+
+  const emptyP = computePercentiles([]);
+  const p = computePercentiles([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 100]);
+  check("contrat P1 : percentiles GPU bruts (vide -> null, jamais 0 ms ; p50/p95/max exacts)",
+    emptyP.count === 0 && emptyP.p50 === null && p.count === 11 && p.p50 === 6 && p.p95 === 10 && p.max === 100,
+    `p50=${p.p50} p95=${p.p95} max=${p.max}`);
 }
 
 console.log(`\n${passed}/${passed + failed} vérifications d’inventaire et de contrats réussies`);

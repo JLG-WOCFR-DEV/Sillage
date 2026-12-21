@@ -410,3 +410,21 @@ export function formatMeasurementsCsv(meta, rows) {
   }
   return lines.join("\n") + "\n";
 }
+
+/**
+ * P1: Pure percentile summary (p50, p95, p99, max) on raw GPU frame samples.
+ * Never returns fabricated 0 ms for an empty sample set (count: 0, null metrics).
+ */
+export function computePercentiles(values) {
+  const clean = (values ?? []).filter(v => typeof v === "number" && Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
+  const n = clean.length;
+  if (!n) return { count: 0, p50: null, p95: null, p99: null, max: null };
+  const at = p => clean[Math.min(n - 1, Math.floor(p * (n - 1)))];
+  return {
+    count: n,
+    p50: +at(0.50).toFixed(3),
+    p95: +at(0.95).toFixed(3),
+    p99: +at(0.99).toFixed(3),
+    max: +clean[n - 1].toFixed(3)
+  };
+}
