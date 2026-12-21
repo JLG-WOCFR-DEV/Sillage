@@ -29,7 +29,8 @@ Plan proposé le 20 décembre 2026 à partir de `1eb7be0` · WebGPU dans le navi
 | **A1 + A2** · Extraction & sentinelles | **Démarré** | Extraction pure [web/project-io.js](web/project-io.js) + sentinelle d’alignement `Settings` (`640 B`) / `Stroke` (`64 B`) WGSL↔JS ([tests/inventory.mjs](tests/inventory.mjs)) | `parameter-schema.js`, `frame-plan.js` et découpage `gallery.js` |
 | **P1** · Collecte GPU brute | **Partiel (instrumentation livrée)** | Tampon circulaire 240 échantillons bruts par passe + `droppedQueries` + `getGpuStats()` avec `p50`/`p95`/`p99`/`max` sans faux 0 ms (`web/solver.js`, `web/contracts.js`) | Campagne multi-machines (mobile, Mac M4, iGPU) |
 | **C1** · Récupération locale IndexedDB | **Partiel (2 générations livrées)** | Sauvegarde automatique IndexedDB (`latest` + `previous`) uniquement sur édition validée + bouton **Récupération locale** dans Exporter (`web/project-io.js`, `web/app.js`, `web/index.html`) | Format projet v2 avec branche parente & reconnexion de médias |
-| **J2–J6** · Refactoring, Mémoire & Sorties | **À faire** | — | G4, P2, Q1, E3, V1 |
+| **Q1** · Banc numérique local | **Partiel (premier périmètre livré)** | [tests/physics-bench.mjs](tests/physics-bench.mjs) : MAC boîte fermée (`noProj 3,95 → Jacobi 0,84 → Multigrille 0,069`), soufflerie cylindre (`v_n = 0,0000`, `relDiv = 3,89 %`), bifluide 262k/500k stable, bornes `i32` Q1a | Étalonnage PhysStudio & angle du sable |
+| **J2–J6** · Restant (matériel / fond) | **À faire** | — | G4 (audit contraste/exclusion), P2 (optimisations isolées), E3 (projecteur longue durée), V1 (recette Mac/mobile/natif) |
 
 <a id="jalons"></a>
 ## 1. Jalons et décisions
