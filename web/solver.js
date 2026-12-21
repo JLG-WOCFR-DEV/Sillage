@@ -314,6 +314,39 @@ export async function makeSolver(canvas, onError) {
     return entry.meta;
   }
 
+  let bookmarkEntry=null;
+  function clearBookmark(){if(bookmarkEntry){dropEntry(bookmarkEntry);bookmarkEntry=null;}}
+  function saveBookmark(meta={}){
+    if(!profile||!grid)return false;
+    const fields=historyFields();
+    if(Object.values(fields).some(name=>!textures[name]))return false;
+    const key=historyKey(fields);
+    const bytes=Object.values(fields).reduce((sum,name)=>sum+textures[name].width*textures[name].height*8,0);
+    if(bookmarkEntry && bookmarkEntry.key!==key)clearBookmark();
+    if(!bookmarkEntry){
+      bookmarkEntry={key,textures:{}};
+      for(const [field,name] of Object.entries(fields)){
+        bookmarkEntry.textures[field]=device.createTexture({label:"marque-page "+field,size:[textures[name].width,textures[name].height],format:"rgba16float",usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
+      }
+    }
+    const encoder=device.createCommandEncoder();
+    for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:textures[name]},{texture:bookmarkEntry.textures[field]},[textures[name].width,textures[name].height]);
+    device.queue.submit([encoder.finish()]);
+    Object.assign(bookmarkEntry,{time,diffusionClock,meta,bytes});
+    return true;
+  }
+  function restoreBookmark(){
+    if(!bookmarkEntry)return null;
+    const fields=historyFields();
+    if(historyKey(fields)!==bookmarkEntry.key){clearBookmark();return null;}
+    const encoder=device.createCommandEncoder();
+    for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:bookmarkEntry.textures[field]},{texture:textures[name]},[textures[name].width,textures[name].height]);
+    device.queue.submit([encoder.finish()]);
+    time=bookmarkEntry.time;diffusionClock=bookmarkEntry.diffusionClock;
+    pressureSolver.invalidateCache();
+    return bookmarkEntry.meta;
+  }
+
   // render:false advances the simulation without drawing (extra catch-up steps of the wind tunnel).
   function frame(config, dt, reset, { render = true } = {}) {
     const quality=config.quality ?? defaultQuality;
@@ -1035,7 +1068,11 @@ export async function makeSolver(canvas, onError) {
     historySize: () => history.length,
     // Oldest simulated time still restorable, and the GPU memory history holds (copies and spares).
     historyOldest: () => history[0]?.meta?.simClock ?? null,
-    historyBytes: () => [...history, ...historyPool].reduce((sum, e) => sum + (e.bytes ?? 0), 0),
+    historyBytes: () => [...history, ...historyPool, ...(bookmarkEntry ? [bookmarkEntry] : [])].reduce((sum, e) => sum + (e.bytes ?? 0), 0),
+    saveBookmark,
+    restoreBookmark,
+    clearBookmark,
+    hasBookmark: () => !!bookmarkEntry,
     unavailable: () => ({ ...unavailable }),
     inspect,
     probe,
@@ -1048,7 +1085,7 @@ export async function makeSolver(canvas, onError) {
     resetPour: () => pour.resetPour(),
     hdrCapable: () => typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches,
     getGpuTiming: () => ({ ...gpuTiming }),
-    getStrokeStats: () => strokes.stats(),
+    getStrokeStats: () => strokeList.stats(),
     ready: () => device.queue.onSubmittedWorkDone(),
     adapter: adapter.info?.description || adapter.info?.vendor || "WebGPU",
     gpuInfo: {

@@ -745,9 +745,9 @@ el("labQuit").onclick=()=>labOff();
 el("labExportCsv").onclick=async()=>{
   if(!solver)return;
   const rows=[];
-  const a0=await solver.inspect();
-  const b0=secondarySolver?await secondarySolver.inspect():null;
-  rows.push({t:simClock,aSpeed:a0?.maxSpeed??0,bSpeed:b0?.maxSpeed??0,aDiv:a0?.rmsDiv??0,bDiv:b0?.rmsDiv??0});
+  const a0=await solver.inspect({});
+  const b0=secondarySolver?await secondarySolver.inspect({}):null;
+  rows.push({t:simClock,aSpeed:a0?.meanKE??0,bSpeed:b0?.meanKE??0,aDiv:a0?.rmsDiv??0,bDiv:b0?.rmsDiv??0});
   const csv=formatMeasurementsCsv({name:el("labBannerName").textContent||el("sceneTitle").textContent,param:experiment?.param||labKey()||"lab",date:new Date().toISOString()},rows);
   const blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="sillage-mesures.csv";
@@ -2505,6 +2505,15 @@ let timeline=createEmptyTimeline(6);
 let timelineTime=0;
 let timelinePlaying=false;
 function timelineHasKeys(){return timeline.tracks.some(tr=>tr.keys.length>0);}
+function syncBookmarkUi(){
+  const saveBtn=el("tlBookmarkSave"),loadBtn=el("tlBookmarkLoad");
+  if(!saveBtn||!loadBtn)return;
+  const blocker=historyBlocker();
+  saveBtn.disabled=!!blocker || !solver;
+  saveBtn.title=blocker?`Garder l’instant · ${blocker}`:"Mémoriser l’état exact du fluide à cet instant";
+  const has=!blocker && !!solver?.hasBookmark?.();
+  loadBtn.disabled=!has;
+}
 function syncTimelineUi(){
   const dur=timeline.duration;
   el("tlDuration").value=String(dur);
@@ -2514,6 +2523,7 @@ function syncTimelineUi(){
   el("tlTime").textContent=`${timelineTime.toFixed(2).replace(".",",")} s / ${dur.toFixed(2).replace(".",",")} s`;
   el("tlPlay").textContent=timelinePlaying?"■ Stop":"▶ Lire la partition";
   el("tlPlay").setAttribute("aria-pressed",String(timelinePlaying));
+  syncBookmarkUi();
   const box=el("tlTracks");
   box.replaceChildren(...timeline.tracks.map(tr=>{
     const row=document.createElement("div");row.className="tl-track";
@@ -2567,6 +2577,25 @@ el("tlLighthouse").onclick=()=>{
   syncTimelineUi();
 };
 el("tlClear").onclick=()=>{timeline=createEmptyTimeline(timeline.duration);timelinePlaying=false;timelineTime=0;syncTimelineUi();};
+el("tlBookmarkSave").onclick=()=>{
+  if(!solver||historyBlocker())return;
+  if(solver.saveBookmark({simClock,waveClock,timelineTime})){
+    el("tlBookmarkLoad").textContent=`↺ ${simClock.toFixed(1).replace(".",",")} s`;
+  }
+  syncBookmarkUi();
+};
+el("tlBookmarkLoad").onclick=()=>{
+  if(!solver||historyBlocker())return;
+  const meta=solver.restoreBookmark();
+  if(meta){
+    simClock=meta.simClock??simClock;waveClock=meta.waveClock??waveClock;
+    if(Number.isFinite(meta.timelineTime))timelineTime=meta.timelineTime;
+    dirty=true;syncTimelineUi();
+  }else{
+    el("tlBookmarkLoad").textContent="↺ Retrouver";
+    syncBookmarkUi();
+  }
+};
 // Projects: the whole composition in one file (scene, look or lab, settings, elements, walls and
 // the imported photo), unlike the share link which only carries settings. The camera stream and
 // permissions are never saved. A file is validated completely before anything on screen changes.
@@ -2694,8 +2723,20 @@ function syncEngineNotice(){
   const notice=el("engineNotice");if(!notice||!solver?.unavailable)return;
   const missing=solver.unavailable();
   const names=Object.entries(engineNames).filter(([engine,[flag]])=>missing[engine]&&config[flag]).map(([,[,label]])=>label);
-  notice.hidden=!names.length;
-  if(names.length)notice.textContent="Indisponible sur ce navigateur : "+names.join(", ")+". Le reste de la scène fonctionne.";
+  if(names.length){
+    notice.hidden=false;
+    notice.textContent="Indisponible sur ce navigateur : "+names.join(", ")+". Le reste de la scène fonctionne.";
+    return;
+  }
+  const st=solver.getStrokeStats?.();
+  if(st && st.droppedGroups>0){
+    const msg=`Limite de ${st.capacity} traits atteinte (${st.emitted}/${st.requested}) : réduisez les dents du peigne ou la symétrie.`;
+    notice.hidden=false;
+    if(msg!==syncEngineNotice.lastWarn){notice.textContent=msg;syncEngineNotice.lastWarn=msg;}
+    return;
+  }
+  syncEngineNotice.lastWarn="";
+  notice.hidden=true;
 }
 function failure(message){
   if(failed)return;
@@ -2858,6 +2899,8 @@ async function tick(now){
         }
       }
       syncOrb();
+      if(solver.getStrokeStats?.().droppedGroups>0 || syncEngineNotice.lastWarn)syncEngineNotice();
+      if(!el("timelineDrawer").hidden)syncBookmarkUi();
       if(outputSubscribers>0){
         if(config.drawing || config.contacts.length || overrides)broadcastOutputGesture(overrides);
         if(now-lastOutputSync>1000){lastOutputSync=now;broadcastOutputState(false);}
