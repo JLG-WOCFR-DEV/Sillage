@@ -333,3 +333,25 @@ export function validateTimeline(tl) {
   }
   return null;
 }
+
+const CROP_RATIOS = { "1:1": 1, "16:9": 16 / 9, "9:16": 9 / 16 };
+
+/**
+ * E2: Exact centered integer crop rectangle for framing guides & exports.
+ * Postcondition: 0 <= x, 0 <= y, x + width <= canvasW, y + height <= canvasH, width >= 1, height >= 1.
+ */
+export function computeCropRect(canvasW, canvasH, aspectKey = "full") {
+  const w = Math.max(1, Math.round(Number(canvasW) || 1));
+  const h = Math.max(1, Math.round(Number(canvasH) || 1));
+  const ratio = CROP_RATIOS[aspectKey];
+  if (!ratio) return { x: 0, y: 0, width: w, height: h, ratio: w / h };
+  let cw = w, ch = h;
+  if (w / h > ratio) {
+    cw = Math.max(1, Math.min(w, Math.round(h * ratio)));
+  } else {
+    ch = Math.max(1, Math.min(h, Math.round(w / ratio)));
+  }
+  const x = Math.floor((w - cw) / 2);
+  const y = Math.floor((h - ch) / 2);
+  return { x, y, width: cw, height: ch, ratio };
+}

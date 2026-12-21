@@ -67,6 +67,7 @@ export const looks={
   dust:{name:"Poussière boréale",blurb:"Grains dans les nappes",scene:1,mode:4,smokeVolumetric:false,smokeShadow:0,smokeBillows:0,palette:"boreal",particles:90000,particleSize:1.2,trail:1.25,particleOpacity:.78,particleInk:.9,bloomEnabled:true,raysEnabled:true,rays:.35,bloom:1.1},
   silk:{name:"Soie irisée",blurb:"Reflets et rayons",scene:0,mode:5,palette:"orchid",particles:0,bloomEnabled:true,raysEnabled:true,rays:.38,bloom:.85},
   paper:{name:"Encre sur papier",blurb:"Encre de Chine",scene:2,mode:3,palette:"graphite",particles:0,raysEnabled:false,bloomEnabled:false},
+  cyanotype:{name:"Cyanotype",blurb:"Bleu de Prusse & réserves sur papier",scene:2,initial:2,mode:10,palette:"cyanotype",inkCycle:false,inkColor:"#0d3b8c",auto:false,elements:[{kind:"source",pos:[.34,.72],axis:[.42,-.91],radius:3.2,strength:1.35,spin:1,hue:0,load:1.45,tint:[.05,.22,.62]},{kind:"source",pos:[.66,.68],axis:[-.38,-.92],radius:3.0,strength:1.25,spin:1,hue:2,load:1.35,tint:[.11,.40,.78]},{kind:"vortex",pos:[.50,.44],axis:[1,0],radius:4.0,strength:.85,spin:1,hue:1,load:0,tint:[.08,.30,.70]}],wetness:.20,edgeDarkening:1.25,granulation:.95,refraction:.55,colourPersistence:.96,curl:12,drag:.14,decay:.008,particles:0,raysEnabled:false,bloomEnabled:false},
   foam:{name:"Bain moussant",blurb:"Un million de grains",scene:0,mode:4,smokeVolumetric:false,smokeShadow:0,smokeBillows:0,palette:"boreal",particles:1048576,particleColor:4,particleSize:.9,trail:0,particleOpacity:.55,particleInk:0,deposit:.45,bloomEnabled:true,bloom:.75,raysEnabled:false},
   bathbomb:{name:"Bombe de bain",blurb:"Encres pastel et mousse",scene:0,mode:0,palette:"bathbomb",background:"#000000",particles:1048576,particleColor:4,particleSize:.8,trail:0,particleOpacity:.42,particleInk:0,deposit:1.25,decay:.03,curl:4,drag:.1,bloomEnabled:false,raysEnabled:false},
   splash:{name:"Éclaboussures",blurb:"Couleurs vives, relief, halo",burst:14,scene:0,initial:2,mode:11,inkCycle:true,background:"#000000",palette:"spectrum",curl:30,drag:.2,decay:.12,force:1.6,deposit:1.6,shading:true,particles:0,bloomEnabled:true,bloom:.8,threshold:.6,raysEnabled:true,rays:1},
@@ -119,7 +120,7 @@ export const looks={
 };
 
 export const lookCategories=[
-  {id:"fluids",label:"Fluides & Encres",keys:["silk","dust","paper","foam","bathbomb","splash","plasma","lava","panache","waves","orb","aurora","petals","silkflag","kelp"]},
+  {id:"fluids",label:"Fluides & Encres",keys:["silk","dust","paper","cyanotype","foam","bathbomb","splash","plasma","lava","panache","waves","orb","aurora","petals","silkflag","kelp"]},
   {id:"pour",label:"Coulées & Ebru",keys:["neonribbon","opalcells","pearlfoam","solarcobalt","geoderaku","lacingneon","swipeglitter","goldcobalt","emeraldfingers","blacklava","gelchrome","crackedclay","ebrustrata","turingink"]},
   {id:"swarm",label:"Essaim 2,5D",keys:["swarm","swarmknot","swarmtorus","swarmgalaxy","swarmtext"]},
   {id:"optics",label:"Optique & Matières",keys:["schlieren","lic","caustics","mercury","ferrofluid","combustion","plasmaarcs"]},

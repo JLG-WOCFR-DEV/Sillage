@@ -9,7 +9,7 @@ import { createBridge } from "./bridge.js";
 import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js";
 import { makeAutoVj } from "./autovj.js";
 import { exportSeamlessLoop } from "./loop-export.js";
-import { exportSubstepPlan, generateVariations, createEmptyTimeline, evaluateTimeline, upsertKeyframe, removeKeyframe, buildLighthouseTimeline, validateTimeline } from "./contracts.js";
+import { exportSubstepPlan, generateVariations, createEmptyTimeline, evaluateTimeline, upsertKeyframe, removeKeyframe, buildLighthouseTimeline, validateTimeline, computeCropRect } from "./contracts.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
@@ -773,13 +773,15 @@ el("capture").onclick=()=>{pendingCapture=true;dirty=true;};
 function composite(target){
   const rect=el("surfaces").getBoundingClientRect();
   const scale=canvas.width/canvas.clientWidth;
-  if(!target.width){target.width=Math.round(rect.width*scale);target.height=Math.round(rect.height*scale);}
-  const sx=target.width/rect.width,sy=target.height/rect.height;
+  const fullW=Math.round(rect.width*scale),fullH=Math.round(rect.height*scale);
+  const crop=computeCropRect(fullW,fullH,exportPrefs.aspect||"full");
+  if(!target.width){target.width=crop.width;target.height=crop.height;}
+  const sx=fullW/rect.width,sy=fullH/rect.height;
   const ctx=target.getContext("2d");
   ctx.clearRect(0,0,target.width,target.height);
   for(const surface of experiment?[canvas,secondary]:[canvas]){
     const r=surface.getBoundingClientRect();
-    ctx.drawImage(surface,(r.left-rect.left)*sx,(r.top-rect.top)*sy,r.width*sx,r.height*sy);
+    ctx.drawImage(surface,(r.left-rect.left)*sx-crop.x,(r.top-rect.top)*sy-crop.y,r.width*sx,r.height*sy);
   }
   return target;
 }
@@ -797,8 +799,24 @@ refreshColors.thumbnail=()=>new Promise(resolve=>{
 function newComposite(){const target=document.createElement("canvas");target.width=0;return target;}
 el("record").disabled=!window.MediaRecorder || !canvas.captureStream;
 // Export preferences, kept per browser.
-const exportPrefs={videoQuality:"high",videoFps:"60",loopDuration:"6"};
+const exportPrefs={videoQuality:"high",videoFps:"60",loopDuration:"6",aspect:"full"};
 try{Object.assign(exportPrefs,JSON.parse(localStorage.getItem("sillage.export.v1"))??{});}catch{}
+function syncCropGuide(){
+  const guide=el("cropGuide"),frame=el("cropFrame"),lbl=el("cropLabel");
+  if(!guide||!frame)return;
+  const aspect=exportPrefs.aspect||"full";
+  if(aspect==="full"){guide.hidden=true;return;}
+  const rect=el("surfaces").getBoundingClientRect();
+  const c=computeCropRect(rect.width,rect.height,aspect);
+  guide.hidden=false;
+  frame.style.left=(rect.left+c.x)+"px";
+  frame.style.top=(rect.top+c.y)+"px";
+  frame.style.width=c.width+"px";
+  frame.style.height=c.height+"px";
+  if(lbl)lbl.textContent=`${aspect} · ${Math.round(c.width*(canvas.width/Math.max(1,canvas.clientWidth)))}×${Math.round(c.height*(canvas.width/Math.max(1,canvas.clientWidth)))}`;
+}
+window.addEventListener("resize",syncCropGuide);
+syncCropGuide();
 let loopExportController=null;
 function showRecording(){
   const on=!!recording || !!loopExportController;
@@ -848,6 +866,7 @@ for(const seg of exportMenu.querySelectorAll("[data-pref]")){
     exportPrefs[seg.dataset.pref]=b.dataset.value;
     try{localStorage.setItem("sillage.export.v1",JSON.stringify(exportPrefs));}catch{}
     for(const other of seg.querySelectorAll("button"))other.setAttribute("aria-pressed",String(other===b));
+    if(seg.dataset.pref==="aspect")syncCropGuide();
   };
 }
 el("exportTransparent").onchange=e=>refreshColors({transparent:e.target.checked});

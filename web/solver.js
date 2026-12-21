@@ -38,7 +38,8 @@ export const palettes = {
   crimson:["#12030d","#520724","#a61142","#e22f68","#ff6e94","#ffa17c","#ffd4c0","#fff4ee"],
   mercury:["#090b10","#222834","#525e73","#8f9db3","#cfd8e6","#eef3fa","#c2ccd9","#2e3645"],
   magma:["#060103","#2b0408","#7a0e0e","#d6320c","#ff7b14","#ffcf48","#fff3c4","#240709"],
-  slime:["#030908","#092922","#12664f","#22b886","#6df2b0","#d8ff99","#f7ffe0","#0a221d"]
+  slime:["#030908","#092922","#12664f","#22b886","#6df2b0","#d8ff99","#f7ffe0","#0a221d"],
+  cyanotype:["#04132c","#0a285c","#13428a","#2160b5","#4a89d6","#8bb8ea","#d2e6fa","#f7fbff"]
 };
 export const scenePalettes = ["mineral","boreal","ember","aero"];
 

@@ -21,7 +21,8 @@ import {
   upsertKeyframe,
   removeKeyframe,
   buildLighthouseTimeline,
-  validateTimeline
+  validateTimeline,
+  computeCropRect
 } from "../web/contracts.js";
 
 let passed = 0, failed = 0;
@@ -197,6 +198,22 @@ check("serve.mjs : tous les modules JS importés sont dans la liste blanche", mi
   const validOk = validateTimeline(tl) === null;
   const badRejected = validateTimeline({ duration: 99, tracks: [] }) !== null && validateTimeline({ duration: 6, tracks: [{ key: "badKey", keys: [] }] }) !== null;
   check("contrat C3 : ajout/suppression clé et validation fail-closed", Math.abs(at2.sunX - 0.62) < 1e-6 && validOk && badRejected);
+}
+
+// 9. E2 framing crop rectangle invariants (full, 1:1, 16:9, 9:16)
+{
+  let cropOk = true;
+  for (const [w, h] of [[1280, 800], [1920, 1080], [2560, 1440], [390, 844]]) {
+    for (const aspect of ["full", "1:1", "16:9", "9:16"]) {
+      const r = computeCropRect(w, h, aspect);
+      if (r.x < 0 || r.y < 0 || r.width < 1 || r.height < 1 || r.x + r.width > w || r.y + r.height > h) cropOk = false;
+    }
+  }
+  const sq = computeCropRect(1280, 800, "1:1");
+  const vert = computeCropRect(1280, 800, "9:16");
+  check("contrat E2 : cadrage centré 1:1, 16:9 et 9:16 dans les bornes exactes",
+    cropOk && sq.width === 800 && sq.height === 800 && vert.width === 450 && vert.height === 800,
+    `1:1=${sq.width}×${sq.height} 9:16=${vert.width}×${vert.height}`);
 }
 
 console.log(`\n${passed}/${passed + failed} vérifications d’inventaire et de contrats réussies`);
