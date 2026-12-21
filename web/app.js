@@ -9,6 +9,7 @@ import { createBridge } from "./bridge.js";
 import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js";
 import { makeAutoVj } from "./autovj.js";
 import { exportSeamlessLoop } from "./loop-export.js";
+import { exportSubstepPlan } from "./contracts.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
@@ -881,8 +882,7 @@ async function runLoopExport(format){
         config.drawing=!!stirring||wanderActive();
         config.contacts=[];
         // Subdivide offline export frames (24/30 fps) into <= 1/60 s physical steps so MPM integrates exact time.
-        const subN=Math.max(1,Math.ceil(dt/(1/60)-1e-6));
-        const stepDt=dt/subN;
+        const {subN,stepDt}=exportSubstepPlan(dt,1/60);
         for(let s=0;s<subN;s++){
           advanceJets(stepDt);advanceStir(stepDt);advanceWander(stepDt);advanceWaves(stepDt);
           solver.frame(config,stepDt,false,{render:s===subN-1});

@@ -3,6 +3,7 @@
 // of the tail into lead-in frames for a mathematically jump-free loop.
 
 import { encodeGif } from "./gif-encoder.js";
+import { gifFrameDelaysCs } from "./contracts.js";
 import { recordingOptions } from "./studio.js";
 
 const GIF_DEFAULT_WIDTH = 480;
@@ -272,9 +273,7 @@ async function exportGifLoop({
     await nextYield();
     checkAborted(signal);
 
-    const delayCs = Array.from({ length: gifFrames.length }, (_, i) =>
-      Math.max(2, Math.round(((i + 1) * 100) / fps) - Math.round((i * 100) / fps))
-    );
+    const delayCs = gifFrameDelaysCs(gifFrames.length, fps);
     const bytes = encodeGif({
       width,
       height,

@@ -1,0 +1,154 @@
+// F0: Automated static inventory & pure contract property tests (zero browser needed).
+// Checks:
+//  1. All looks & experiments in web/experiments.js (unique keys, [a-z0-9]+, categories, valid .webp thumbnails).
+//  2. All static JS module imports under web/ are present in serve.mjs's allowlist.
+//  3. Exhaustive property tests on web/contracts.js & web/strokes.js (F3, F4, E1, G1, A3, Q1a).
+
+import { readFileSync, existsSync } from "node:fs";
+import { looks, lookCategories, experiments } from "../web/experiments.js";
+import { makeStrokeList, maxStrokes, symmetries } from "../web/strokes.js";
+import {
+  I32_MAX,
+  withErrorScope,
+  gifFrameDelaysCs,
+  exportSubstepPlan,
+  strokeGroupBudget,
+  bifluidRadiusPx,
+  mpmAtomicBoundCheck
+} from "../web/contracts.js";
+
+let passed = 0, failed = 0;
+function check(name, ok, detail = "") {
+  if (ok) { passed++; console.log(`✔ ${name}${detail ? " — " + detail : ""}`); }
+  else { failed++; console.error(`✘ ${name}${detail ? " — " + detail : ""}`); }
+}
+
+// 1. Looks & categories inventory
+const lookKeys = Object.keys(looks);
+const catKeys = lookCategories.flatMap(c => c.keys);
+const catSet = new Set(catKeys);
+check("inventaire : au moins 50 rendus définis", lookKeys.length >= 50, `${lookKeys.length} rendus`);
+check("inventaire : clés de rendus valides [a-z0-9]+", lookKeys.every(k => /^[a-z0-9]+$/.test(k)));
+check("inventaire : aucune clé dupliquée dans lookCategories", catKeys.length === catSet.size, `${catKeys.length}/${catSet.size}`);
+const missingFromCat = lookKeys.filter(k => !catSet.has(k));
+const unknownInCat = catKeys.filter(k => !Object.hasOwn(looks, k));
+check("inventaire : chaque rendu appartient à une catégorie", missingFromCat.length === 0 && unknownInCat.length === 0,
+  `manquants=${missingFromCat.join(",")} inconnus=${unknownInCat.join(",")}`);
+
+const badThumbs = [];
+for (const key of lookKeys) {
+  const path = `web/presets/${key}.webp`;
+  if (!existsSync(path)) { badThumbs.push(key + ":absent"); continue; }
+  const buf = readFileSync(path);
+  const ok = buf.length > 32 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
+  if (!ok) badThumbs.push(key + ":invalide");
+}
+check("inventaire : toutes les vignettes .webp existent et sont valides", badThumbs.length === 0,
+  badThumbs.length ? badThumbs.join(", ") : `${lookKeys.length} vignettes RIFF/WEBP`);
+check("inventaire : au moins 22 expériences de Labo", Object.keys(experiments).length >= 22, `${Object.keys(experiments).length} expériences`);
+
+// 2. serve.mjs allowlist completeness against all relative JS imports in web/
+const serveSrc = readFileSync("serve.mjs", "utf8");
+const importedMods = new Set();
+const htmlSrc = readFileSync("web/index.html", "utf8");
+for (const m of htmlSrc.matchAll(/src=["']\.?\/?([a-z0-9_-]+\.js)["']/gi)) importedMods.add(m[1]);
+const queue = [...importedMods];
+const visited = new Set();
+while (queue.length) {
+  const mod = queue.pop();
+  if (visited.has(mod)) continue;
+  visited.add(mod);
+  const src = readFileSync(`web/${mod}`, "utf8");
+  for (const m of src.matchAll(/(?:import|from)\s+["']\.\/([a-z0-9_-]+\.js)["']/gi)) {
+    importedMods.add(m[1]);
+    queue.push(m[1]);
+  }
+}
+const missingInServe = [...importedMods].filter(m => !serveSrc.includes(`"${m}"`));
+check("serve.mjs : tous les modules JS importés sont dans la liste blanche", missingInServe.length === 0,
+  missingInServe.length ? missingInServe.join(", ") : `${importedMods.size} modules vérifiés`);
+
+// 3. Linear GPU error-scope contract (A3 / cargo-antt #[linear] pattern)
+{
+  let depth = 0, pops = 0;
+  const mockDevice = {
+    pushErrorScope() { depth++; },
+    async popErrorScope() { depth--; pops++; return { message: "validation-err" }; }
+  };
+  const r1 = await withErrorScope(mockDevice, "validation", async () => { throw Error("ctor-boom"); });
+  const r2 = await withErrorScope(mockDevice, "validation", async () => "ok-val");
+  check("contrat A3 : withErrorScope dépile 1:1 même après exception", depth === 0 && pops === 2 && r1.error.message === "ctor-boom" && r2.error.message === "validation-err");
+}
+
+// 4. F3 stroke group budget & makeStrokeList exhaustive property tests
+{
+  const list = makeStrokeList();
+  let ok = true, detail = "";
+  const mkElems = n => Array.from({ length: n }, (_, i) => ({ kind: "source", pos: [0.2 + i * 0.02, 0.5], axis: [0, -1], radius: 2, hue: i }));
+  for (const [sym, spec] of Object.entries(symmetries)) {
+    const gSize = spec.folds * (spec.mirror ? 2 : 1);
+    for (const nElem of [0, 2, 6, 24]) {
+      for (const tines of [1, 7, 16]) {
+        const cfg = {
+          symmetry: sym,
+          tool: tines > 1 ? "comb" : "fluid",
+          combTines: tines,
+          drawing: true,
+          brush: [0.5, 0.5, 1, 0],
+          brushStart: [0.4, 0.5],
+          elements: mkElems(nElem)
+        };
+        const emitted = list.build(cfg, 0);
+        const st = list.stats();
+        const budget = strokeGroupBudget(maxStrokes, gSize, nElem, tines);
+        if (emitted !== budget.emittedStrokes || emitted % gSize !== 0 || emitted > maxStrokes || st.droppedGroups !== budget.droppedGroups) {
+          ok = false; detail = `${sym} elem=${nElem} tines=${tines} emitted=${emitted} expected=${budget.emittedStrokes}`;
+          break;
+        }
+      }
+      if (!ok) break;
+    }
+    if (!ok) break;
+  }
+  check("contrat F3 : groupes complets et priorité aux éléments (toutes symétries × dents)", ok, detail);
+}
+
+// 5. E1 GIF exact centisecond sums & F4 export substep plan
+{
+  let gifOk = true;
+  for (const fps of [12, 15, 20, 24, 25, 30]) {
+    for (const dur of [4, 6, 8]) {
+      const delays = gifFrameDelaysCs(Math.round(dur * fps), fps);
+      const sum = delays.reduce((a, b) => a + b, 0);
+      if (sum !== dur * 100 || delays.some(d => d < 2)) gifOk = false;
+    }
+  }
+  check("contrat E1 : somme exacte des délais GIF pour 4/6/8 s (12..30 Hz)", gifOk);
+
+  let subOk = true;
+  for (const fps of [15, 24, 30, 48, 60, 120]) {
+    const dt = 1 / fps;
+    const { subN, stepDt } = exportSubstepPlan(dt, 1 / 60);
+    if (subN < 1 || stepDt > 1 / 60 + 1e-12 || Math.abs(subN * stepDt - dt) > 1e-12) subOk = false;
+  }
+  check("contrat F4 : sous-pas d’export <= 1/60 s et durée totale exacte", subOk);
+}
+
+// 6. G1 resolution-aware bifluid radius & Q1a i32 accumulator bounds
+{
+  const r720 = bifluidRadiusPx(1280, 800, 500000, 5);
+  const r1440 = bifluidRadiusPx(2560, 1440, 500000, 5);
+  const r4k = bifluidRadiusPx(3840, 2160, 500000, 5);
+  check("contrat G1 : rayon bifluide croît proprement avec la résolution (800p < 1440p < 4K)",
+    r720 >= 1.25 && r720 < r1440 && r1440 < r4k && r1440 >= 2.5,
+    `800p=${r720.toFixed(2)}px 1440p=${r1440.toFixed(2)}px 4K=${r4k.toFixed(2)}px`);
+
+  const momOk = mpmAtomicBoundCheck(4095, 8.0, 65536);
+  const momOver = mpmAtomicBoundCheck(4096, 8.0, 65536);
+  const massOk = mpmAtomicBoundCheck(16383, 2.0, 65536);
+  check("contrat Q1a : bornes exactes i32 P2G (4095 OK, 4096 déborde, masse 16383 OK)",
+    momOk.safe && !momOver.safe && massOk.safe && momOver.worstSum > BigInt(I32_MAX));
+}
+
+console.log(`\n${passed}/${passed + failed} vérifications d’inventaire et de contrats réussies`);
+if (failed > 0) process.exit(1);

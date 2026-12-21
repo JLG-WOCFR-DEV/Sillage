@@ -12,6 +12,7 @@ import {makeRigids} from "./rigids.js";
 import {makeRibbons} from "./ribbons.js";
 import {makeWaves} from "./waves.js";
 import {makeLightning} from "./lightning.js";
+import {withErrorScope} from "./contracts.js";
 
 const opticsQuality={eco:{width:320,levels:4,samples:24},standard:{width:640,levels:5,samples:48},ultra:{width:960,levels:6,samples:64}};
 export const qualityProfiles = {
@@ -151,14 +152,10 @@ export async function makeSolver(canvas, onError) {
     else { markUnavailable(name, settled[i].reason); engines[name] = inert; }
   });
   // A validation error no engine owned up to: rebuild them one by one, each in its own
-  // scope, to find the culprit. Slower, but only on a browser that rejected something.
+  // linear error scope, to find the culprit. Slower, but only on a browser that rejected something.
   if (scoped && !Object.keys(unavailable).length) {
     for (const name of names) {
-      device.pushErrorScope("validation");
-      let engine = null, error = null;
-      try { engine = await engineMakers[name](); } catch (e) { error = e; }
-      const scopeErr = await device.popErrorScope().catch(() => null);
-      error ??= scopeErr;
+      const { value: engine, error } = await withErrorScope(device, "validation", () => engineMakers[name]());
       if (error) { markUnavailable(name, error); engines[name] = inert; } else engines[name] = engine;
     }
     if (!Object.keys(unavailable).length) throw Error(scoped.message);
@@ -1048,6 +1045,7 @@ export async function makeSolver(canvas, onError) {
     resetPour: () => pour.resetPour(),
     hdrCapable: () => typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches,
     getGpuTiming: () => ({ ...gpuTiming }),
+    getStrokeStats: () => strokes.stats(),
     ready: () => device.queue.onSubmittedWorkDone(),
     adapter: adapter.info?.description || adapter.info?.vendor || "WebGPU",
     gpuInfo: {

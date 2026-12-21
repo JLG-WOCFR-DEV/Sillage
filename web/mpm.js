@@ -8,6 +8,8 @@
 //   5 = Rayleigh-Taylor (Multi-density two-fluid instability, sharp plumes, up to 500k)
 // Strictly lazy-allocated: zero GPU memory and zero dispatches when !config.mpmEnabled.
 
+import { bifluidRadiusPx } from "./contracts.js";
+
 export const maxMpmParticles = 524288;
 
 const SPLAT_W = 320;
@@ -1923,18 +1925,9 @@ export async function makeMpm(device, format) {
     // Resolution-independent particle radius for bifluid (scales with actual projected 16:10 pixel area,
     // eliminating dark gaps at 1440p/4K while keeping isolated droplets sharp).
     const densityScale = Math.sqrt(65536 / count);
-    let grainRadiusPx;
-    if (isBi) {
-      const aspect = canvas.width / Math.max(canvas.height, 1);
-      const scaleX = Math.min(1.0, aspect / 1.6);
-      const scaleY = Math.min(1.0, 1.6 / aspect);
-      const projArea = (canvas.width / Math.max(scaleX, 1e-3)) * (canvas.height / Math.max(scaleY, 1e-3));
-      const occFrac = matId === 5 ? 0.82 : 0.42;
-      const spacingPx = Math.sqrt((projArea * occFrac) / Math.max(count, 1));
-      grainRadiusPx = Math.max(1.25, Math.min(4.8, spacingPx * (matId === 5 ? 1.08 : 1.14)));
-    } else {
-      grainRadiusPx = (config.mpmGrainSize ?? 3.6) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
-    }
+    const grainRadiusPx = isBi
+      ? bifluidRadiusPx(canvas.width, canvas.height, count, matId)
+      : (config.mpmGrainSize ?? 3.6) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
 
     let runDrop = false;
     let dropStart = 0;
