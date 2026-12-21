@@ -429,6 +429,8 @@ export async function makeSolver(canvas, onError) {
     if (tunnel || config.mpmEnabled) extraFlag |= 64;
     extraFlag |= ((Math.trunc(config.obstacleShader ?? 0) & 7) << 7);
     extraFlag |= ((Math.trunc(config.wallPhysics ?? 0) & 7) << 10);
+    const smokeVol = config.mode === 4 && (config.smokeVolumetric ?? ((config.smokeShadow ?? 1) > 0 || (config.smokeBillows ?? .6) > 0));
+    if (smokeVol) extraFlag |= 8192;
     uniform.set([obsAngleRad, solidActive?1:0, smokeRake, extraFlag], 128);
     const strokeCount=strokeList.build(config,time);
     device.queue.writeBuffer(resources.strokes.buffer,0,strokeList.data,0,Math.max(1,strokeCount)*16);

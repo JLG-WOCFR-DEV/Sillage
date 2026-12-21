@@ -1254,7 +1254,7 @@ fn shade(uv:vec2f)->vec3f {
   let coverage=smoothstep(.008,.20,depth);
   if(cfg.flags.y==3){return mix(vec3f(.975,.959,.919),vec3f(.055,.058,.068),1.0-exp(-2.6*depth));}
   if(cfg.flags.y==4){
-    if(cfg.material.x>0.0||cfg.material.z>0.0){return smokeShade(uv,depth,tint,grad);}
+    if((u32(cfg.obstacleExtra.w) & 8192u) != 0u){return smokeShade(uv,depth,tint,grad);}
     let gas=1.0-exp(-1.85*depth);
     return gas*(.15+.95*sqrt(max(tint,vec3f(0))))*(.76+.24*tracers.y);
   }

@@ -1455,19 +1455,36 @@ fn vertBifluid(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: 
   let ndc = (px - 0.5 - shift) * vec2f(2.0, -2.0) / scale;
 
   let matId = u32(cfg.physCfg.x + 0.5);
+  let themeId = u32(cfg.renderCfg.x + 0.5);
   let isPhaseB = p.huePhase > 0.5;
   let cue = clamp(finiteF32(p.jp, 0.0), -0.20, 0.55);
   let spd = clamp(length(p.vel) * 0.42, 0.0, 1.0);
+  let mixK = clamp(0.28 + 0.72 * cue + 0.50 * spd, 0.0, 1.0);
 
-  // Iconic vibrant golden-yellow vs luminous silver-slate in linear HDR space (AgX-friendly).
-  let goldBase = vec3f(1.06, 0.62, 0.004) * (0.90 + 0.22 * cue + 0.14 * spd);
-  let slateLow = select(vec3f(0.32, 0.35, 0.42), vec3f(0.26, 0.29, 0.35), matId == 5u);
-  let slateHigh = select(vec3f(0.84, 0.87, 0.92), vec3f(0.38, 0.41, 0.48), matId == 5u);
-  let slateBase = mix(slateLow, slateHigh, clamp(0.28 + 0.72 * cue + 0.50 * spd, 0.0, 1.0));
-
-  let palA = samplePalette(0.62 + cfg.boundsCfg.w);
-  let palB = samplePalette(0.28 + cfg.boundsCfg.w);
-  var rgb = select(mix(goldBase, palA * 0.95, 0.14), mix(slateBase, palB * 0.85, 0.12), isPhaseB);
+  let palA = samplePalette(0.68 + cfg.boundsCfg.w);
+  let palB = samplePalette(0.22 + cfg.boundsCfg.w);
+  var rgb = vec3f(0.0);
+  if (themeId == 1u) {
+    // Indigo & Ivoire (high hue + luminance contrast).
+    let ivory = vec3f(0.92, 0.86, 0.72) * (0.90 + 0.18 * cue + 0.12 * spd);
+    let indigo = mix(vec3f(0.045, 0.085, 0.28), vec3f(0.14, 0.24, 0.62), mixK);
+    rgb = select(ivory, indigo, isPhaseB);
+  } else if (themeId == 2u) {
+    // Corail & Émeraude.
+    let coral = vec3f(0.96, 0.22, 0.14) * (0.90 + 0.22 * cue + 0.14 * spd);
+    let emerald = mix(vec3f(0.025, 0.20, 0.18), vec3f(0.08, 0.48, 0.42), mixK);
+    rgb = select(coral, emerald, isPhaseB);
+  } else if (themeId == 3u) {
+    // Active studio palette drives both phases directly.
+    rgb = select(palA * (0.92 + 0.25 * cue + 0.16 * spd), palB * (0.78 + 0.35 * mixK), isPhaseB);
+  } else {
+    // 0: Iconic vibrant golden-yellow vs luminous silver-slate in linear HDR space (AgX-friendly).
+    let goldBase = vec3f(1.06, 0.62, 0.004) * (0.90 + 0.22 * cue + 0.14 * spd);
+    let slateLow = select(vec3f(0.32, 0.35, 0.42), vec3f(0.26, 0.29, 0.35), matId == 5u);
+    let slateHigh = select(vec3f(0.84, 0.87, 0.92), vec3f(0.38, 0.41, 0.48), matId == 5u);
+    let slateBase = mix(slateLow, slateHigh, mixK);
+    rgb = select(mix(goldBase, palA * 0.95, 0.14), mix(slateBase, palB * 0.85, 0.12), isPhaseB);
+  }
 
   let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
   rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
@@ -1925,8 +1942,10 @@ export async function makeMpm(device, format) {
     // Resolution-independent particle radius for bifluid (scales with actual projected 16:10 pixel area,
     // eliminating dark gaps at 1440p/4K while keeping isolated droplets sharp).
     const densityScale = Math.sqrt(65536 / count);
+    const bifluidStyle = Math.max(0, Math.min(1, Math.floor(config.mpmBifluidStyle ?? 0)));
+    const bifluidTheme = Math.max(0, Math.min(3, Math.floor(config.mpmBifluidTheme ?? 0)));
     const grainRadiusPx = isBi
-      ? bifluidRadiusPx(canvas.width, canvas.height, count, matId)
+      ? bifluidRadiusPx(canvas.width, canvas.height, count, matId, bifluidStyle)
       : (config.mpmGrainSize ?? 3.6) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
 
     let runDrop = false;
@@ -1970,7 +1989,7 @@ export async function makeMpm(device, format) {
       tunnel, solidActive ? 1 : 0, inflow, phaseShift,
       sunX, sunY, dropStart, dropCount,
       dropX, dropY, dropCounter, visibleTop,
-      SPLAT_W, SPLAT_H, grainRadiusPx, saturation,
+      isBi ? bifluidTheme : SPLAT_W, isBi ? bifluidStyle : SPLAT_H, grainRadiusPx, saturation,
       exposure, windCoupling, opacity, c2Cap
     ], 0);
 

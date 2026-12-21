@@ -197,7 +197,7 @@ export function setupSettings(config,onChange,onPresetScene){
     smokeRake:true,aeroHud:true,obstacleX:null,obstacleY:null,obstacleShader:0,wallPhysics:0,swarm:false,swarmCount:262144,
     swarmShape:"star",swarmText:"SILLAGE",swarmFont:"sans",swarmLogoMask:"auto",
     rdEnabled:false,rdPreset:"coral",
-    mpmEnabled:false,mpmMaterial:0,mpmCount:65536,
+    mpmEnabled:false,mpmMaterial:0,mpmCount:65536,mpmBifluidStyle:0,mpmBifluidTheme:0,
     physarum:false,physarumCount:262144,
     petalsEnabled:false,petalShape:0,
     pourEnabled:false,pourMode:0,pourFinish:0,pourTool:0,pourVariant:0,
@@ -207,7 +207,7 @@ export function setupSettings(config,onChange,onPresetScene){
     lightningEnabled:false,
     volume25d:false,volumeParallax:true,
     autoVj:false,vjAutoScene:true,vjAutoPalette:true,vjAutoSymmetry:true,vjAutoBursts:true,
-    schlierenSource:0,licTint:0,licAnimate:true,causticsSource:0,ferroPreset:0
+    schlierenSource:0,licTint:0,licAnimate:true,causticsSource:0,ferroPreset:0,smokeVolumetric:true
   };
   const specs=Object.values(ranges).flat();
   for(const spec of specs) defaults[spec[0]]=spec[5];
@@ -215,8 +215,8 @@ export function setupSettings(config,onChange,onPresetScene){
   function read(key,fallback){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
-  const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5],mpmCount:[32768,65536,131072,262144,500000],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
+  const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","smokeVolumetric","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
+  const selects={grid:[64,128,320,512],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -330,6 +330,7 @@ export function setupSettings(config,onChange,onPresetScene){
     el("swarmObjGroup").hidden=config.swarmShape!=="obj";
     el("rdControls").hidden=!config.rdEnabled;
     el("mpmControls").hidden=!config.mpmEnabled;
+    el("mpmBifluidGroup").hidden=!config.mpmEnabled || Number(config.mpmMaterial??0)<4;
     el("physarumControls").hidden=!config.physarum;
     el("petalsControls").hidden=!config.petalsEnabled;
     el("pourControls").hidden=!config.pourEnabled;

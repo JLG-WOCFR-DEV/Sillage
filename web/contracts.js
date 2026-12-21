@@ -75,9 +75,10 @@ export function strokeGroupBudget(capacity, groupSize, elementGroups, gestureGro
 
 /**
  * Resolution-independent bifluid MPM particle disc radius from actual projected 16:10 pixel area.
- * Eliminates dark inter-particle gaps at 1440p/4K while keeping isolated droplets sharp.
+ * style = 0 ("Continu"): eliminates dark inter-particle gaps at 1440p/4K.
+ * style = 1 ("Grains"): crisp fine individual droplets and filaments.
  */
-export function bifluidRadiusPx(canvasW, canvasH, count, matId) {
+export function bifluidRadiusPx(canvasW, canvasH, count, matId, style = 0) {
   const w = Math.max(1, Number(canvasW) || 1);
   const h = Math.max(1, Number(canvasH) || 1);
   const n = Math.max(1, Math.floor(count) || 1);
@@ -87,7 +88,8 @@ export function bifluidRadiusPx(canvasW, canvasH, count, matId) {
   const projArea = (w / Math.max(scaleX, 1e-3)) * (h / Math.max(scaleY, 1e-3));
   const occFrac = matId === 5 ? 0.82 : 0.42;
   const spacingPx = Math.sqrt((projArea * occFrac) / n);
-  return Math.max(1.25, Math.min(4.8, spacingPx * (matId === 5 ? 1.08 : 1.14)));
+  const mult = style === 1 ? 0.72 : (matId === 5 ? 1.08 : 1.14);
+  return Math.max(style === 1 ? 0.95 : 1.25, Math.min(4.8, spacingPx * mult));
 }
 
 /**

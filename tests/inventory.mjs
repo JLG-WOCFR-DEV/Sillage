@@ -136,12 +136,13 @@ check("serve.mjs : tous les modules JS importés sont dans la liste blanche", mi
 
 // 6. G1 resolution-aware bifluid radius & Q1a i32 accumulator bounds
 {
-  const r720 = bifluidRadiusPx(1280, 800, 500000, 5);
-  const r1440 = bifluidRadiusPx(2560, 1440, 500000, 5);
-  const r4k = bifluidRadiusPx(3840, 2160, 500000, 5);
-  check("contrat G1 : rayon bifluide croît proprement avec la résolution (800p < 1440p < 4K)",
-    r720 >= 1.25 && r720 < r1440 && r1440 < r4k && r1440 >= 2.5,
-    `800p=${r720.toFixed(2)}px 1440p=${r1440.toFixed(2)}px 4K=${r4k.toFixed(2)}px`);
+  const r720 = bifluidRadiusPx(1280, 800, 500000, 5, 0);
+  const r1440 = bifluidRadiusPx(2560, 1440, 500000, 5, 0);
+  const r4k = bifluidRadiusPx(3840, 2160, 500000, 5, 0);
+  const rGrains = bifluidRadiusPx(2560, 1440, 500000, 5, 1);
+  check("contrat G1 : rayon bifluide croît avec la résolution et Grains < Continu",
+    r720 >= 1.25 && r720 < r1440 && r1440 < r4k && r1440 >= 2.5 && rGrains < r1440,
+    `800p=${r720.toFixed(2)}px 1440p=${r1440.toFixed(2)}px (grains=${rGrains.toFixed(2)}px) 4K=${r4k.toFixed(2)}px`);
 
   const momOk = mpmAtomicBoundCheck(4095, 8.0, 65536);
   const momOver = mpmAtomicBoundCheck(4096, 8.0, 65536);
