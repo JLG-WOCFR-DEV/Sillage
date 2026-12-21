@@ -9,7 +9,8 @@ import { createBridge } from "./bridge.js";
 import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js";
 import { makeAutoVj } from "./autovj.js";
 import { exportSeamlessLoop } from "./loop-export.js";
-import { exportSubstepPlan, generateVariations, createEmptyTimeline, evaluateTimeline, upsertKeyframe, removeKeyframe, buildLighthouseTimeline, validateTimeline, computeCropRect, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
+import { exportSubstepPlan, generateVariations, createEmptyTimeline, evaluateTimeline, upsertKeyframe, removeKeyframe, buildLighthouseTimeline, computeCropRect, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
+import { cloneElements, buildProjectPayload, validateProjectData } from "./project-io.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
@@ -386,9 +387,6 @@ syncDock();
 const scenes=el("scenes");
 const navigationKey="sillage.atelier.scene.v1";
 
-function cloneElements(list){
-  return Array.isArray(list)?list.map(e=>({...e,pos:[...e.pos],axis:[...(e.axis??[1,0])],tint:[...(e.tint??[1,1,1])]})):[];
-}
 function rememberView(){
   try{localStorage.setItem(navigationKey,JSON.stringify({scene:config.scene,look:appearance,experiment:el("experiment").value,baseValues,initial:config.initial,elements:cloneElements(config.elements)}));}catch{}
 }
@@ -2426,6 +2424,15 @@ el("resetSettingsOnly").onclick=()=>{
   sceneAgain();drawMarks();
 };
 el("resetSimulation").onclick=()=>{resetMenu.hidePopover();restart();};
+el("resetToPreset").onclick=()=>{
+  resetMenu.hidePopover();
+  if(!appearance || !Object.hasOwn(looks,appearance))return;
+  el("looks").value=appearance;
+  el("looks").dispatchEvent(new Event("change"));
+};
+resetMenu.addEventListener("toggle",e=>{
+  if(e.newState==="open")el("resetToPreset").disabled=!appearance||!Object.hasOwn(looks,appearance);
+});
 el("resetEverything").onclick=()=>{
   resetMenu.hidePopover();
   take.cancel();replayElements=null;
@@ -2599,39 +2606,16 @@ el("tlBookmarkLoad").onclick=()=>{
 // Projects: the whole composition in one file (scene, look or lab, settings, elements, walls and
 // the imported photo), unlike the share link which only carries settings. The camera stream and
 // permissions are never saved. A file is validated completely before anything on screen changes.
-const projectFormat="sillage-projet";
 function projectData(){
   const mine=experiment?.own?{param:experiment.param,valueA:experiment.valueA,valueB:experiment.valueB}:null;
   const tl=timelineHasKeys()?timeline:null;
-  return {format:projectFormat,version:1,savedAt:new Date().toISOString(),
+  return buildProjectPayload({
     name:el("sceneTitle").textContent,scene:config.scene,look:appearance||null,lab:el("experiment").value||null,
-    ...(mine?{mine}:{}),...(tl?{timeline:tl}:{}),
-    values:refreshColors.snapshot(),elements:config.elements,walls:config.wallStrokes,photo:projectPhoto};
+    mine,timeline:tl,values:refreshColors.snapshot(),elements:config.elements,walls:config.wallStrokes,photo:projectPhoto
+  });
 }
 function validateProject(p){
-  const finite=v=>typeof v==="number"&&Number.isFinite(v);
-  const point=v=>Array.isArray(v)&&v.length>=2&&finite(v[0])&&finite(v[1]);
-  if(!p||typeof p!=="object")return "ce n’est pas un fichier de projet.";
-  if(p.format!==projectFormat)return "ce fichier ne vient pas de Sillage.";
-  if(p.version!==1)return `version ${p.version} non prise en charge par cette version de Sillage.`;
-  if(![0,1,2,3].includes(p.scene))return "scène inconnue.";
-  if(p.look!==null&&!Object.hasOwn(looks,p.look))return `préréglage « ${p.look} » absent de cette version.`;
-  if(p.lab==="mine"){
-    if(!p.mine||typeof p.mine!=="object"||!Object.hasOwn(mineChoices,p.mine.param)||p.mine.valueA===undefined||p.mine.valueB===undefined)return "comparaison personnelle incomplète.";
-  }else if(p.lab!==null&&!Object.hasOwn(experiments,p.lab))return `expérience « ${p.lab} » absente de cette version.`;
-  if(!p.values||typeof p.values!=="object"||Array.isArray(p.values))return "réglages illisibles.";
-  if(!Array.isArray(p.elements)||p.elements.length>maxElements)return "liste d’éléments illisible.";
-  for(const e of p.elements){
-    if(!e||!Object.hasOwn(elementLabels,e.kind)||!point(e.pos)||!point(e.axis)||!Array.isArray(e.tint)||e.tint.length<3||!e.tint.slice(0,3).every(finite)||!finite(e.radius))return "un élément est incomplet.";
-    for(const key of ["strength","spin","hue","load"])if(e[key]!==undefined&&!finite(e[key]))return "un élément est incomplet.";
-  }
-  // Each wall is one brush segment, as drawn: start, end, radius and mode (draw or erase).
-  if(!Array.isArray(p.walls)||p.walls.length>20000)return "murs illisibles.";
-  for(const w of p.walls)if(!w||!point(w.start)||!point(w.end)||!finite(w.radius)||!finite(w.mode))return "un tracé de mur est illisible.";
-  if(p.photo!==null&&p.photo!==undefined&&!(typeof p.photo==="string"&&p.photo.startsWith("data:image/")))return "image jointe illisible.";
-  const tlErr=validateTimeline(p.timeline);
-  if(tlErr)return tlErr;
-  return null;
+  return validateProjectData(p,{looks,experiments,elementLabels,maxElements,mineChoices});
 }
 async function applyProject(p){
   // Decode the photo first: a broken image must not leave a half-applied project.

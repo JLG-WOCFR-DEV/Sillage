@@ -7,6 +7,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { looks, lookCategories, experiments } from "../web/experiments.js";
 import { makeStrokeList, maxStrokes, symmetries } from "../web/strokes.js";
+import { buildProjectPayload, validateProjectData } from "../web/project-io.js";
 import {
   I32_MAX,
   withErrorScope,
@@ -229,6 +230,30 @@ check("serve.mjs : tous les modules JS importés sont dans la liste blanche", mi
   ]);
   const csvOk = csv.includes("unité de simulation") && csv.includes("1.500,12.500000,10.250000,0.420000,0.002000,2.250000");
   check("contrat C5 : 3 parcours guidés valides et export CSV sans média", tracksOk && csvOk);
+}
+
+// 11. A1 project-io pure validation & A2 WGSL/JS uniform layout sentinel
+{
+  const deps = { looks, experiments, elementLabels: { vortex: 1, blackhole: 1, jet: 1, source: 1 }, maxElements: 24, mineChoices: { iterations: {} } };
+  const good = buildProjectPayload({ name: "Test", scene: 0, look: "panache", lab: null, values: {}, elements: [], walls: [], photo: null });
+  const badMine = { ...good, lab: "mine" };
+  check("contrat A1 : project-io valide un projet sain et rejette mine incomplet",
+    validateProjectData(good, deps) === null && validateProjectData(badMine, deps) !== null);
+
+  const wgsl = readFileSync("web/fluid.wgsl", "utf8");
+  const solverSrc = readFileSync("web/solver.js", "utf8");
+  const settingsBody = wgsl.match(/struct\s+Settings\s*\{([\s\S]*?)\}/)?.[1] ?? "";
+  let wgslFloats = 0;
+  for (const m of settingsBody.matchAll(/:\s*(?:array<vec4f,\s*(\d+)>|vec4f)/g)) {
+    wgslFloats += (m[1] ? Number(m[1]) : 1) * 4;
+  }
+  const jsUniformMatch = solverSrc.match(/new\s+Float32Array\((\d+)\)/);
+  const jsFloats = jsUniformMatch ? Number(jsUniformMatch[1]) : 0;
+  const strokeBody = wgsl.match(/struct\s+Stroke\s*\{([\s\S]*?)\}/)?.[1] ?? "";
+  const strokeVec4s = [...strokeBody.matchAll(/:\s*vec4f/g)].length;
+  check("sentinelle A2 : struct Settings WGSL === Float32Array JS & struct Stroke === 64 octets",
+    wgslFloats > 0 && wgslFloats === jsFloats && strokeVec4s === 4,
+    `Settings=${wgslFloats}f (${wgslFloats * 4} B), Stroke=${strokeVec4s * 16} B`);
 }
 
 console.log(`\n${passed}/${passed + failed} vérifications d’inventaire et de contrats réussies`);

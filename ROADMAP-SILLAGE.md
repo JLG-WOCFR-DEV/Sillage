@@ -14,7 +14,7 @@ Plan proposé le 20 décembre 2026 à partir de `1eb7be0` · WebGPU dans le navi
 | Lot | Statut | Livré dans le code | Reste à faire |
 |---|---|---|---|
 | **F0** · Inventaire & contrats | **Partiel (base prête)** | Inventaire auto des 55 rendus + vignettes + liste blanche `serve.mjs` + tests de contrats purs ([tests/inventory.mjs](tests/inventory.mjs), [web/contracts.js](web/contracts.js)) | Séquences Playwright enregistrées (trait S, double contact, relâchement) |
-| **F1** · Sources & Panache | **Partiel (corrigé)** | Persistance `elements`/`initial` au rechargement, clonage profond des recettes, survie des suppressions volontaires (`web/app.js`) | Séparation UI « réglages » vs « composition » et action « Repartir du préréglage » |
+| **F1** · Sources & Panache | **Fait (cœur + reset)** | Persistance `elements`/`initial` au rechargement, clonage profond des recettes, survie des suppressions volontaires et bouton **Repartir du préréglage** (`web/app.js`, `web/index.html`) | Séparation UI « réglages » vs « composition » |
 | **F2** · Labo & itérations | **Fait** | Liste d’itérations unifiée (`0,4,8,12,20,36,40,60,80`), relecture de A au changement de paramètre, export/ouverture portable de `mine` (`web/app.js`, `web/settings.js`, `web/index.html`) | Récupération guidée des anciens fichiers v1 sans objet `mine` |
 | **F3** · Peigne & symétries | **Correctif borné fait** | Réservation par groupes complets, priorité aux éléments persistants avant le peigne, compteur `stats()` + avertissement UI non bloquant (`web/strokes.js`, `web/app.js`) | Option tuilage si > 256 traits requis |
 | **F4 + E1** · Temps MPM & GIF | **Correctifs cœur faits** | Sous-division export hors ligne (`≤ 1/60 s`) pour temps MPM exact à 24/30 Hz (`web/app.js`) + délais GIF par arrondis cumulés exacts (`web/loop-export.js`) | Horloge unifiée direct/export (A2) et encodage vidéo horodaté |
@@ -26,7 +26,8 @@ Plan proposé le 20 décembre 2026 à partir de `1eb7be0` · WebGPU dans le navi
 | **G3 + E2** · Cyanotype & cadrage | **Partiel (livrés)** | Palette & rendu **Cyanotype** sur papier (`mode 10`, vignette `.webp`), contrat `computeCropRect`, guides de cadrage **Toile / 1:1 / 16:9 / 9:16** masqués en Zen et export PNG recadré (`web/contracts.js`, `web/app.js`, `web/experiments.js`) | Peigne Ebru éditable + planche de contacts 4 instants |
 | **C4** · Marque-page d’instant | **Partiel (fluide livré)** | `saveBookmark` / `restoreBookmark` / `clearBookmark` GPU hors tampon tournant, allocation paresseuse, honnêteté via `historyBlocker()` et boutons **★ Garder / ↺ Retrouver** dans la Timeline (`web/solver.js`, `web/app.js`, `web/index.html`) | Pilote marque-page MPM 32 Mio & restauration multi-slots |
 | **C5** · Parcours Labo & CSV | **Partiel (v1 livrée)** | 3 parcours guidés (*Pourquoi le panache monte-t-il ?*, *Que change la pression ?*, *Quand deux couches s’inversent-elles ?*) avec prédiction & limite 2D + bouton **CSV** d’export des mesures A/B (`web/contracts.js`, `web/app.js`, `web/index.html`) | Courbe temps réel superposée & étude utilisateurs |
-| **J2–J6** · Refactoring, Mémoire & Sorties | **À faire** | — | A1, A2, C1, G4, P1–P2, Q1, E3, V1 |
+| **A1 + A2** · Extraction & sentinelles | **Démarré** | Extraction pure [web/project-io.js](web/project-io.js) + sentinelle d’alignement `Settings` (`640 B`) / `Stroke` (`64 B`) WGSL↔JS ([tests/inventory.mjs](tests/inventory.mjs)) | `parameter-schema.js`, `frame-plan.js` et découpage `gallery.js` |
+| **J2–J6** · Refactoring, Mémoire & Sorties | **À faire** | — | C1 (IndexedDB), G4, P1–P2, Q1, E3, V1 |
 
 <a id="jalons"></a>
 ## 1. Jalons et décisions
