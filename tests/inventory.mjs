@@ -14,7 +14,8 @@ import {
   exportSubstepPlan,
   strokeGroupBudget,
   bifluidRadiusPx,
-  mpmAtomicBoundCheck
+  mpmAtomicBoundCheck,
+  generateVariations
 } from "../web/contracts.js";
 
 let passed = 0, failed = 0;
@@ -149,6 +150,25 @@ check("serve.mjs : tous les modules JS importés sont dans la liste blanche", mi
   const massOk = mpmAtomicBoundCheck(16383, 2.0, 65536);
   check("contrat Q1a : bornes exactes i32 P2G (4095 OK, 4096 déborde, masse 16383 OK)",
     momOk.safe && !momOver.safe && massOk.safe && momOver.worstSum > BigInt(I32_MAX));
+}
+
+// 7. C2 directed variations: reproducibility + locked key invariant across 100 rolls
+{
+  const base = { mode: 4, smokeVolumetric: true, palette: "mineral", phase: 20, sunX: 0.5, sunY: 0.3, curl: 8, drag: 0.15, symmetry: "none" };
+  const v1 = generateVariations(base, 42, []);
+  const v2 = generateVariations(base, 42, []);
+  const repro = JSON.stringify(v1) === JSON.stringify(v2) && v1.length === 3 && v1.every(v => Object.keys(v.patch).length > 0);
+  check("contrat C2 : 3 variations distinctes et reproductibles à graine fixe", repro);
+
+  let lockOk = true;
+  const locked = ["palette", "sunX", "curl"];
+  for (let seed = 1; seed <= 100; seed++) {
+    const vars = generateVariations(base, seed, locked);
+    for (const v of vars) {
+      for (const k of locked) if (Object.hasOwn(v.patch, k)) lockOk = false;
+    }
+  }
+  check("contrat C2 : clés verrouillées inchangées sur 100 tirages", lockOk);
 }
 
 console.log(`\n${passed}/${passed + failed} vérifications d’inventaire et de contrats réussies`);

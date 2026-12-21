@@ -26,7 +26,19 @@
     <div class="scene-menu">
       <button id="sceneButton" popovertarget="scenes" title="Préréglages (P)"><small>SCÈNE <span> / </span><span id="field">PIGMENT</span></small><strong id="sceneTitle">Confluence</strong></button>
       <nav id="scenes" class="preset-gallery" popover="manual" aria-label="Préréglages">
-        <header class="gallery-head"><h3>Préréglages</h3><span id="lookCount" class="gallery-count"></span><div class="gallery-head-actions"><button id="surprise" class="chip" type="button"><svg class="icon" aria-hidden="true"><use href="#i-dice"/></svg>Surprends-moi</button><button id="closeScenes" class="chip" type="button" aria-label="Fermer les préréglages"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>Fermer</button></div></header>
+        <header class="gallery-head"><h3>Préréglages</h3><span id="lookCount" class="gallery-count"></span><div class="gallery-head-actions"><button id="variationsToggle" class="chip" type="button" aria-expanded="false">Variations A/B/C</button><button id="surprise" class="chip" type="button"><svg class="icon" aria-hidden="true"><use href="#i-dice"/></svg>Surprends-moi</button><button id="closeScenes" class="chip" type="button" aria-label="Fermer les préréglages"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>Fermer</button></div></header>
+        <section id="variationsPanel" class="variations-panel" hidden aria-label="Variations dirigées">
+          <div class="variations-bar">
+            <span class="variations-title">Trois essais sur votre scène (annulables par Ctrl+Z)</span>
+            <div class="variations-locks" role="group" aria-label="Verrouiller">
+              <label><input id="lockVarColor" type="checkbox">Figer couleur</label>
+              <label><input id="lockVarLight" type="checkbox">Figer lumière</label>
+              <label><input id="lockVarMotion" type="checkbox">Figer mouvement</label>
+            </div>
+            <button id="variationsRoll" class="chip" type="button">Nouveaux essais</button>
+          </div>
+          <div id="variationsGrid" class="variations-grid"></div>
+        </section>
         <div class="gallery-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="lookSearch" type="search" placeholder="Rechercher : éolienne, encre, soie…" aria-label="Rechercher un préréglage" autocomplete="off" spellcheck="false"></div><div class="gallery-tabs" id="lookTabs" role="tablist" aria-label="Catégories de variations"></div><div id="lookEmpty" class="gallery-empty" hidden><p id="lookEmptyText">Aucun préréglage ne correspond.</p><button id="lookClearFilter" type="button" class="chip">Effacer le filtre</button></div>
         <div id="lookGrid" class="gallery-groups"><section class="gallery-cat" data-cat="scenes"><div class="gallery-cat-head"><h4>Scènes</h4><small>4</small></div><div class="gallery-grid">
         <button data-scene="0" data-name="Confluence" aria-pressed="true"><img src="confluence.webp" alt=""><span>Confluence<small>Courants croisés</small></span></button>

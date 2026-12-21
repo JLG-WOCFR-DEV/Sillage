@@ -9,7 +9,7 @@ import { createBridge } from "./bridge.js";
 import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js";
 import { makeAutoVj } from "./autovj.js";
 import { exportSeamlessLoop } from "./loop-export.js";
-import { exportSubstepPlan } from "./contracts.js";
+import { exportSubstepPlan, generateVariations } from "./contracts.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
@@ -2406,6 +2406,41 @@ el("surprise").onclick=()=>{
   el("looks").value=look;el("looks").dispatchEvent(new Event("change"));
   refreshColors({phase:Math.floor(Math.random()*360),curl:look==="karman"?0:4+Math.floor(Math.random()*12),film:look==="silk"?.85:0});
 };
+// C2 · Directed Variations (A Color, B Light, C Motion) with lockable groups and 1-step Ctrl+Z undo.
+let variationSeed=1;
+function lockedVariationKeys(){
+  const keys=[];
+  if(el("lockVarColor")?.checked)keys.push("palette","phase","saturation","smokeTint","mpmBifluidTheme");
+  if(el("lockVarLight")?.checked)keys.push("sunX","sunY","exposure","bloom","smokeShadow","smokeDensity");
+  if(el("lockVarMotion")?.checked)keys.push("curl","drag","symmetry","mpmGravity","mpmStiffness");
+  return keys;
+}
+function renderVariations(){
+  const grid=el("variationsGrid");
+  if(!grid)return;
+  const list=generateVariations(config,variationSeed,lockedVariationKeys());
+  grid.replaceChildren(...list.map(item=>{
+    const btn=document.createElement("button");
+    btn.type="button";btn.className="var-card";btn.dataset.variation=item.id;
+    btn.innerHTML=`<strong>${item.label}</strong><small>${item.summary}</small>`;
+    btn.title=item.blurb;
+    btn.disabled=!Object.keys(item.patch).length;
+    btn.onclick=()=>{
+      if(!Object.keys(item.patch).length)return;
+      refreshColors(item.patch);commitEdit(true);dirty=true;
+    };
+    return btn;
+  }));
+}
+el("variationsToggle").onclick=()=>{
+  const panel=el("variationsPanel");
+  const open=panel.hidden;
+  panel.hidden=!open;
+  el("variationsToggle").setAttribute("aria-expanded",String(open));
+  if(open)renderVariations();
+};
+el("variationsRoll").onclick=()=>{variationSeed=(variationSeed+1)&0x7fffffff;renderVariations();};
+for(const id of ["lockVarColor","lockVarLight","lockVarMotion"])el(id).onchange=renderVariations;
 // Projects: the whole composition in one file (scene, look or lab, settings, elements, walls and
 // the imported photo), unlike the share link which only carries settings. The camera stream and
 // permissions are never saved. A file is validated completely before anything on screen changes.

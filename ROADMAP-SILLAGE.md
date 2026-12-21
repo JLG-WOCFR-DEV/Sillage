@@ -21,7 +21,8 @@ Plan proposé le 20 décembre 2026 à partir de `1eb7be0` · WebGPU dans le navi
 | **G1** · Bifluide 1440p/4K | **Fait (cœur + thèmes)** | Rayon adaptatif 16:10 (`0 %` trous à 1440p), mode Continu / Grains, thèmes A/B (*Or & Ardoise*, *Indigo & Ivoire*, *Corail & Émeraude*, *Palette active*) (`web/mpm.js`, `web/contracts.js`, `web/index.html`, `web/settings.js`) | Option d’accumulation bi-couverture si besoin |
 | **G2** · Panaches & fumée | **Partiel (découplé)** | Activation explicite `smokeVolumetric` découplée des curseurs (bit `8192` de `extraFlag`), migration explicite de *Poussière boréale* et *Bain moussant* (`web/fluid.wgsl`, `web/solver.js`, `web/experiments.js`) | 3 recettes supplémentaires + prototype ombre demi-résolution |
 | **A3 + P3** · Validation & VRAM | **Correctifs cœur faits** | Dépilage garanti de `popErrorScope()` (`web/solver.js`), allocation paresseuse des textures de surface MPM hors bifluide, plafond Éco cohérent `32 768` (`web/mpm.js`, `web/app.js`) | Registre complet des 11 moteurs + inventaire VRAM global |
-| **J2–J6** · Refactoring, Timeline, Labo | **À faire** | — | A1, A2, C1–C5, G2–G4, P1–P2, Q1, E2–E3, V1 |
+| **C2** · Variations dirigées | **Partiel (cœur + UI)** | Générateur déterministe `generateVariations` (A Couleur, B Lumière, C Mouvement), panneau **Variations A/B/C** dans la galerie avec verrous et annulation en 1 clic (`Ctrl+Z`), testé sur 100 tirages (`web/contracts.js`, `web/app.js`, `web/index.html`, `tests/inventory.mjs`) | Miniatures visuelles pré-calculées au repos |
+| **J2–J6** · Refactoring, Timeline, Labo | **À faire** | — | A1, A2, C1, C3–C5, G3–G4, P1–P2, Q1, E2–E3, V1 |
 
 <a id="jalons"></a>
 ## 1. Jalons et décisions
