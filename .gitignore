@@ -1,4 +1,5 @@
 .runtime/
 .nsh/
 native/.nsh/
+node_modules/
 

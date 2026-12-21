@@ -1,0 +1,17 @@
+{
+  "name": "sillage-formal",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "verify:rattle": "tsc --noEmit --runExternalCode -p tsconfig.json && node --experimental-strip-types --no-warnings --import typescript-rattle/register check-contracts.ts",
+    "verify:props": "node --test contracts.prop.test.mjs",
+    "verify": "npm run verify:rattle && npm run verify:props"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "fast-check": "^5.0.1",
+    "oxlint": "^1.98.0",
+    "typescript": "7.1.2",
+    "typescript-rattle": "github:Anveio/typescript-rattle"
+  }
+}

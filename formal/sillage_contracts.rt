@@ -1,0 +1,31 @@
+// Contrats Rattle (.rt) des invariants arithmétiques de Sillage (miroir de web/contracts.js) :
+// 1. Budget de groupes de symétrie restants après réservation des éléments persistants
+// 2. Nombre total de traits émis sans dépassement de capacité
+// 3. Borne d'accumulation fixe Q1a MPM (FP_SCALE = 65536) sous I32_MAX
+
+#[total]
+pub fn remaining_group_budget(max_groups: u32, emitted_elements: u32) -> u32
+    requires { emitted_elements ≤ max_groups }
+    ensures { emitted_elements + result ≡ max_groups }
+{
+    max_groups - emitted_elements
+}
+
+#[total]
+pub fn emitted_strokes_count(emitted_groups: u32, group_size: u32) -> u32
+    requires { emitted_groups ≤ 4096 }
+    requires { 0 < group_size }
+    requires { group_size ≤ 32 }
+    ensures { result ≤ 131072 }
+{
+    emitted_groups * group_size
+}
+
+#[total]
+pub fn mpm_worst_sum_safe(contributions: u32, per_item: u32) -> u32
+    requires { contributions ≤ 32767 }
+    requires { per_item ≤ 65536 }
+    ensures { result ≤ 2147418112 }
+{
+    contributions * per_item
+}
