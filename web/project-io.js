@@ -64,3 +64,69 @@ export function validateProjectData(p, { looks, experiments, elementLabels, maxE
   if (tlErr) return tlErr;
   return null;
 }
+
+// C1: Local 2-generation recovery store in IndexedDB (written only on committed edits, never per frame).
+const RECOVERY_DB = "sillage-recovery-v1";
+const RECOVERY_STORE = "snapshots";
+
+function openRecoveryDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") { resolve(null); return; }
+    const req = indexedDB.open(RECOVERY_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(RECOVERY_STORE)) db.createObjectStore(RECOVERY_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveRecoverySnapshot(payload) {
+  try {
+    const db = await openRecoveryDb();
+    if (!db) return false;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(RECOVERY_STORE, "readwrite");
+      const store = tx.objectStore(RECOVERY_STORE);
+      const curReq = store.get("latest");
+      curReq.onsuccess = () => {
+        if (curReq.result) store.put(curReq.result, "previous");
+        store.put(payload, "latest");
+      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function loadRecoverySnapshot(slot = "latest") {
+  try {
+    const db = await openRecoveryDb();
+    if (!db) return null;
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(RECOVERY_STORE, "readonly");
+      const req = tx.objectStore(RECOVERY_STORE).get(slot);
+      req.onsuccess = () => { db.close(); resolve(req.result ?? null); };
+      req.onerror = () => { db.close(); reject(req.error); };
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function clearRecoverySnapshots() {
+  try {
+    const db = await openRecoveryDb();
+    if (!db) return;
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(RECOVERY_STORE, "readwrite");
+      tx.objectStore(RECOVERY_STORE).clear();
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    });
+  } catch {}
+}

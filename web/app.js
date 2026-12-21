@@ -10,7 +10,7 @@ import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js"
 import { makeAutoVj } from "./autovj.js";
 import { exportSeamlessLoop } from "./loop-export.js";
 import { exportSubstepPlan, generateVariations, createEmptyTimeline, evaluateTimeline, upsertKeyframe, removeKeyframe, buildLighthouseTimeline, computeCropRect, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
-import { cloneElements, buildProjectPayload, validateProjectData } from "./project-io.js";
+import { cloneElements, buildProjectPayload, validateProjectData, saveRecoverySnapshot, loadRecoverySnapshot } from "./project-io.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
@@ -891,6 +891,12 @@ exportMenu.addEventListener("toggle",e=>{
   el("exportTransparent").checked=!!config.transparent;
   el("exportCodec").textContent=el("capVideo").textContent&&el("capVideo").textContent!=="—"?"· "+el("capVideo").textContent:"";
   el("exportTakeMenu").disabled=el("takeExport").disabled;
+  loadRecoverySnapshot("latest").then(snap=>{
+    const btn=el("recoverProject"),lbl=el("recoverLabel");
+    if(!btn||!lbl)return;
+    btn.disabled=!snap;
+    lbl.textContent=snap?`Récupérer · ${snap.name||"session"}`:"Récupération locale";
+  });
   for(const seg of exportMenu.querySelectorAll("[data-pref]"))
     for(const b of seg.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.value===exportPrefs[seg.dataset.pref]));
 });
@@ -964,6 +970,53 @@ async function runLoopExport(format){
   }
 }
 el("exportLoopVideo").onclick=()=>runLoopExport("video");
+el("exportContactSheet").onclick=async()=>{
+  if(exportMenu.matches(":popover-open"))exportMenu.hidePopover();
+  if(!solver || loopExportController || recording)return;
+  const wasPaused=paused;
+  paused=true;
+  try{
+    const tileW=640,tileH=400,pad=12,foot=34;
+    const sheet=document.createElement("canvas");
+    sheet.width=tileW*2+pad*3;sheet.height=tileH*2+pad*3+foot;
+    const ctx=sheet.getContext("2d");
+    ctx.fillStyle="#0b0d12";ctx.fillRect(0,0,sheet.width,sheet.height);
+    const stepCount=36; // 0.6 s at 60 Hz between tiles
+    for(let idx=0;idx<4;idx++){
+      if(idx>0){
+        for(let s=0;s<stepCount;s++){
+          advanceJets(1/60);advanceStir(1/60);advanceWander(1/60);advanceWaves(1/60);
+          solver.frame(config,1/60,false,{render:s===stepCount-1});
+          simClock+=1/60;
+        }
+        await solver.ready();
+      }else{
+        solver.frame(config,0,false,{render:true});
+        await solver.ready();
+      }
+      const frame=composite(newComposite());
+      const col=idx%2,row=Math.floor(idx/2);
+      const x=pad+col*(tileW+pad),y=pad+row*(tileH+pad);
+      const scale=Math.min(tileW/Math.max(1,frame.width),tileH/Math.max(1,frame.height));
+      const dw=Math.round(frame.width*scale),dh=Math.round(frame.height*scale);
+      ctx.fillStyle="#000";ctx.fillRect(x,y,tileW,tileH);
+      ctx.drawImage(frame,x+Math.floor((tileW-dw)/2),y+Math.floor((tileH-dh)/2),dw,dh);
+      ctx.fillStyle="rgba(0,0,0,.62)";ctx.fillRect(x+8,y+8,74,20);
+      ctx.fillStyle="#fff";ctx.font="600 12px ui-monospace,monospace";
+      ctx.fillText(`+${(idx*0.6).toFixed(1).replace(".",",")} s`,x+14,y+22);
+    }
+    ctx.fillStyle="rgba(255,255,255,.78)";ctx.font="600 13px system-ui,sans-serif";
+    ctx.fillText(`Sillage · ${el("sceneTitle").textContent||"Composition"} · ${exportPrefs.aspect||"Toile"}`,pad,sheet.height-12);
+    const blob=await new Promise(r=>sheet.toBlob(r,"image/png"));
+    if(blob){
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement("a");a.href=url;a.download="sillage-planche.png";
+      document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),15000);
+    }
+  }finally{
+    paused=wasPaused;previous=0;dirty=true;
+  }
+};
 el("exportLoopGif").onclick=()=>runLoopExport("gif");
 
 // Phase 4.2: Detached fullscreen output (Dual-Screen / Projector / OBS)
@@ -2025,6 +2078,7 @@ function commitEdit(force=false,settled=false){
   if(!force && !settled && now!==edits.pending){edits.pending=now;return;}
   edits.past.push(edits.current);if(edits.past.length>100)edits.past.shift();
   edits.future=[];edits.current=now;edits.pending=null;syncEdits();rememberView();
+  if(solver)saveRecoverySnapshot(projectData());
 }
 function applyEdit(state){
   const saved=JSON.parse(state),values={...saved.values};
@@ -2655,6 +2709,14 @@ el("saveProject").onclick=async()=>{
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 };
 el("openProject").onclick=()=>{el("exportMenu").hidePopover?.();el("projectFile").click();};
+el("recoverProject").onclick=async()=>{
+  el("exportMenu").hidePopover?.();
+  const snap=await loadRecoverySnapshot("latest");
+  if(!snap){window.alert("Aucune récupération locale disponible.");return;}
+  const problem=validateProject(snap);
+  if(problem){window.alert("Récupération impossible : "+problem);return;}
+  try{await applyProject(snap);}catch(error){window.alert("Récupération impossible : "+error.message);}
+};
 async function openProjectFile(file){
   if(!file)return;
   let data;
