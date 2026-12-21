@@ -14,7 +14,7 @@ const SPLAT_W = 320;
 const SPLAT_H = 200;
 
 const QUALITY_TIERS = {
-  eco: { gridW: 160, gridH: 100, defaultCount: 32768, maxCount: 65536, substeps: 4 },
+  eco: { gridW: 160, gridH: 100, defaultCount: 32768, maxCount: 32768, substeps: 4 },
   standard: { gridW: 256, gridH: 160, defaultCount: 65536, maxCount: maxMpmParticles, substeps: 6 },
   ultra: { gridW: 320, gridH: 200, defaultCount: 131072, maxCount: maxMpmParticles, substeps: 6 }
 };
@@ -1616,6 +1616,9 @@ export async function makeMpm(device, format) {
         usage: GPUBufferUsage.STORAGE
       });
     }
+  }
+
+  function ensureSurfaceResources() {
     if (!splatAtomicBuf) {
       splatAtomicBuf = device.createBuffer({
         label: "mpmSplatAtomic",
@@ -1787,7 +1790,7 @@ export async function makeMpm(device, format) {
         ]
       });
     }
-    if (!splatGroup) {
+    if (!splatGroup && splatAtomicBuf) {
       splatGroup = device.createBindGroup({
         layout: splatPipe.getBindGroupLayout(0),
         entries: [
@@ -1797,7 +1800,7 @@ export async function makeMpm(device, format) {
         ]
       });
     }
-    if (!waterGroup) {
+    if (!waterGroup && surfaceViewA) {
       waterGroup = device.createBindGroup({
         layout: waterPipe.getBindGroupLayout(0),
         entries: [
@@ -1808,7 +1811,7 @@ export async function makeMpm(device, format) {
         ]
       });
     }
-    if (!grainsGroup) {
+    if (!grainsGroup && surfaceViewA) {
       grainsGroup = device.createBindGroup({
         layout: grainsPipe.getBindGroupLayout(0),
         entries: [
@@ -1882,6 +1885,7 @@ export async function makeMpm(device, format) {
     }
 
     ensureBaseResources();
+    if (!isBi) ensureSurfaceResources();
     ensureParticleBuffer(count);
     ensureGridBuffers(targetW, targetH);
 
@@ -1916,11 +1920,21 @@ export async function makeMpm(device, format) {
     const safeStrokeCount = Math.min(256, Math.max(0, Math.floor(strokeCount ?? 0)));
 
     const dpr = canvas.width / (canvas.clientWidth || canvas.width || 1);
-    // Scale grain radius smoothly with DPR and particle count so every density stays cohesive and sharp.
+    // Resolution-independent particle radius for bifluid (scales with actual projected 16:10 pixel area,
+    // eliminating dark gaps at 1440p/4K while keeping isolated droplets sharp).
     const densityScale = Math.sqrt(65536 / count);
-    const grainRadiusPx = isBi
-      ? Math.max(1.45, dpr * Math.min(3.1, Math.max(1.45, Math.sqrt(262144 / count) * 1.95)))
-      : (config.mpmGrainSize ?? 3.6) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
+    let grainRadiusPx;
+    if (isBi) {
+      const aspect = canvas.width / Math.max(canvas.height, 1);
+      const scaleX = Math.min(1.0, aspect / 1.6);
+      const scaleY = Math.min(1.0, 1.6 / aspect);
+      const projArea = (canvas.width / Math.max(scaleX, 1e-3)) * (canvas.height / Math.max(scaleY, 1e-3));
+      const occFrac = matId === 5 ? 0.82 : 0.42;
+      const spacingPx = Math.sqrt((projArea * occFrac) / Math.max(count, 1));
+      grainRadiusPx = Math.max(1.25, Math.min(4.8, spacingPx * (matId === 5 ? 1.08 : 1.14)));
+    } else {
+      grainRadiusPx = (config.mpmGrainSize ?? 3.6) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
+    }
 
     let runDrop = false;
     let dropStart = 0;

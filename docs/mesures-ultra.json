@@ -1,0 +1,428 @@
+{
+  "chrome": "159.0.8154.108",
+  "commit": "1eb7be0dbfb96687f05187555c1181c4e802acce",
+  "quality": "ultra",
+  "viewport": "2560x1440",
+  "seconds": 10,
+  "gpu": {
+    "vendor": "nvidia",
+    "architecture": "lovelace",
+    "device": "",
+    "description": "",
+    "isFallback": false,
+    "timestampQuery": true,
+    "shaderF16": true,
+    "subgroups": true,
+    "maxTexture2D": 16384,
+    "maxStorageBuffer": 2147483644,
+    "maxWorkgroupInvocations": 1024
+  },
+  "rows": [
+    {
+      "scene": "silk",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1647,
+      "fps": 164.804,
+      "p50": 6.1,
+      "p95": 6.2,
+      "p99": 6.3,
+      "over33": 0,
+      "simSeconds": 10,
+      "gpuSamples": 1648,
+      "finalSmoothedMs": {
+        "simMs": 0.56,
+        "pressureMs": 0.101,
+        "renderMs": 0.173,
+        "postMs": 0.211,
+        "frameMs": 1.045
+      },
+      "historyMiB": 314.648,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "panache",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1649,
+      "fps": 164.804,
+      "p50": 6.1,
+      "p95": 6.2,
+      "p99": 6.3,
+      "over33": 0,
+      "simSeconds": 10.012,
+      "gpuSamples": 1650,
+      "finalSmoothedMs": {
+        "simMs": 0.528,
+        "pressureMs": 0.088,
+        "renderMs": 0.447,
+        "postMs": 0.205,
+        "frameMs": 1.268
+      },
+      "historyMiB": 314.648,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "mpmrayleigh",
+      "quality": "ultra",
+      "mpm": 500000,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1227,
+      "fps": 122.593,
+      "p50": 7.5,
+      "p95": 13.2,
+      "p99": 14,
+      "over33": 0,
+      "simSeconds": 10.012,
+      "gpuSamples": 1228,
+      "finalSmoothedMs": {
+        "simMs": 4.809,
+        "pressureMs": 0.066,
+        "renderMs": 0.363,
+        "postMs": 0.053,
+        "frameMs": 5.291
+      },
+      "historyMiB": 0,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "swarmknot",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1651,
+      "fps": 164.904,
+      "p50": 6.1,
+      "p95": 6.2,
+      "p99": 6.2,
+      "over33": 0,
+      "simSeconds": 10.018,
+      "gpuSamples": 1652,
+      "finalSmoothedMs": {
+        "simMs": 0.745,
+        "pressureMs": 0.089,
+        "renderMs": 0.208,
+        "postMs": 0.194,
+        "frameMs": 1.236
+      },
+      "historyMiB": 0,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "turingink",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1650,
+      "fps": 164.904,
+      "p50": 6.1,
+      "p95": 6.2,
+      "p99": 6.3,
+      "over33": 0,
+      "simSeconds": 10.012,
+      "gpuSamples": 1652,
+      "finalSmoothedMs": {
+        "simMs": 0.479,
+        "pressureMs": 0.093,
+        "renderMs": 0.322,
+        "postMs": 0.174,
+        "frameMs": 1.068
+      },
+      "historyMiB": 0,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "panache",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1639,
+      "fps": 163.905,
+      "p50": 6.1,
+      "p95": 6.2,
+      "p99": 6.5,
+      "over33": 0,
+      "simSeconds": 10.006,
+      "gpuSamples": 1640,
+      "finalSmoothedMs": {
+        "simMs": 0.444,
+        "pressureMs": 0.103,
+        "renderMs": 0.525,
+        "postMs": 1.094,
+        "frameMs": 2.165
+      },
+      "historyMiB": 314.648,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "mpmrayleigh",
+      "quality": "ultra",
+      "mpm": 500000,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1333,
+      "fps": 133.257,
+      "p50": 7,
+      "p95": 13,
+      "p99": 14,
+      "over33": 0,
+      "simSeconds": 10.006,
+      "gpuSamples": 1334,
+      "finalSmoothedMs": {
+        "simMs": 4.572,
+        "pressureMs": 0.066,
+        "renderMs": 0.365,
+        "postMs": 0.052,
+        "frameMs": 5.054
+      },
+      "historyMiB": 0,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "swarmknot",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1647,
+      "fps": 164.703,
+      "p50": 6.1,
+      "p95": 6.2,
+      "p99": 6.4,
+      "over33": 0,
+      "simSeconds": 10.006,
+      "gpuSamples": 1648,
+      "finalSmoothedMs": {
+        "simMs": 0.543,
+        "pressureMs": 0.083,
+        "renderMs": 0.195,
+        "postMs": 0.141,
+        "frameMs": 0.963
+      },
+      "historyMiB": 0,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "turingink",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1641,
+      "fps": 164.003,
+      "p50": 6.1,
+      "p95": 6.3,
+      "p99": 8.2,
+      "over33": 0,
+      "simSeconds": 10.012,
+      "gpuSamples": 1642,
+      "finalSmoothedMs": {
+        "simMs": 0.269,
+        "pressureMs": 0.071,
+        "renderMs": 0.227,
+        "postMs": 0.097,
+        "frameMs": 0.665
+      },
+      "historyMiB": 0,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "silk",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1648,
+      "fps": 164.606,
+      "p50": 6.1,
+      "p95": 6.2,
+      "p99": 7.3,
+      "over33": 0,
+      "simSeconds": 10.018,
+      "gpuSamples": 1649,
+      "finalSmoothedMs": {
+        "simMs": 0.429,
+        "pressureMs": 0.134,
+        "renderMs": 0.256,
+        "postMs": 0.261,
+        "frameMs": 1.081
+      },
+      "historyMiB": 314.648,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "mpmrayleigh",
+      "quality": "ultra",
+      "mpm": 500000,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1167,
+      "fps": 116.65,
+      "p50": 7.6,
+      "p95": 14.2,
+      "p99": 18.3,
+      "over33": 0,
+      "simSeconds": 10.012,
+      "gpuSamples": 1168,
+      "finalSmoothedMs": {
+        "simMs": 4.596,
+        "pressureMs": 0.066,
+        "renderMs": 0.365,
+        "postMs": 0.052,
+        "frameMs": 5.079
+      },
+      "historyMiB": 0,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "swarmknot",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1643,
+      "fps": 164.275,
+      "p50": 6.1,
+      "p95": 6.6,
+      "p99": 8.9,
+      "over33": 0,
+      "simSeconds": 10.006,
+      "gpuSamples": 1643,
+      "finalSmoothedMs": {
+        "simMs": 0.747,
+        "pressureMs": 0.107,
+        "renderMs": 0.225,
+        "postMs": 0.163,
+        "frameMs": 1.243
+      },
+      "historyMiB": 0,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "turingink",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1630,
+      "fps": 163.003,
+      "p50": 6.1,
+      "p95": 6.7,
+      "p99": 9,
+      "over33": 0,
+      "simSeconds": 10.006,
+      "gpuSamples": 1630,
+      "finalSmoothedMs": {
+        "simMs": 0.503,
+        "pressureMs": 0.113,
+        "renderMs": 0.434,
+        "postMs": 0.177,
+        "frameMs": 1.228
+      },
+      "historyMiB": 0,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "silk",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1644,
+      "fps": 164.301,
+      "p50": 6.1,
+      "p95": 6.3,
+      "p99": 8.2,
+      "over33": 0,
+      "simSeconds": 10.012,
+      "gpuSamples": 1645,
+      "finalSmoothedMs": {
+        "simMs": 0.374,
+        "pressureMs": 0.12,
+        "renderMs": 0.223,
+        "postMs": 0.292,
+        "frameMs": 1.009
+      },
+      "historyMiB": 314.648,
+      "unavailable": {},
+      "failed": false
+    },
+    {
+      "scene": "panache",
+      "quality": "ultra",
+      "mpm": null,
+      "canvas": [
+        2560,
+        1440
+      ],
+      "frames": 1581,
+      "fps": 157.944,
+      "p50": 6.1,
+      "p95": 8.3,
+      "p99": 12.2,
+      "over33": 0,
+      "simSeconds": 10.012,
+      "gpuSamples": 1581,
+      "finalSmoothedMs": {
+        "simMs": 0.452,
+        "pressureMs": 0.103,
+        "renderMs": 0.529,
+        "postMs": 0.16,
+        "frameMs": 1.244
+      },
+      "historyMiB": 314.648,
+      "unavailable": {},
+      "failed": false
+    }
+  ],
+  "errors": []
+}

@@ -385,8 +385,11 @@ syncDock();
 const scenes=el("scenes");
 const navigationKey="sillage.atelier.scene.v1";
 
+function cloneElements(list){
+  return Array.isArray(list)?list.map(e=>({...e,pos:[...e.pos],axis:[...(e.axis??[1,0])],tint:[...(e.tint??[1,1,1])]})):[];
+}
 function rememberView(){
-  try{localStorage.setItem(navigationKey,JSON.stringify({scene:config.scene,look:appearance,experiment:el("experiment").value,baseValues}));}catch{}
+  try{localStorage.setItem(navigationKey,JSON.stringify({scene:config.scene,look:appearance,experiment:el("experiment").value,baseValues,initial:config.initial,elements:cloneElements(config.elements)}));}catch{}
 }
 function leaveLook(){
   if(!appearance)return;
@@ -694,7 +697,10 @@ function syncMineButtons(){
 }
 el("mineStart").onclick=()=>{
   const key=el("mineParam").value;
-  startMine(key,experiment?.own?experiment.valueA:currentValue(key),JSON.parse(el("mineValue").value));
+  const baseA=experiment?.own
+    ?(experiment.param===key?experiment.valueA:(key==="iterations"?(experiments.mine.base.iterations||qualityProfiles[experiments.mine.base.quality]?.pressure||20):experiments.mine.base[key]))
+    :currentValue(key);
+  startMine(key,baseA,JSON.parse(el("mineValue").value));
 };
 el("mineSwap").onclick=()=>{if(experiment?.own)startMine(experiment.param,experiment.valueB,experiment.valueA);};
 el("mineAdopt").onclick=()=>{
@@ -723,13 +729,13 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
       leaveLook();
       const {name,scene,blurb,burst:splats,wander,waves:swell,...own}=item;
       const style={...sceneBase(scene),...own};
+      if(Array.isArray(own.elements))style.elements=cloneElements(own.elements);
       baseValues=Object.fromEntries(Object.keys(style).map(key=>[key,config[key]]));
       appearance=select.value;
       // A million foam grains is too much for the economy profile.
       if(["foam","bathbomb"].includes(select.value) && config.quality==="eco")style.particles=262144;
       if(style.swarm && config.quality==="eco")style.swarmCount=131072;
       if(style.physarum && config.quality==="eco")style.physarumCount=131072;
-      if(style.mpmEnabled && config.quality==="eco")style.mpmCount=32768;
       refreshColors({...style,scene});
       for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed","false");
     }else{
@@ -753,9 +759,13 @@ try{
     el("looks").value=look??"";el("experiment").value=lab??"";
     const button=scenes.querySelector('[data-scene="'+config.scene+'"]');
     for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed",String(!look && !lab && choice===button));
+    if(Array.isArray(saved.elements))config.elements=cloneElements(saved.elements);
+    else if(look && Array.isArray(looks[look].elements))config.elements=cloneElements(looks[look].elements);
+    if(Number.isInteger(saved.initial))config.initial=saved.initial;
+    else if(look && Number.isInteger(looks[look].initial))config.initial=looks[look].initial;
     syncGallery();
     el("sceneTitle").textContent=lab?experiments[lab].name:look?looks[look].name:button.dataset.name;
-    setExperiment(lab?experiments[lab]:null);refreshColors({});restart();
+    setExperiment(lab?experiments[lab]:null);refreshColors({});drawMarks();restart();
   }
 }catch{}
 el("capture").onclick=()=>{pendingCapture=true;dirty=true;};
@@ -870,9 +880,14 @@ async function runLoopExport(format){
         config.singleStep=false;
         config.drawing=!!stirring||wanderActive();
         config.contacts=[];
-        advanceJets(dt);advanceStir(dt);advanceWander(dt);advanceWaves(dt);
-        solver.frame(config,dt,false);
-        simClock+=dt;
+        // Subdivide offline export frames (24/30 fps) into <= 1/60 s physical steps so MPM integrates exact time.
+        const subN=Math.max(1,Math.ceil(dt/(1/60)-1e-6));
+        const stepDt=dt/subN;
+        for(let s=0;s<subN;s++){
+          advanceJets(stepDt);advanceStir(stepDt);advanceWander(stepDt);advanceWaves(stepDt);
+          solver.frame(config,stepDt,false,{render:s===subN-1});
+          simClock+=stepDt;
+        }
         await solver.ready();
       }
     });
@@ -1534,7 +1549,7 @@ function syncElementSummary(){
   });
   list.replaceChildren(...rows);
 }
-el("clearElements").onclick=()=>{config.elements=[];selected=null;drawMarks();dirty=true;};
+el("clearElements").onclick=()=>{config.elements=[];selected=null;drawMarks();rememberView();dirty=true;};
 new ResizeObserver(drawMarks).observe(canvas);
 
 // Wind tunnel: models, placement and aerodynamic coefficients.
@@ -1953,14 +1968,14 @@ function commitEdit(force=false,settled=false){
   if(now===edits.current){edits.pending=null;return;}
   if(!force && !settled && now!==edits.pending){edits.pending=now;return;}
   edits.past.push(edits.current);if(edits.past.length>100)edits.past.shift();
-  edits.future=[];edits.current=now;edits.pending=null;syncEdits();
+  edits.future=[];edits.current=now;edits.pending=null;syncEdits();rememberView();
 }
 function applyEdit(state){
   const saved=JSON.parse(state),values={...saved.values};
   for(const key of viewKeys)values[key]=config[key];
   refreshColors.restore(values);
   config.elements=saved.elements;config.wallStrokes=saved.walls;config.wallVersion++;
-  selected=null;hovered=null;dirty=true;drawMarks();
+  selected=null;hovered=null;dirty=true;drawMarks();rememberView();
   edits.current=editState();edits.pending=null;syncEdits();
 }
 function undoEdit(){
@@ -2396,8 +2411,10 @@ el("surprise").onclick=()=>{
 // permissions are never saved. A file is validated completely before anything on screen changes.
 const projectFormat="sillage-projet";
 function projectData(){
+  const mine=experiment?.own?{param:experiment.param,valueA:experiment.valueA,valueB:experiment.valueB}:null;
   return {format:projectFormat,version:1,savedAt:new Date().toISOString(),
     name:el("sceneTitle").textContent,scene:config.scene,look:appearance||null,lab:el("experiment").value||null,
+    ...(mine?{mine}:{}),
     values:refreshColors.snapshot(),elements:config.elements,walls:config.wallStrokes,photo:projectPhoto};
 }
 function validateProject(p){
@@ -2408,7 +2425,9 @@ function validateProject(p){
   if(p.version!==1)return `version ${p.version} non prise en charge par cette version de Sillage.`;
   if(![0,1,2,3].includes(p.scene))return "scène inconnue.";
   if(p.look!==null&&!Object.hasOwn(looks,p.look))return `préréglage « ${p.look} » absent de cette version.`;
-  if(p.lab!==null&&!Object.hasOwn(experiments,p.lab))return `expérience « ${p.lab} » absente de cette version.`;
+  if(p.lab==="mine"){
+    if(!p.mine||typeof p.mine!=="object"||!Object.hasOwn(mineChoices,p.mine.param)||p.mine.valueA===undefined||p.mine.valueB===undefined)return "comparaison personnelle incomplète.";
+  }else if(p.lab!==null&&!Object.hasOwn(experiments,p.lab))return `expérience « ${p.lab} » absente de cette version.`;
   if(!p.values||typeof p.values!=="object"||Array.isArray(p.values))return "réglages illisibles.";
   if(!Array.isArray(p.elements)||p.elements.length>maxElements)return "liste d’éléments illisible.";
   for(const e of p.elements){
@@ -2425,16 +2444,27 @@ async function applyProject(p){
   // Decode the photo first: a broken image must not leave a half-applied project.
   let bitmap=null;
   if(p.photo){const blob=await (await fetch(p.photo)).blob();bitmap=await createImageBitmap(blob);}
-  if(p.lab){el("experiment").value=p.lab;el("experiment").dispatchEvent(new Event("change"));}
-  else if(p.look){el("looks").value=p.look;el("looks").dispatchEvent(new Event("change"));}
-  else scenes.querySelector('[data-scene="'+p.scene+'"]').click();
-  refreshColors.restore(p.values);
-  config.elements=p.elements.map(e=>({...e,pos:[...e.pos],axis:[...e.axis],tint:[...e.tint]}));
-  config.wallStrokes=p.walls;config.wallVersion++;
+  if(p.lab==="mine" && p.mine){
+    setExperiment(null);el("experiment").value="";
+    if(p.look){el("looks").value=p.look;el("looks").dispatchEvent(new Event("change"));}
+    else scenes.querySelector('[data-scene="'+p.scene+'"]').click();
+    refreshColors.restore(p.values);
+    config.elements=cloneElements(p.elements);
+    config.wallStrokes=p.walls;config.wallVersion++;
+    el("mineParam").value=p.mine.param;fillMineValues();
+    startMine(p.mine.param,p.mine.valueA,p.mine.valueB);
+  }else{
+    if(p.lab){el("experiment").value=p.lab;el("experiment").dispatchEvent(new Event("change"));}
+    else if(p.look){el("looks").value=p.look;el("looks").dispatchEvent(new Event("change"));}
+    else scenes.querySelector('[data-scene="'+p.scene+'"]').click();
+    refreshColors.restore(p.values);
+    config.elements=cloneElements(p.elements);
+    config.wallStrokes=p.walls;config.wallVersion++;
+  }
   selected=null;hovered=null;
   if(bitmap){await keepProjectPhoto(bitmap);solver?.setPhoto(bitmap);bitmap.close();el("clearPhoto").disabled=false;syncLabWarn();}
   else{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;syncLabWarn();}
-  restart();drawMarks();forgetEdits();
+  restart();drawMarks();rememberView();forgetEdits();
 }
 el("saveProject").onclick=async()=>{
   el("exportMenu").hidePopover?.();

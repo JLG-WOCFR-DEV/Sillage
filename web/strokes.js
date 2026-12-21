@@ -50,8 +50,11 @@ function mapVector(v, t) {
 
 export function makeStrokeList() {
   const data = new Float32Array(maxStrokes * 16);
+  let lastRequested = 0, lastEmitted = 0, lastDroppedGroups = 0;
   function build(config, time) {
     let count = 0;
+    let requested = 0;
+    let droppedGroups = 0;
     const push = (start, end, force, style, tint) => {
       if (count >= maxStrokes) return;
       const o = count * 16;
@@ -61,8 +64,32 @@ export function makeStrokeList() {
       count++;
     };
     const transforms = copies(config.symmetry);
+    const groupSize = transforms.length;
+    const reserveGroup = () => {
+      requested += groupSize;
+      if (count + groupSize > maxStrokes) {
+        droppedGroups++;
+        return false;
+      }
+      return true;
+    };
     const baseTint = config.inkCycle === false ? hexToRgb(config.inkColor) : null;
     const tintFor = hue => baseTint ?? cyclingTint(time * .045 * (config.hueSpeed ?? 1) + hue * .16);
+
+    // Emit persistent elements first in complete symmetry groups so comb/gesture strokes never evict scene sources.
+    for (const e of (config.elements ?? []).slice(0, maxElements)) {
+      if (!reserveGroup()) continue;
+      const kind = elementKinds[e.kind] ?? 1;
+      const tint = e.autoTint
+        ? cyclingTint(time * .045 * (e.hueSpeed ?? config.hueSpeed ?? 1) + (e.hue ?? 0) * .16)
+        : e.tint ?? tintFor(e.hue ?? 0);
+      for (const t of transforms) {
+        const p = mapPoint(e.pos, t);
+        const axis = mapVector(e.axis ?? [1, 0], t);
+        push(p, p, [axis[0], axis[1], (t.flip ? -1 : 1) * (e.spin ?? 1), e.radius ?? 2.2],
+          [kind, e.load ?? 1, e.hue ?? 0, (e.strength ?? 1) * (config.elementStrength ?? 1)], tint);
+      }
+    }
 
     const gestures = [];
     if (config.drawing) {
@@ -88,6 +115,7 @@ export function makeStrokeList() {
       const swirl = (1 - .7 * tiltAmount) * (g.barrel ? -1 : 1);
       if (g.eraser) {
         // Windows Ink eraser: wide, no impulse, no ink; lifts pigment and calms the flow.
+        if (!reserveGroup()) continue;
         for (const t of transforms) push(mapPoint(g.start, t), mapPoint(g.end, t), [0, 0, 0, 1.6 * (.6 + .6 * pressure)], [5, 0, 0, 1], [1, 1, 1]);
         continue;
       }
@@ -96,6 +124,7 @@ export function makeStrokeList() {
       const len = Math.hypot(dx, dy) || 1;
       const across = [-dy / len / ASPECT, dx / len];
       for (let k = 0; k < tines; k++) {
+        if (!reserveGroup()) continue;
         const offset = (k - (tines - 1) / 2) * spacing;
         const start = [g.start[0] + across[0] * offset, g.start[1] + across[1] * offset];
         const end = [g.end[0] + across[0] * offset, g.end[1] + across[1] * offset];
@@ -106,16 +135,10 @@ export function makeStrokeList() {
       }
     }
 
-    for (const e of (config.elements ?? []).slice(0, maxElements)) {
-      const kind = elementKinds[e.kind] ?? 1;
-      for (const t of transforms) {
-        const p = mapPoint(e.pos, t);
-        const axis = mapVector(e.axis ?? [1, 0], t);
-        push(p, p, [axis[0], axis[1], (t.flip ? -1 : 1) * (e.spin ?? 1), e.radius ?? 2.2],
-          [kind, e.load ?? 1, e.hue ?? 0, (e.strength ?? 1) * (config.elementStrength ?? 1)], e.autoTint ? cyclingTint(time * .045 * (e.hueSpeed ?? config.hueSpeed ?? 1) + (e.hue ?? 0) * .16) : e.tint ?? tintFor(e.hue ?? 0));
-      }
-    }
+    lastRequested = requested;
+    lastEmitted = count;
+    lastDroppedGroups = droppedGroups;
     return count;
   }
-  return { data, build };
+  return { data, build, stats: () => ({ requested: lastRequested, emitted: lastEmitted, droppedGroups: lastDroppedGroups, capacity: maxStrokes }) };
 }

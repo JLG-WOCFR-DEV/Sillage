@@ -157,7 +157,8 @@ export async function makeSolver(canvas, onError) {
       device.pushErrorScope("validation");
       let engine = null, error = null;
       try { engine = await engineMakers[name](); } catch (e) { error = e; }
-      error ??= await device.popErrorScope().catch(() => null);
+      const scopeErr = await device.popErrorScope().catch(() => null);
+      error ??= scopeErr;
       if (error) { markUnavailable(name, error); engines[name] = inert; } else engines[name] = engine;
     }
     if (!Object.keys(unavailable).length) throw Error(scoped.message);

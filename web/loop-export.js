@@ -272,7 +272,9 @@ async function exportGifLoop({
     await nextYield();
     checkAborted(signal);
 
-    const delayCs = Math.max(2, Math.round(100 / fps));
+    const delayCs = Array.from({ length: gifFrames.length }, (_, i) =>
+      Math.max(2, Math.round(((i + 1) * 100) / fps) - Math.round((i * 100) / fps))
+    );
     const bytes = encodeGif({
       width,
       height,

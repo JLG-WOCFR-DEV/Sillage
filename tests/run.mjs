@@ -429,6 +429,46 @@ scenarios.fumee = async () => {
   } finally { await page.close(); }
 };
 
+scenarios.fiabilite_j1 = async () => {
+  const page = await launch();
+  try {
+    await page.open();
+    // F1: Panache reload preserves both sources; deleting them survives reload.
+    await page.ev(`looks.value="panache";looks.dispatchEvent(new Event("change"))`); await wait(900);
+    await page.send("Page.reload"); await wait(2000);
+    const f1Keep = await page.ev(`({sources:__sillage.config.elements.filter(e=>e.kind==="source").length,initial:__sillage.config.initial})`);
+    t.check("F1 : Panache garde ses deux sources au rechargement", f1Keep.sources === 2 && f1Keep.initial === 2, JSON.stringify(f1Keep));
+    await page.ev(`clearElements.click()`); await wait(300);
+    await page.send("Page.reload"); await wait(2000);
+    const f1Del = await page.ev(`__sillage.config.elements.length`);
+    t.check("F1 : suppression volontaire des sources survit au rechargement", f1Del === 0, `${f1Del}`);
+
+    // F2: Custom Lab comparison with iterations=40 is portable and adopts cleanly across reload.
+    await page.ev(`looks.value="panache";looks.dispatchEvent(new Event("change"))`); await wait(600);
+    await page.ev(`mineParam.value="iterations";mineParam.dispatchEvent(new Event("change"));mineValue.value="40";mineStart.click()`); await wait(900);
+    const mineProj = await page.ev(`__sillageProject.data()`);
+    t.check("F2 : projet de comparaison inclut les paramètres mine", mineProj.lab === "mine" && mineProj.mine?.param === "iterations" && mineProj.mine?.valueB === 40, JSON.stringify(mineProj.mine));
+    await page.ev(`mineAdopt.click()`); await wait(500);
+    const adopted = await page.ev(`({cfg:__sillage.config.iterations,ui:iterations.value})`);
+    t.check("F2 : Adopter B = 40 s’affiche dans le menu itérations", adopted.cfg === 40 && adopted.ui === "40", JSON.stringify(adopted));
+    await page.send("Page.reload"); await wait(2000);
+    const afterReload = await page.ev(`({cfg:__sillage.config.iterations,ui:iterations.value})`);
+    t.check("F2 : itérations = 40 survit au rechargement", afterReload.cfg === 40 && afterReload.ui === "40", JSON.stringify(afterReload));
+
+    // Reopen saved mine project in a completely fresh browser profile.
+    const fresh = await launch();
+    try {
+      await fresh.open();
+      await fresh.ev(`__sillageProject.open(${JSON.stringify(mineProj)})`); await wait(1200);
+      const reopened = await fresh.ev(`({lab:experiment.value,title:sceneTitle.textContent,hasSwap:!mineSwap.hidden})`);
+      t.check("F2 : projet mine rouvert dans une session vierge", reopened.lab === "mine" && reopened.hasSwap, JSON.stringify(reopened));
+      t.check("F2 : aucune exception à la réouverture vierge", fresh.errors.length === 0, fresh.errors.slice(0, 2).join(" | "));
+    } finally { await fresh.close(); }
+
+    t.check("J1 : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
 scenarios.tactile = async () => {
   const page = await launch({ width: 390, height: 844, mobile: true, touch: true });
   try {
