@@ -24,7 +24,8 @@ Plan proposé le 20 décembre 2026 à partir de `1eb7be0` · WebGPU dans le navi
 | **C2** · Variations dirigées | **Partiel (cœur + UI)** | Générateur déterministe `generateVariations` (A Couleur, B Lumière, C Mouvement), panneau **Variations A/B/C** dans la galerie avec verrous et annulation en 1 clic (`Ctrl+Z`), testé sur 100 tirages (`web/contracts.js`, `web/app.js`, `web/index.html`, `tests/inventory.mjs`) | Miniatures visuelles pré-calculées au repos |
 | **C3** · Partition temporelle | **Partiel (v1 livrée)** | Tiroir Timeline 4/6/8 s (`#timelineDrawer`, 4 pistes : Lumière X/Y, Densité, Phase en arc court), exemple **« Phare »** 6 s, lecture live, évaluation dans l’export de boucle et sauvegarde/validation dans `.sillage.json` (`web/contracts.js`, `web/app.js`, `web/index.html`) | Pistes de force par identifiant d’élément & journal étendu des prises |
 | **G3 + E2** · Cyanotype & cadrage | **Partiel (livrés)** | Palette & rendu **Cyanotype** sur papier (`mode 10`, vignette `.webp`), contrat `computeCropRect`, guides de cadrage **Toile / 1:1 / 16:9 / 9:16** masqués en Zen et export PNG recadré (`web/contracts.js`, `web/app.js`, `web/experiments.js`) | Peigne Ebru éditable + planche de contacts 4 instants |
-| **J2–J6** · Refactoring, Labo & Sorties | **À faire** | — | A1, A2, C1, C4–C5, G4, P1–P2, Q1, E3, V1 |
+| **C5** · Parcours Labo & CSV | **Partiel (v1 livrée)** | 3 parcours guidés (*Pourquoi le panache monte-t-il ?*, *Que change la pression ?*, *Quand deux couches s’inversent-elles ?*) avec prédiction & limite 2D + bouton **CSV** d’export des mesures A/B (`web/contracts.js`, `web/app.js`, `web/index.html`) | Courbe temps réel superposée & étude utilisateurs |
+| **J2–J6** · Refactoring, Mémoire & Sorties | **À faire** | — | A1, A2, C1, C4, G4, P1–P2, Q1, E3, V1 |
 
 <a id="jalons"></a>
 ## 1. Jalons et décisions

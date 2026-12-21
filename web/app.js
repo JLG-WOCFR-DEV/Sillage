@@ -9,7 +9,7 @@ import { createBridge } from "./bridge.js";
 import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js";
 import { makeAutoVj } from "./autovj.js";
 import { exportSeamlessLoop } from "./loop-export.js";
-import { exportSubstepPlan, generateVariations, createEmptyTimeline, evaluateTimeline, upsertKeyframe, removeKeyframe, buildLighthouseTimeline, validateTimeline, computeCropRect } from "./contracts.js";
+import { exportSubstepPlan, generateVariations, createEmptyTimeline, evaluateTimeline, upsertKeyframe, removeKeyframe, buildLighthouseTimeline, validateTimeline, computeCropRect, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
 
 const el = id => document.getElementById(id);
 const canvas = document.querySelector("canvas");
@@ -718,6 +718,41 @@ el("mineAdopt").onclick=()=>{
 };
 el("labToggle").onchange=e=>{if(e.target.checked)labOn();else labOff();};
 el("labQuit").onclick=()=>labOff();
+// C5 · Guided pedagogical Lab tracks + CSV measurement export
+{
+  const list=el("labGuidedList"),note=el("labGuidedNote");
+  if(list){
+    list.replaceChildren(...LAB_GUIDED_TRACKS.map(track=>{
+      const b=document.createElement("button");
+      b.type="button";b.className="lab-guided-btn";b.dataset.guided=track.id;
+      b.innerHTML=`<b>${track.title}</b><small>${track.variable}</small>`;
+      b.onclick=()=>{
+        if(track.targetType==="experiment"){
+          el("experiment").value=track.targetKey;
+          el("experiment").dispatchEvent(new Event("change"));
+        }else{
+          el("looks").value=track.targetKey;
+          el("looks").dispatchEvent(new Event("change"));
+        }
+        if(note){note.hidden=false;note.textContent=`Prédiction : ${track.prediction} (${track.limit2d})`;}
+        el("labInfo").textContent=`${track.title} — ${track.prediction} Limite 2D : ${track.limit2d}`;
+        el("labMenu").hidePopover?.();
+      };
+      return b;
+    }));
+  }
+}
+el("labExportCsv").onclick=async()=>{
+  if(!solver)return;
+  const rows=[];
+  const a0=await solver.inspect();
+  const b0=secondarySolver?await secondarySolver.inspect():null;
+  rows.push({t:simClock,aSpeed:a0?.maxSpeed??0,bSpeed:b0?.maxSpeed??0,aDiv:a0?.rmsDiv??0,bDiv:b0?.rmsDiv??0});
+  const csv=formatMeasurementsCsv({name:el("labBannerName").textContent||el("sceneTitle").textContent,param:experiment?.param||labKey()||"lab",date:new Date().toISOString()},rows);
+  const blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="sillage-mesures.csv";
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+};
 for(const [id,items] of [["looks",looks],["experiment",experiments]]){
   const select=el(id);
   for(const [key,item] of Object.entries(items))select.add(new Option(item.name,key));

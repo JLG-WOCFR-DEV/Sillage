@@ -22,7 +22,9 @@ import {
   removeKeyframe,
   buildLighthouseTimeline,
   validateTimeline,
-  computeCropRect
+  computeCropRect,
+  LAB_GUIDED_TRACKS,
+  formatMeasurementsCsv
 } from "../web/contracts.js";
 
 let passed = 0, failed = 0;
@@ -214,6 +216,19 @@ check("serve.mjs : tous les modules JS importés sont dans la liste blanche", mi
   check("contrat E2 : cadrage centré 1:1, 16:9 et 9:16 dans les bornes exactes",
     cropOk && sq.width === 800 && sq.height === 800 && vert.width === 450 && vert.height === 800,
     `1:1=${sq.width}×${sq.height} 9:16=${vert.width}×${vert.height}`);
+}
+
+// 10. C5 guided pedagogical tracks & CSV measurement export contract
+{
+  const tracksOk = LAB_GUIDED_TRACKS.length === 3 && LAB_GUIDED_TRACKS.every(t =>
+    t.title && t.variable && t.prediction && t.limit2d &&
+    (t.targetType === "experiment" ? Object.hasOwn(experiments, t.targetKey) : Object.hasOwn(looks, t.targetKey))
+  );
+  const csv = formatMeasurementsCsv({ name: "Projection", param: "projection", date: "2026-12-21" }, [
+    { t: 1.5, aSpeed: 12.5, bSpeed: 10.25, aDiv: 0.42, bDiv: 0.002 }
+  ]);
+  const csvOk = csv.includes("unité de simulation") && csv.includes("1.500,12.500000,10.250000,0.420000,0.002000,2.250000");
+  check("contrat C5 : 3 parcours guidés valides et export CSV sans média", tracksOk && csvOk);
 }
 
 console.log(`\n${passed}/${passed + failed} vérifications d’inventaire et de contrats réussies`);

@@ -355,3 +355,58 @@ export function computeCropRect(canvasW, canvasH, aspectKey = "full") {
   const y = Math.floor((h - ch) / 2);
   return { x, y, width: cw, height: ch, ratio };
 }
+
+/**
+ * C5: Guided pedagogical Lab tracks (prediction, isolated variable, gesture, 2D model limit).
+ */
+export const LAB_GUIDED_TRACKS = [
+  {
+    id: "plume",
+    title: "Pourquoi le panache monte-t-il ?",
+    targetType: "experiment",
+    targetKey: "heat",
+    variable: "Flottabilité thermique (0 vs 160 · unité de simulation)",
+    prediction: "À droite, l’encre chaude pousse vers le haut et s’enroule en champignon convectif ; à gauche, elle reste inerte.",
+    limit2d: "Modèle 2D Boussinesq sans rayonnement 3D ni changement de phase."
+  },
+  {
+    id: "pressure",
+    title: "Que change la pression ?",
+    targetType: "experiment",
+    targetKey: "projection",
+    variable: "Projection incompressible (désactivée vs 36 passes)",
+    prediction: "Sans projection (A), le fluide se comprime et traverse les zones ; avec pression (B), il contourne et crée des tourbillons.",
+    limit2d: "Écoulement 2D incompressible sur grille MAC finie."
+  },
+  {
+    id: "inversion",
+    title: "Quand deux couches s’inversent-elles ?",
+    targetType: "look",
+    targetKey: "mpmrayleigh",
+    variable: "Rapport de densité (ρ argent = 1,48 sur ρ or = 1,0)",
+    prediction: "La couche lourde supérieure plonge pendant que la couche légère remonte en panaches de Rayleigh-Taylor.",
+    limit2d: "MLS-MPM 2D faiblement compressible sans tension de surface."
+  }
+];
+
+/**
+ * C5: Pure CSV formatter for Lab A/B measurements (no media, explicit simulation units).
+ */
+export function formatMeasurementsCsv(meta, rows) {
+  const esc = v => String(v ?? "").replace(/[\r\n,]+/g, " ").trim();
+  const lines = [
+    `# Sillage · Mesures Laboratoire (unité de simulation)`,
+    `# experience=${esc(meta?.name || "personnalisee")},parametre=${esc(meta?.param || "comparaison")},date=${esc(meta?.date || "")}`,
+    "t_s,a_vitesse_max,b_vitesse_max,a_div_rms,b_div_rms,ecart_vitesse"
+  ];
+  for (const r of rows ?? []) {
+    const t = Number(r.t ?? 0).toFixed(3);
+    const aV = Number(r.aSpeed ?? 0).toFixed(6);
+    const bV = Number(r.bSpeed ?? 0).toFixed(6);
+    const aD = Number(r.aDiv ?? 0).toFixed(6);
+    const bD = Number(r.bDiv ?? 0).toFixed(6);
+    const dV = Math.abs(Number(r.bSpeed ?? 0) - Number(r.aSpeed ?? 0)).toFixed(6);
+    lines.push(`${t},${aV},${bV},${aD},${bD},${dV}`);
+  }
+  return lines.join("\n") + "\n";
+}
