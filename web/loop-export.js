@@ -4,6 +4,7 @@
 
 import { encodeGif } from "./gif-encoder.js";
 import { gifFrameDelaysCs } from "./contracts.js";
+import { muxMp4 } from "./mp4.js";
 import { recordingOptions } from "./studio.js";
 
 const GIF_DEFAULT_WIDTH = 480;
@@ -298,72 +299,72 @@ async function exportGifLoop({
   }
 }
 
-async function exportVideoLoop({
-  canvas,
-  stepFrame,
-  dt,
-  fps,
-  durationSec,
-  nTotal,
-  nFade,
-  nBody,
-  width,
-  height,
-  report,
-  signal
-}) {
+// Where the pictures of a loop go: add(canvas) takes the next one, finish() gives the file, close() lets go.
+// Exact path: every picture carries its own date, so the count, the duration and the pace do not depend
+// on how fast this computer draws. Null when the browser has no H.264 encoder for this size.
+async function encoderSink({ width, height, fps, bitrate, signal }) {
+  if (typeof VideoEncoder === "undefined") return null;
+  let config = null;
+  for (const codec of ["avc1.640033", "avc1.640034", "avc1.4d0033", "avc1.42e033"]) {
+    const wanted = { codec, width, height, framerate: fps, bitrate, avc: { format: "avc" } };
+    if ((await VideoEncoder.isConfigSupported(wanted).catch(() => null))?.supported) { config = wanted; break; }
+  }
+  if (!config) return null;
+  const samples = [];
+  let failure = null, decoder = null, count = 0, last = -1;
+  const encoder = new VideoEncoder({
+    output(chunk, meta) {
+      decoder ??= meta?.decoderConfig ?? null;
+      if (chunk.timestamp <= last) failure ??= new Error("images dans le désordre");
+      last = chunk.timestamp;
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      samples.push({ data, key: chunk.type === "key" });
+    },
+    error(err) { failure ??= err; }
+  });
+  encoder.configure(config);
+  return {
+    async add(canvas) {
+      if (failure) throw failure;
+      const frame = new VideoFrame(canvas, { timestamp: Math.round(count * 1e6 / fps), duration: Math.round(1e6 / fps) });
+      encoder.encode(frame, { keyFrame: count % Math.round(fps) === 0 });
+      frame.close();
+      count++;
+      do { await nextYield(); checkAborted(signal); } while (encoder.encodeQueueSize > 4 && !failure);
+    },
+    async finish() {
+      await encoder.flush();
+      if (failure) throw failure;
+      if (samples.length !== count || !decoder?.description) throw new Error("encodage incomplet");
+      const d = decoder.description, avcC = ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(d);
+      return { blob: muxMp4({ width, height, fps, avcC, samples, colour: decoder.colorSpace }), ext: "mp4" };
+    },
+    close() { if (encoder.state !== "closed") encoder.close(); }
+  };
+}
+
+// Fallback: the browser films the canvas in real time, and dates the pictures with the clock on the wall.
+function recorderSink({ width, height, fps, signal }) {
   if (typeof MediaRecorder === "undefined") {
     throw new Error("MediaRecorder est indisponible dans ce navigateur.");
   }
-
-  const outCanvas = createWorkCanvas(width, height);
-  const outCtx = outCanvas.getContext("2d");
-  const headBitmaps = [];
-  const totalSimFrames = nFade + nTotal;
-  const frameIntervalMs = 1000 / fps;
-
-  let stream = null;
-  let recorder = null;
-  const chunks = [];
-
-  try {
-    report(0, "Amorçage");
-
-    // 1. Capture lead-in frames as ImageBitmaps (bounded to <= 45 frames).
-    for (let i = 0; i < nFade; i++) {
-      checkAborted(signal);
-      await stepFrame(dt);
-      outCtx.clearRect(0, 0, width, height);
-      outCtx.drawImage(canvas, 0, 0, width, height);
-      const bmp = await createImageBitmap(outCanvas);
-      headBitmaps.push(bmp);
-      report(((i + 1) / totalSimFrames) * 0.92, "Amorçage");
-      if ((i & 3) === 3) await nextYield();
-    }
-
-    checkAborted(signal);
-
-    // 2. Start MediaRecorder on the dedicated offscreen output canvas.
-    const opts = recordingOptions(width, height, fps, 1);
-    const useManualTrack = typeof outCanvas.captureStream === "function";
-    if (!useManualTrack) {
+  const opts = recordingOptions(width, height, fps, 1);
+  const frameIntervalMs = 1000 / fps, chunks = [];
+  let stream = null, recorder = null, track = null, manual = false, stopped = null, nextEmitTime = 0;
+  function start(canvas) {
+    if (typeof canvas.captureStream !== "function") {
       throw new Error("canvas.captureStream est indisponible dans ce navigateur.");
     }
-
-    stream = outCanvas.captureStream(0);
-    const videoTrack = stream.getVideoTracks()[0];
-    const canRequestFrame = typeof videoTrack?.requestFrame === "function";
-    if (!canRequestFrame) {
+    stream = canvas.captureStream(0);
+    track = stream.getVideoTracks()[0];
+    manual = typeof track?.requestFrame === "function";
+    if (!manual) {
       stream.getTracks().forEach((t) => t.stop());
-      stream = outCanvas.captureStream(fps);
+      stream = canvas.captureStream(fps);
     }
-
-    const recorderConfig = opts.mimeType
-      ? { mimeType: opts.mimeType, videoBitsPerSecond: opts.videoBitsPerSecond }
-      : { videoBitsPerSecond: opts.videoBitsPerSecond };
-    recorder = new MediaRecorder(stream, recorderConfig);
-
-    const stopped = new Promise((resolve, reject) => {
+    recorder = new MediaRecorder(stream, { ...(opts.mimeType ? { mimeType: opts.mimeType } : {}), videoBitsPerSecond: opts.videoBitsPerSecond });
+    stopped = new Promise((resolve, reject) => {
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) chunks.push(event.data);
       };
@@ -372,89 +373,102 @@ async function exportVideoLoop({
       };
       recorder.onstop = () => resolve();
     });
-
     recorder.start(250);
-    let nextEmitTime = performance.now();
-
-    const emitCurrentFrame = async () => {
-      if (canRequestFrame) {
-        videoTrack.requestFrame();
-      }
+    nextEmitTime = performance.now();
+  }
+  return {
+    async add(canvas) {
+      if (!recorder) start(canvas);
+      if (manual) track.requestFrame();
       nextEmitTime += frameIntervalMs;
       const wait = nextEmitTime - performance.now();
       if (wait > 1) {
         await sleepMs(wait, signal);
       } else {
         // Keep UI responsive without drifting behind schedule.
-        if (wait < -frameIntervalMs * 2) {
-          nextEmitTime = performance.now();
-        }
+        if (wait < -frameIntervalMs * 2) nextEmitTime = performance.now();
         await nextYield();
       }
-    };
+    },
+    async finish() {
+      if (recorder.state === "recording") recorder.stop();
+      await stopped;
+      const type = recorder.mimeType || opts.mimeType || "video/webm";
+      return { blob: new Blob(chunks, { type }), ext: type.includes("mp4") ? "mp4" : "webm" };
+    },
+    close() {
+      if (recorder && recorder.state !== "inactive") {
+        try { recorder.stop(); } catch {}
+      }
+      stream?.getTracks().forEach((t) => t.stop());
+    }
+  };
+}
 
-    // 3. Emit body frames directly.
+async function exportVideoLoop(options) {
+  const { width, height, fps, signal } = options;
+  const exact = await encoderSink({ width, height, fps, signal, bitrate: recordingOptions(width, height, fps, 1).videoBitsPerSecond });
+  if (exact) {
+    try {
+      return await writeVideoLoop(options, exact);
+    } catch (err) {
+      if (err?.name === "AbortError") throw err;
+      console.warn("Encodage daté impossible, la boucle est filmée en direct :", err);
+    }
+  }
+  return writeVideoLoop(options, recorderSink({ width, height, fps, signal }));
+}
+
+async function writeVideoLoop({ canvas, stepFrame, dt, fps, durationSec, nTotal, nFade, nBody, width, height, report, signal }, sink) {
+  const outCanvas = createWorkCanvas(width, height);
+  const outCtx = outCanvas.getContext("2d");
+  const headBitmaps = [];
+  const totalSimFrames = nFade + nTotal;
+  const draw = async () => {
+    checkAborted(signal);
+    await stepFrame(dt);
+    outCtx.globalAlpha = 1;
+    outCtx.clearRect(0, 0, width, height);
+    outCtx.drawImage(canvas, 0, 0, width, height);
+  };
+
+  try {
+    report(0, "Amorçage");
+
+    // 1. Lead-in frames, kept as ImageBitmaps (bounded to <= 45 frames).
+    for (let i = 0; i < nFade; i++) {
+      await draw();
+      headBitmaps.push(await createImageBitmap(outCanvas));
+      report(((i + 1) / totalSimFrames) * 0.92, "Amorçage");
+      if ((i & 3) === 3) await nextYield();
+    }
+
+    // 2. Body frames, as they are.
     for (let i = 0; i < nBody; i++) {
-      checkAborted(signal);
-      await stepFrame(dt);
-      outCtx.globalCompositeOperation = "source-over";
-      outCtx.globalAlpha = 1;
-      outCtx.clearRect(0, 0, width, height);
-      outCtx.drawImage(canvas, 0, 0, width, height);
-      await emitCurrentFrame();
+      await draw();
+      await sink.add(outCanvas);
       report(((nFade + i + 1) / totalSimFrames) * 0.92, "Enregistrement");
     }
 
-    // 4. Emit tail frames cross-faded smoothly into lead-in frames.
+    // 3. Tail frames cross-faded smoothly into the lead-in frames.
     for (let k = 0; k < nFade; k++) {
-      checkAborted(signal);
-      await stepFrame(dt);
-      const alpha = cosineEase((k + 1) / nFade);
-      outCtx.globalCompositeOperation = "source-over";
-      outCtx.globalAlpha = 1;
-      outCtx.clearRect(0, 0, width, height);
-      outCtx.drawImage(canvas, 0, 0, width, height);
-      outCtx.globalAlpha = alpha;
+      await draw();
+      outCtx.globalAlpha = cosineEase((k + 1) / nFade);
       outCtx.drawImage(headBitmaps[k], 0, 0, width, height);
-      outCtx.globalAlpha = 1;
-
       headBitmaps[k].close();
       headBitmaps[k] = null;
-
-      await emitCurrentFrame();
+      await sink.add(outCanvas);
       report(((nFade + nBody + k + 1) / totalSimFrames) * 0.92, "Fondu de boucle");
     }
 
-    // 5. Finalize MediaRecorder stream.
     report(0.95, "Finalisation");
-    if (recorder.state === "recording") {
-      recorder.stop();
-    }
-    await stopped;
+    const { blob, ext } = await sink.finish();
     checkAborted(signal);
-
-    const mimeType = recorder.mimeType || opts.mimeType || "video/webm";
-    const ext = mimeType.includes("mp4") ? "mp4" : "webm";
-    const blob = new Blob(chunks, { type: mimeType });
     report(1, "Terminé");
-
-    return {
-      blob,
-      ext,
-      filename: makeFilename(ext, durationSec, fps)
-    };
+    return { blob, ext, filename: makeFilename(ext, durationSec, fps) };
   } finally {
-    for (let i = 0; i < headBitmaps.length; i++) {
-      try { headBitmaps[i]?.close?.(); } catch {}
-      headBitmaps[i] = null;
-    }
-    headBitmaps.length = 0;
-    if (recorder && recorder.state !== "inactive") {
-      try { recorder.stop(); } catch {}
-    }
-    if (stream) {
-      stream.getTracks().forEach((track) => track.stop());
-    }
+    for (const bitmap of headBitmaps) bitmap?.close();
+    sink.close();
     outCanvas.width = 0;
     outCanvas.height = 0;
   }

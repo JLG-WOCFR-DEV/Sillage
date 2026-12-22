@@ -544,6 +544,29 @@ scenarios.export_cadre = async () => {
   } finally { await page.close(); }
 };
 
+// The MP4 loop is written by our own code: read it back the way a viewer does.
+scenarios.boucle_video = async () => {
+  const page = await launch();
+  try {
+    await page.open(); await catchDownloads(page); await chooseLook(page, "silk"); await wait(1000);
+    await page.ev(`document.querySelector('[data-pref=videoFps] [data-value="60"]').click();document.querySelector('[data-pref=loopDuration] [data-value="4"]').click();exportLoopVideo.click()`);
+    await downloaded(page);
+    const film = await page.ev(`(async()=>{const file=window.__dl.at(-1);if(!file)return null;
+      const bytes=new Uint8Array(await file.blob.arrayBuffer()),view=new DataView(bytes.buffer);
+      const at=[...bytes.subarray(0,4096)].findIndex((_,i)=>String.fromCharCode(...bytes.subarray(i,i+4))==="stsz");
+      const v=document.createElement("video");v.muted=true;v.src=URL.createObjectURL(file.blob);
+      await new Promise((ok,no)=>{v.onloadeddata=ok;v.onerror=()=>no(new Error("illisible"));});
+      const g=new OffscreenCanvas(160,100).getContext("2d",{willReadFrequently:true});
+      const shot=async i=>{await new Promise(ok=>{v.onseeked=ok;v.currentTime=(i+.5)/60;});g.drawImage(v,0,0,160,100);return g.getImageData(0,0,160,100).data;};
+      const gap=(a,b)=>a.reduce((s,x,i)=>s+Math.abs(x-b[i]),0)/a.length;
+      const first=await shot(0),next=await shot(1),half=await shot(120),last=await shot(239);
+      return {ext:file.name.split(".").pop(),images:at<0?0:view.getUint32(at+12),seconds:v.duration,lit:Math.max(...first.filter((_,i)=>i%4<3)),step:gap(first,next),seam:gap(last,first),half:gap(first,half)};})()`);
+    t.check("boucle vidéo : MP4 de 240 images et 4 s exactes", film?.ext === "mp4" && film.images === 240 && Math.abs(film.seconds - 4) < .001, JSON.stringify(film));
+    t.check("boucle vidéo : le raccord ne se voit pas", film && film.lit > 60 && film.half > 3 * film.seam && film.seam < 2.5 * film.step);
+    t.check("boucle vidéo : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
 scenarios.labo_mesures = async () => {
   const page = await launch();
   try {
