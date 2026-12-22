@@ -10,6 +10,14 @@ export function cloneElements(list) {
     : [];
 }
 
+// The sources of a preset, brought closer to the middle when a narrow screen (span: visible share of the
+// domain's width) would cut some of them off. Their order and symmetry stay.
+export function elementsInView(list, span) {
+  const reach = Math.max(0, ...list.map(e => Math.abs(e.pos[0] - .5)));
+  const scale = Math.min(1, Math.max(.02, span / 2 - .05) / Math.max(reach, 1e-6));
+  return scale < 1 ? list.map(e => ({ ...e, pos: [.5 + (e.pos[0] - .5) * scale, e.pos[1]] })) : list;
+}
+
 export function buildProjectPayload({ name, scene, look, lab, mine, timeline, values, elements, walls, photo }) {
   return {
     format: projectFormat,

@@ -438,7 +438,8 @@ body.mpm-grabbing canvas,body.grabbing-element canvas{cursor:grabbing!important}
 #aeroGraph{display:block;width:100%;height:30px}
 .zen .aero-hud{display:none}
 @media(max-width:1000px){.aero-hud{top:calc(var(--top) + 50px)}}
-@media(max-width:620px){.aero-hud{top:auto;bottom:calc(var(--bottom) + 104px)}}
+/* Phones: beside the tool rail, above the scene title. */
+@media(max-width:620px){.aero-hud{top:auto;bottom:calc(var(--bottom) + 166px);left:72px;right:var(--pad);width:auto;translate:none}}
 
 /* Reset menu */
 .menu-item.two-line{min-height:46px;padding-block:6px;align-items:flex-start}

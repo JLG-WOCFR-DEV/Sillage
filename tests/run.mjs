@@ -680,6 +680,11 @@ scenarios.tactile = async () => {
     t.check("tactile : l’outil courant reste visible dans le rail", m.toolVisible);
     t.check("tactile : réglages en panneau bas dans l’écran", m.menu[0] >= 0 && m.menu[1] <= m.vw && m.menu[2] <= m.vh, JSON.stringify(m.menu));
     t.check("tactile : pas de défilement horizontal", m.sw <= m.vw, `${m.sw}`);
+    // A phone held upright shows 29 % of the domain's width: scenes must still place their things inside it.
+    await page.ev(`toolMenu.hidePopover();document.querySelector("#toolDock [data-tool=move]").click()`);
+    const middles = async (look, mark) => { await chooseLook(page, look); await wait(300); return page.ev(`[...document.querySelectorAll("${mark}")].map(n=>{const r=n.getBoundingClientRect();return Math.round(r.left+r.width/2)})`); };
+    const model = await middles("karman", ".model-box"), sources = await middles("panache", ".el-mark");
+    t.check("tactile : la maquette et les sources d’un préréglage sont à l’écran", model.length === 1 && sources.length === 2 && [...model, ...sources].every(x => x > 0 && x < m.vw), JSON.stringify({ model, sources }));
   } finally { await page.close(); }
 };
 

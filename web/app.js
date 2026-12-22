@@ -14,14 +14,14 @@ import { makeGallery } from "./gallery.js";
 import { makeTimeline } from "./timeline.js";
 import { makeSceneMenu } from "./scene-menu.js";
 import { makeObjectMenu } from "./object-menu.js";
-import { cloneElements, buildProjectPayload, validateProjectData, saveRecoverySnapshot, loadRecoverySnapshot } from "./project-io.js";
+import { cloneElements, elementsInView, buildProjectPayload, validateProjectData, saveRecoverySnapshot, loadRecoverySnapshot } from "./project-io.js";
 
 const el = id => document.getElementById(id);
 // One id per page load: recovery tells this session's work from the previous one's.
 const sessionId = Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const canvas = document.querySelector("canvas");
 
-const config = {scene:0, drawing:false, brush:[0.5,0.5,0,0], brushStart:[0.5,0.5], wallStrokes:[], wallVersion:0, elements:[], pressure:1, tilt:[0,0]};
+const config = {scene:0, viewSpan:1, drawing:false, brush:[0.5,0.5,0,0], brushStart:[0.5,0.5], wallStrokes:[], wallVersion:0, elements:[], pressure:1, tilt:[0,0]};
 let paused=false, reset=true, dirty=true, failed=false, solver, activePointer=null, pulse=false;
 let lastInput=0, lastPoint=[0.5,0.5], previous=0, frames=0, windowStart=0;
 let stirring=null, stirCount=0, stepOnce=false, jets=[];
@@ -644,7 +644,7 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
       leaveLook(appearance===select.value);
       const {name,scene,blurb,burst:splats,wander,waves:swell,...own}=item;
       const style={...sceneBase(scene),...own};
-      if(Array.isArray(own.elements))style.elements=cloneElements(own.elements).map(item=>({...item,recipe:true}));
+      if(Array.isArray(own.elements))style.elements=elementsInView(cloneElements(own.elements),viewSpan()).map(item=>({...item,recipe:true}));
       baseValues=Object.fromEntries(Object.keys(style).map(key=>[key,config[key]]));
       appearance=select.value;
       // A million foam grains is too much for the economy profile.
@@ -676,7 +676,7 @@ try{
     const button=scenes.querySelector('[data-scene="'+config.scene+'"]');
     for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed",String(!look && !lab && choice===button));
     if(Array.isArray(saved.elements))config.elements=cloneElements(saved.elements);
-    else if(look && Array.isArray(looks[look].elements))config.elements=cloneElements(looks[look].elements).map(item=>({...item,recipe:true}));
+    else if(look && Array.isArray(looks[look].elements))config.elements=elementsInView(cloneElements(looks[look].elements),viewSpan()).map(item=>({...item,recipe:true}));
     if(Number.isInteger(saved.initial))config.initial=saved.initial;
     else if(look && Number.isInteger(looks[look].initial))config.initial=looks[look].initial;
     syncGallery();
@@ -1217,6 +1217,8 @@ function viewMap(box){
   const anchorFloor=tunnel||(!experiment && !!config.mpmEnabled);
   return {sx,sy,shift:anchorFloor?(1-sy)/2:0};
 }
+// Share of the domain's width that the canvas shows: under 1 on a screen narrower than 16:10.
+function viewSpan(){const {width,height}=canvas.getBoundingClientRect();return width&&height?Math.min(1,width/height/1.6):1;}
 function canvasBox(){
   const box=canvas.getBoundingClientRect();
   return {box,unit:box.height/Math.min(1,1.6/(box.width/box.height))};
@@ -1658,7 +1660,7 @@ function syncElementSummary(){
   list.replaceChildren(...rows);
 }
 el("clearElements").onclick=()=>{config.elements=[];selected=null;drawMarks();rememberView();dirty=true;};
-new ResizeObserver(drawMarks).observe(canvas);
+new ResizeObserver(()=>{config.viewSpan=viewSpan();drawMarks();}).observe(canvas);
 
 // Wind tunnel: models, placement and aerodynamic coefficients.
 function chooseModel(model){

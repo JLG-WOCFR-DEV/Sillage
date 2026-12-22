@@ -321,6 +321,9 @@ export const obstacleShapes = {
     } }
 };
 
+// Room kept between a narrow screen's edge and what a scene places, in widths of the domain.
+const viewMargin = .05;
+
 // Where an obstacle sits in the domain (UV, y down), and the box its handles show.
 export function obstaclePlacement(config) {
   const type = config.obstacle ?? "none";
@@ -337,6 +340,12 @@ export function obstaclePlacement(config) {
   if (!Number.isFinite(cx)) {
     // Ground models start clear of the scene title, in the lower left corner.
     cx = id === 3 ? (tunnel ? 0.45 : 0.5) : !tunnel ? 0.5 : shape ? Math.max(.25, Math.min(.55, (shape.ground ? .2 : .13) + halfW)) : 0.25;
+  }
+  // On a narrow screen the sides of the domain are cut off: the model's own place stays in view (clear of the
+  // tool rail), unless it stands upstream of a cloth or of rigid bodies, which it must not run into.
+  const span = config.viewSpan ?? 1;
+  if (id && span < 1 && !Number.isFinite(config.obstacleX) && !config.ribbonsEnabled && !config.rigidsEnabled) {
+    cx = Math.max(cx, Math.min(.5, .5 - span / 2 + viewMargin + halfW) - offset);
   }
   if (!Number.isFinite(cy)) {
     // Ground vehicles ride at their clearance (a fraction of the body height,
