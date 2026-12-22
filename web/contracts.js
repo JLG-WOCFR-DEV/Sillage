@@ -468,6 +468,16 @@ export function pickRecoverySnapshot(latest, previous, session) {
 }
 
 /**
+ * What part of the domain (16:10) a canvas of this aspect shows: scale on each axis, and the vertical
+ * shift of scenes that keep their floor in view. The same mapping as viewUv in fluid.wgsl.
+ */
+export function domainView(aspect, { swarm = false, floor = false } = {}) {
+  if (swarm) return { sx: Math.max(1, aspect / 1.6), sy: Math.max(1, 1.6 / aspect), shift: 0 };
+  const sx = Math.min(1, aspect / 1.6), sy = Math.min(1, 1.6 / aspect);
+  return { sx, sy, shift: floor ? (1 - sy) / 2 : 0 };
+}
+
+/**
  * C1: next contents of the two slots after a save. The older slot only moves when a new
  * session writes for the first time: editing never overwrites the previous session's work.
  */

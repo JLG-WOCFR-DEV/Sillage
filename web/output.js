@@ -6,6 +6,8 @@
 //      Instantiates makeSolver on <canvas> and syncs state/gestures via BroadcastChannel.
 
 import { makeSolver, qualityProfiles } from "./solver.js";
+import { domainView } from "./contracts.js";
+import { drawOrb } from "./orb.js";
 
 const CHANNEL_NAME = "sillage-output-v1";
 const HINT_HIDE_MS = 2500;
@@ -36,6 +38,8 @@ function applyFit() {
 }
 applyFit();
 
+if (hideHudForever) hintEl.hidden = true;
+
 function hideHint() {
   if (!hintEl) return;
   clearTimeout(hintTimer);
@@ -45,6 +49,7 @@ function hideHint() {
 
 function showHint(text, { sticky = false, error = false } = {}) {
   if (!hintEl || (hideHudForever && !error)) return;
+  hintEl.hidden = false;
   hintEl.textContent = text;
   hintEl.classList.toggle("error", error);
   hintEl.classList.remove("faded");
@@ -111,10 +116,13 @@ function postChannel(message) {
   }
 }
 
+// The stream belongs to the window that opened this one, where MediaStream is another class: instanceof says no.
+const isStream = value => typeof value?.getVideoTracks === "function";
+
 function readOpenerStream() {
   try {
     const stream = window.opener && !window.opener.closed ? window.opener.__sillageOutputStream : null;
-    return stream instanceof MediaStream ? stream : null;
+    return isStream(stream) ? stream : null;
   } catch {
     return null;
   }
@@ -126,6 +134,22 @@ function hasUsableOpener() {
   } catch {
     return false;
   }
+}
+
+// The ball of "Bille d'encre" is not part of the fluid's image: it is painted over it here.
+const ballCanvas = document.getElementById("ball");
+let ballSize = "";
+// x, y: centre, d: diameter, in pixels of this page; k: how much larger than in the studio.
+function placeBall(x, y, d, k) {
+  const ratio = window.devicePixelRatio || 1, side = d + 80 * k, wanted = [d, k, ratio].map(n => n.toFixed(3)).join();
+  if (wanted !== ballSize) {
+    ballSize = wanted;
+    ballCanvas.width = ballCanvas.height = Math.ceil(side * ratio);
+    ballCanvas.style.width = ballCanvas.style.height = ballCanvas.width / ratio + "px";
+    drawOrb(ballCanvas.getContext("2d"), side / 2 * ratio, side / 2 * ratio, d * ratio, k * ratio);
+  }
+  ballCanvas.style.transform = `translate(${x - side / 2}px,${y - side / 2}px)`;
+  ballCanvas.hidden = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -140,7 +164,7 @@ function startStreamMode() {
   let pollTimer = 0;
 
   function attachStream(stream) {
-    if (!(stream instanceof MediaStream) || stream === attachedStream) return false;
+    if (!isStream(stream) || stream === attachedStream) return false;
     attachedStream = stream;
     clearInterval(pollTimer);
     pollTimer = 0;
@@ -185,12 +209,31 @@ function startStreamMode() {
     postChannel({ type: "ready", mode: "stream" });
   }
 
+  // The stream runs a few milliseconds behind the messages: no need to wait for its images.
+  let ball = null;
+  function showBall() {
+    if (activeMode !== "stream") return;
+    if (!ball || !video.videoWidth) { ballCanvas.hidden = true; return; }
+    const fit = fitMode === "cover" ? Math.max : Math.min;
+    const scale = fit(innerWidth / video.videoWidth, innerHeight / video.videoHeight);
+    const w = video.videoWidth * scale, h = video.videoHeight * scale, [x, y, size] = ball.seen;
+    placeBall((innerWidth - w) / 2 + x * w, (innerHeight - h) / 2 + y * h, size * h, size * h / ball.pixels);
+  }
+  window.addEventListener("resize", showBall);
+  window.addEventListener("keydown", showBall);
+  video.addEventListener("resize", showBall);
+
   if (channel) {
     channel.addEventListener("message", (event) => {
       const msg = event.data;
       if (!msg || typeof msg !== "object") return;
       if (activeMode !== "stream") return;
-      if (msg.type === "stream-ready") {
+      if (msg.type === "hello") {
+        postChannel({ type: "ready", mode: "stream" });
+      } else if (msg.type === "ball") {
+        ball = msg.ball;
+        showBall();
+      } else if (msg.type === "stream-ready") {
         const stream = readOpenerStream();
         if (stream) attachStream(stream);
       } else if (msg.type === "fit" && (msg.value === "cover" || msg.value === "contain")) {
@@ -283,6 +326,7 @@ async function startSyncMode() {
   let previous = 0;
   let lastGestureAt = 0;
   let gestureOverrides = null;
+  let ball = null;
   let rafId = 0;
 
   function resizeCanvas() {
@@ -309,6 +353,14 @@ async function startSyncMode() {
   function handleError(message) {
     failed = true;
     showHint(`WebGPU : ${message}`, { sticky: true, error: true });
+  }
+
+  function showBall() {
+    if (!ball) { ballCanvas.hidden = true; return; }
+    const { width, height } = canvas.getBoundingClientRect();
+    const v = domainView(width / Math.max(1, height), { floor: !!config.tunnel || !!config.mpmEnabled });
+    const d = ball.size * height / v.sy;
+    placeBall(((ball.at[0] - .5) / v.sx + .5) * width, ((ball.at[1] - .5 - v.shift) / v.sy + .5) * height, d, d / ball.pixels);
   }
 
   function applyStateMessage(msg) {
@@ -371,6 +423,11 @@ async function startSyncMode() {
         applyStateMessage(msg);
       } else if (msg.type === "gesture") {
         applyGestureMessage(msg);
+      } else if (msg.type === "ball") {
+        ball = msg.ball;
+        dirty = true;
+      } else if (msg.type === "hello" && solver) {
+        postChannel({ type: "ready", mode: "sync" });
       }
     });
   }
@@ -408,6 +465,7 @@ async function startSyncMode() {
           ? 0
           : Math.min((now - (previous || now - 16.67)) / 1000, 1 / 30) * (config.speed ?? 1);
       const live = gestureOverrides ? { ...config, ...gestureOverrides } : config;
+      showBall();
       try {
         solver.frame(live, dt, reset);
       } catch (err) {

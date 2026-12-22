@@ -10,7 +10,7 @@ import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js"
 import { makeAutoVj } from "./autovj.js";
 import { makeExports } from "./export-menu.js";
 import { makeOutputLink } from "./output-link.js";
-import { LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
+import { domainView, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
 import { makeGallery } from "./gallery.js";
 import { makeTimeline } from "./timeline.js";
 import { makeSceneMenu } from "./scene-menu.js";
@@ -34,7 +34,8 @@ let editHint=true, editWallVersion=-1;
 let simClock=0, aeroTick=0, tunnelLag=0, tunnelBehind=0, tunnelBehindShown=false, waveClock=0, waveNext=.2, waves=[], waveCount=0;
 // Undo history (see commitEdit): states before, current and undone.
 const edits={past:[],future:[],current:null,pending:null};
-const viewKeys=["tool","speed","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","quality","grid","iterations","hdr"];
+const overlayKeys=["vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe"];
+const viewKeys=["tool","speed",...overlayKeys,"quality","grid","iterations","hdr"];
 let editTimer=0;
 // The second screen: see output-link.js.
 const output=makeOutputLink({
@@ -42,7 +43,13 @@ const output=makeOutputLink({
   state:()=>({config:{...refreshColors.snapshot(),scene:config.scene,elements:config.elements,wallStrokes:config.wallStrokes,wallVersion:config.wallVersion},scene:config.scene,paused}),
   gesture:()=>({drawing:!!config.drawing,brush:[...config.brush],brushStart:[...(config.brushStart??config.brush.slice(0,2))],
     contacts:config.contacts??[],elements:config.elements,pressure:config.pressure??1,tilt:config.tilt??[0,0],
-    eraser:!!config.eraser,barrel:!!config.barrel,tool:config.tool,symmetry:config.symmetry})
+    eraser:!!config.eraser,barrel:!!config.barrel,tool:config.tool,symmetry:config.symmetry}),
+  // Its place in the domain for a page with its own fluid, and on this canvas for one that shows the stream.
+  ball(){
+    const ball=ballPlace();if(!ball)return null;
+    const {box,unit}=canvasBox();
+    return {at:[...lastPoint],size:ball.d/unit,seen:[ball.x/box.width,ball.y/box.height,ball.d/box.height],pixels:ball.d};
+  }
 });
 let appearance=null, baseValues={};
 // The partition (timeline.js), made once the page is wired.
@@ -94,8 +101,7 @@ function setExperiment(next) {
     el("caseA").textContent=next.a;el("caseB").textContent=next.b;
   }
   if(next===experiments.stability){
-    el("labInfo").textContent="Avancez d’un pas pour répartir l’encre entre les cellules. Au-delà de 0,25, le schéma explicite peut produire des densités négatives, en rouge.";
-    if(!paused)toggle();
+    el("labInfo").textContent="L’encre se répartit entre les cellules, environ cinq pas par seconde. En pause, la flèche → avance d’un seul pas. Au-delà de 0,25, le schéma explicite peut produire des densités négatives, en rouge.";
   }
   resizeCanvas();
   syncLabWarn();
@@ -713,7 +719,7 @@ async function sceneSettled(){
 exporter=makeExports({
   canvas,config,refreshColors,sessionId,
   surfaces:()=>experiment?[canvas,secondary]:[canvas],
-  partition:()=>timeline,
+  ball:ballPlace,partition:()=>timeline,
   onChange:()=>{syncHostState();dirty=true;},
   sim:{
     exists:()=>!!solver,
@@ -734,6 +740,7 @@ exporter=makeExports({
         solver.frame(comparisonConfig(live,experiment,false),dt,false,{render});
         secondarySolver?.frame(comparisonConfig(live,experiment,true),dt,false,{render});
       }else solver.frame(live,dt,false,{render});
+      if(render)syncOrb();
       simClock+=dt;
     }
   }
@@ -949,13 +956,8 @@ function modelName(){return obstacleShapes[config.obstacle]?.label??modelLabels[
 // the floor at the bottom (the same mapping as viewUv in fluid.wgsl).
 function viewMap(box){
   const aspect=box.width/Math.max(1,box.height);
-  if(!experiment && config.swarm){
-    return {sx:aspect>1.6?aspect/1.6:1,sy:aspect<1.6?1.6/aspect:1,shift:0};
-  }
-  const sx=Math.min(1,aspect/1.6),sy=Math.min(1,1.6/aspect);
   const tunnel=experiment?!!comparisonConfig(config,experiment,false).tunnel:!!config.tunnel;
-  const anchorFloor=tunnel||(!experiment && !!config.mpmEnabled);
-  return {sx,sy,shift:anchorFloor?(1-sy)/2:0};
+  return domainView(aspect,{swarm:!experiment && !!config.swarm,floor:tunnel||(!experiment && !!config.mpmEnabled)});
 }
 // Share of the domain's width that the canvas shows: under 1 on a screen narrower than 16:10.
 function viewSpan(){const {width,height}=canvas.getBoundingClientRect();return width&&height?Math.min(1,width/height/1.6):1;}
@@ -1873,6 +1875,7 @@ for(const [key,profile] of Object.entries(qualityProfiles)){
   item.onclick=()=>{refreshColors({quality:key});el("profileMenu").hidePopover();};
   el("profileList").append(item);
 }
+el("overlaysOff").onclick=()=>refreshColors(Object.fromEntries(overlayKeys.map(key=>[key,false])));
 function syncBar(){
   const speed=config.speed??1,dial=el("speedDial");
   if(document.activeElement!==dial)dial.value=Math.log2(speed);
@@ -1880,7 +1883,8 @@ function syncBar(){
   const label="×"+String(Math.round(speed*100)/100).replace(".",",");
   el("speedOut").textContent=label;dial.setAttribute("aria-valuetext",label);
   el("speedOut").classList.toggle("off",Math.abs(speed-1)>1e-3);
-  el("vectorsButton").setAttribute("aria-pressed",String(["vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe"].some(k=>config[k])));
+  const overlaid=overlayKeys.some(k=>config[k]);
+  el("vectorsButton").setAttribute("aria-pressed",String(overlaid));el("overlaysOff").disabled=!overlaid;
   el("perfProfileLabel").textContent=qualityProfiles[config.quality]?.label??"";
   const view=document.querySelector((config.tunnel?".view-modes ":"#viewList ")+`[data-mode="${config.mode}"]`)??document.querySelector(`#viewList [data-mode="${config.mode}"]`);
   el("viewLabel").textContent=view?.textContent.trim()||"Vue";
@@ -1931,12 +1935,16 @@ setInterval(async()=>{
 syncBar();syncEdits();
 // The scene title on the left yields to the centred bar.
 new ResizeObserver(([entry])=>document.querySelector(".bottom").style.setProperty("--pb-half",Math.ceil(entry.contentRect.width/2)+"px")).observe(document.querySelector(".playback"));
+// Where the ball lies on the canvas, in pixels of the page, or null when the look has none.
+function ballPlace(){
+  if(!appearance || !looks[appearance]?.wander || experiment)return null;
+  const {unit}=canvasBox(),[x,y]=screenOf(lastPoint);
+  return {x,y,d:Math.max(14,1.5*(config.radius??4)/100*unit)};
+}
 function syncOrb(){
-  const on=!!(appearance && looks[appearance]?.wander) && !experiment;
-  if(orb.hidden===on)orb.hidden=!on;
-  if(!on)return;
-  const {unit}=canvasBox(),[x,y]=screenOf(lastPoint),d=Math.max(14,1.5*(config.radius??4)/100*unit);
-  orb.style.cssText=`left:${x}px;top:${y}px;width:${d}px;height:${d}px`;
+  const ball=ballPlace();
+  if(orb.hidden===!!ball)orb.hidden=!ball;
+  if(ball)orb.style.cssText=`left:${ball.x}px;top:${ball.y}px;width:${ball.d}px;height:${ball.d}px`;
 }
 function advanceStir(dt) {
   if(!stirring||dt<=0)return;

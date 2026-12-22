@@ -48,6 +48,12 @@
     #streamVideo.fit-cover {
       object-fit: cover;
     }
+    #ball {
+      position: fixed;
+      left: 0;
+      top: 0;
+      pointer-events: none;
+    }
     [hidden] {
       display: none !important;
     }
@@ -85,6 +91,7 @@
 <body>
   <video id="streamVideo" muted autoplay playsinline hidden></video>
   <canvas id="syncCanvas" hidden></canvas>
+  <canvas id="ball" hidden></canvas>
   <div id="hint" role="status" aria-live="polite">Sillage · Sortie</div>
   <script type="module" src="./output.js"></script>
 </body>

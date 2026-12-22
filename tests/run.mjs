@@ -573,6 +573,24 @@ scenarios.boucle_video = async () => {
   } finally { await page.close(); }
 };
 
+// The second screen fell back to a fluid of its own without a word, and froze when the studio reloaded.
+scenarios.second_ecran = async () => {
+  const page = await launch({ chromeArgs: ["--disable-popup-blocking"] });
+  try {
+    await page.open(); await chooseLook(page, "orb");
+    await page.ev(`openOutput.click()`); await wait(1800);
+    const seen = () => page.ev(`(()=>{const w=window.open("","sillage-output"),d=w.document,v=d.getElementById("streamVideo"),b=d.getElementById("ball"),o=orb.getBoundingClientRect(),r=b.getBoundingClientRect();
+      const k=Math.min(w.innerWidth/v.videoWidth,w.innerHeight/v.videoHeight),x=(r.left+r.width/2-(w.innerWidth-v.videoWidth*k)/2)/(v.videoWidth*k),y=(r.top+r.height/2-(w.innerHeight-v.videoHeight*k)/2)/(v.videoHeight*k);
+      return {stream:!v.hidden&&v.videoWidth>0,time:v.currentTime,ball:!b.hidden,off:Math.hypot(x-(o.left+o.width/2)/innerWidth,y-(o.top+o.height/2)/innerHeight)}})()`);
+    const first = await seen();
+    t.check("second écran : il montre le flux de l’atelier, pas un second calcul", first.stream, JSON.stringify(first));
+    t.check("second écran : la bille est à sa place", first.ball && first.off < .02, String(first.off));
+    await page.reload(); const back = await seen(); await wait(500); const later = await seen();
+    t.check("second écran : il reprend quand l’atelier est rechargé", back.stream && later.time > back.time && later.ball, JSON.stringify({ back, later }));
+    t.check("second écran : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
 scenarios.labo_mesures = async () => {
   const page = await launch();
   try {
@@ -593,6 +611,11 @@ scenarios.recuperation = async () => {
   const offer = async () => { await page.ev(`exportMenu.showPopover()`); await wait(300); const r = await page.ev(`recoverLabel.textContent`); await page.ev(`exportMenu.hidePopover()`); return r; };
   try {
     await page.open(); await chooseLook(page, "panache"); await setCurl(33);
+    // The snapshot is written to disk in its own time: reloading before that would lose it.
+    const stored = () => page.ev(`import("/project-io.js").then(m=>m.loadRecoverySnapshot("test")).then(s=>s?.values?.curl??null)`);
+    let kept = await stored();
+    for (let i = 0; i < 20 && kept !== 33; i++) { await wait(250); kept = await stored(); }
+    t.check("récupération : le réglage est écrit sur le disque", kept === 33, String(kept));
     await page.reload(); await chooseLook(page, "silk");
     for (const v of [5, 9, 13]) await setCurl(v);
     const label = await offer();

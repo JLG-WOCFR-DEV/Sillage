@@ -6,6 +6,7 @@ import { encodeGif } from "./gif-encoder.js";
 import { gifFrameDelaysCs } from "./contracts.js";
 import { muxMp4 } from "./mp4.js";
 import { recordingOptions } from "./studio.js";
+import { withDuration } from "./webm.js";
 
 const GIF_DEFAULT_WIDTH = 480;
 const GIF_DEFAULT_HEIGHT = 300;
@@ -351,7 +352,7 @@ function recorderSink({ width, height, fps, signal }) {
   }
   const opts = recordingOptions(width, height, fps, 1);
   const frameIntervalMs = 1000 / fps, chunks = [];
-  let stream = null, recorder = null, track = null, manual = false, stopped = null, nextEmitTime = 0;
+  let count = 0, stream = null, recorder = null, track = null, manual = false, stopped = null, nextEmitTime = 0;
   function start(canvas) {
     if (typeof canvas.captureStream !== "function") {
       throw new Error("canvas.captureStream est indisponible dans ce navigateur.");
@@ -379,6 +380,7 @@ function recorderSink({ width, height, fps, signal }) {
   return {
     async add(canvas) {
       if (!recorder) start(canvas);
+      count++;
       if (manual) track.requestFrame();
       nextEmitTime += frameIntervalMs;
       const wait = nextEmitTime - performance.now();
@@ -394,7 +396,7 @@ function recorderSink({ width, height, fps, signal }) {
       if (recorder.state === "recording") recorder.stop();
       await stopped;
       const type = recorder.mimeType || opts.mimeType || "video/webm";
-      return { blob: new Blob(chunks, { type }), ext: type.includes("mp4") ? "mp4" : "webm" };
+      return { blob: await withDuration(new Blob(chunks, { type }), count / fps), ext: type.includes("mp4") ? "mp4" : "webm" };
     },
     close() {
       if (recorder && recorder.state !== "inactive") {

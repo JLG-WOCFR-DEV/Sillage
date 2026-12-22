@@ -4,6 +4,8 @@ import { exportSeamlessLoop } from "./loop-export.js";
 import { exportSubstepPlan, computeCropRect } from "./contracts.js";
 import { recordingOptions } from "./studio.js";
 import { loadRecoverySnapshot } from "./project-io.js";
+import { drawOrb } from "./orb.js";
+import { withDuration } from "./webm.js";
 
 const el=id=>document.getElementById(id);
 const storageKey="sillage.export.v1";
@@ -15,13 +17,13 @@ function save(blob,name){
   setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
 
-// surfaces() lists the canvases on screen. partition() is the timeline. onChange() follows a recording
+// surfaces() lists the canvases on screen; ball() is where the ball lies on the first one, or null. partition() is the timeline. onChange() follows a recording
 // that starts or ends. sim steps the simulation outside the display loop:
 //   settle() waits for the engines of the scene, ready() for the graphics card (before drawing, never
 //   between drawing and reading: a WebGPU canvas empties as soon as the browser takes its image);
 //   hold() stops the display loop and returns what lets it go again, or null if something holds it already;
 //   step(values,dt,render) plays the gestures of the scene and advances it.
-export function makeExports({canvas,surfaces,config,refreshColors,sessionId,partition,onChange,sim}){
+export function makeExports({canvas,surfaces,ball,config,refreshColors,sessionId,partition,onChange,sim}){
   const menu=el("exportMenu"),canRecord=!!(window.MediaRecorder&&canvas.captureStream);
   const prefs={...defaults};
   let recording=null,loop=null;
@@ -45,6 +47,11 @@ export function makeExports({canvas,surfaces,config,refreshColors,sessionId,part
     for(const surface of surfaces()){
       const r=surface.getBoundingClientRect();
       ctx.drawImage(surface,(r.left-rect.left)*sx-crop.x*kx,(r.top-rect.top)*sy-crop.y*ky,r.width*sx,r.height*sy);
+    }
+    const orb=ball();
+    if(orb){
+      const r=canvas.getBoundingClientRect();
+      drawOrb(ctx,(r.left-rect.left+orb.x)*sx-crop.x*kx,(r.top-rect.top+orb.y)*sy-crop.y*ky,orb.d*sx,sx);
     }
     return target;
   }
@@ -93,10 +100,11 @@ export function makeExports({canvas,surfaces,config,refreshColors,sessionId,part
       const recorder=new MediaRecorder(stream,options.mimeType?{mimeType:options.mimeType,videoBitsPerSecond:options.videoBitsPerSecond}:{videoBitsPerSecond:options.videoBitsPerSecond});
       const chunks=[];
       recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
-      recorder.onstop=()=>{
+      recorder.onstop=async()=>{
+        const seconds=(performance.now()-recording.started)/1000;
         stream.getTracks().forEach(track=>track.stop());
         recording=null;showRecording();onChange();
-        if(chunks.length)save(new Blob(chunks,{type:recorder.mimeType}),"Sillage."+(recorder.mimeType.includes("mp4")?"mp4":"webm"));
+        if(chunks.length)save(await withDuration(new Blob(chunks,{type:recorder.mimeType}),seconds),"Sillage."+(recorder.mimeType.includes("mp4")?"mp4":"webm"));
       };
       recorder.start(1000);recording={target,recorder,started:performance.now()};showRecording();onChange();
     }catch(error){stream.getTracks().forEach(track=>track.stop());window.alert(error.message);}
@@ -140,8 +148,8 @@ export function makeExports({canvas,surfaces,config,refreshColors,sessionId,part
     showRecording();
     try{
       const score=partition().applies()?partition():null;
-      // A cropped or side-by-side loop is composed first; otherwise the canvas is read directly.
-      const framed=(prefs.aspect||"full")!=="full"||surfaces().length>1;
+      // A cropped or side-by-side loop, or one with the ball, is composed first; otherwise the canvas is read directly.
+      const framed=(prefs.aspect||"full")!=="full"||surfaces().length>1||!!ball();
       const source=framed?composite():canvas;
       let clock=0;
       const {blob,ext}=await exportSeamlessLoop({
