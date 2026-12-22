@@ -2,6 +2,8 @@
 // Without a filter, every scenario runs in its own process, four at a time; those that
 // measure real time run alone afterwards, so the others cannot slow them down.
 import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launch, suite, wait } from "./harness.mjs";
 
@@ -499,7 +501,8 @@ scenarios.partition = async () => {
   const page = await launch();
   try {
     await page.open();
-    await page.ev(`tlLighthouse.click();timelineButton.click()`); await wait(700);
+    // The light crosses its resting place (0.3) near 0.45 s: play well past it.
+    await page.ev(`tlLighthouse.click();timelineButton.click()`); await wait(1700);
     const box = await page.ev(`(()=>{const d=timelineDrawer.getBoundingClientRect(),l=document.querySelector(".tl-lane").getBoundingClientRect(),k=[...document.querySelectorAll(".tl-track")][0].querySelectorAll(".tl-key"),x=[...k].map(e=>e.getBoundingClientRect().left);return {drawer:d.width,lane:l.width,span:Math.max(...x)-Math.min(...x),drawerBottom:d.bottom,button:timelineButton.getBoundingClientRect().top}})()`);
     t.check("partition : les pistes occupent le tiroir et les clés s’étalent", box.lane > box.drawer * .7 && box.span > box.lane * .9, JSON.stringify(box));
     t.check("partition : le tiroir ne couvre pas les commandes", box.drawerBottom <= box.button + 1, `${box.drawerBottom} / ${box.button}`);
@@ -589,6 +592,43 @@ scenarios.second_ecran = async () => {
     t.check("second écran : il reprend quand l’atelier est rechargé", back.stream && later.time > back.time && later.ball, JSON.stringify({ back, later }));
     t.check("second écran : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
   } finally { await page.close(); }
+};
+
+// OBS embeds its own browser: studio and output run in two browsers here, joined by the relay of the real server.
+scenarios.lien_obs = async () => {
+  const probe = createServer(), port = await new Promise(r => probe.listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => r(port)); }));
+  const server = spawn(process.execPath, ["serve.mjs"], { cwd: join(dirname(fileURLToPath(import.meta.url)), ".."), env: { ...process.env, PORT: String(port) }, stdio: "ignore" });
+  const origin = `http://127.0.0.1:${port}/`, size = { width: 960, height: 600, origin };
+  for (let i = 0; i < 40 && !await fetch(origin + "health").then(r => r.ok, () => false); i++) await wait(100);
+  const [studio, obs] = await Promise.all([launch(size), launch(size)]);
+  // 16 × 10 colours of the image, read in the frame that draws it.
+  const image = (page, id) => page.ev(`new Promise(r=>requestAnimationFrame(()=>{const c=document.createElement("canvas");c.width=16;c.height=10;const g=c.getContext("2d");g.drawImage(document.getElementById("${id}"),0,0,16,10);r([...g.getImageData(0,0,16,10).data].filter((v,i)=>i%4<3))}))`);
+  const gap = async () => { const [a, b] = await Promise.all([image(studio, "primary"), image(obs, "syncCanvas")]); return { gap: +(a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length).toFixed(1), light: Math.round(b.reduce((s, v) => s + v, 0) / b.length) }; };
+  const until = async (ok, tries = 40) => { let last; for (let i = 0; i < tries; i++) { last = await gap(); if (ok(last)) break; await wait(250); } return last; };
+  try {
+    await studio.open(); await obs.send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__heard=[];window.EventSource=class extends EventSource{constructor(u){super(u);this.addEventListener("message",e=>window.__heard.push(JSON.parse(e.data)));}}` });
+    await obs.open("output.html?mode=sync&hud=0", 1500, 30000, { warm: false });
+    await chooseLook(studio, "mpmrayleigh");
+    // The output compiles this scene's engine in its own time: a new start puts both on the same second.
+    let same;
+    for (let i = 0; i < 8 && !(same?.gap < 6 && same.light > 20); i++) { await studio.ev(`__sillage.restart()`); same = await until(s => s.gap < 6 && s.light > 20, 6); }
+    t.check("lien OBS : un autre navigateur montre la même image", same.gap < 6 && same.light > 20, JSON.stringify(same));
+    await chooseLook(studio, "orb"); await wait(1500);
+    t.check("lien OBS : la bille suit", await obs.ev(`!ball.hidden`));
+    await obs.ev(`__heard.length=0`);
+    await studio.mouse("mousePressed", 300, 300); for (let i = 1; i <= 30; i++) await studio.mouse("mouseMoved", 300 + i * 10, 300); await studio.mouse("mouseReleased", 600, 300); await wait(300);
+    const heard = await obs.ev(`__heard.filter(m=>m.type==="gesture"&&m.drawing).map(m=>m.brush[0])`);
+    // The ball strolls on its own until the press: the stroke starts at the leftmost point.
+    const xs = heard.slice(heard.indexOf(Math.min(...heard)));
+    t.check("lien OBS : un trait arrive dans l’ordre", xs.length > 5 && xs.at(-1) - xs[0] > .2 && xs.every((x, i) => !i || x >= xs[i - 1]), `${xs.length} gestes, ${xs[0]?.toFixed(2)} → ${xs.at(-1)?.toFixed(2)}`);
+    // A picture red on the left, green on the right, as pigment.
+    await studio.ev(`(()=>{const c=document.createElement("canvas");c.width=320;c.height=200;const g=c.getContext("2d");g.fillStyle="#e02020";g.fillRect(0,0,160,200);g.fillStyle="#20c040";g.fillRect(160,0,160,200);const p=__sillageProject.data();p.photo=c.toDataURL("image/jpeg");p.values.mode=11;return __sillageProject.open(p);})()`);
+    const photo = await until(s => s.gap < 12 && s.light > 20), px = await image(obs, "syncCanvas"), left = px.slice(5 * 48 + 6, 5 * 48 + 9), right = px.slice(5 * 48 + 39, 5 * 48 + 42);
+    t.check("lien OBS : la photo suit", left[0] > left[1] + 30 && right[1] > right[0] + 30, JSON.stringify({ ...photo, left, right }));
+    const foreign = await Promise.all([fetch(origin + "relay"), fetch(origin + "relay", { method: "POST", body: "{}", headers: { "Sec-Fetch-Site": "cross-site" } })]);
+    t.check("lien OBS : le relais refuse les autres sites", foreign.every(r => r.status === 403), foreign.map(r => r.status).join());
+    t.check("lien OBS : aucune exception JavaScript", !studio.errors.length && !obs.errors.length, [...studio.errors, ...obs.errors].slice(0, 2).join(" | "));
+  } finally { await Promise.all([studio.close(), obs.close()]); server.kill(); }
 };
 
 scenarios.labo_mesures = async () => {

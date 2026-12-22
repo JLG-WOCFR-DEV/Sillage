@@ -33,7 +33,7 @@ export function exportRevision(revision, { prefix = "" } = {}) {
   return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-export async function launch({ width = 1280, height = 800, mobile = false, touch = false, rewrite = {}, chromeArgs = [], root = webRoot, mounts = {} } = {}) {
+export async function launch({ width = 1280, height = 800, mobile = false, touch = false, rewrite = {}, chromeArgs = [], root = webRoot, mounts = {}, origin = null } = {}) {
   const server = createServer((req, res) => {
     let file = decodeURIComponent(req.url.split("?")[0].slice(1)) || "index.html";
     if (file === "output") file = "output.html";
@@ -49,7 +49,8 @@ export async function launch({ width = 1280, height = 800, mobile = false, touch
     } catch { res.writeHead(404).end(); }
   });
   await new Promise(r => server.listen(0, "127.0.0.1", r));
-  const url = `http://127.0.0.1:${server.address().port}/`;
+  // origin: pages of a server started elsewhere, the real serve.mjs for instance.
+  const url = origin ?? `http://127.0.0.1:${server.address().port}/`;
   const profile = mkdtempSync(join(tmpdir(), "sillage-test-"));
   const chromePath = chromeCandidates.find(p => existsSync(p));
   if (!chromePath) throw Error("Chrome introuvable : définissez CHROME.");

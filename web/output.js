@@ -8,6 +8,7 @@
 import { makeSolver, qualityProfiles } from "./solver.js";
 import { domainView } from "./contracts.js";
 import { drawOrb } from "./orb.js";
+import { hasRelay, openRelay } from "./relay.js";
 
 const CHANNEL_NAME = "sillage-output-v1";
 const HINT_HIDE_MS = 2500;
@@ -106,9 +107,13 @@ window.addEventListener("pointerdown", resetCursorTimer, { passive: true });
 document.addEventListener("mouseleave", hideHint);
 resetCursorTimer();
 
-const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CHANNEL_NAME) : null;
+// The OBS link may be open in another browser than the studio: it goes through the local server.
+const farAway = requestedMode === "sync" && hasRelay;
+let channel = !farAway && typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CHANNEL_NAME) : null;
+let relay = null;
 
 function postChannel(message) {
+  relay?.post(message);
   try {
     channel?.postMessage(message);
   } catch {
@@ -337,6 +342,7 @@ async function startSyncMode() {
       profile.dpr,
       profile.maxPixels / Math.max(rect.width, rect.height, 1)
     );
+    config.viewSpan = Math.min(1, rect.width / Math.max(1, rect.height) / 1.6) || 1;
     const width = Math.max(1, Math.round(rect.width * scale));
     const height = Math.max(1, Math.round(rect.height * scale));
     if (canvas.width !== width || canvas.height !== height) {
@@ -415,22 +421,32 @@ async function startSyncMode() {
     dirty = true;
   }
 
-  if (channel) {
-    channel.addEventListener("message", (event) => {
-      const msg = event.data;
-      if (!msg || typeof msg !== "object") return;
-      if (msg.type === "state") {
-        applyStateMessage(msg);
-      } else if (msg.type === "gesture") {
-        applyGestureMessage(msg);
-      } else if (msg.type === "ball") {
-        ball = msg.ball;
-        dirty = true;
-      } else if (msg.type === "hello" && solver) {
-        postChannel({ type: "ready", mode: "sync" });
-      }
-    });
+  let lastPhoto = null;
+  async function usePhoto(photo) {
+    lastPhoto = photo;
+    const picture = photo ? await createImageBitmap(await (await fetch(photo)).blob()).catch(() => null) : null;
+    if (solver && lastPhoto === photo) solver.setPhoto(picture);
+    picture?.close();
+    dirty = true;
   }
+
+  function hear(msg) {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "state") {
+      applyStateMessage(msg);
+    } else if (msg.type === "gesture") {
+      applyGestureMessage(msg);
+    } else if (msg.type === "ball") {
+      ball = msg.ball;
+      dirty = true;
+    } else if (msg.type === "photo") {
+      usePhoto(msg.photo);
+    } else if (msg.type === "hello" && solver) {
+      postChannel({ type: "ready", mode: "sync" });
+    }
+  }
+  const listen = () => channel?.addEventListener("message", event => hear(event.data));
+  listen();
 
   try {
     solver = await makeSolver(canvas, handleError, { config });
@@ -439,7 +455,14 @@ async function startSyncMode() {
     return;
   }
 
-  postChannel({ type: "ready", mode: "sync" });
+  const ready = () => postChannel({ type: "ready", mode: "sync" });
+  if (farAway) relay = openRelay(hear, ready, () => {
+    relay = null;
+    channel = new BroadcastChannel(CHANNEL_NAME);
+    listen();
+    ready();
+  });
+  else ready();
   showHint("Mode Sync / OBS · Double-clic ou F : plein écran");
 
   function tick(now) {
@@ -486,6 +509,7 @@ async function startSyncMode() {
     resizeObserver.disconnect();
     postChannel({ type: "closed", mode: "sync" });
     channel?.close();
+    relay?.close();
   });
 }
 

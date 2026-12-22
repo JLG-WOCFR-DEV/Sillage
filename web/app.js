@@ -40,7 +40,8 @@ let editTimer=0;
 // The second screen: see output-link.js.
 const output=makeOutputLink({
   canvas,flashLabel,
-  state:()=>({config:{...refreshColors.snapshot(),scene:config.scene,elements:config.elements,wallStrokes:config.wallStrokes,wallVersion:config.wallVersion},scene:config.scene,paused}),
+  state:()=>({config:{...refreshColors.snapshot(),scene:config.scene,elements:config.elements,wallStrokes:config.wallStrokes,wallVersion:config.wallVersion,colors:config.colors,initial:config.initial??0},scene:config.scene,paused}),
+  photo:()=>projectPhoto,
   gesture:()=>({drawing:!!config.drawing,brush:[...config.brush],brushStart:[...(config.brushStart??config.brush.slice(0,2))],
     contacts:config.contacts??[],elements:config.elements,pressure:config.pressure??1,tilt:config.tilt??[0,0],
     eraser:!!config.eraser,barrel:!!config.barrel,tool:config.tool,symmetry:config.symmetry}),
