@@ -651,6 +651,8 @@ export async function makePressureSolver(device) {
     solveAndProject,
     resetPressure,
     invalidateCache,
+    // Last pressure found, where the next solve starts: null before the first frame.
+    guess: () => levels[0]?.pA ?? null,
     getLevelCount: () => levels.length
   };
 }

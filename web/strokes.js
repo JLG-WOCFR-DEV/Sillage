@@ -158,7 +158,9 @@ export function makeFlowClock() {
     Object.assign(known, rest, { end: [...end], force: [known.force[0] + push[0], known.force[1] + push[1]], share: known.share + dt });
   }
   return {
-    reset() { owed = 0; skipped = 0; gestures = []; },
+    reset(left) { owed = left?.owed ?? 0; skipped = left?.skipped ?? 0; gestures = []; },
+    // Time the velocity still owes to the images already shown.
+    left: () => ({ owed, skipped }),
     // The step due on this image, {dt, steps, config}, or null when the velocity waits for a later one.
     advance(config, dt, now = false) {
       if (config.drawing) collect(config.brushStart ?? config.brush.slice(0, 2), config.brush.slice(0, 2), config.brush.slice(2, 4), dt,

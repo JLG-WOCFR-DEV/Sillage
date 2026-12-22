@@ -12,6 +12,7 @@ import { makeExports } from "./export-menu.js";
 import { makeOutputLink } from "./output-link.js";
 import { domainView, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
 import { makeGallery } from "./gallery.js";
+import { makeTrials } from "./trials.js";
 import { makeTimeline } from "./timeline.js";
 import { makeSceneMenu } from "./scene-menu.js";
 import { makeObjectMenu } from "./object-menu.js";
@@ -106,6 +107,7 @@ function setExperiment(next) {
   }
   resizeCanvas();
   syncLabWarn();
+  gallery.refreshVariations();
 }
 
 function syncHostState(){
@@ -484,7 +486,8 @@ for(const button of scenes.querySelectorAll("[data-scene]")){
   };
 }
 // The panel itself (grid, search, favourites, variations) lives in gallery.js.
-const gallery=makeGallery({config,refreshColors,commitEdit,onChange:()=>{dirty=true;}});
+const trials=makeTrials({picture:()=>exporter.thumbnail(),blocker:historyBlocker});
+const gallery=makeGallery({config,refreshColors,commitEdit,trials,onChange:()=>{dirty=true;}});
 function syncGallery(){
   timeline?.refresh();
   gallery.sync();
@@ -2494,7 +2497,7 @@ async function tick(now){
       previous=now;requestAnimationFrame(tick);return;
     }
     if(holdSince){holdSince=0;syncEngineNotice();}
-    if(!offline&&(!paused||dirty||reset||take.playing)){
+    if(!offline&&(!paused||dirty||reset||take.playing||trials.waiting)){
       const elapsed=(now-(previous||now-16.67))/1000;
       let dt=reset?0:stepOnce?1/60:paused?0:Math.min(elapsed,1/30)*config.speed;
       config.singleStep=stepOnce;
@@ -2561,6 +2564,8 @@ async function tick(now){
         live._camYaw=0; live._camPitch=0;
       }
       lastLive=experiment?null:{...live};
+      if(experiment)trials.refuse(historyBlocker());
+      else if(!reset&&activePointer===null&&!touches.size)trials.run(solver,live,paused?null:simClock);
       if(experiment){
         solver.frame(comparisonConfig(live,experiment,false),dt,reset);
         secondarySolver.frame(comparisonConfig(live,experiment,true),dt,reset);

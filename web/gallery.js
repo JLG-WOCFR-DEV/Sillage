@@ -7,8 +7,8 @@ import { generateVariations } from "./contracts.js";
 const el=id=>document.getElementById(id);
 
 // refreshColors applies settings and holds the saved presets; commitEdit marks
-// an undo step; onChange asks for a new frame.
-export function makeGallery({config,refreshColors,commitEdit,onChange}){
+// an undo step; onChange asks for a new frame; trials draws the pictures of the variations.
+export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
   const scenes=el("scenes");
   // The gallery is a manual popover (it stays open while scenes are tried), so
   // Escape is handled here; focus goes back to the button that opened it.
@@ -197,7 +197,7 @@ export function makeGallery({config,refreshColors,commitEdit,onChange}){
     grid.replaceChildren(...list.map(item=>{
       const btn=document.createElement("button");
       btn.type="button";btn.className="var-card";btn.dataset.variation=item.id;
-      btn.innerHTML=`<strong>${item.label}</strong><small>${item.summary}</small>`;
+      btn.innerHTML=`<span class="var-shot"><img alt="" hidden><em></em></span><strong>${item.label}</strong><small>${item.summary}</small>`;
       btn.title=item.blurb;btn.setAttribute("aria-pressed","false");
       btn.disabled=!Object.keys(item.patch).length;
       btn.onclick=()=>{
@@ -209,14 +209,30 @@ export function makeGallery({config,refreshColors,commitEdit,onChange}){
       };
       return btn;
     }));
+    if(!scenes.matches(":popover-open"))return;
+    // The motion changes with time: its picture is the scene two seconds later.
+    trials.ask(list.filter(item=>Object.keys(item.patch).length).map(item=>{
+      const moves=item.id==="C",shot=grid.querySelector(`[data-variation=${item.id}] .var-shot`);
+      shot.lastChild.textContent="…";
+      return {values:{...variationBase,...item.patch},moves,done(image,reason){
+        if(image)Object.assign(shot.firstChild,{src:image,hidden:false});
+        shot.lastChild.textContent=!image?`Aperçu ${reason}. Ouvrez l’essai pour voir.`:moves?"dans 2 s":"";
+      }};
+    }));
   }
   el("variationsToggle").onclick=()=>{
     const panel=el("variationsPanel");
     const open=panel.hidden;
     panel.hidden=!open;
     el("variationsToggle").setAttribute("aria-expanded",String(open));
-    if(open)renderVariations();
+    if(open)renderVariations();else trials.ask([]);
   };
+  // Closed, the gallery draws nothing; reopened, the trials start from the scene as it is now.
+  scenes.addEventListener("toggle",e=>{
+    if(el("variationsPanel").hidden)return;
+    if(e.newState!=="open")trials.ask([]);
+    else if(!variationActive)renderVariations();
+  });
   el("variationsRoll").onclick=()=>{variationSeed=(variationSeed+1)&0x7fffffff;renderVariations();};
   for(const id of ["lockVarColor","lockVarLight","lockVarMotion"])el(id).onchange=renderVariations;
   // Another look is on screen: the open trials start again from it.

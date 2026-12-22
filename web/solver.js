@@ -239,7 +239,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   }
   const uniform = new Float32Array(160);
   const strokeList = makeStrokeList(), flowStrokes = makeStrokeList(), flowUniform = new Float32Array(160);
-  const flowClock = makeFlowClock();
+  let flowClock = makeFlowClock();
   // Transported colour (c0/c1), an optional photo and the camera flow live beside the ink.
   let colourIdx = 0, colourReady = false, photoPending = false, photoSource = null;
   let cameraFrame = null, cameraIdx = 0, cameraFresh = false;
@@ -314,31 +314,44 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     return fields;
   }
   function historyKey(fields){return Object.keys(fields).map(k=>k+textures[fields[k]].width+"x"+textures[fields[k]].height).join("|");}
-  function dropEntry(entry){for(const t of Object.values(entry.textures))t.destroy();}
+  const canKeep=()=>!!profile&&!!grid&&Object.values(historyFields()).every(name=>textures[name]);
+  const entryBytes=()=>Object.values(historyFields()).reduce((sum,name)=>sum+textures[name].width*textures[name].height*8,pressureSolver.guess()?.size??0);
+  function dropEntry(entry){for(const t of Object.values(entry.textures))t.destroy();entry.guess?.destroy();}
+  // Copies the present state into entry. The pressure solver starts from its last answer: that belongs to the state too.
+  function fill(entry,meta){
+    const encoder=device.createCommandEncoder(),guess=pressureSolver.guess();
+    for(const [field,name] of Object.entries(historyFields())){
+      const {width,height}=textures[name];
+      entry.textures[field]??=device.createTexture({label:"copie "+field,size:[width,height],format:"rgba16float",usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
+      encoder.copyTextureToTexture({texture:textures[name]},{texture:entry.textures[field]},[width,height]);
+    }
+    if(guess){
+      entry.guess??=device.createBuffer({label:"copie pression",size:guess.size,usage:GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
+      encoder.copyBufferToBuffer(guess,0,entry.guess,0,guess.size);
+    }
+    device.queue.submit([encoder.finish()]);
+    Object.assign(entry,{time,diffusionClock,flow:flowClock.left(),meta,bytes:entryBytes()});
+  }
+  function putBack(entry){
+    const encoder=device.createCommandEncoder();
+    for(const [field,name] of Object.entries(historyFields()))encoder.copyTextureToTexture({texture:entry.textures[field]},{texture:textures[name]},[textures[name].width,textures[name].height]);
+    if(entry.guess)encoder.copyBufferToBuffer(entry.guess,0,pressureSolver.guess(),0,entry.guess.size);
+    device.queue.submit([encoder.finish()]);
+    time=entry.time;diffusionClock=entry.diffusionClock;fluidStill=false;flowClock.reset(entry.flow);
+    return entry.meta;
+  }
   function clearHistory(){for(const entry of [...history,...historyPool])dropEntry(entry);history.length=0;historyPool.length=0;}
   function snapshot(meta={}){
-    if(!profile||!grid)return false;
-    const fields=historyFields();
-    if(Object.values(fields).some(name=>!textures[name]))return false;
-    const key=historyKey(fields);
+    if(!canKeep())return false;
+    const key=historyKey(historyFields());
     if(history.length && history.at(-1).key!==key)clearHistory();
-    const bytes=Object.values(fields).reduce((sum,name)=>sum+textures[name].width*textures[name].height*8,0);
     // History and its spare entries share one budget; a frame too large for it is not kept at all.
-    const capacity=Math.min(90,Math.floor(historyBudget()/bytes));
+    const capacity=Math.min(90,Math.floor(historyBudget()/entryBytes()));
     if(capacity<1){clearHistory();return false;}
     while(history.length+historyPool.length>capacity){const spare=historyPool.pop()??history.shift();dropEntry(spare);}
     let entry=history.length>=capacity?history.shift():historyPool.pop();
     if(entry && entry.key!==key){dropEntry(entry);entry=null;}
-    if(!entry){
-      entry={key,textures:{}};
-      for(const [field,name] of Object.entries(fields)){
-        entry.textures[field]=device.createTexture({label:"historique "+field,size:[textures[name].width,textures[name].height],format:"rgba16float",usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
-      }
-    }
-    const encoder=device.createCommandEncoder();
-    for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:textures[name]},{texture:entry.textures[field]},[textures[name].width,textures[name].height]);
-    device.queue.submit([encoder.finish()]);
-    Object.assign(entry,{time,diffusionClock,meta,bytes});
+    fill(entry??={key,textures:{}},meta);
     history.push(entry);
     return true;
   }
@@ -346,48 +359,38 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   function stepBack(){
     const entry=history.pop();
     if(!entry)return null;
-    const fields=historyFields();
-    if(historyKey(fields)!==entry.key){clearHistory();dropEntry(entry);return null;}
-    const encoder=device.createCommandEncoder();
-    for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:entry.textures[field]},{texture:textures[name]},[textures[name].width,textures[name].height]);
-    device.queue.submit([encoder.finish()]);
-    time=entry.time;diffusionClock=entry.diffusionClock;fluidStill=false;flowClock.reset();
-    pressureSolver.invalidateCache();
+    if(historyKey(historyFields())!==entry.key){clearHistory();dropEntry(entry);return null;}
     historyPool.push(entry);
-    return entry.meta;
+    return putBack(entry);
   }
 
-  let bookmarkEntry=null;
-  function clearBookmark(){if(bookmarkEntry){dropEntry(bookmarkEntry);bookmarkEntry=null;}}
-  function saveBookmark(meta={}){
-    if(!profile||!grid)return false;
-    const fields=historyFields();
-    if(Object.values(fields).some(name=>!textures[name]))return false;
-    const key=historyKey(fields);
-    const bytes=Object.values(fields).reduce((sum,name)=>sum+textures[name].width*textures[name].height*8,0);
-    if(bookmarkEntry && bookmarkEntry.key!==key)clearBookmark();
-    if(!bookmarkEntry){
-      bookmarkEntry={key,textures:{}};
-      for(const [field,name] of Object.entries(fields)){
-        bookmarkEntry.textures[field]=device.createTexture({label:"marque-page "+field,size:[textures[name].width,textures[name].height],format:"rgba16float",usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
-      }
-    }
-    const encoder=device.createCommandEncoder();
-    for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:textures[name]},{texture:bookmarkEntry.textures[field]},[textures[name].width,textures[name].height]);
-    device.queue.submit([encoder.finish()]);
-    Object.assign(bookmarkEntry,{time,diffusionClock,meta,bytes});
+  // Named copies of the same state: "bookmark" for the timeline, "trial" and "scene" for aside().
+  const copies={};
+  function clearBookmark(slot="bookmark"){if(copies[slot]){dropEntry(copies[slot]);delete copies[slot];}}
+  function saveBookmark(meta={},slot="bookmark"){
+    if(!canKeep())return false;
+    const key=historyKey(historyFields());
+    if(copies[slot]?.key!==key)clearBookmark(slot);
+    fill(copies[slot]??={key,textures:{}},meta);
     return true;
   }
-  function restoreBookmark(){
-    if(!bookmarkEntry)return null;
-    const fields=historyFields();
-    if(historyKey(fields)!==bookmarkEntry.key){clearBookmark();return null;}
-    const encoder=device.createCommandEncoder();
-    for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:bookmarkEntry.textures[field]},{texture:textures[name]},[textures[name].width,textures[name].height]);
-    device.queue.submit([encoder.finish()]);
-    time=bookmarkEntry.time;diffusionClock=bookmarkEntry.diffusionClock;fluidStill=false;flowClock.reset();
-    pressureSolver.invalidateCache();
-    return bookmarkEntry.meta;
+  function restoreBookmark(slot="bookmark"){
+    const entry=copies[slot];
+    if(!entry)return null;
+    if(historyKey(historyFields())!==entry.key){clearBookmark(slot);return null;}
+    return putBack(entry);
+  }
+  // Runs work(), which may draw and, with moves, simulate other settings: the scene is then as it was.
+  // The caller draws the scene again before the browser shows the image, and clears the "scene" copy when done.
+  function aside(work,moves=false){
+    if(moves&&!saveBookmark({},"scene"))return;
+    const kept={flowClock,projectedDt,fluidStill,cameraFresh,groundAsk};
+    flowClock=makeFlowClock();cameraFresh=false;groundAsk=null;
+    try{work();}
+    finally{
+      if(moves)restoreBookmark("scene");
+      ({flowClock,projectedDt,fluidStill,cameraFresh,groundAsk}=kept);
+    }
   }
 
   // render:false advances the simulation without drawing (extra catch-up steps of the wind tunnel).
@@ -1181,11 +1184,12 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     historySize: () => history.length,
     // Oldest simulated time still restorable, and the GPU memory history holds (copies and spares).
     historyOldest: () => history[0]?.meta?.simClock ?? null,
-    historyBytes: () => [...history, ...historyPool, ...(bookmarkEntry ? [bookmarkEntry] : [])].reduce((sum, e) => sum + (e.bytes ?? 0), 0),
+    historyBytes: () => [...history, ...historyPool, ...Object.values(copies)].reduce((sum, e) => sum + (e.bytes ?? 0), 0),
     saveBookmark,
     restoreBookmark,
     clearBookmark,
-    hasBookmark: () => !!bookmarkEntry,
+    hasBookmark: () => !!copies.bookmark,
+    aside,
     // Optional engines and renderings compile on demand: isReady(config) tells whether a scene can be shown,
     // prepare(config) compiles what it misses, warmUp() everything else.
     isReady,

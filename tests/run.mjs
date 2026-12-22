@@ -560,7 +560,14 @@ scenarios.boucle_video = async () => {
       const v=document.createElement("video");v.muted=true;v.src=URL.createObjectURL(file.blob);
       await new Promise((ok,no)=>{v.onloadeddata=ok;v.onerror=()=>no(new Error("illisible"));});
       const g=new OffscreenCanvas(160,100).getContext("2d",{willReadFrequently:true});
-      const shot=async i=>{await new Promise(ok=>{v.onseeked=ok;v.currentTime=(i+.5)/60;});g.drawImage(v,0,0,160,100);return g.getImageData(0,0,160,100).data;};
+      const shot=async i=>{await new Promise(ok=>{v.onseeked=ok;v.currentTime=(i+.5)/60;});
+        // On a busy machine "seeked" comes before the image: wait for the one that carries the right date.
+        for(let n=0;n<60;n++){
+          let date=-1;try{const image=new VideoFrame(v);date=image.timestamp*60/1e6;if(Math.abs(date-i)<.4)g.drawImage(image,0,0,160,100);image.close();}catch{}
+          if(Math.abs(date-i)<.4)return g.getImageData(0,0,160,100).data;
+          await new Promise(ok=>setTimeout(ok,50));
+        }
+        throw new Error("image "+i+" illisible");};
       const gap=(a,b)=>a.reduce((s,x,i)=>s+Math.abs(x-b[i]),0)/a.length;
       const first=await shot(0),next=await shot(1),half=await shot(120),last=await shot(239);
       return {ext:file.name.split(".").pop(),images:at<0?0:view.getUint32(at+12),seconds:v.duration,lit:Math.max(...first.filter((_,i)=>i%4<3)),step:gap(first,next),seam:gap(last,first),half:gap(first,half)};})()`);
@@ -756,6 +763,26 @@ scenarios.variations = async () => {
     t.check("variations : recliquer rend l’original", await read() === before);
     const border = await page.ev(`getComputedStyle(document.querySelector("#scenes .var-card")).borderTopColor`);
     t.check("variations : les cartes se voient comme des boutons", border !== "rgba(0, 0, 0, 0)", border);
+    const shots = () => page.ev(`[...document.querySelectorAll(".var-shot")].map(s=>({image:s.firstChild.hidden?"":s.firstChild.src,note:s.lastChild.textContent}))`);
+    const drawn = async () => { for (let i = 0; i < 80; i++) { const now = await shots(); if (!now.some(s => s.note === "…")) return now; await wait(100); } return shots(); };
+    const three = (await drawn()).map(s => s.image);
+    t.check("variations : une image différente par essai", three.every(i => i.length > 1500) && new Set(three).size === 3, three.map(i => i.length).join());
+    // The same steps, with and without a look at another motion in between: not one pixel may change.
+    await page.ev("pause.click()"); await wait(200);
+    const gap = await page.ev(`(async()=>{
+      const s=__sillage.solver,c={...__sillage.config,drawing:false,contacts:[],brush:[.5,.5,0,0]},small=document.createElement("canvas");small.width=240;small.height=150;
+      const g=small.getContext("2d",{willReadFrequently:true}),steps=(n,other={})=>{for(let i=0;i<n;i++)s.frame({...c,...other},1/60,false);};
+      const see=()=>{g.drawImage(primary,0,0,240,150);return g.getImageData(0,0,240,150).data;};
+      const far=(a,b)=>a.reduce((most,v,i)=>Math.max(most,Math.abs(v-b[i])),0);
+      for(let i=0;i<5;i++)s.frame(c,1/165,false); // a fast screen: the velocity owes part of a step
+      s.saveBookmark();steps(30);const plain=see();
+      s.restoreBookmark();s.aside(()=>steps(8,{curl:26,symmetry:"r3"}),true);steps(30);const after=see();
+      steps(1);return {trial:far(plain,after),moving:far(plain,see())};})()`);
+    t.check("variations : regarder un essai ne change pas la scène", gap.trial === 0 && gap.moving > 0, JSON.stringify(gap));
+    await page.ev("play.click()"); await chooseLook(page, "mpmjelly");
+    const jelly = await drawn();
+    t.check("variations : sans retour possible, l’aperçu du mouvement dit pourquoi", !jelly[2].image && /MPM/.test(jelly[2].note) && !!jelly[0].image, jelly[2].note);
+    t.check("variations : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
   } finally { await page.close(); }
 };
 
