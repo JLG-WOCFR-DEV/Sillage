@@ -29,8 +29,37 @@ Plan proposé le 20 décembre 2026 à partir de `1eb7be0` · WebGPU dans le navi
 | **A1 + A2** · Extraction & sentinelles | **Démarré** | Extraction pure [web/project-io.js](web/project-io.js) + sentinelle d’alignement `Settings` (`640 B`) / `Stroke` (`64 B`) WGSL↔JS ([tests/inventory.mjs](tests/inventory.mjs)) | `parameter-schema.js`, `frame-plan.js` et découpage `gallery.js` |
 | **P1** · Collecte GPU brute | **Partiel (instrumentation livrée)** | Tampon circulaire 240 échantillons bruts par passe + `droppedQueries` + `getGpuStats()` avec `p50`/`p95`/`p99`/`max` sans faux 0 ms (`web/solver.js`, `web/contracts.js`) | Campagne multi-machines (mobile, Mac M4, iGPU) |
 | **C1** · Récupération locale IndexedDB | **Partiel (2 générations livrées)** | Sauvegarde automatique IndexedDB (`latest` + `previous`) uniquement sur édition validée + bouton **Récupération locale** dans Exporter (`web/project-io.js`, `web/app.js`, `web/index.html`) | Format projet v2 avec branche parente & reconnexion de médias |
-| **Q1** · Banc numérique local | **Partiel (premier périmètre livré)** | [tests/physics-bench.mjs](tests/physics-bench.mjs) : MAC boîte fermée (`noProj 3,95 → Jacobi 0,84 → Multigrille 0,069`), soufflerie cylindre (`v_n = 0,0000`, `relDiv = 3,89 %`), bifluide 262k/500k stable, bornes `i32` Q1a | Étalonnage PhysStudio & angle du sable |
-| **J2–J6** · Restant (matériel / fond) | **À faire** | — | G4 (audit contraste/exclusion), P2 (optimisations isolées), E3 (projecteur longue durée), V1 (recette Mac/mobile/natif) |
+| **Q1** · Banc numérique local | **Partiel (premier périmètre livré)** | [tests/physics-bench.mjs](tests/physics-bench.mjs) : MAC boîte fermée (`noProj 3,95 → Jacobi 0,84 → Multigrille 0,069`), soufflerie cylindre (`v_n = 0,0000`, `relDiv = 3,89 %`), bifluide 262k/500k sans erreur GPU sur 90 pas et chronométré image par image (2,7 ms / 4,9 ms), bornes `i32` Q1a | Étalonnage PhysStudio & angle du sable |
+| **P2** · Optimisations isolées | **Démarré** | Tissu du drapeau résolu en parallèle (`web/ribbons.js`) : 5,6 → 2,1 ms par image à 1440p Ultra, étirement médian 15 → 6 % | Coût du bifluide 500k (4,9 ms), voir ci-dessous |
+| **J2–J6** · Restant (matériel / fond) | **À faire** | — | G4 (audit contraste/exclusion), E3 (projecteur longue durée), V1 (recette Mac/mobile/natif) |
+
+### Bilan du 22 décembre 2026
+
+Défauts reproduits, corrigés, puis couverts par un test ou un contrat :
+
+| Domaine | Ce qui n’allait pas | Garde-fou |
+|---|---|---|
+| Composition | Les sources de Panache restaient dans la scène suivante | `sources_recette` |
+| Partition | Les clés animaient aussi les autres scènes ; pistes écrasées et clés superposées | `partition` |
+| Export | La boucle GIF ignorait le cadrage ; la planche affichait « full » | `export_cadre` |
+| Labo | L’énergie cinétique était nommée « vitesse max » ; une seule ligne, à t = 0 | `labo_mesures` |
+| Récupération | La session précédente disparaissait après deux modifications | `recuperation` et contrat C1 exhaustif |
+| Variations | Les essais s’empilaient au lieu de partir du même original | `variations` |
+| Ondes & Interférences | Ondes invisibles ; longueur d’onde dépendante de la fréquence de l’écran | `niveaux`, propriété `fixedSteps` |
+| Ondes, Encre Turing | Disque gris : reflet du soleil sur un fond vide | Contrôle visuel |
+| Drapeau, Physarum | Images brûlées, sans relief | `niveaux`, `drapeau` |
+| Banc Q1 | Le coût affiché du bifluide (0,214 ms) était celui d’une autre scène | Au moins 30 mesures exigées par scène |
+
+Coût GPU mesuré le même jour (RTX 4080, 2560×1440, Ultra, médiane par image) : 1,5 ms pour la scène médiane, 4,9 ms pour Rayleigh-Taylor 500k, 3,0 ms pour Barrage bicolore, 2,7 ms pour Kármán. La carte change de fréquence selon la charge : comparer deux versions en alternance, jamais deux mesures isolées.
+
+**Priorités suivantes**
+
+1. **P2, bifluide 500k** — seule scène proche de 5 ms sur RTX 4080, donc la première à risquer de saccader ailleurs. Mesurer passe par passe avant de choisir.
+2. **V1, vrais appareils** — Mac M4 et téléphone. Toutes les mesures viennent d’une seule carte.
+3. **Pas de temps fixe ailleurs** — appliquer `fixedSteps` aux moteurs dont le résultat dépend encore de la fréquence d’écran, après l’avoir mesuré pour chacun.
+4. **P1, première ouverture** — 4,2 s avant la première image sur un profil neuf (RTX 4080), le temps de compiler les shaders. Compiler les moteurs optionnels après la première image.
+5. **G4, accessibilité** — contraste sur image claire (Cyanotype, Papier) et parcours complet au clavier.
+6. **A1, découpage de `app.js`** — sortir la partition et la galerie, maintenant couvertes par des tests.
 
 <a id="jalons"></a>
 ## 1. Jalons et décisions

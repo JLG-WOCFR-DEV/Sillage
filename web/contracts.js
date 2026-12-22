@@ -143,6 +143,7 @@ export function generateVariations(config, seed = 1, lockedKeys = []) {
     return src[Math.floor(rng() * src.length)];
   };
   const round2 = v => Math.round(v * 100) / 100;
+  const fr = v => String(v).replace(".", ",");
   const setIf = (patch, notes, key, val, label) => {
     if (locked.has(key)) return;
     patch[key] = val;
@@ -160,10 +161,11 @@ export function generateVariations(config, seed = 1, lockedKeys = []) {
   }
   const [palKey, palName] = pick(VARIATION_PALETTES, config.palette);
   setIf(patchA, notesA, "palette", palKey, palName);
-  const nextPhase = Math.floor(rng() * 360);
+  // At least 40 degrees away from the current phase, so the change always shows.
+  const nextPhase = Math.round(((Number(config.phase) || 0) + 40 + rng() * 280) % 360);
   setIf(patchA, notesA, "phase", nextPhase, `Phase ${nextPhase}°`);
   const nextSat = round2(0.85 + rng() * 0.5);
-  setIf(patchA, notesA, "saturation", nextSat, `Sat ×${nextSat}`);
+  setIf(patchA, notesA, "saturation", nextSat, `Saturation ×${fr(nextSat)}`);
   if (isSmoke) {
     const nextTint = round2(rng());
     setIf(patchA, notesA, "smokeTint", nextTint, `Teinte ${Math.round(nextTint * 100)} %`);
@@ -173,18 +175,21 @@ export function generateVariations(config, seed = 1, lockedKeys = []) {
   const patchB = {}, notesB = [];
   const nextSunX = round2(0.16 + rng() * 0.68);
   const nextSunY = round2(0.14 + rng() * 0.56);
-  setIf(patchB, notesB, "sunX", nextSunX, `Lumière ${Math.round(nextSunX * 100)} %`);
-  setIf(patchB, notesB, "sunY", nextSunY, null);
+  // Moving a light that lights nothing would be a change nobody can see.
+  if (isSmoke || config.raysEnabled || config.swarm || config.mode === 16 || config.volume25d) {
+    setIf(patchB, notesB, "sunX", nextSunX, `Lumière ${nextSunX < .4 ? "à gauche" : nextSunX > .6 ? "à droite" : "au centre"}`);
+    setIf(patchB, notesB, "sunY", nextSunY, null);
+  }
   const nextExp = round2(0.88 + rng() * 0.44);
-  setIf(patchB, notesB, "exposure", nextExp, `Expo ×${nextExp}`);
+  setIf(patchB, notesB, "exposure", nextExp, `Luminosité ×${fr(nextExp)}`);
   if (isSmoke) {
     const nextSh = round2(0.45 + rng() * 1.25);
     const nextDen = round2(0.65 + rng() * 1.15);
-    setIf(patchB, notesB, "smokeShadow", nextSh, `Ombre ×${nextSh}`);
-    setIf(patchB, notesB, "smokeDensity", nextDen, `Densité ×${nextDen}`);
-  } else {
+    setIf(patchB, notesB, "smokeShadow", nextSh, `Ombre ×${fr(nextSh)}`);
+    setIf(patchB, notesB, "smokeDensity", nextDen, `Densité ×${fr(nextDen)}`);
+  } else if (config.bloomEnabled) {
     const nextBloom = round2(0.25 + rng() * 1.05);
-    setIf(patchB, notesB, "bloom", nextBloom, `Halo ×${nextBloom}`);
+    setIf(patchB, notesB, "bloom", nextBloom, `Halo ×${fr(nextBloom)}`);
   }
 
   // C · Mouvement (keeps color & light, varies turbulence, drag, gravity or symmetry)
@@ -192,13 +197,13 @@ export function generateVariations(config, seed = 1, lockedKeys = []) {
   if (config.mpmEnabled) {
     const nextGrav = round2(0.55 + rng() * 1.05);
     const nextStiff = round2(0.8 + rng() * 0.9);
-    setIf(patchC, notesC, "mpmGravity", nextGrav, `Gravité ${nextGrav} g`);
-    setIf(patchC, notesC, "mpmStiffness", nextStiff, `Rigidité ×${nextStiff}`);
+    setIf(patchC, notesC, "mpmGravity", nextGrav, `Gravité ${fr(nextGrav)} g`);
+    setIf(patchC, notesC, "mpmStiffness", nextStiff, `Rigidité ×${fr(nextStiff)}`);
   } else {
     const nextCurl = Math.round(rng() * 26);
     const nextDrag = round2(0.04 + rng() * 0.30);
     setIf(patchC, notesC, "curl", nextCurl, `Tourbillons ${nextCurl}`);
-    setIf(patchC, notesC, "drag", nextDrag, `Frein ${nextDrag}`);
+    setIf(patchC, notesC, "drag", nextDrag, `Frein ${fr(nextDrag)}`);
     if (!config.tunnel) {
       const [symKey, symName] = pick(VARIATION_SYMMETRIES, config.symmetry ?? "none");
       setIf(patchC, notesC, "symmetry", symKey, `Symétrie ${symName}`);
@@ -397,18 +402,33 @@ export function formatMeasurementsCsv(meta, rows) {
   const lines = [
     `# Sillage · Mesures Laboratoire (unité de simulation)`,
     `# experience=${esc(meta?.name || "personnalisee")},parametre=${esc(meta?.param || "comparaison")},date=${esc(meta?.date || "")}`,
-    "t_s,a_vitesse_max,b_vitesse_max,a_div_rms,b_div_rms,ecart_vitesse"
+    "t_s,a_energie_cinetique,b_energie_cinetique,a_divergence_rms,b_divergence_rms,ecart_energie"
   ];
+  // A value that was not measured stays an empty cell: never a made-up zero.
+  const cell = (v, digits) => typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "";
   for (const r of rows ?? []) {
-    const t = Number(r.t ?? 0).toFixed(3);
-    const aV = Number(r.aSpeed ?? 0).toFixed(6);
-    const bV = Number(r.bSpeed ?? 0).toFixed(6);
-    const aD = Number(r.aDiv ?? 0).toFixed(6);
-    const bD = Number(r.bDiv ?? 0).toFixed(6);
-    const dV = Math.abs(Number(r.bSpeed ?? 0) - Number(r.aSpeed ?? 0)).toFixed(6);
-    lines.push(`${t},${aV},${bV},${aD},${bD},${dV}`);
+    const gap = cell(r.aEnergy, 6) && cell(r.bEnergy, 6) ? Math.abs(r.bEnergy - r.aEnergy) : null;
+    lines.push([cell(r.t, 3), cell(r.aEnergy, 6), cell(r.bEnergy, 6), cell(r.aDiv, 6), cell(r.bDiv, 6), cell(gap, 6)].join(","));
   }
   return lines.join("\n") + "\n";
+}
+
+/**
+ * C1: which saved snapshot to offer back. While this session has saved nothing, the last
+ * one is the lost work; afterwards the last one is what is on screen, so offer the one before.
+ */
+export function pickRecoverySnapshot(latest, previous, session) {
+  if (latest && latest.session !== session) return latest;
+  return previous ?? null;
+}
+
+/**
+ * C1: next contents of the two slots after a save. The older slot only moves when a new
+ * session writes for the first time: editing never overwrites the previous session's work.
+ */
+export function rotateRecovery(latest, previous, payload) {
+  const older = latest && latest.session !== payload.session ? latest : previous ?? null;
+  return { latest: payload, previous: older };
 }
 
 /**
@@ -427,4 +447,12 @@ export function computePercentiles(values) {
     p99: +at(0.99).toFixed(3),
     max: +clean[n - 1].toFixed(3)
   };
+}
+
+// How many fixed simulation steps a frame owes. The same second gives the same number of steps on any
+// screen; past `max` the backlog is dropped, so a slow frame never starts a spiral of slower ones.
+export function fixedSteps(owed, dt, rate, max) {
+  const total = (Number.isFinite(owed) ? Math.max(0, owed) : 0) + (Number.isFinite(dt) ? Math.max(0, dt) : 0) * rate;
+  const due = Math.floor(total + 1e-6);
+  return due > max ? { steps: max, owed: 0 } : { steps: due, owed: Math.max(0, total - due) };
 }

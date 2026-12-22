@@ -5,6 +5,7 @@ import {
   I32_MAX,
   bifluidRadiusPx,
   exportSubstepPlan,
+  fixedSteps,
   gifFrameDelaysCs,
   makeSeededRng,
   mpmAtomicBoundCheck,
@@ -132,5 +133,27 @@ test("makeSeededRng (fast-check) : déterminisme et bornes [0, 1)", async () => 
       }
     }),
     { numRuns: 200 },
+  );
+});
+
+test("fixedSteps (fast-check) : même nombre de pas par seconde sur tout écran, retard borné", async () => {
+  await fc.assert(
+    fc.property(fc.integer({ min: 30, max: 480 }), fc.integer({ min: 1, max: 5 }), (hz, seconds) => {
+      let owed = 0, done = 0;
+      for (let i = 0; i < hz * seconds; i++) {
+        const r = fixedSteps(owed, 1 / hz, 120, 4);
+        assert.ok(Number.isInteger(r.steps) && r.steps >= 0 && r.steps <= 4 && r.owed >= 0 && r.owed < 1);
+        owed = r.owed; done += r.steps;
+      }
+      assert.ok(Math.abs(done - 120 * seconds) <= 1, `${hz} Hz : ${done}`);
+    }),
+    { numRuns: 200 },
+  );
+  await fc.assert(
+    fc.property(fc.double(), fc.double(), (owed, dt) => {
+      const r = fixedSteps(owed, dt, 120, 4);
+      assert.ok(r.steps >= 0 && r.steps <= 4 && r.owed >= 0 && r.owed < 1);
+    }),
+    { numRuns: 400 },
   );
 });

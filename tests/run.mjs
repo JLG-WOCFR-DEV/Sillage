@@ -1,4 +1,8 @@
-// Sillage regression scenarios. Usage: node tests/run.mjs [filtre]
+// Sillage regression scenarios. Usage: node tests/run.mjs [filtre | =nom exact]
+// Without a filter, every scenario runs in its own process, four at a time; those that
+// measure real time run alone afterwards, so the others cannot slow them down.
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { launch, suite, wait } from "./harness.mjs";
 
 const only = process.argv[2];
@@ -435,11 +439,11 @@ scenarios.fiabilite_j1 = async () => {
     await page.open();
     // F1: Panache reload preserves both sources; deleting them survives reload.
     await page.ev(`looks.value="panache";looks.dispatchEvent(new Event("change"))`); await wait(900);
-    await page.send("Page.reload"); await wait(2000);
+    await page.reload();
     const f1Keep = await page.ev(`({sources:__sillage.config.elements.filter(e=>e.kind==="source").length,initial:__sillage.config.initial})`);
     t.check("F1 : Panache garde ses deux sources au rechargement", f1Keep.sources === 2 && f1Keep.initial === 2, JSON.stringify(f1Keep));
     await page.ev(`clearElements.click()`); await wait(300);
-    await page.send("Page.reload"); await wait(2000);
+    await page.reload();
     const f1Del = await page.ev(`__sillage.config.elements.length`);
     t.check("F1 : suppression volontaire des sources survit au rechargement", f1Del === 0, `${f1Del}`);
 
@@ -451,7 +455,7 @@ scenarios.fiabilite_j1 = async () => {
     await page.ev(`mineAdopt.click()`); await wait(500);
     const adopted = await page.ev(`({cfg:__sillage.config.iterations,ui:iterations.value})`);
     t.check("F2 : Adopter B = 40 s’affiche dans le menu itérations", adopted.cfg === 40 && adopted.ui === "40", JSON.stringify(adopted));
-    await page.send("Page.reload"); await wait(2000);
+    await page.reload();
     const afterReload = await page.ev(`({cfg:__sillage.config.iterations,ui:iterations.value})`);
     t.check("F2 : itérations = 40 survit au rechargement", afterReload.cfg === 40 && afterReload.ui === "40", JSON.stringify(afterReload));
 
@@ -466,6 +470,121 @@ scenarios.fiabilite_j1 = async () => {
     } finally { await fresh.close(); }
 
     t.check("J1 : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
+// Defects found by the 22 December review: each check failed before its fix.
+const chooseLook = async (page, key, settle = 700) => { await page.ev(`looks.value=${JSON.stringify(key)};looks.dispatchEvent(new Event("change"))`); await wait(settle); };
+const catchDownloads = page => page.ev(`(()=>{window.__dl=[];const blobs={},make=URL.createObjectURL;URL.createObjectURL=b=>{const u=make(b);blobs[u]=b;return u;};HTMLAnchorElement.prototype.click=function(){window.__dl.push({name:this.download,blob:blobs[this.href]});};})()`);
+const downloaded = async (page, seconds = 40) => { for (let i = 0; i < seconds * 4; i++) { if (await page.ev(`window.__dl.length`)) return true; await wait(250); } return false; };
+
+scenarios.sources_recette = async () => {
+  const page = await launch();
+  try {
+    await page.open();
+    await chooseLook(page, "silk"); await chooseLook(page, "panache"); await chooseLook(page, "silk");
+    t.check("sources : celles de Panache repartent avec lui", await page.ev(`__sillage.config.elements.length`) === 0);
+    await chooseLook(page, "panache");
+    await page.ev(`__sillage.config.elements=[...__sillage.config.elements,{kind:"vortex",pos:[.5,.5],axis:[1,0],spin:1,radius:2,hue:0,load:1,strength:1,tint:[1,1,1]}]`);
+    await chooseLook(page, "silk");
+    const kept = await page.ev(`__sillage.config.elements.map(e=>e.kind)`);
+    t.check("sources : un élément ajouté à la main reste", kept.length === 1 && kept[0] === "vortex", JSON.stringify(kept));
+    await page.ev(`clearElements.click()`); await chooseLook(page, "panache");
+    await page.reload(); await chooseLook(page, "silk");
+    t.check("sources : idem après un rechargement", await page.ev(`__sillage.config.elements.length`) === 0);
+  } finally { await page.close(); }
+};
+
+scenarios.partition = async () => {
+  const page = await launch();
+  try {
+    await page.open();
+    await page.ev(`tlLighthouse.click();timelineButton.click()`); await wait(700);
+    const box = await page.ev(`(()=>{const d=timelineDrawer.getBoundingClientRect(),l=document.querySelector(".tl-lane").getBoundingClientRect(),k=[...document.querySelectorAll(".tl-track")][0].querySelectorAll(".tl-key"),x=[...k].map(e=>e.getBoundingClientRect().left);return {drawer:d.width,lane:l.width,span:Math.max(...x)-Math.min(...x),drawerBottom:d.bottom,button:timelineButton.getBoundingClientRect().top}})()`);
+    t.check("partition : les pistes occupent le tiroir et les clés s’étalent", box.lane > box.drawer * .7 && box.span > box.lane * .9, JSON.stringify(box));
+    t.check("partition : le tiroir ne couvre pas les commandes", box.drawerBottom <= box.button + 1, `${box.drawerBottom} / ${box.button}`);
+    await page.ev(`tlPlay.click()`); await wait(200);
+    const stop = await page.ev(`({sun:__sillage.config.sunX,time:+tlScrub.value})`);
+    t.check("partition : arrêter garde l’image affichée", Math.abs(stop.sun - .3) > .001 && stop.time > 0, JSON.stringify(stop));
+    const keys = () => page.ev(`document.querySelectorAll(".tl-key").length`);
+    const n = await keys();
+    await page.ev(`document.querySelector(".tl-key").focus()`); await page.key("Delete", { keyCode: 46 }); await wait(100);
+    t.check("partition : Suppr efface la clé", await keys() === n - 1, `${n} → ${await keys()}`);
+    await page.ev(`tlPlay.click()`); await chooseLook(page, "lava");
+    const away = await page.ev(`({play:tlPlay.getAttribute("aria-pressed"),off:tlPlay.disabled,saved:!!__sillageProject.data().timeline})`);
+    t.check("partition : elle s’endort sur une autre scène", away.play === "false" && away.off && !away.saved, JSON.stringify(away));
+    await chooseLook(page, "panache");
+    t.check("partition : elle se réveille au retour", await page.ev(`!tlPlay.disabled && !!__sillageProject.data().timeline`));
+    await page.ev(`document.querySelector('[data-pref=aspect] [data-value="9:16"]').click()`); await wait(100);
+    await page.ev(`resetEverything.click()`); await wait(700);
+    const clean = await page.ev(`({guide:!cropGuide.hidden,keys:document.querySelectorAll(".tl-key").length})`);
+    t.check("tout réinitialiser : ni cadrage ni partition oubliés", !clean.guide && clean.keys === 0, JSON.stringify(clean));
+    t.check("partition : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
+scenarios.export_cadre = async () => {
+  const page = await launch();
+  try {
+    await page.open(); await catchDownloads(page); await chooseLook(page, "panache");
+    await page.ev(`document.querySelector('[data-pref=aspect] [data-value="1:1"]').click();document.querySelector('[data-pref=loopDuration] button').click();exportLoopGif.click()`);
+    await downloaded(page);
+    const gif = await page.ev(`(async()=>{const b=window.__dl.at(-1)?.blob;if(!b)return null;const i=await createImageBitmap(b);return [i.width,i.height]})()`);
+    t.check("export : la boucle GIF respecte le cadrage 1:1", gif && gif[0] === gif[1], JSON.stringify(gif));
+    await page.ev(`window.__dl=[];exportContactSheet.click()`); await downloaded(page);
+    const sheet = await page.ev(`(async()=>{const b=window.__dl.at(-1)?.blob;if(!b)return null;const i=await createImageBitmap(b);return [i.width,i.height]})()`);
+    t.check("export : la planche prend la forme du cadrage", sheet && Math.abs(sheet[0] - (sheet[1] - 34)) <= 2, JSON.stringify(sheet));
+    await wait(300);
+    t.check("export : l’atelier reprend ensuite", await frameDiffers(page));
+    t.check("export : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
+scenarios.labo_mesures = async () => {
+  const page = await launch();
+  try {
+    await page.open(); await catchDownloads(page);
+    await page.ev(`experiment.value="heat";experiment.dispatchEvent(new Event("change"))`); await wait(1500);
+    await page.ev(`labExportCsv.click()`); await downloaded(page, 15);
+    const lines = (await page.ev(`(async()=>await window.__dl.at(-1).blob.text())()`)).trim().split("\n").slice(2);
+    const rows = lines.slice(1).map(l => l.split(",").map(Number));
+    t.check("mesures : une série datée, pas un point à t = 0", rows.length >= 8 && rows.at(-1)[0] - rows[0][0] > 2, `${rows.length} lignes, ${rows[0]?.[0]} → ${rows.at(-1)?.[0]} s`);
+    t.check("mesures : les colonnes nomment ce qu’elles contiennent", lines[0].includes("energie_cinetique") && !lines[0].includes("vitesse"), lines[0]);
+    t.check("mesures : l’encre chauffée gagne de l’énergie", rows.at(-1)[2] > rows.at(-1)[1]);
+  } finally { await page.close(); }
+};
+
+scenarios.recuperation = async () => {
+  const page = await launch();
+  const setCurl = async v => { await page.ev(`curl.value=${v};curl.dispatchEvent(new Event("input"));curl.dispatchEvent(new Event("change"))`); await wait(650); };
+  const offer = async () => { await page.ev(`exportMenu.showPopover()`); await wait(300); const r = await page.ev(`recoverLabel.textContent`); await page.ev(`exportMenu.hidePopover()`); return r; };
+  try {
+    await page.open(); await chooseLook(page, "panache"); await setCurl(33);
+    await page.reload(); await chooseLook(page, "silk");
+    for (const v of [5, 9, 13]) await setCurl(v);
+    const label = await offer();
+    t.check("récupération : plusieurs éditions n’effacent pas la session précédente", label.includes("Panache"), label);
+    await page.ev(`recoverProject.click()`); await wait(1200);
+    const back = await page.ev(`({scene:sceneTitle.textContent,curl:__sillage.config.curl,sources:__sillage.config.elements.length})`);
+    t.check("récupération : la composition revient entière", back.scene === "Panache de fumée" && back.curl === 33 && back.sources === 2, JSON.stringify(back));
+  } finally { await page.close(); }
+};
+
+scenarios.variations = async () => {
+  const page = await launch();
+  try {
+    await page.open(); await chooseLook(page, "panache");
+    const pick = `["palette","phase","sunX","smokeShadow","curl","drag"]`;
+    const read = () => page.ev(`JSON.stringify(${pick}.map(k=>__sillage.config[k]))`);
+    const before = await read();
+    await page.ev(`presetButton.click();variationsToggle.click()`); await wait(300);
+    const card = async id => { await page.ev(`document.querySelector('[data-variation=${id}]').click()`); await wait(150); return JSON.parse(await read()); };
+    const a = await card("A"), b = await card("B"), orig = JSON.parse(before);
+    t.check("variations : B part de l’original, sans garder A", a[0] !== orig[0] && b[0] === orig[0] && b[2] !== orig[2], JSON.stringify({ a, b }));
+    await card("B");
+    t.check("variations : recliquer rend l’original", await read() === before);
+    const border = await page.ev(`getComputedStyle(document.querySelector("#scenes .var-card")).borderTopColor`);
+    t.check("variations : les cartes se voient comme des boutons", border !== "rgba(0, 0, 0, 0)", border);
   } finally { await page.close(); }
 };
 
@@ -485,9 +604,66 @@ scenarios.tactile = async () => {
   } finally { await page.close(); }
 };
 
-for (const [name, run] of Object.entries(scenarios)) {
-  if (only && !name.includes(only)) continue;
-  console.log(`\n— ${name}`);
-  try { await run(); } catch (e) { t.check(name + " : exécution", false, e.message); }
+// The cloth is solved in parallel: it must stay finite, held by its pole, and close to its real size.
+scenarios.drapeau = async () => {
+  const page = await launch({ width: 1280, height: 800 });
+  try {
+    await page.open(); await chooseLook(page, "silkflag"); await wait(3000);
+    const m = await page.ev(`(async()=>{const n=await __sillage.solver.readRibbons(),L=(a,b)=>Math.hypot((a[0]-b[0])*1.6,a[1]-b[1]),e=[];
+      let pole=0;for(let r=0;r<18;r++){pole=Math.max(pole,Math.abs(n[r*32][0]-n[0][0]));for(let c=0;c<31;c++)e.push(L(n[r*32+c],n[r*32+c+1])/(.6/31)-1)}
+      e.sort((a,b)=>a-b);return{finite:n.flat().every(Number.isFinite),pole,p50:e[e.length>>1],p95:e[Math.floor(.95*e.length)]}})()`);
+    t.check("drapeau : positions finies, bord tenu par le mât", m.finite && m.pole < 1e-4, JSON.stringify(m));
+    t.check("drapeau : le tissu ne s’étire pas comme du caoutchouc", m.p50 < .1 && m.p95 < .2, `médiane ${(m.p50 * 100).toFixed(1)} %, p95 ${(m.p95 * 100).toFixed(1)} %`);
+  } finally { await page.close(); }
+};
+
+// Three scenes once shipped unreadable: a burnt flag, a burnt network, waves too faint to be seen.
+scenarios.niveaux = async () => {
+  const page = await launch({ width: 960, height: 600 });
+  try {
+    await page.open();
+    const levels = async key => {
+      await chooseLook(page, key, 3000);
+      await page.ev(`document.head.insertAdjacentHTML("beforeend","<style id=bare>body *{visibility:hidden!important}canvas{visibility:visible!important}</style>")`); await wait(150);
+      const shot = await page.send("Page.captureScreenshot", { format: "png" });
+      await page.ev(`bare.remove()`);
+      return page.ev(`(async()=>{const i=new Image();i.src="data:image/png;base64,${shot.data}";await i.decode();const c=new OffscreenCanvas(i.width,i.height),g=c.getContext("2d");g.drawImage(i,0,0);
+        const d=g.getImageData(0,0,i.width,i.height).data,n=d.length/4;let burnt=0,lit=0;for(let k=0;k<d.length;k+=4){if(Math.min(d[k],d[k+1],d[k+2])>=235)burnt++;if(Math.max(d[k],d[k+1],d[k+2])>=40)lit++}return{burnt:100*burnt/n,lit:100*lit/n}})()`);
+    };
+    const show = m => `brûlé ${m.burnt.toFixed(1)} %, éclairé ${m.lit.toFixed(0)} %`;
+    const flag = await levels("silkflag"), net = await levels("physarum"), waves = await levels("youngwaves");
+    t.check("niveaux : la soie du drapeau n’est pas brûlée", flag.burnt < 3, show(flag));
+    t.check("niveaux : le réseau Physarum n’est pas brûlé", net.burnt < 5 && net.lit > 8, show(net));
+    t.check("niveaux : les ondes remplissent l’image", waves.lit > 40 && waves.burnt < 3, show(waves));
+  } finally { await page.close(); }
+};
+
+const alone = ["soufflerie", "soufflerie_lente", "labo_memoire"];
+if (only) {
+  for (const [name, run] of Object.entries(scenarios)) {
+    if (only.startsWith("=") ? name !== only.slice(1) : !name.includes(only)) continue;
+    console.log(`\n— ${name}`);
+    try { await run(); } catch (e) { t.check(name + " : exécution", false, e.message); }
+  }
+  t.done();
+} else {
+  let passed = 0, total = 0;
+  const runOne = name => new Promise(resolve => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "=" + name]);
+    let out = "", err = "";
+    child.stdout.on("data", d => out += d); child.stderr.on("data", d => err += d);
+    child.on("close", () => {
+      const ok = (out.match(/^✔/gm) ?? []).length, ko = (out.match(/^✘/gm) ?? []).length;
+      // A scenario that dies without a verdict is a failure, never a silent gap.
+      const crashed = ok + ko === 0;
+      passed += ok; total += ok + ko + (crashed ? 1 : 0);
+      console.log(out.replace(/\n+\d+\/\d+ vérifications réussies\s*$/, "") + (crashed ? `\n✘ ${name} : aucun résultat — ${err.trim().split("\n").at(-1)}` : ""));
+      resolve();
+    });
+  });
+  const queue = Object.keys(scenarios).filter(name => !alone.includes(name));
+  await Promise.all(Array.from({ length: 4 }, async () => { while (queue.length) await runOne(queue.shift()); }));
+  for (const name of alone) await runOne(name);
+  console.log(`\n${passed}/${total} vérifications réussies`);
+  process.exitCode = passed === total ? 0 : 1;
 }
-t.done();

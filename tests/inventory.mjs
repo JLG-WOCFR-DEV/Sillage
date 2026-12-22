@@ -17,6 +17,8 @@ import {
   bifluidRadiusPx,
   mpmAtomicBoundCheck,
   generateVariations,
+  pickRecoverySnapshot,
+  rotateRecovery,
   lerpCircular,
   evaluateTimeline,
   upsertKeyframe,
@@ -54,6 +56,8 @@ for (const key of lookKeys) {
   const buf = readFileSync(path);
   const ok = buf.length > 32 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP";
   if (!ok) badThumbs.push(key + ":invalide");
+  // A plain black frame compresses to about 180 bytes; the darkest real scene takes 1,380.
+  else if (buf.length < 1000) badThumbs.push(key + ":vide");
 }
 check("inventaire : toutes les vignettes .webp existent et sont valides", badThumbs.length === 0,
   badThumbs.length ? badThumbs.join(", ") : `${lookKeys.length} vignettes RIFF/WEBP`);
@@ -227,10 +231,28 @@ check("serve.mjs : tous les modules JS importés sont dans la liste blanche", mi
     (t.targetType === "experiment" ? Object.hasOwn(experiments, t.targetKey) : Object.hasOwn(looks, t.targetKey))
   );
   const csv = formatMeasurementsCsv({ name: "Projection", param: "projection", date: "2026-12-21" }, [
-    { t: 1.5, aSpeed: 12.5, bSpeed: 10.25, aDiv: 0.42, bDiv: 0.002 }
+    { t: 1.5, aEnergy: 12.5, bEnergy: 10.25, aDiv: 0.42, bDiv: 0.002 },
+    { t: 2, aEnergy: 3, aDiv: 0.1 }
   ]);
-  const csvOk = csv.includes("unité de simulation") && csv.includes("1.500,12.500000,10.250000,0.420000,0.002000,2.250000");
+  const csvOk = csv.includes("unité de simulation") && csv.includes("1.500,12.500000,10.250000,0.420000,0.002000,2.250000") && csv.includes("2.000,3.000000,,0.100000,,\n");
   check("contrat C5 : 3 parcours guidés valides et export CSV sans média", tracksOk && csvOk);
+}
+
+// 10b. C1 recovery policy, over every sequence of up to 6 saves by 3 successive sessions
+{
+  let ok = true, cases = 0;
+  const walk = (slots, last, session, depth) => {
+    cases++;
+    // Whatever was saved, this session is offered the last work of an earlier one.
+    const offered = pickRecoverySnapshot(slots.latest, slots.previous, session);
+    if ((offered?.n ?? null) !== (last[session - 1] ?? last[session - 2] ?? last[session - 3] ?? null)) ok = false;
+    if (!depth) return;
+    const payload = { session, n: `${session}:${depth}` };
+    walk(rotateRecovery(slots.latest, slots.previous, payload), { ...last, [session]: payload.n }, session, depth - 1);
+    if (session < 3) walk(slots, last, session + 1, depth - 1);
+  };
+  walk({ latest: null, previous: null }, {}, 1, 6);
+  check("contrat C1 : éditer n’efface jamais la session précédente", ok, `${cases} états`);
 }
 
 // 11. A1 project-io pure validation & A2 WGSL/JS uniform layout sentinel

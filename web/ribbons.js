@@ -421,60 +421,102 @@ fn relaxLink(iA: u32, iB: u32, restPhys: f32, stiff: f32) {
   }
 }
 
+// Mode 0: the 32x18 cloth, solved by 64 threads at once in workgroup memory. The links are split into
+// eight colours (horizontal, vertical and two diagonals, even then odd); no two links of a colour share
+// a node, so each colour is an exact parallel Gauss-Seidel pass and the result does not depend on timing.
+const FLAG_NODES_U: u32 = FLAG_COLS_U * FLAG_ROWS_U;
+const FLAG_ITERATIONS: u32 = 16u;
+var<workgroup> cloth: array<vec2f, FLAG_NODES_U>; // physical units (uv * ASPECT)
+
+fn relaxCloth(iA: u32, iB: u32, pinA: bool, restPhys: f32, stiff: f32) {
+  let pA = cloth[iA];
+  let pB = cloth[iB];
+  let diff = pB - pA;
+  let d = length(diff);
+  if (d < 1e-6) {
+    return;
+  }
+  let corr = diff * ((d - restPhys) / d * stiff);
+  if (pinA) {
+    cloth[iB] = pB - corr;
+  } else {
+    cloth[iA] = pA + corr * 0.5;
+    cloth[iB] = pB - corr * 0.5;
+  }
+}
+
+@compute @workgroup_size(64)
+fn solveCloth(@builtin(local_invocation_index) lid: u32) {
+  let stiffScale = clamp(cfg.physCfg.x, 0.3, 2.0);
+  let kStruct = clamp(0.68 + 0.16 * stiffScale, 0.45, 0.96);
+  let kShear = clamp(0.28 * stiffScale, 0.12, 0.52);
+  let diagPhys = sqrt(FLAG_DX_PHYS * FLAG_DX_PHYS + FLAG_DY_PHYS * FLAG_DY_PHYS);
+  let poleX = cfg.simCfg.w;
+
+  for (var i = lid; i < FLAG_NODES_U; i += 64u) {
+    cloth[i] = nodesRW[i].pos * ASPECT;
+  }
+  workgroupBarrier();
+
+  for (var iter = 0u; iter < FLAG_ITERATIONS; iter++) {
+    // Horizontal links, even then odd columns
+    for (var odd = 0u; odd < 2u; odd++) {
+      let perRow = 16u - odd;
+      for (var k = lid; k < perRow * FLAG_ROWS_U; k += 64u) {
+        let c = (k % perRow) * 2u + odd;
+        let i = (k / perRow) * FLAG_COLS_U + c;
+        relaxCloth(i, i + 1u, c == 0u, FLAG_DX_PHYS, kStruct);
+      }
+      workgroupBarrier();
+    }
+    // Vertical links, even then odd rows (the pinned column is put back at the end of the iteration)
+    for (var odd = 0u; odd < 2u; odd++) {
+      for (var k = lid; k < (9u - odd) * FLAG_COLS_U; k += 64u) {
+        let i = ((k / FLAG_COLS_U) * 2u + odd) * FLAG_COLS_U + k % FLAG_COLS_U;
+        relaxCloth(i, i + FLAG_COLS_U, false, FLAG_DY_PHYS, kStruct);
+      }
+      workgroupBarrier();
+    }
+    // Diagonal shear links (prevents cloth collapse & creates crisp diagonal folds)
+    for (var pass_ = 0u; pass_ < 4u; pass_++) {
+      let odd = pass_ & 1u;
+      let falling = pass_ < 2u;
+      for (var k = lid; k < (9u - odd) * (FLAG_COLS_U - 1u); k += 64u) {
+        let c = k % (FLAG_COLS_U - 1u);
+        let i = ((k / (FLAG_COLS_U - 1u)) * 2u + odd) * FLAG_COLS_U + c;
+        if (falling) {
+          relaxCloth(i, i + FLAG_COLS_U + 1u, c == 0u, diagPhys, kShear);
+        } else {
+          relaxCloth(i + FLAG_COLS_U, i + 1u, c == 0u, diagPhys, kShear);
+        }
+      }
+      workgroupBarrier();
+    }
+    // Pin left hoist & push out of SDF obstacles
+    for (var i = lid; i < FLAG_NODES_U; i += 64u) {
+      if (i % FLAG_COLS_U == 0u) {
+        let v = f32(i / FLAG_COLS_U) / f32(FLAG_ROWS_U - 1u);
+        cloth[i] = vec2f(poleX, mix(FLAG_TOP_Y, FLAG_BOT_Y, v)) * ASPECT;
+      } else {
+        let uv = pushOutSolid(cloth[i] * INV_ASPECT, 0.012);
+        cloth[i] = clamp(uv, vec2f(0.008), vec2f(0.992)) * ASPECT;
+      }
+    }
+    workgroupBarrier();
+  }
+
+  for (var i = lid; i < FLAG_NODES_U; i += 64u) {
+    nodesRW[i].pos = cloth[i] * INV_ASPECT;
+  }
+}
+
 @compute @workgroup_size(64)
 fn solveConstraints(@builtin(global_invocation_id) id: vec3u) {
   let rMode = u32(cfg.simCfg.z + 0.5);
   let stiffScale = clamp(cfg.physCfg.x, 0.3, 2.0);
   let tunnel = cfg.boundsCfg.x > 0.5;
 
-  if (rMode == 0u) {
-    // Mode 0: Single-thread exact Gauss-Seidel over 32x18 = 576 cloth nodes (6 iterations)
-    if (id.x != 0u) {
-      return;
-    }
-    let kStruct = clamp(0.68 + 0.16 * stiffScale, 0.45, 0.96);
-    let kShear = clamp(0.28 * stiffScale, 0.12, 0.52);
-    let diagPhys = sqrt(FLAG_DX_PHYS * FLAG_DX_PHYS + FLAG_DY_PHYS * FLAG_DY_PHYS);
-    let poleX = cfg.simCfg.w;
-
-    for (var iter = 0u; iter < 6u; iter++) {
-      // Horizontal structural links
-      for (var r = 0u; r < FLAG_ROWS_U; r++) {
-        let rowBase = r * FLAG_COLS_U;
-        for (var c = 0u; c < FLAG_COLS_U - 1u; c++) {
-          relaxLink(rowBase + c, rowBase + c + 1u, FLAG_DX_PHYS, kStruct);
-        }
-      }
-      // Vertical structural links
-      for (var r = 0u; r < FLAG_ROWS_U - 1u; r++) {
-        let rowA = r * FLAG_COLS_U;
-        let rowB = (r + 1u) * FLAG_COLS_U;
-        for (var c = 0u; c < FLAG_COLS_U; c++) {
-          relaxLink(rowA + c, rowB + c, FLAG_DY_PHYS, kStruct);
-        }
-      }
-      // Diagonal shear links (prevents cloth collapse & creates crisp diagonal folds)
-      for (var r = 0u; r < FLAG_ROWS_U - 1u; r++) {
-        let rowA = r * FLAG_COLS_U;
-        let rowB = (r + 1u) * FLAG_COLS_U;
-        for (var c = 0u; c < FLAG_COLS_U - 1u; c++) {
-          relaxLink(rowA + c, rowB + c + 1u, diagPhys, kShear);
-          relaxLink(rowA + c + 1u, rowB + c, diagPhys, kShear);
-        }
-      }
-      // Pin left hoist & push out of SDF obstacles
-      for (var idx = 0u; idx < FLAG_COLS_U * FLAG_ROWS_U; idx++) {
-        var n = nodesRW[idx];
-        if (n.pinned > 0.5) {
-          n.pos = vec2f(poleX, n.rest.y);
-        } else {
-          n.pos = pushOutSolid(n.pos, 0.012);
-          n.pos = clamp(n.pos, vec2f(0.008), vec2f(0.992));
-        }
-        nodesRW[idx] = n;
-      }
-    }
-  } else if (rMode == 1u) {
+  if (rMode == 1u) {
     // Mode 1: Per-strand solver for 28 silk ribbons (24 nodes each, 6 iterations)
     let strandIdx = id.x;
     if (strandIdx >= SILK_COUNT_U) {
@@ -617,9 +659,11 @@ fn vsRibbons(@builtin(vertex_index) vIdx: u32) -> VsOut {
       let n = nodesRO[r * FLAG_COLS_U + c];
       let nrm = flagNodeNormal(c, r);
 
-      res.clipPos = uvToClip(n.pos);
+      // Seen slightly from above: the out-of-plane wave also ripples the outline, more towards the free edge.
+      let seen = n.pos + vec2f(0.0, n.zDisp * 0.024 * smoothstep(0.0, 0.55, n.paramU));
+      res.clipPos = uvToClip(seen);
       res.uvCoord = vec2f(n.paramU, n.paramV);
-      res.worldUv = n.pos;
+      res.worldUv = seen;
       res.surfNorm = nrm;
       res.metaData = vec4f(0.0, 0.0, n.zDisp, 0.0);
       return res;
@@ -765,22 +809,24 @@ fn fsRibbons(inV: VsOut) -> @location(0) vec4f {
       let palA = samplePalette(0.10 + u * 0.52 + v * 0.14);
       let palB = samplePalette(0.56 + u * 0.35 - v * 0.18);
       let band = smoothstep(0.32, 0.68, 0.5 + 0.5 * sin(v * PI * 2.0 - u * 1.4));
-      var fabric = mix(max(palA, vec3f(0.12)) * 1.24, max(palB, vec3f(0.14)) * 1.28, band * 0.55);
+      // The palette is made of light; as a dyed fabric it must be darker, so folds and sheen keep room to show.
+      var fabric = mix(max(palA, vec3f(0.10)), max(palB, vec3f(0.12)), band * 0.55);
+      fabric = pow(fabric, vec3f(1.45)) * 0.80;
 
       // Subtle gold/bright hem border along top, bottom, and fly edge
       let borderDist = min(min(v, 1.0 - v), (1.0 - u) * 1.4);
       let hemLine = 1.0 - smoothstep(0.018, 0.042, borderDist);
-      let hemCol = mix(vec3f(0.98, 0.92, 0.76), samplePalette(0.82) * 1.35, 0.45);
+      let hemCol = mix(vec3f(0.98, 0.92, 0.76), samplePalette(0.82), 0.45) * 0.74;
       fabric = mix(fabric, hemCol, hemLine * 0.58);
 
       // Fine silk weave shimmer
       let weave = 0.96 + 0.04 * sin(u * 140.0) * sin(v * 85.0);
-      let foldShade = 0.76 + 0.34 * clamp(inV.metaData.z * 0.7 + 0.5, 0.0, 1.0);
+      let foldShade = 0.46 + 0.62 * clamp(inV.metaData.z * 0.7 + 0.5, 0.0, 1.0);
       let diff = fabric * weave * foldShade * (0.34 + 0.88 * ndl);
       let sss = fabric * backLit * 0.38;
-      let sheen = mix(fabric, vec3f(1.0, 0.98, 0.94), 0.62) * (spec * 0.52 + fresnel * 0.28);
+      let sheen = mix(fabric, vec3f(1.0, 0.98, 0.94), 0.62) * (spec * 0.34 + fresnel * 0.22);
       col = diff + sss + sheen;
-      alpha = 0.96;
+      alpha = 1.0;
     }
   } else if (rMode == 1u) {
     // --- Luminous Silk Ribbons ---
@@ -861,11 +907,13 @@ export async function makeRibbons(device, format = "rgba16float") {
   let initPipe = null;
   let integratePipe = null;
   let solvePipe = null;
+  let clothPipe = null;
   let drawPipe = null;
 
   let initBg = null;
   let integrateBg = null;
   let solveBg = null;
+  let clothBg = null;
   let drawBg = null;
 
   let lastVelView = null;
@@ -894,6 +942,11 @@ export async function makeRibbons(device, format = "rgba16float") {
       layout: "auto",
       compute: { module: mod, entryPoint: "solveConstraints" }
     });
+    clothPipe = device.createComputePipeline({
+      label: "ribbonsCloth",
+      layout: "auto",
+      compute: { module: mod, entryPoint: "solveCloth" }
+    });
     drawPipe = device.createRenderPipeline({
       label: "ribbonsDraw",
       layout: "auto",
@@ -920,7 +973,7 @@ export async function makeRibbons(device, format = "rgba16float") {
     nodeBuf = device.createBuffer({
       label: "ribbonsNodes",
       size: MAX_NODES * 48,
-      usage: GPUBufferUsage.STORAGE
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
     });
     dummyStrokeBuf = device.createBuffer({
       label: "ribbonsDummyStrokes",
@@ -983,15 +1036,14 @@ export async function makeRibbons(device, format = "rgba16float") {
           { binding: 5, resource: { buffer: nodeBuf } }
         ]
       });
-      solveBg = device.createBindGroup({
-        layout: solvePipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: paramBuf } },
-          { binding: 2, resource: solidView },
-          { binding: 3, resource: sampler },
-          { binding: 5, resource: { buffer: nodeBuf } }
-        ]
-      });
+      const solveEntries = [
+        { binding: 0, resource: { buffer: paramBuf } },
+        { binding: 2, resource: solidView },
+        { binding: 3, resource: sampler },
+        { binding: 5, resource: { buffer: nodeBuf } }
+      ];
+      solveBg = device.createBindGroup({ layout: solvePipe.getBindGroupLayout(0), entries: solveEntries });
+      clothBg = device.createBindGroup({ layout: clothPipe.getBindGroupLayout(0), entries: solveEntries });
       lastVelView = velocityView;
       lastSolidView = solidView;
       lastStrokeBuf = effStrokes;
@@ -1052,8 +1104,8 @@ export async function makeRibbons(device, format = "rgba16float") {
       pass.setBindGroup(0, integrateBg);
       pass.dispatchWorkgroups(wgNodes);
 
-      pass.setPipeline(solvePipe);
-      pass.setBindGroup(0, solveBg);
+      pass.setPipeline(mode === 0 ? clothPipe : solvePipe);
+      pass.setBindGroup(0, mode === 0 ? clothBg : solveBg);
       pass.dispatchWorkgroups(1);
     }
   }
@@ -1070,5 +1122,20 @@ export async function makeRibbons(device, format = "rgba16float") {
     return enabled && allocated;
   }
 
-  return { update, draw, isActive };
+  // Positions as [x, y] in canvas units, for the tests: how far the cloth is from its rest lengths.
+  async function readNodes() {
+    if (!isActive()) return null;
+    const count = activeMode === 0 ? FLAG_NODES : (activeMode === 1 ? SILK_NODES : KELP_NODES);
+    const copy = device.createBuffer({ size: count * 48, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const encoder = device.createCommandEncoder();
+    encoder.copyBufferToBuffer(nodeBuf, 0, copy, 0, count * 48);
+    device.queue.submit([encoder.finish()]);
+    await copy.mapAsync(GPUMapMode.READ);
+    const raw = new Float32Array(copy.getMappedRange());
+    const nodes = Array.from({ length: count }, (_, i) => [raw[i * 12], raw[i * 12 + 1]]);
+    copy.destroy();
+    return nodes;
+  }
+
+  return { update, draw, isActive, readNodes };
 }

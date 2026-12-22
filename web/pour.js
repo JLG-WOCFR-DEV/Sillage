@@ -855,7 +855,7 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
     let ndv = max(dot(nTuring, viewDir), 0.0);
     let fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
     let ndl = clamp(dot(nTuring, lightDir) * 0.65 + 0.35, 0.0, 1.0);
-    let spec = ggxSpec(nTuring, lightDir, viewDir, 0.06) * (0.45 + 0.55 * inkMask + 0.6 * bubble);
+    let spec = ggxSpec(nTuring, lightDir, viewDir, 0.06) * (inkMask + 0.6 * bubble);
     var col = albedo * (0.28 + 0.82 * ndl) + env * (fres * (0.35 + 0.65 * inkMask)) + vec3f(1.0, 0.97, 0.92) * (spec * 0.42);
     let luma = dot(col, vec3f(0.24, 0.57, 0.19));
     col = max(mix(vec3f(luma), col, cfg.viewCfg.w) * cfg.viewCfg.z, vec3f(0.0));

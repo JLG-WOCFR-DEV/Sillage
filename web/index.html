@@ -29,7 +29,7 @@
         <header class="gallery-head"><h3>Préréglages</h3><span id="lookCount" class="gallery-count"></span><div class="gallery-head-actions"><button id="variationsToggle" class="chip" type="button" aria-expanded="false">Variations A/B/C</button><button id="surprise" class="chip" type="button"><svg class="icon" aria-hidden="true"><use href="#i-dice"/></svg>Surprends-moi</button><button id="closeScenes" class="chip" type="button" aria-label="Fermer les préréglages"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>Fermer</button></div></header>
         <section id="variationsPanel" class="variations-panel" hidden aria-label="Variations dirigées">
           <div class="variations-bar">
-            <span class="variations-title">Trois essais sur votre scène (annulables par Ctrl+Z)</span>
+            <span class="variations-title">Trois essais sur votre scène. Recliquer rend l’original.</span>
             <div class="variations-locks" role="group" aria-label="Verrouiller">
               <label><input id="lockVarColor" type="checkbox">Figer couleur</label>
               <label><input id="lockVarLight" type="checkbox">Figer lumière</label>
@@ -58,18 +58,21 @@
   </div>
   <section id="timelineDrawer" class="timeline-drawer glass" hidden aria-label="Partition temporelle">
     <header class="tl-head">
-      <button id="tlPlay" class="chip" type="button" aria-pressed="false">▶ Lire la partition</button>
-      <select id="tlDuration" aria-label="Durée de la partition"><option value="4">4 s</option><option value="6" selected>6 s</option><option value="8">8 s</option></select>
-      <output id="tlTime" class="tl-time">0,00 s / 6,00 s</output>
+      <button id="tlPlay" class="chip" type="button" aria-pressed="false">▶ Lire</button>
       <button id="tlAddKey" class="chip" type="button">+ Clé ici</button>
-      <button id="tlBookmarkSave" class="chip" type="button" title="Mémoriser l’état exact du fluide à cet instant">★ Garder l’instant</button>
-      <button id="tlBookmarkLoad" class="chip" type="button" disabled title="Retrouver l’instant mémorisé">↺ Retrouver</button>
-      <button id="tlLighthouse" class="chip" type="button" title="Charger la séquence 6 s « Phare » sur Panache">Exemple Phare</button>
-      <button id="tlClear" class="chip danger" type="button">Effacer</button>
+      <output id="tlTime" class="tl-time">0,00 / 6,00 s</output>
+      <select id="tlDuration" aria-label="Durée de la partition"><option value="4">4 s</option><option value="6" selected>6 s</option><option value="8">8 s</option></select>
       <button id="tlClose" class="close" type="button" aria-label="Fermer la partition">×</button>
     </header>
-    <div class="tl-scrub-row"><input id="tlScrub" type="range" min="0" max="6" step="0.05" value="0" aria-label="Position dans la partition"></div>
+    <div class="tl-scrub-row"><span aria-hidden="true">Temps</span><input id="tlScrub" type="range" min="0" max="6" step="0.05" value="0" aria-label="Position dans la partition"></div>
     <div id="tlTracks" class="tl-tracks"></div>
+    <p id="tlHint" class="tl-hint"></p>
+    <footer class="tl-foot">
+      <button id="tlBookmarkSave" class="chip" type="button" title="Mémoriser l’état exact du fluide à cet instant">★ Garder l’instant</button>
+      <button id="tlBookmarkLoad" class="chip" type="button" disabled title="Retrouver l’instant mémorisé">↺ Retrouver</button>
+      <button id="tlLighthouse" class="chip" type="button" title="Charger la séquence de 6 s « Phare » sur Panache de fumée">Exemple Phare</button>
+      <button id="tlClear" class="chip danger" type="button">Tout effacer</button>
+    </footer>
   </section>
   <div id="cropGuide" class="crop-guide" hidden aria-hidden="true"><div id="cropFrame" class="crop-frame"><span id="cropLabel"></span></div></div>
   <div id="labBanner" class="lab-banner" hidden><svg class="icon" aria-hidden="true"><use href="#i-flask"/></svg><span>Laboratoire</span><b id="labBannerName"></b><button id="labExportCsv" class="chip" type="button" title="Exporter les mesures A/B en CSV"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>CSV</button><button id="labQuit" class="chip"><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>Quitter</button></div>

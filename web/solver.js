@@ -1091,6 +1091,9 @@ export async function makeSolver(canvas, onError) {
     resetPour: () => pour.resetPour(),
     hdrCapable: () => typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches,
     getGpuTiming: () => ({ ...gpuTiming }),
+    // Starts a fresh measuring window, so one scene's samples never mix with the previous one's.
+    clearGpuStats: () => { rawGpuRing.length = 0; gpuTiming.droppedQueries = 0; },
+    readRibbons: () => ribbons.readNodes(),
     getGpuStats: () => ({
       supported: hasTimestamps,
       samples: gpuTiming.samples,

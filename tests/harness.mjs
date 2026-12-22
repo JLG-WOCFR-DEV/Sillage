@@ -80,6 +80,16 @@ export async function launch({ width = 1280, height = 800, mobile = false, touch
       await send("Page.bringToFront");
       await wait(settle);
     },
+    // Reloads and waits for the new page's studio, however long this machine takes.
+    async reload(settle = 900) {
+      await page.ev(`window.__beforeReload=true`);
+      await send("Page.reload");
+      for (let i = 0; i < 200; i++) {
+        await wait(150);
+        if (await page.ev(`!window.__beforeReload && (!!window.__sillage || !document.getElementById("failure")?.hidden)`).catch(() => false)) break;
+      }
+      await send("Page.bringToFront"); await wait(settle);
+    },
     async key(key, { code = key, keyCode = 0, modifiers = 0 } = {}) {
       const text = key.length === 1 ? key : key === "Enter" ? "\r" : undefined;
       await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers, text });

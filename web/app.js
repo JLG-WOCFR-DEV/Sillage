@@ -13,6 +13,8 @@ import { exportSubstepPlan, generateVariations, createEmptyTimeline, evaluateTim
 import { cloneElements, buildProjectPayload, validateProjectData, saveRecoverySnapshot, loadRecoverySnapshot } from "./project-io.js";
 
 const el = id => document.getElementById(id);
+// One id per page load: recovery tells this session's work from the previous one's.
+const sessionId = Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const canvas = document.querySelector("canvas");
 
 const config = {scene:0, drawing:false, brush:[0.5,0.5,0,0], brushStart:[0.5,0.5], wallStrokes:[], wallVersion:0, elements:[], pressure:1, tilt:[0,0]};
@@ -390,11 +392,16 @@ const navigationKey="sillage.atelier.scene.v1";
 function rememberView(){
   try{localStorage.setItem(navigationKey,JSON.stringify({scene:config.scene,look:appearance,experiment:el("experiment").value,baseValues,initial:config.initial,elements:cloneElements(config.elements)}));}catch{}
 }
-function leaveLook(){
+function leaveLook(again=false){
   if(!appearance)return;
   const previous=looks[appearance];
   for(const [key,value] of Object.entries(baseValues)){
-    if(config[key]===previous[key])config[key]=value;
+    if(key!=="elements" && config[key]===previous[key])config[key]=value;
+  }
+  // Sources brought by the look leave with it; the ones the user added stay.
+  if(Array.isArray(previous.elements)){
+    config.elements=[...(baseValues.elements??[]),...(again?[]:config.elements.filter(item=>!item.recipe))].slice(-maxElements);
+    selected=null;hovered=null;drawMarks();
   }
   appearance=null;baseValues={};
 }
@@ -596,6 +603,7 @@ applyLookCategory(activeLookCategory);
 document.addEventListener("sillage:presets",()=>{renderMine();applyLookCategory(activeLookCategory);});
 let lastRecent=null;
 function syncGallery(){
+  if(!el("timelineDrawer").hidden)syncTimelineUi();
   const look=el("looks").value;
   const activeCat=look?lookCategoryByKey.get(look)||"":(scenes.querySelector('[data-scene][aria-pressed="true"]')?"scenes":"");
   for(const card of lookCards)card.setAttribute("aria-pressed",String(card.dataset.look===look));
@@ -740,12 +748,23 @@ el("labQuit").onclick=()=>labOff();
     }));
   }
 }
+// Both views are read together about five times a second for four seconds; when paused, once.
+let measuring=false;
 el("labExportCsv").onclick=async()=>{
-  if(!solver)return;
-  const rows=[];
-  const a0=await solver.inspect({});
-  const b0=secondarySolver?await secondarySolver.inspect({}):null;
-  rows.push({t:simClock,aSpeed:a0?.meanKE??0,bSpeed:b0?.meanKE??0,aDiv:a0?.rmsDiv??0,bDiv:b0?.rmsDiv??0});
+  if(!solver||measuring||!experiment)return;
+  const button=el("labExportCsv"),label=button.lastChild,measured=experiment;
+  const rows=[],started=performance.now(),span=paused?0:4000;
+  measuring=true;button.disabled=true;
+  try{
+    do{
+      const t=simClock;
+      const [a,b]=await Promise.all([solver.inspect({}),secondarySolver?.inspect({})]);
+      rows.push({t,aEnergy:a?.meanKE,bEnergy:b?.meanKE,aDiv:a?.rmsDiv,bDiv:b?.rmsDiv});
+      const elapsed=performance.now()-started;
+      label.textContent=span?`Mesure ${Math.min(100,Math.round(elapsed/span*100))} %`:"Mesure…";
+      if(elapsed<span)await new Promise(r=>setTimeout(r,200));
+    }while(performance.now()-started<span && experiment===measured);
+  }finally{measuring=false;button.disabled=false;label.textContent="CSV";}
   const csv=formatMeasurementsCsv({name:el("labBannerName").textContent||el("sceneTitle").textContent,param:experiment?.param||labKey()||"lab",date:new Date().toISOString()},rows);
   const blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="sillage-mesures.csv";
@@ -760,10 +779,11 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
     el("sceneTitle").textContent=item.name;
     if(id==="looks"){
       el("experiment").value="";setExperiment(null);
-      leaveLook();
+      // Asking for the current look again means starting over from its recipe.
+      leaveLook(appearance===select.value);
       const {name,scene,blurb,burst:splats,wander,waves:swell,...own}=item;
       const style={...sceneBase(scene),...own};
-      if(Array.isArray(own.elements))style.elements=cloneElements(own.elements);
+      if(Array.isArray(own.elements))style.elements=cloneElements(own.elements).map(item=>({...item,recipe:true}));
       baseValues=Object.fromEntries(Object.keys(style).map(key=>[key,config[key]]));
       appearance=select.value;
       // A million foam grains is too much for the economy profile.
@@ -778,6 +798,7 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
     }
     syncGallery();
     rememberView();restart();forgetEdits();
+    if(!el("variationsPanel").hidden)renderVariations();
     if(id==="looks" && item.burst && paused)toggle();
   };
 }
@@ -794,7 +815,7 @@ try{
     const button=scenes.querySelector('[data-scene="'+config.scene+'"]');
     for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed",String(!look && !lab && choice===button));
     if(Array.isArray(saved.elements))config.elements=cloneElements(saved.elements);
-    else if(look && Array.isArray(looks[look].elements))config.elements=cloneElements(looks[look].elements);
+    else if(look && Array.isArray(looks[look].elements))config.elements=cloneElements(looks[look].elements).map(item=>({...item,recipe:true}));
     if(Number.isInteger(saved.initial))config.initial=saved.initial;
     else if(look && Number.isInteger(looks[look].initial))config.initial=looks[look].initial;
     syncGallery();
@@ -807,14 +828,17 @@ function composite(target){
   const rect=el("surfaces").getBoundingClientRect();
   const scale=canvas.width/canvas.clientWidth;
   const fullW=Math.round(rect.width*scale),fullH=Math.round(rect.height*scale);
-  const crop=computeCropRect(fullW,fullH,exportPrefs.aspect||"full");
+  // A recording keeps the framing and size it started with, even if the window changes.
+  target.framing??=exportPrefs.aspect||"full";
+  const crop=computeCropRect(fullW,fullH,target.framing);
   if(!target.width){target.width=crop.width;target.height=crop.height;}
-  const sx=fullW/rect.width,sy=fullH/rect.height;
+  const kx=target.width/crop.width,ky=target.height/crop.height;
+  const sx=fullW/rect.width*kx,sy=fullH/rect.height*ky;
   const ctx=target.getContext("2d");
   ctx.clearRect(0,0,target.width,target.height);
   for(const surface of experiment?[canvas,secondary]:[canvas]){
     const r=surface.getBoundingClientRect();
-    ctx.drawImage(surface,(r.left-rect.left)*sx-crop.x,(r.top-rect.top)*sy-crop.y,r.width*sx,r.height*sy);
+    ctx.drawImage(surface,(r.left-rect.left)*sx-crop.x*kx,(r.top-rect.top)*sy-crop.y*ky,r.width*sx,r.height*sy);
   }
   return target;
 }
@@ -848,9 +872,19 @@ function syncCropGuide(){
   frame.style.height=c.height+"px";
   if(lbl)lbl.textContent=`${aspect} · ${Math.round(c.width*(canvas.width/Math.max(1,canvas.clientWidth)))}×${Math.round(c.height*(canvas.width/Math.max(1,canvas.clientWidth)))}`;
 }
-window.addEventListener("resize",syncCropGuide);
+new ResizeObserver(syncCropGuide).observe(el("surfaces"));
 syncCropGuide();
 let loopExportController=null;
+// While an export steps the simulation itself, the display loop must not draw over its images.
+let offline=false;
+function offlineStep(cfg,dt,render){
+  if(experiment){
+    solver.frame(comparisonConfig(cfg,experiment,false),dt,false,{render});
+    secondarySolver?.frame(comparisonConfig(cfg,experiment,true),dt,false,{render});
+  }else solver.frame(cfg,dt,false,{render});
+  simClock+=dt;
+}
+const offlineReady=()=>Promise.all([solver.ready(),experiment&&secondarySolver?.ready()]);
 function showRecording(){
   const on=!!recording || !!loopExportController;
   el("recIndicator").hidden=!on;
@@ -891,11 +925,14 @@ exportMenu.addEventListener("toggle",e=>{
   el("exportTransparent").checked=!!config.transparent;
   el("exportCodec").textContent=el("capVideo").textContent&&el("capVideo").textContent!=="—"?"· "+el("capVideo").textContent:"";
   el("exportTakeMenu").disabled=el("takeExport").disabled;
-  loadRecoverySnapshot("latest").then(snap=>{
+  syncCropGuide();
+  loadRecoverySnapshot(sessionId).then(snap=>{
     const btn=el("recoverProject"),lbl=el("recoverLabel");
     if(!btn||!lbl)return;
     btn.disabled=!snap;
-    lbl.textContent=snap?`Récupérer · ${snap.name||"session"}`:"Récupération locale";
+    const at=snap&&new Date(snap.savedAt);
+    lbl.textContent=snap?`Session précédente · ${snap.name||"sans nom"}`:"Aucune session à récupérer";
+    btn.title=snap?`Rouvrir la composition de la session précédente${Number.isFinite(+at)?", enregistrée le "+at.toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"}):""}`:"La composition de la session précédente apparaîtra ici";
   });
   for(const seg of exportMenu.querySelectorAll("[data-pref]"))
     for(const b of seg.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.value===exportPrefs[seg.dataset.pref]));
@@ -919,7 +956,7 @@ async function runLoopExport(format){
   const controller=new AbortController();
   loopExportController=controller;
   const wasPaused=paused;
-  paused=true;
+  paused=true;offline=true;
   el("recTime").textContent="Boucle 0 %";
   el("exportLoopVideo").disabled=true;
   el("exportLoopGif").disabled=true;
@@ -929,9 +966,12 @@ async function runLoopExport(format){
     const durationSec=Number(exportPrefs.loopDuration)||6;
     const fps=format==="gif"?24:(Number(exportPrefs.videoFps)||30);
     let exportTlClock=0;
-    const exportHasTl=timelineHasKeys();
+    const exportHasTl=timelineApplies();
+    // A cropped or side-by-side loop is composed first; otherwise the canvas is read directly.
+    const framed=(exportPrefs.aspect||"full")!=="full"||!!experiment;
+    const source=framed?composite(newComposite()):canvas;
     const result=await exportSeamlessLoop({
-      canvas,
+      canvas:source,
       durationSec,
       fps,
       format,
@@ -946,11 +986,11 @@ async function runLoopExport(format){
         for(let s=0;s<subN;s++){
           advanceJets(stepDt);advanceStir(stepDt);advanceWander(stepDt);advanceWaves(stepDt);
           const frameCfg=exportHasTl?{...config,...evaluateTimeline(timeline,exportTlClock)}:config;
-          solver.frame(frameCfg,stepDt,false,{render:s===subN-1});
-          simClock+=stepDt;
+          offlineStep(frameCfg,stepDt,s===subN-1);
           exportTlClock+=stepDt;
         }
-        await solver.ready();
+        await offlineReady();
+        if(framed)composite(source);
       }
     });
     const url=URL.createObjectURL(result.blob);
@@ -964,8 +1004,8 @@ async function runLoopExport(format){
     el("exportLoopVideo").disabled=false;
     el("exportLoopGif").disabled=false;
     el("record").disabled=!window.MediaRecorder || !canvas.captureStream;
-    paused=wasPaused;
-    previous=0;
+    paused=wasPaused;offline=false;
+    previous=0;dirty=true;
     showRecording();
   }
 }
@@ -974,26 +1014,26 @@ el("exportContactSheet").onclick=async()=>{
   if(exportMenu.matches(":popover-open"))exportMenu.hidePopover();
   if(!solver || loopExportController || recording)return;
   const wasPaused=paused;
-  paused=true;
+  paused=true;offline=true;
   try{
-    const tileW=640,tileH=400,pad=12,foot=34;
+    // Tiles take the shape of the chosen framing, so nothing is letterboxed.
+    const probe=composite(newComposite()),ratio=probe.width/probe.height;
+    const area=640*400,tileH=Math.round(Math.sqrt(area/ratio)),tileW=Math.round(tileH*ratio),pad=12,foot=34;
     const sheet=document.createElement("canvas");
     sheet.width=tileW*2+pad*3;sheet.height=tileH*2+pad*3+foot;
     const ctx=sheet.getContext("2d");
     ctx.fillStyle="#0b0d12";ctx.fillRect(0,0,sheet.width,sheet.height);
     const stepCount=36; // 0.6 s at 60 Hz between tiles
+    const from=timelineTime,animated=timelineApplies();
+    const sheetConfig=t=>animated?{...config,...evaluateTimeline(timeline,from+t)}:config;
     for(let idx=0;idx<4;idx++){
       if(idx>0){
         for(let s=0;s<stepCount;s++){
           advanceJets(1/60);advanceStir(1/60);advanceWander(1/60);advanceWaves(1/60);
-          solver.frame(config,1/60,false,{render:s===stepCount-1});
-          simClock+=1/60;
+          offlineStep(sheetConfig(idx*.6-.6+(s+1)/60),1/60,s===stepCount-1);
         }
-        await solver.ready();
-      }else{
-        solver.frame(config,0,false,{render:true});
-        await solver.ready();
-      }
+      }else offlineStep(sheetConfig(0),0,true);
+      await offlineReady();
       const frame=composite(newComposite());
       const col=idx%2,row=Math.floor(idx/2);
       const x=pad+col*(tileW+pad),y=pad+row*(tileH+pad);
@@ -1006,7 +1046,7 @@ el("exportContactSheet").onclick=async()=>{
       ctx.fillText(`+${(idx*0.6).toFixed(1).replace(".",",")} s`,x+14,y+22);
     }
     ctx.fillStyle="rgba(255,255,255,.78)";ctx.font="600 13px system-ui,sans-serif";
-    ctx.fillText(`Sillage · ${el("sceneTitle").textContent||"Composition"} · ${exportPrefs.aspect||"Toile"}`,pad,sheet.height-12);
+    ctx.fillText(`Sillage · ${el("sceneTitle").textContent||"Composition"} · ${(exportPrefs.aspect||"full")==="full"?"Toile":exportPrefs.aspect}`,pad,sheet.height-12);
     const blob=await new Promise(r=>sheet.toBlob(r,"image/png"));
     if(blob){
       const url=URL.createObjectURL(blob);
@@ -1014,7 +1054,7 @@ el("exportContactSheet").onclick=async()=>{
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),15000);
     }
   }finally{
-    paused=wasPaused;previous=0;dirty=true;
+    paused=wasPaused;offline=false;previous=0;dirty=true;
   }
 };
 el("exportLoopGif").onclick=()=>runLoopExport("gif");
@@ -1556,7 +1596,7 @@ el("emAutoColor").onclick=()=>{updateElement({autoTint:!selectedElement()?.autoT
 el("emFlip").onclick=()=>updateElement({spin:-(selectedElement().spin??1)});
 el("emDuplicate").onclick=()=>{
   const item=selectedElement();if(!item)return;
-  const copy={...item,pos:[Math.min(.97,item.pos[0]+.05),Math.min(.97,item.pos[1]+.05)]};
+  const copy={...item,recipe:undefined,pos:[Math.min(.97,item.pos[0]+.05),Math.min(.97,item.pos[1]+.05)]};
   config.elements=[...config.elements,copy].slice(-maxElements);
   selected={type:"element",index:config.elements.length-1};dirty=true;drawMarks();
 };
@@ -1637,7 +1677,7 @@ function syncElementSummary(){
     dup.onclick=e=>{
       e.stopPropagation();
       if(config.elements.length>=maxElements)return;
-      const copy={...item,pos:[Math.min(.95,item.pos[0]+.04),Math.min(.95,item.pos[1]+.04)],axis:[...item.axis],tint:[...item.tint]};
+      const copy={...item,recipe:undefined,pos:[Math.min(.95,item.pos[0]+.04),Math.min(.95,item.pos[1]+.04)],axis:[...item.axis],tint:[...item.tint]};
       config.elements=[...config.elements,copy].slice(-maxElements);
       selected={type:"element",index:config.elements.length-1};dirty=true;drawMarks();
     };
@@ -2078,7 +2118,7 @@ function commitEdit(force=false,settled=false){
   if(!force && !settled && now!==edits.pending){edits.pending=now;return;}
   edits.past.push(edits.current);if(edits.past.length>100)edits.past.shift();
   edits.future=[];edits.current=now;edits.pending=null;syncEdits();rememberView();
-  if(solver)saveRecoverySnapshot(projectData());
+  if(solver)saveRecoverySnapshot({...projectData(),session:sessionId});
 }
 function applyEdit(state){
   const saved=JSON.parse(state),values={...saved.values};
@@ -2499,7 +2539,9 @@ el("resetEverything").onclick=()=>{
   cancelSun();
   if(document.body.classList.contains("zen"))toggleZen();
   try{for(const key of [navigationKey,"sillage.export.v1","sillage.cameraHud.v1",glassKey])localStorage.removeItem(key);}catch{}
-  Object.assign(exportPrefs,{videoQuality:"high",videoFps:"60",loopDuration:"6"});
+  Object.assign(exportPrefs,{videoQuality:"high",videoFps:"60",loopDuration:"6",aspect:"full"});syncCropGuide();
+  timeline=createEmptyTimeline(6);timelineTime=0;timelinePlaying=false;timelineOwner=null;solver?.clearBookmark?.();
+  el("tlBookmarkLoad").textContent="↺ Retrouver";syncTimelineUi();
   hudOn.clear();for(const key of ["vectors","shapes","hud"])hudOn.add(key);showHudChips();
   applyGlass(glassDefault);
   refreshColors.resetDefaults();
@@ -2526,7 +2568,9 @@ el("surprise").onclick=()=>{
   refreshColors({phase:Math.floor(Math.random()*360),curl:look==="karman"?0:4+Math.floor(Math.random()*12),film:look==="silk"?.85:0});
 };
 // C2 · Directed Variations (A Color, B Light, C Motion) with lockable groups and 1-step Ctrl+Z undo.
-let variationSeed=1;
+// The three trials start from the same scene: choosing one replaces the previous one, and
+// choosing it again returns to the scene as it was.
+let variationSeed=1,variationBase={},variationActive=null;
 function lockedVariationKeys(){
   const keys=[];
   if(el("lockVarColor")?.checked)keys.push("palette","phase","saturation","smokeTint","mpmBifluidTheme");
@@ -2538,15 +2582,20 @@ function renderVariations(){
   const grid=el("variationsGrid");
   if(!grid)return;
   const list=generateVariations(config,variationSeed,lockedVariationKeys());
+  variationActive=null;
+  variationBase=Object.fromEntries(list.flatMap(item=>Object.keys(item.patch)).map(key=>[key,config[key]]));
   grid.replaceChildren(...list.map(item=>{
     const btn=document.createElement("button");
     btn.type="button";btn.className="var-card";btn.dataset.variation=item.id;
     btn.innerHTML=`<strong>${item.label}</strong><small>${item.summary}</small>`;
-    btn.title=item.blurb;
+    btn.title=item.blurb;btn.setAttribute("aria-pressed","false");
     btn.disabled=!Object.keys(item.patch).length;
     btn.onclick=()=>{
       if(!Object.keys(item.patch).length)return;
-      refreshColors(item.patch);commitEdit(true);dirty=true;
+      commitEdit(true);
+      variationActive=variationActive===item.id?null:item.id;
+      refreshColors({...variationBase,...(variationActive?item.patch:{})});commitEdit(true);dirty=true;
+      for(const card of grid.children)card.setAttribute("aria-pressed",String(card.dataset.variation===variationActive));
     };
     return btn;
   }));
@@ -2565,7 +2614,17 @@ for(const id of ["lockVarColor","lockVarLight","lockVarMotion"])el(id).onchange=
 let timeline=createEmptyTimeline(6);
 let timelineTime=0;
 let timelinePlaying=false;
+// A partition belongs to the scene it was written on: elsewhere it sleeps, keys kept.
+let timelineOwner=null;
+const compositionKey=()=>config.scene+"/"+(appearance??"");
 function timelineHasKeys(){return timeline.tracks.some(tr=>tr.keys.length>0);}
+function timelineApplies(){return timelineHasKeys()&&timelineOwner===compositionKey();}
+// Stopping, or leaving the keys, keeps the image exactly as it is shown.
+function stopTimeline(){
+  if(!timelinePlaying)return;
+  timelinePlaying=false;
+  if(timelineApplies())refreshColors(evaluateTimeline(timeline,timelineTime));
+}
 function syncBookmarkUi(){
   const saveBtn=el("tlBookmarkSave"),loadBtn=el("tlBookmarkLoad");
   if(!saveBtn||!loadBtn)return;
@@ -2575,27 +2634,47 @@ function syncBookmarkUi(){
   const has=!blocker && !!solver?.hasBookmark?.();
   loadBtn.disabled=!has;
 }
+function showTimelineTime(){
+  const dur=timeline.duration,seconds=v=>v.toFixed(2).replace(".",",");
+  el("tlScrub").value=timelineTime.toFixed(2);paintRange(el("tlScrub"));
+  el("tlTime").textContent=`${seconds(timelineTime)} / ${seconds(dur)} s`;
+  el("tlTracks").style.setProperty("--head",(timelineTime/dur*100).toFixed(2)+"%");
+}
+function seekTimeline(t){
+  timelineTime=Math.max(0,Math.min(timeline.duration,t));
+  if(timelineApplies()){refreshColors(evaluateTimeline(timeline,timelineTime));dirty=true;}
+  showTimelineTime();
+}
 function syncTimelineUi(){
   const dur=timeline.duration;
   el("tlDuration").value=String(dur);
   el("tlScrub").max=String(dur);
-  el("tlScrub").value=timelineTime.toFixed(2);
-  paintRange(el("tlScrub"));
-  el("tlTime").textContent=`${timelineTime.toFixed(2).replace(".",",")} s / ${dur.toFixed(2).replace(".",",")} s`;
-  el("tlPlay").textContent=timelinePlaying?"■ Stop":"▶ Lire la partition";
+  showTimelineTime();
+  const has=timelineHasKeys(),asleep=has&&!timelineApplies();
+  el("tlPlay").textContent=timelinePlaying?"■ Arrêter":"▶ Lire";
+  el("tlPlay").disabled=!timelineApplies();el("tlClear").disabled=!has;
+  el("tlHint").textContent=asleep?"Ces clés appartiennent à une autre scène : elles y restent en veille. « + Clé ici » commence une partition pour celle-ci."
+    :has?"Une clé : cliquer pour y aller, Suppr ou double-clic pour l’effacer."
+    :"Réglez la lumière, la densité ou la phase, puis « + Clé ici ». Avancez dans le temps et recommencez.";
+  el("tlTracks").classList.toggle("asleep",asleep);
   el("tlPlay").setAttribute("aria-pressed",String(timelinePlaying));
   syncBookmarkUi();
   const box=el("tlTracks");
+  const fr=v=>v.toFixed(2).replace(".",",");
   box.replaceChildren(...timeline.tracks.map(tr=>{
     const row=document.createElement("div");row.className="tl-track";
     const lbl=document.createElement("span");lbl.textContent=tr.label;
     const lane=document.createElement("div");lane.className="tl-lane";
+    lane.onclick=e=>{const r=lane.getBoundingClientRect();seekTimeline((e.clientX-r.left)/r.width*dur);};
     for(const k of tr.keys){
       const dot=document.createElement("button");dot.type="button";dot.className="tl-key";
       dot.style.left=(k.t/dur*100).toFixed(2)+"%";
-      dot.title=`${tr.label} à ${k.t.toFixed(2)} s = ${k.v.toFixed(2)} (clic : aller · double-clic : supprimer)`;
-      dot.onclick=()=>{timelineTime=k.t;const p=evaluateTimeline(timeline,timelineTime);if(Object.keys(p).length){refreshColors(p);dirty=true;}syncTimelineUi();};
-      dot.ondblclick=()=>{timeline=removeKeyframe(timeline,tr.key,k.t);syncTimelineUi();};
+      dot.title=`${tr.label} à ${fr(k.t)} s : ${fr(k.v)}`;
+      dot.setAttribute("aria-label",dot.title);
+      const remove=()=>{timeline=removeKeyframe(timeline,tr.key,k.t);if(!timelineHasKeys())timelinePlaying=false;syncTimelineUi();};
+      dot.onclick=e=>{e.stopPropagation();seekTimeline(k.t);};
+      dot.ondblclick=e=>{e.stopPropagation();remove();};
+      dot.onkeydown=e=>{if(e.key!=="Delete"&&e.key!=="Backspace")return;e.preventDefault();e.stopPropagation();remove();el("tlScrub").focus();};
       lane.append(dot);
     }
     row.append(lbl,lane);return row;
@@ -2613,25 +2692,31 @@ el("tlDuration").onchange=()=>{
   const d=Number(el("tlDuration").value)||6;
   timeline={duration:d,tracks:timeline.tracks.map(tr=>({...tr,keys:tr.keys.filter(k=>k.t<=d)}))};
   timelineTime=Math.min(timelineTime,d);
+  if(!timelineHasKeys())timelinePlaying=false;
   syncTimelineUi();
 };
 el("tlScrub").oninput=()=>{
-  timelineTime=el("tlScrub").valueAsNumber;
-  const p=evaluateTimeline(timeline,timelineTime);
-  if(Object.keys(p).length){refreshColors(p);dirty=true;}
-  el("tlTime").textContent=`${timelineTime.toFixed(2).replace(".",",")} s / ${timeline.duration.toFixed(2).replace(".",",")} s`;
+  seekTimeline(el("tlScrub").valueAsNumber);
 };
-el("tlPlay").onclick=()=>{timelinePlaying=!timelinePlaying;if(timelinePlaying&&paused)toggle();syncTimelineUi();};
+el("tlPlay").onclick=()=>{
+  if(timelinePlaying)stopTimeline();
+  else if(timelineApplies()){timelinePlaying=true;if(paused)toggle();}
+  syncTimelineUi();
+};
 el("tlAddKey").onclick=()=>{
+  // Keys of another scene are replaced only when this one gets its own first key.
+  if(!timelineApplies()){timeline=createEmptyTimeline(timeline.duration);timelineOwner=compositionKey();}
+  // While it plays, a key holds what is on screen, not the settings underneath.
+  const shown=timelinePlaying?{...config,...evaluateTimeline(timeline,timelineTime)}:config;
   for(const tr of timeline.tracks){
-    const val=config[tr.key];
+    const val=shown[tr.key];
     if(typeof val==="number" && Number.isFinite(val))timeline=upsertKeyframe(timeline,tr.key,timelineTime,val);
   }
   syncTimelineUi();
 };
 el("tlLighthouse").onclick=()=>{
   if(appearance!=="panache"){el("looks").value="panache";el("looks").dispatchEvent(new Event("change"));}
-  timeline=buildLighthouseTimeline();
+  timeline=buildLighthouseTimeline();timelineOwner=compositionKey();
   timelineTime=0;
   timelinePlaying=true;
   if(paused)toggle();
@@ -2662,7 +2747,7 @@ el("tlBookmarkLoad").onclick=()=>{
 // permissions are never saved. A file is validated completely before anything on screen changes.
 function projectData(){
   const mine=experiment?.own?{param:experiment.param,valueA:experiment.valueA,valueB:experiment.valueB}:null;
-  const tl=timelineHasKeys()?timeline:null;
+  const tl=timelineApplies()?timeline:null;
   return buildProjectPayload({
     name:el("sceneTitle").textContent,scene:config.scene,look:appearance||null,lab:el("experiment").value||null,
     mine,timeline:tl,values:refreshColors.snapshot(),elements:config.elements,walls:config.wallStrokes,photo:projectPhoto
@@ -2694,7 +2779,7 @@ async function applyProject(p){
   }
   selected=null;hovered=null;
   timeline=p.timeline?{duration:p.timeline.duration,tracks:p.timeline.tracks.map(tr=>({...tr,keys:tr.keys.map(k=>({...k}))}))}:createEmptyTimeline(6);
-  timelineTime=0;timelinePlaying=false;
+  timelineTime=0;timelinePlaying=false;timelineOwner=p.timeline?compositionKey():null;
   if(!el("timelineDrawer").hidden)syncTimelineUi();
   if(bitmap){await keepProjectPhoto(bitmap);solver?.setPhoto(bitmap);bitmap.close();el("clearPhoto").disabled=false;syncLabWarn();}
   else{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;syncLabWarn();}
@@ -2711,7 +2796,7 @@ el("saveProject").onclick=async()=>{
 el("openProject").onclick=()=>{el("exportMenu").hidePopover?.();el("projectFile").click();};
 el("recoverProject").onclick=async()=>{
   el("exportMenu").hidePopover?.();
-  const snap=await loadRecoverySnapshot("latest");
+  const snap=await loadRecoverySnapshot(sessionId);
   if(!snap){window.alert("Aucune récupération locale disponible.");return;}
   const problem=validateProject(snap);
   if(problem){window.alert("Récupération impossible : "+problem);return;}
@@ -2830,7 +2915,7 @@ async function tick(now){
       secondarySolver=await makeSolver(secondary,failure);
       secondaryOpenMs=performance.now()-started;
     }
-    if(!paused||dirty||reset||take.playing){
+    if(!offline&&(!paused||dirty||reset||take.playing)){
       const elapsed=(now-(previous||now-16.67))/1000;
       let dt=reset?0:stepOnce?1/60:paused?0:Math.min(elapsed,1/30)*config.speed;
       config.singleStep=stepOnce;
@@ -2873,18 +2958,18 @@ async function tick(now){
             pressure:step.pressure,tilt:step.tilt,eraser:!!step.eraser,barrel:!!step.barrel,tool:step.tool,symmetry:step.symmetry,elements:replayElements??[],...step.modulation};
         }else{replayElements=null;showTake();}
       }
-      if(timelinePlaying && timelineHasKeys() && !take.playing && !reset){
+      let timelinePatch=null;
+      if(timelinePlaying && timelineHasKeys() && !timelineApplies()){timelinePlaying=false;syncTimelineUi();}
+      if(timelinePlaying && timelineApplies() && !take.playing && !reset){
         timelineTime=(timelineTime+dt)%timeline.duration;
-        const tlPatch=evaluateTimeline(timeline,timelineTime);
-        overrides=overrides?{...overrides,...tlPatch}:tlPatch;
-        if(!el("timelineDrawer").hidden){
-          el("tlScrub").value=timelineTime.toFixed(2);
-          paintRange(el("tlScrub"));
-          el("tlTime").textContent=`${timelineTime.toFixed(2).replace(".",",")} s / ${timeline.duration.toFixed(2).replace(".",",")} s`;
-        }
+        timelinePatch=evaluateTimeline(timeline,timelineTime);
+        overrides=overrides?{...overrides,...timelinePatch}:timelinePatch;
+        if(!el("timelineDrawer").hidden)showTimelineTime();
       }
       const live=overrides?{...config,...overrides}:config;
-      take.capture(live,dt,take.playing?null:audioModulation(config,sound));
+      // A take also keeps what the partition was playing, or its replay would lose the light.
+      const heard=take.playing?null:audioModulation(config,sound);
+      take.capture(live,dt,timelinePatch?{...heard,...timelinePatch}:heard);
       if(camera){const frame=camera.grab();if(frame){solver.setCamera(frame);cameraHud.analyse(frame);}}
       if(sound.active){
         drawSpectrum(dt||1/60);
@@ -2905,6 +2990,7 @@ async function tick(now){
       if(experiment){
         solver.frame(comparisonConfig(live,experiment,false),dt,reset);
         secondarySolver.frame(comparisonConfig(live,experiment,true),dt,reset);
+        simClock+=dt;
       }else{
         // The wind tunnel steps at a fixed 1/60 s. Semi-Lagrangian transport
         // diffuses a little at every step, so at 165 Hz the effective Reynolds

@@ -1,6 +1,6 @@
 // A1: Pure, fail-closed project serialization & validation (.sillage.json).
 // Extracted from web/app.js so project I/O is testable without a browser.
-import { validateTimeline } from "./contracts.js";
+import { validateTimeline, pickRecoverySnapshot, rotateRecovery } from "./contracts.js";
 
 export const projectFormat = "sillage-projet";
 
@@ -65,7 +65,8 @@ export function validateProjectData(p, { looks, experiments, elementLabels, maxE
   return null;
 }
 
-// C1: Local 2-generation recovery store in IndexedDB (written only on committed edits, never per frame).
+// C1: Local recovery store in IndexedDB: this session's work and the previous session's
+// (written only on committed edits, never per frame).
 const RECOVERY_DB = "sillage-recovery-v1";
 const RECOVERY_STORE = "snapshots";
 
@@ -89,10 +90,12 @@ export async function saveRecoverySnapshot(payload) {
     await new Promise((resolve, reject) => {
       const tx = db.transaction(RECOVERY_STORE, "readwrite");
       const store = tx.objectStore(RECOVERY_STORE);
-      const curReq = store.get("latest");
-      curReq.onsuccess = () => {
-        if (curReq.result) store.put(curReq.result, "previous");
-        store.put(payload, "latest");
+      const latest = store.get("latest"), previous = store.get("previous");
+      // Requests of one transaction complete in order: both results are ready here.
+      previous.onsuccess = () => {
+        const next = rotateRecovery(latest.result, previous.result, payload);
+        if (next.previous) store.put(next.previous, "previous");
+        store.put(next.latest, "latest");
       };
       tx.oncomplete = () => { db.close(); resolve(); };
       tx.onerror = () => { db.close(); reject(tx.error); };
@@ -103,15 +106,16 @@ export async function saveRecoverySnapshot(payload) {
   }
 }
 
-export async function loadRecoverySnapshot(slot = "latest") {
+export async function loadRecoverySnapshot(session) {
   try {
     const db = await openRecoveryDb();
     if (!db) return null;
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(RECOVERY_STORE, "readonly");
-      const req = tx.objectStore(RECOVERY_STORE).get(slot);
-      req.onsuccess = () => { db.close(); resolve(req.result ?? null); };
-      req.onerror = () => { db.close(); reject(req.error); };
+      const store = tx.objectStore(RECOVERY_STORE);
+      const latest = store.get("latest"), previous = store.get("previous");
+      tx.oncomplete = () => { db.close(); resolve(pickRecoverySnapshot(latest.result, previous.result, session)); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
     });
   } catch {
     return null;

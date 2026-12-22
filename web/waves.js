@@ -2,9 +2,14 @@
 // Strictly lazy-allocated: when !config.wavesEnabled, allocates zero GPU buffers/textures,
 // emits zero dispatches, and isActive() returns false.
 
+import { fixedSteps } from "./contracts.js";
+
 const WAVE_W = 320;
 const WAVE_H = 200;
 const GRAIN_COUNT = 32768;
+// The wave always advances at this rate, whatever the screen: its wavelength depends on it.
+const STEP_RATE = 120;
+const MAX_STEPS = 4;
 
 // Default 8-stop oceanic-gold palette (8 x vec4f) used if caller omits colors.
 const defaultColors = new Float32Array([
@@ -198,7 +203,7 @@ fn stepWaves(@builtin(global_invocation_id) id: vec3u) {
 
   var uNext = (2.0 - damp) * uCur - (1.0 - damp) * uPrev + WAVE_C2 * lap;
 
-  let simTime = cfg.simCfg.y + cfg.optCfg.w * max(cfg.simCfg.x, 0.001);
+  let simTime = cfg.simCfg.y; // this step's own time, so the emitters stay in phase with the wave
   let omega = clamp(cfg.simCfg.z, 1.0, 12.0) * TAU;
   let modeId = u32(cfg.modeCfg.x + 0.5);
 
@@ -207,7 +212,7 @@ fn stepWaves(@builtin(global_invocation_id) id: vec3u) {
   let speed2 = dot(vel, vel);
   if (speed2 > 0.0004) {
     let ripple = sin(omega * simTime * 0.65 + dot(uv * ASPECT, vel) * 28.0);
-    uNext += clamp(sqrt(speed2) * 0.18, 0.0, 0.14) * ripple;
+    uNext += clamp((sqrt(speed2) - 0.02) * 0.02, 0.0, 0.006) * ripple;
   }
 
   // Interactive strokes & persistent elements inject crisp circular waves.
@@ -454,6 +459,14 @@ fn ggxSpec(nrm: vec3f, viewDir: vec3f, lightDir: vec3f, rough: f32) -> f32 {
 }
 
 // ---------------------------------------------------------------------------
+// A point source's wave is some twenty times weaker away from it: amplify the far field, soften the source.
+// ---------------------------------------------------------------------------
+fn seen(h: f32) -> f32 {
+  let a = h * 8.0;
+  return a / (1.0 + 0.4 * abs(a));
+}
+
+// ---------------------------------------------------------------------------
 // Fragment Shader (Mode 0): 2.5D Caustic Crests, Interference Fringes & GGX Glints
 // (bindings: 0, 2, 3, 4)
 // ---------------------------------------------------------------------------
@@ -471,13 +484,13 @@ fn fsWaves(v: FullscreenOut) -> @location(0) vec4f {
 
   let texel = 1.0 / vec2f(cfg.gridCfg.x, cfg.gridCfg.y);
   let c = textureSampleLevel(waveSrc, linSampler, uv, 0.0);
-  let hL = textureSampleLevel(waveSrc, linSampler, clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x;
-  let hR = textureSampleLevel(waveSrc, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x;
-  let hD = textureSampleLevel(waveSrc, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x;
-  let hU = textureSampleLevel(waveSrc, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x;
+  let hL = seen(textureSampleLevel(waveSrc, linSampler, clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x);
+  let hR = seen(textureSampleLevel(waveSrc, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x);
+  let hD = seen(textureSampleLevel(waveSrc, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x);
+  let hU = seen(textureSampleLevel(waveSrc, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x);
 
-  let h = c.x;
-  let envVal = c.z;
+  let h = seen(c.x);
+  let envVal = seen(c.z);
   let gx = (hR - hL) * 4.8;
   let gy = (hU - hD) * 4.8;
   let slope2 = gx * gx + gy * gy;
@@ -499,7 +512,8 @@ fn fsWaves(v: FullscreenOut) -> @location(0) vec4f {
   let lightDir = normalize(vec3f(toSun.x, -toSun.y, 0.58));
   let viewDir = vec3f(0.0, 0.0, 1.0);
   let ndl = max(dot(nrm, lightDir), 0.0);
-  let spec = ggxSpec(nrm, viewDir, lightDir, 0.14);
+  // Still water would mirror the sun as one flat grey disc: only moving water glints.
+  let spec = ggxSpec(nrm, viewDir, lightDir, 0.14) * smoothstep(0.01, 0.12, slope2 + envVal * envVal);
   let fresnel = pow(1.0 - max(dot(nrm, viewDir), 0.0), 3.0);
 
   let crestTint = mix(palCol, vec3f(0.95, 0.99, 1.0), 0.55);
@@ -679,6 +693,7 @@ export async function makeWaves(device, format = "rgba16float") {
 
   // Strictly lazy GPU resources (allocated only on first enabled update).
   let paramsBuffer = null;
+  let stepBuffers = []; // one set of parameters per substep, each with its own time
   let sampler = null;
   let waveTex = [null, null];
   let waveViews = [null, null];
@@ -692,6 +707,7 @@ export async function makeWaves(device, format = "rgba16float") {
   let enabled = false;
   let activeMode = 0;
   let ping = 0;
+  let owedSteps = 0, doneSteps = 0;
   let needsWaveInit = true;
   let needsGrainInit = true;
 
@@ -722,6 +738,11 @@ export async function makeWaves(device, format = "rgba16float") {
       size: 224,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
+    stepBuffers = Array.from({ length: MAX_STEPS }, (_, i) => device.createBuffer({
+      label: "wavesStepParams" + i,
+      size: 224,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+    }));
     sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 
     for (let i = 0; i < 2; i++) {
@@ -783,17 +804,18 @@ export async function makeWaves(device, format = "rgba16float") {
     return resetGroups[dstIdx];
   }
 
-  function getStepWaveGroup(velRes, solidRes, strokeBuf, srcIdx) {
+  function getStepWaveGroup(velRes, solidRes, strokeBuf, srcIdx, step) {
+    const slot = srcIdx + 2 * step;
     let pair = stepWaveGroups.get(velRes);
     if (!pair) {
-      pair = [null, null];
+      pair = Array(2 * MAX_STEPS).fill(null);
       stepWaveGroups.set(velRes, pair);
     }
-    if (!pair[srcIdx]) {
-      pair[srcIdx] = device.createBindGroup({
+    if (!pair[slot]) {
+      pair[slot] = device.createBindGroup({
         layout: stepWavesPipeline.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: paramsBuffer } },
+          { binding: 0, resource: { buffer: stepBuffers[step] } },
           { binding: 1, resource: velRes },
           { binding: 2, resource: waveViews[srcIdx] },
           { binding: 3, resource: solidRes },
@@ -803,7 +825,7 @@ export async function makeWaves(device, format = "rgba16float") {
         ]
       });
     }
-    return pair[srcIdx];
+    return pair[slot];
   }
 
   function getStepGrainGroup(velRes, solidRes, strokeBuf, srcIdx) {
@@ -946,14 +968,19 @@ export async function makeWaves(device, format = "rgba16float") {
       pass.setBindGroup(0, getResetGroup(1));
       pass.dispatchWorkgroups(wgX, wgY);
       ping = 0;
+      owedSteps = doneSteps = 0;
       needsWaveInit = false;
     }
 
     if (dt > 0) {
-      // 2 CFL-safe substeps/frame (c2 = 0.22) ping-ponging wave0 <-> wave1.
+      // CFL-safe fixed steps (c2 = 0.22) ping-ponging wave0 <-> wave1.
+      const due = fixedSteps(owedSteps, dt, STEP_RATE, MAX_STEPS);
+      owedSteps = due.owed;
       pass.setPipeline(stepWavesPipeline);
-      for (let s = 0; s < 2; s++) {
-        pass.setBindGroup(0, getStepWaveGroup(velRes, solidRes, strokeBuf, ping));
+      for (let i = 0; i < due.steps; i++) {
+        uniformData[1] = ++doneSteps / STEP_RATE;
+        device.queue.writeBuffer(stepBuffers[i], 0, uniformData);
+        pass.setBindGroup(0, getStepWaveGroup(velRes, solidRes, strokeBuf, ping, i));
         pass.dispatchWorkgroups(wgX, wgY);
         ping = 1 - ping;
       }

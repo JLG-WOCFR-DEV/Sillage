@@ -638,6 +638,11 @@ fn paletteColor(phase: f32) -> vec3f {
   return mix(cfg.colors[idx].rgb, cfg.colors[(idx + 1u) % 8u].rgb, smoothstep(0.0, 1.0, fract(u)));
 }
 
+fn settle(x: f32) -> f32 {
+  let t = max(x, 0.0);
+  return 2.0 * t / (t + 9.0);
+}
+
 @fragment
 fn drawFrag(v: FullscreenVert) -> @location(0) vec4f {
   let uv = viewUv(v.screenUv);
@@ -649,20 +654,21 @@ fn drawFrag(v: FullscreenVert) -> @location(0) vec4f {
   let solidSample = sampleSolid(uv);
   let solidMask = select(1.0, smoothstep(-0.001, 0.004, solidSample.g), cfg.boundsCfg.y > 0.5);
 
-  let density = max(trail.r, 0.0);
-  let backbone = max(trail.g, 0.0);
+  // Main veins carry many times the trail of a thread: compress, or they all burn to the same flat white.
+  let density = settle(trail.r);
+  let backbone = settle(trail.g);
   let activity = max(trail.b, 0.0);
 
   // Subtle 2.5D filament micro-relief from pheromone gradient.
   let h = 1.0 / vec2f(cfg.gridCfg.x, cfg.gridCfg.y);
-  let gx = sampleTrail(uv + vec2f(h.x, 0.0)).r - sampleTrail(uv - vec2f(h.x, 0.0)).r;
-  let gy = sampleTrail(uv + vec2f(0.0, h.y)).r - sampleTrail(uv - vec2f(0.0, h.y)).r;
+  let gx = settle(sampleTrail(uv + vec2f(h.x, 0.0)).r) - settle(sampleTrail(uv - vec2f(h.x, 0.0)).r);
+  let gy = settle(sampleTrail(uv + vec2f(0.0, h.y)).r) - settle(sampleTrail(uv - vec2f(0.0, h.y)).r);
   let normal = normalize(vec3f(-gx * 2.4, -gy * 2.4, 1.0));
   let lightDir = normalize(vec3f(-0.42, -0.58, 0.70));
   let sheen = pow(max(0.0, dot(normal, lightDir)), 8.0);
 
   // Nonlinear HDR contrast curve for razor-sharp veins + glowing dense network nodes.
-  let vein = 1.0 - exp(-1.65 * pow(density, 1.18));
+  let vein = 1.0 - exp(-1.35 * pow(density, 1.18));
   let halo = 1.0 - exp(-0.85 * backbone);
   let nodeCore = smoothstep(0.50, 2.35, density + 0.40 * activity);
   let tipSpark = smoothstep(0.25, 1.65, activity) * vein;
@@ -673,14 +679,14 @@ fn drawFrag(v: FullscreenVert) -> @location(0) vec4f {
   let warmGlow = mix(tipTint, vec3f(1.48, 1.18, 0.76), 0.52);
 
   var col = baseTint * (0.26 * halo + 1.12 * vein)
-          + warmGlow * (0.95 * nodeCore + 0.36 * tipSpark)
+          + warmGlow * (0.50 * nodeCore + 0.22 * tipSpark)
           + mix(baseTint, vec3f(1.0, 0.96, 0.88), 0.55) * (0.18 * sheen * vein);
 
   // Apply saturation & exposure while preserving HDR headroom for Bloom + AgX.
   let luma = dot(col, vec3f(0.24, 0.57, 0.19));
   col = max(mix(vec3f(luma), col, cfg.lookCfg.z) * cfg.lookCfg.w, vec3f(0.0));
 
-  let noiseGate = smoothstep(0.015, 0.085, density + 0.50 * backbone);
+  let noiseGate = smoothstep(0.006, 0.040, density + 0.50 * backbone);
   let alpha = clamp((0.90 * vein + 0.28 * halo + 0.22 * nodeCore) * noiseGate * cfg.lookCfg.y * solidMask, 0.0, 1.0);
   return vec4f(col, alpha);
 }

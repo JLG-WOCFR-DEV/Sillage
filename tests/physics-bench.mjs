@@ -79,15 +79,16 @@ try {
       looks.value = key;
       looks.dispatchEvent(new Event("change"));
       s.frame(__sillage.config, 0, true);
-      for (let i = 0; i < 90; i++) s.frame(__sillage.config, 1 / 60, false, { render: i % 15 === 14 });
-      await s.ready();
+      // One frame at a time: frames sent in a burst are not timed, and the figures would be the previous scene's.
+      s.clearGpuStats();
+      for (let i = 0; i < 90; i++) { s.frame(__sillage.config, 1 / 60, false); await s.ready(); await new Promise(r => setTimeout(r)); }
       out[key] = s.getGpuStats();
     }
     return out;
   })()`);
   check("Q1 Bifluide : Barrage 262k et Rayleigh-Taylor 500k stables sur 90 pas (0 erreur)",
-    page.errors.length === 0 && biRes.mpmdambreak.supported !== undefined && biRes.mpmrayleigh.supported !== undefined,
-    `dam_p50=${biRes.mpmdambreak.frame?.p50 ?? "n/a"}ms rt_p50=${biRes.mpmrayleigh.frame?.p50 ?? "n/a"}ms errs=${page.errors.length}`);
+    page.errors.length === 0 && [biRes.mpmdambreak, biRes.mpmrayleigh].every(g => !g.supported || (g.frame.count >= 30 && g.frame.p50 > 0)),
+    [["dam", biRes.mpmdambreak], ["rt", biRes.mpmrayleigh]].map(([k, g]) => `${k}_p50=${g.frame?.p50 ?? "n/a"}ms (${g.frame?.count ?? 0} mesures)`).join(" ") + ` errs=${page.errors.length}`);
 } finally {
   await page.close();
 }
