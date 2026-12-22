@@ -13,7 +13,7 @@ Plan proposé le 20 décembre 2026 à partir de `1eb7be0` · WebGPU dans le navi
 
 | Lot | Statut | Livré dans le code | Reste à faire |
 |---|---|---|---|
-| **F0** · Inventaire & contrats | **Partiel (base prête)** | Inventaire auto des 55 rendus + vignettes + liste blanche `serve.mjs` + tests de contrats purs ([tests/inventory.mjs](tests/inventory.mjs), [web/contracts.js](web/contracts.js)) | Séquences Playwright enregistrées (trait S, double contact, relâchement) |
+| **F0** · Inventaire & contrats | **Partiel (base prête)** | Inventaire auto des 56 rendus + vignettes (≥ 1 000 octets) + liste blanche `serve.mjs` + tests de contrats purs ([tests/inventory.mjs](tests/inventory.mjs), [web/contracts.js](web/contracts.js)) | Séquences Playwright enregistrées (trait S, double contact, relâchement) |
 | **F1** · Sources & Panache | **Fait (cœur + reset)** | Persistance `elements`/`initial` au rechargement, clonage profond des recettes, survie des suppressions volontaires et bouton **Repartir du préréglage** (`web/app.js`, `web/index.html`) | Séparation UI « réglages » vs « composition » |
 | **F2** · Labo & itérations | **Fait** | Liste d’itérations unifiée (`0,4,8,12,20,36,40,60,80`), relecture de A au changement de paramètre, export/ouverture portable de `mine` (`web/app.js`, `web/settings.js`, `web/index.html`) | Récupération guidée des anciens fichiers v1 sans objet `mine` |
 | **F3** · Peigne & symétries | **Correctif borné fait** | Réservation par groupes complets, priorité aux éléments persistants avant le peigne, compteur `stats()` + avertissement UI non bloquant (`web/strokes.js`, `web/app.js`) | Option tuilage si > 256 traits requis |
@@ -54,12 +54,13 @@ Coût GPU mesuré le même jour (RTX 4080, 2560×1440, Ultra, médiane par image
 
 **Priorités suivantes**
 
-1. **P2, bifluide 500k** — seule scène proche de 5 ms sur RTX 4080, donc la première à risquer de saccader ailleurs. Mesurer passe par passe avant de choisir.
-2. **V1, vrais appareils** — Mac M4 et téléphone. Toutes les mesures viennent d’une seule carte.
-3. **Pas de temps fixe ailleurs** — appliquer `fixedSteps` aux moteurs dont le résultat dépend encore de la fréquence d’écran, après l’avoir mesuré pour chacun.
-4. **P1, première ouverture** — 4,2 s avant la première image sur un profil neuf (RTX 4080), le temps de compiler les shaders. Compiler les moteurs optionnels après la première image.
-5. **G4, accessibilité** — contraste sur image claire (Cyanotype, Papier) et parcours complet au clavier.
-6. **A1, découpage de `app.js`** — sortir la partition et la galerie, maintenant couvertes par des tests.
+1. **P2, bifluide 500k** (`web/solver.js`, `web/mpm.js`) — seule scène proche de 5 ms sur RTX 4080, donc la première à risquer de saccader ailleurs. Mesurer passe par passe en A/B alterné avant de choisir entre deux leviers identifiés : (a) éviter d’exécuter le solveur fluide complet (pression multigrille + advection 2048×1280 + `display`) sous MPM bifluide pur sans vent/solides/surimpressions ; (b) réduire ou optimiser la boucle MPM (12 sous-pas en Ultra × 500k particules, 48 dispatchs/image) sans déplacer les fronts.
+2. **P1/A3, première ouverture** (`web/solver.js`) — 4,2 s avant la première image sur un profil neuf (RTX 4080) parce que `makeSolver()` compile les 11 moteurs optionnels avant même d’afficher *Soie* (qui n’en utilise aucun). Introduire le registre paresseux A3 : compiler à la demande avec déduplication de promesse, préchauffer en arrière-plan après la première image, viser < 1,5 s à froid sans bloquer un changement rapide de scène.
+3. **Pas de temps fixe sur les moteurs dépendants de la fréquence** (`web/reaction-diffusion.js`, `web/pour.js`, `web/physarum.js`) — `reaction-diffusion.js` (6/8 sous-pas Gray-Scott par image), `pour.js` (2 sous-pas Cahn-Hilliard + plafond `subDt`) et `physarum.js` (dépôt par image non normalisé en temps) varient encore selon le rafraîchissement d’écran. Mesurer chacun à 30/60/120 Hz, appliquer `fixedSteps` et verrouiller par test de parité.
+4. **G4, accessibilité & contraste** (`web/style.css`, `web/index.html`, `web/app.js`) — contraste ≥ 4,5:1 des commandes sur scènes claires (*Cyanotype*, *Papier*, *Encre de Chine*), zones d’exclusion transport ↔ poignées de sources (*Panache*), parcours complet au clavier (y compris Partition C3, Variations C2 et Labo C5) avec retour du focus sur Échap.
+5. **A1, découpage de `app.js`** — sortir d’abord la partition (`web/timeline.js`) et la galerie (`web/gallery.js`), maintenant couverts par `partition` et `variations` (et enregistrer chaque module dans `serve.mjs`).
+6. **Test bout-en-bout du parcours cible (6 s)** (`tests/run.mjs`) — automatiser en un seul scénario le parcours complet d’en-tête : *Panache → lumière → 3 variations → marque-page GPU → partition 6 s → export boucle → sauvegarde projet → rechargement neuf → édition de la clé à 2 s*.
+7. **V1, vrais appareils** — Mac M4 et téléphone (toutes les mesures actuelles viennent d’une seule RTX 4080).
 
 <a id="jalons"></a>
 ## 1. Jalons et décisions
