@@ -6,6 +6,8 @@
 //   2 = Girouette / Aile articulee (pivoting NACA-0018 vane aligning & oscillating in flow)
 // Strictly lazy-allocated: zero GPU buffers, textures, or pipelines when !config.rigidsEnabled.
 
+import { readFloats } from "./contracts.js";
+
 const MAX_BODIES = 16;
 const FORCE_W = 320;
 const FORCE_H = 200;
@@ -995,7 +997,7 @@ export async function makeRigids(device, format = "rgba16float") {
     bodyBuf = device.createBuffer({
       label: "rigidsBodies",
       size: MAX_BODIES * 48,
-      usage: GPUBufferUsage.STORAGE
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
     });
     dummyStrokeBuf = device.createBuffer({
       label: "rigidsDummyStrokes",
@@ -1137,5 +1139,12 @@ export async function makeRigids(device, format = "rgba16float") {
     return enabled && allocated;
   }
 
-  return { update, draw, getForceView, isActive };
+  // What can be picked on the canvas: [x, y, radius], radius in heights of the domain.
+  async function readBodies() {
+    if (!isActive()) return null;
+    const raw = await readFloats(device, bodyBuf, MAX_BODIES * 48);
+    return Array.from({ length: MAX_BODIES }, (_, i) => [raw[i * 12], raw[i * 12 + 1], raw[i * 12 + 6]]).filter(b => b[2] > 0);
+  }
+
+  return { update, draw, getForceView, isActive, readBodies };
 }

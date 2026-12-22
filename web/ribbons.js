@@ -6,6 +6,8 @@
 //   2 = Algues sous-marines (44 buoyant kelp fronds x 16 nodes = 704 nodes anchored at y = 0.99)
 // Strictly lazy-allocated: zero GPU buffers, textures, or pipelines when !config.ribbonsEnabled.
 
+import { readFloats } from "./contracts.js";
+
 const FLAG_COLS = 32;
 const FLAG_ROWS = 18;
 const FLAG_NODES = FLAG_COLS * FLAG_ROWS; // 576
@@ -1122,20 +1124,16 @@ export async function makeRibbons(device, format = "rgba16float") {
     return enabled && allocated;
   }
 
-  // Positions as [x, y] in canvas units, for the tests: how far the cloth is from its rest lengths.
+  // Positions as [x, y] in canvas units: to pick the cloth, and for the tests (distance to its rest lengths).
   async function readNodes() {
     if (!isActive()) return null;
     const count = activeMode === 0 ? FLAG_NODES : (activeMode === 1 ? SILK_NODES : KELP_NODES);
-    const copy = device.createBuffer({ size: count * 48, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    const encoder = device.createCommandEncoder();
-    encoder.copyBufferToBuffer(nodeBuf, 0, copy, 0, count * 48);
-    device.queue.submit([encoder.finish()]);
-    await copy.mapAsync(GPUMapMode.READ);
-    const raw = new Float32Array(copy.getMappedRange());
-    const nodes = Array.from({ length: count }, (_, i) => [raw[i * 12], raw[i * 12 + 1]]);
-    copy.destroy();
-    return nodes;
+    const raw = await readFloats(device, nodeBuf, count * 48);
+    return Array.from({ length: count }, (_, i) => [raw[i * 12], raw[i * 12 + 1]]);
   }
 
-  return { update, draw, isActive, readNodes };
+  // What can be picked on the canvas: [x, y, radius], radius in heights of the domain.
+  const readBodies = async () => (await readNodes())?.map(([x, y]) => [x, y, .03]) ?? null;
+
+  return { update, draw, isActive, readNodes, readBodies };
 }

@@ -621,6 +621,34 @@ scenarios.cette_scene = async () => {
   } finally { await page.close(); }
 };
 
+// The menus of the canvas borrow settings too, and find bodies that only exist on the graphics card.
+scenarios.objets = async () => {
+  const page = await launch();
+  try {
+    await page.open(); await chooseLook(page, "panache");
+    const order = () => page.ev(`[...document.querySelectorAll("#settings input,#settings select")].map(x=>x.id).join()`);
+    const menu = () => page.ev(`({open:!objectMenu.hidden,title:omTitle.textContent,rows:[...omRows.querySelectorAll("input,select")].map(x=>x.id).join()})`);
+    const click = async (at, button) => { await page.mouse("mousePressed", ...at, button); await page.mouse("mouseReleased", ...at, button); await wait(500); };
+    const spot = (x, y) => page.ev(`(()=>{const b=primary.getBoundingClientRect();return [b.left+${x}*b.width,b.top+${y}*b.height]})()`);
+    const home = await order();
+    await page.ev(`document.querySelector("#toolDock [data-tool=move]").click()`);
+    await click(await spot("__sillage.config.sunX", "__sillage.config.sunY"));
+    const light = await menu();
+    t.check("objets : cliquer la lumière ouvre ses réglages", light.open && light.rows.includes("smokeShadow"), JSON.stringify(light));
+    await page.key("Escape", { keyCode: 27 }); await wait(200);
+    t.check("objets : Échap ferme, le panneau retrouve ses réglages dans l’ordre", !(await menu()).open && await order() === home);
+    await chooseLook(page, "turbine"); await wait(500);
+    await click(await spot(.5, .5), "right");
+    const body = await menu();
+    t.check("objets : clic droit sur l’éolienne", body.open && body.rows.includes("rigidsSize"), JSON.stringify(body));
+    await page.ev(`document.querySelector("#omActions .danger").click()`); await wait(300);
+    t.check("objets : Retirer enlève l’éolienne et ferme le menu", !await page.ev("__sillage.config.rigidsEnabled") && !(await menu()).open && await order() === home);
+    await click(await spot(.5, .3), "right");
+    t.check("objets : rien sous le pointeur, pas de menu d’objet", !(await menu()).open);
+    t.check("objets : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
 scenarios.variations = async () => {
   const page = await launch();
   try {

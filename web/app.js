@@ -13,6 +13,7 @@ import { exportSubstepPlan, computeCropRect, LAB_GUIDED_TRACKS, formatMeasuremen
 import { makeGallery } from "./gallery.js";
 import { makeTimeline } from "./timeline.js";
 import { makeSceneMenu } from "./scene-menu.js";
+import { makeObjectMenu } from "./object-menu.js";
 import { cloneElements, buildProjectPayload, validateProjectData, saveRecoverySnapshot, loadRecoverySnapshot } from "./project-io.js";
 
 const el = id => document.getElementById(id);
@@ -319,6 +320,7 @@ function placeToolMenu(){
 function openToolMenu(tool,button,point=null){
   const meta=toolMeta[tool];
   if(!meta)return;
+  leaveObject();
   if(config.tool!==tool)refreshColors({tool});
   toolMenuTarget=button;toolMenuFor=tool;toolMenuPoint=point;
   el("toolMenuIcon").setAttribute("href","#i-"+meta.icon);
@@ -1234,6 +1236,7 @@ function handleOf(item){
   const [x,y]=screenOf(item.pos),r=Math.max(22,ringOf(item));
   return [x+item.axis[0]*r,y+item.axis[1]*r];
 }
+function lightSpot(box){return [(config.sunX??.5)*box.width,(config.sunY??.27)*box.height];}
 function modelActive(){return !!config.tunnel && (config.obstacle??"none")!=="none";}
 function modelRect(){
   if(!modelActive())return null;
@@ -1270,6 +1273,7 @@ function hitTest(x,y,strict=false){
   return null;
 }
 function beginMove(e,hit=hitTest(e.clientX,e.clientY)){
+  pickCount++;
   selected=hit?{type:hit.type,index:hit.index}:null;
   if(hit){
     const uv=uvOf(e.clientX,e.clientY);
@@ -1277,8 +1281,28 @@ function beginMove(e,hit=hitTest(e.clientX,e.clientY)){
     dragging={id:e.pointerId,...hit,offset:[origin[0]-uv[0],origin[1]-uv[1]],moved:false};
     canvas.setPointerCapture(e.pointerId);
     if(hit.type==="sun")moveSun(e);
-  }
+  }else pickObject(e);
   drawMarks();
+}
+// Walls and bodies are not handles: they are looked for only when nothing else is under the pointer.
+// The bodies live on the graphics card, so their answer comes a moment later.
+function wallAt([x,y]){
+  for(let i=config.wallStrokes.length-1;i>=0;i--){
+    const {start:[ax,ay],end:[bx,by],radius,mode}=config.wallStrokes[i],dx=(bx-ax)*1.6,dy=by-ay,px=(x-ax)*1.6,py=y-ay;
+    const t=Math.max(0,Math.min(1,(px*dx+py*dy)/(dx*dx+dy*dy||1)));
+    if(Math.hypot(px-t*dx,py-t*dy)<=radius+.006)return mode>0;
+  }
+  return false;
+}
+let pickCount=0;
+async function pickObject(e){
+  const uv=uvOf(e.clientX,e.clientY),at=[e.clientX,e.clientY],turn=++pickCount;
+  if(wallAt(uv)){selected={type:"wall",at};drawMarks();return true;}
+  if(experiment||!solver)return false;
+  const body=await solver.pickBody(uv).catch(()=>null);
+  if(!body||turn!==pickCount||selected||dragging)return !!body;
+  const {box,unit}=canvasBox(),[x,y]=screenOf(body.at);
+  selected={type:body.key,at:[x+box.left,y+box.top],radius:body.radius*unit};drawMarks();return true;
 }
 function updateMove(e){
   const uv=uvOf(e.clientX,e.clientY),clip=v=>Math.max(.01,Math.min(.99,v));
@@ -1350,10 +1374,13 @@ canvas.addEventListener("dblclick",e=>{
   const i=hit.index;
   config.elements=config.elements.map((x,k)=>k===i?{...x,spin:-(x.spin??1)}:x);dirty=true;drawMarks();
 });
-canvas.addEventListener("contextmenu",e=>{
-  const hit=hitTest(e.clientX,e.clientY,config.tool!=="move");
+canvas.addEventListener("contextmenu",async e=>{
+  // Whatever the tool, a right click (or a long press) opens the settings of the thing under it.
+  const hit=hitTest(e.clientX,e.clientY,config.tool!=="move")??hitTest(e.clientX,e.clientY);
   e.preventDefault();
-  if(hit?.type==="element"){selected={type:"element",index:hit.index};drawMarks();return;}
+  if(hit){selected={type:hit.type,index:hit.index};drawMarks();return;}
+  selected=null;drawMarks();
+  if(await pickObject(e))return;
   // Right click in empty space opens the current tool's settings at the cursor, as in Photoshop.
   if(e.pointerType==="touch"||e.pointerType==="pen")return;
   openToolMenu(config.tool,document.querySelector(`#toolDock [data-tool="${config.tool}"]`),{x:e.clientX,y:e.clientY});
@@ -1375,11 +1402,18 @@ function commitElement(){
 // A selected element hidden by a group of controls makes that group step aside until it is deselected.
 function clearWayForSelection(){
   const item=selected?.type==="element"?config.elements[selected.index]:null;
-  const {box}=canvasBox(),points=item?[screenOf(item.pos),handleOf(item)].map(([x,y])=>[x+box.left,y+box.top]):[];
+  const {box}=canvasBox(),spots=item?[screenOf(item.pos),handleOf(item)]:selected?.type==="sun"?[lightSpot(box)]:[];
+  const points=spots.map(([x,y])=>[x+box.left,y+box.top]);
   for(const group of document.querySelectorAll(".pb-stack,.scene-menu,.dock,.brand,.top-actions")){
     const r=points.length?group.getBoundingClientRect():null,pad=16;
     group.classList.toggle("aside",points.some(([x,y])=>x>r.left-pad&&x<r.right+pad&&y>r.top-pad&&y<r.bottom+pad));
   }
+}
+// Lets go of anything that is not a placed element: its controls go back to the settings panel.
+let marksTool="";
+function leaveObject(redraw=true){
+  if(!selected||selected.type==="element")return;
+  selected=null;if(redraw)drawMarks();
 }
 function drawMarks(){
   clearWayForSelection();
@@ -1388,8 +1422,9 @@ function drawMarks(){
   const moving=config.tool==="move";
   if(!moving){
     if(hovered && hovered.type!=="element"){hovered=null;hoverKey="";canvas.style.cursor="";}
-    if(selected && selected.type!=="element")selected=null;
+    if(marksTool!==config.tool)leaveObject(false);
   }
+  marksTool=config.tool;
   const {box,unit}=canvasBox(),brush=brushUnit();
   // Marks are rebuilt on every hover change; a shared clock keeps the spin
   // animation where it was instead of restarting it from zero.
@@ -1422,7 +1457,7 @@ function drawMarks(){
     frame.innerHTML=`<span class="el-label"><img class="model-mini" src="${modelPreview(config.obstacle,48,24)}" alt="">${modelName()}</span><span class="model-handle"></span>`;
     nodes.push(frame);
   }
-  if(moving && lightInUse()){
+  if((moving||selected?.type==="sun") && lightInUse()){
     const sun=document.createElement("div");
     sun.className="sun-mark"+(selected?.type==="sun"?" selected":"")+(hovered?.type==="sun"?" hover":"");
     sun.style.cssText=`left:${(config.sunX??.5)*box.width}px;top:${(config.sunY??.27)*box.height}px`;
@@ -1430,7 +1465,7 @@ function drawMarks(){
     nodes.push(sun);
   }
   marks.replaceChildren(...nodes);
-  syncElementMenu();syncElementSummary();
+  syncElementMenu();syncObjectMenu();syncElementSummary();
 }
 // Context menu of the selected element: size, strength, direction, colour,
 // reverse, duplicate, delete. It follows the element on the canvas.
@@ -1467,11 +1502,48 @@ function syncElementMenu(){
   if(!wasHidden && anchor===menuAnchor)return;
   menuAnchor=anchor;
   const r=Math.max(22,ringOf(item));
-  const w=elementMenu.offsetWidth,h=elementMenu.offsetHeight;
-  let left=box.left+x+r+16;
-  if(left+w>innerWidth-8)left=box.left+x-r-16-w;
-  elementMenu.style.left=Math.round(Math.max(8,left))+"px";
-  elementMenu.style.top=Math.round(Math.max(8,Math.min(innerHeight-h-8,box.top+y-h/2)))+"px";
+  placeBeside(elementMenu,box.left+x,box.top+y,r);
+}
+// To the right of a point of the window, else to its left, else (narrow screens) below or above it.
+function placeBeside(menu,x,y,r){
+  const w=menu.offsetWidth,h=menu.offsetHeight,gap=r+16,right=innerWidth-w-8,bottom=innerHeight-h-8;
+  let left=x+gap,top=y-h/2;
+  if(left>right)left=x-gap-w;
+  if(left<8){left=x-w/2;top=y+gap<=bottom||y-gap-h<8?y+gap:y-gap-h;}
+  menu.style.left=Math.round(Math.max(8,Math.min(right,left)))+"px";
+  menu.style.top=Math.round(Math.max(8,Math.min(bottom,top)))+"px";
+}
+let objectAnchor="";
+const objectMenu=makeObjectMenu({
+  config,modelName,
+  // Like the element's menu, it stays put while a size or an angle changes under it.
+  place(menu,type){
+    const {box}=canvasBox();
+    let x,y,r=14;
+    if(type==="sun"){[x,y]=lightSpot(box);r=20;}
+    else if(type==="model"){const m=modelRect();x=(m.left+m.right)/2;y=(m.top+m.bottom)/2;r=(m.right-m.left)/2;}
+    else{x=selected.at[0]-box.left;y=selected.at[1]-box.top;r=selected.radius??r;}
+    const p=type==="model"?obstaclePlacement(config):null;
+    const anchor=[type,...(p?[p.cx.toFixed(3),config.obstacleY??"sol"]:[Math.round(x),Math.round(y)]),menu.offsetHeight,innerWidth,innerHeight].join(":");
+    if(anchor===objectAnchor)return;
+    objectAnchor=anchor;placeBeside(menu,box.left+x,box.top+y,r);
+  },
+  actions:{
+    centerLight:()=>{refreshColors({sunX:.5,sunY:.27});drawMarks();},
+    centerModel:()=>el("centerModel").click(),
+    moreModels:()=>{leaveObject();lastSection.create="aero";showSettings(true,"create");panel.focus({preventScroll:true});},
+    removeModel:()=>chooseModel("none"),
+    clearWalls:()=>{el("clearWalls").click();leaveObject();},
+    close:()=>leaveObject(),
+    leave:()=>canvas.focus({preventScroll:true})
+  }
+});
+function syncObjectMenu(){
+  const type=selected?.type;
+  const there=type==="sun"?lightInUse():type==="model"?modelActive():type==="wall"?config.wallStrokes.length>0:type&&type!=="element"?!!config[type]:false;
+  if(there&&!dragging?.moved&&!document.body.classList.contains("zen")){objectMenu.show(type);return;}
+  objectMenu.hide();objectAnchor="";
+  if(type&&type!=="element"&&!there)selected=null;
 }
 el("emRadius").oninput=e=>updateElement({radius:Number(e.target.value)});
 el("emStrength").oninput=e=>updateElement({strength:Number(e.target.value)});
@@ -2147,6 +2219,7 @@ document.addEventListener("sillage:section",e=>{
   if(!panel.hidden && openPanel!==which)showSettings(true,which);
 });
 function showSettings(open,which=openPanel??"create"){
+  if(open)leaveObject();
   panel.hidden=!open;openPanel=open?which:null;
   for(const button of panelButtons)button.setAttribute("aria-expanded",String(open && button.dataset.openPanel===which));
   if(!open)return;
@@ -2155,7 +2228,7 @@ function showSettings(open,which=openPanel??"create"){
   for(const tab of document.querySelectorAll(".sections [data-section]"))tab.hidden=tab.dataset.panel!==which;
   document.querySelector(`.sections [data-section="${lastSection[which]}"]`)?.click();
 }
-sceneMenu=makeSceneMenu({config,refreshColors,historyBlocker,openSection:section=>{lastSection.create=section;showSettings(true,"create");panel.focus({preventScroll:true});}});
+sceneMenu=makeSceneMenu({config,refreshColors,historyBlocker,onOpen:()=>leaveObject(),openSection:section=>{lastSection.create=section;showSettings(true,"create");panel.focus({preventScroll:true});}});
 function togglePanel(which){
   showSettings(panel.hidden || openPanel!==which,which);
   // The panel itself takes the focus: Tab enters it, and Space still pauses.

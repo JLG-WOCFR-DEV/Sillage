@@ -859,3 +859,15 @@ button.monitor{white-space:nowrap}
 .scene-add{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .scene-add .chip{width:auto}.scene-add .chip[hidden]{display:none}
 @media(pointer:coarse){.scene-add .chip{min-height:44px}}
+
+/* Menu of the light, the model, a wall or bodies */
+.object-menu{width:268px;--tint:#ffd36b}
+.object-menu select{width:100%}
+.object-menu .form-label{display:block;margin:8px 0 4px;font-size:11.5px}
+.object-menu .range{grid-template-columns:minmax(0,44%) 1fr 44px}
+@media(pointer:coarse){
+  .element-menu .close,.em-actions .chip{width:44px;height:44px}
+  .object-menu select{min-height:44px}
+  .object-menu :is(.range,.switch){min-height:44px}
+  .object-menu input[type=range]{height:44px}
+}

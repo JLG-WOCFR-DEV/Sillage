@@ -1,3 +1,5 @@
+import { readFloats } from "./contracts.js";
+
 export const maxPetals = 4096;
 
 const shaderCode = `
@@ -433,7 +435,7 @@ export async function makePetals(device, format) {
   let lastSolid = null;
   let activeCount = 0;
   let lastShape = -1;
-  let lastSize = -1;
+  let lastSize = -1, lastHeight = 1;
 
   function update(pass, velocityView, curlView, solidView, config, dt, time, reset, canvas, colors, solidActive) {
     if (!config || !config.petalsEnabled) {
@@ -452,7 +454,7 @@ export async function makePetals(device, format) {
       bodyBuffer = device.createBuffer({
         label: "petalsBodies",
         size: maxPetals * 48,
-        usage: GPUBufferUsage.STORAGE
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
       });
       renderGroup = device.createBindGroup({
         layout: renderPipeline.getBindGroupLayout(0),
@@ -494,6 +496,7 @@ export async function makePetals(device, format) {
     }
     device.queue.writeBuffer(paramsBuffer, 0, data);
 
+    lastHeight = canvas.height;
     const visualChanged = shapeMode !== lastShape || sizePx !== lastSize;
     lastShape = shapeMode;
     lastSize = sizePx;
@@ -539,5 +542,12 @@ export async function makePetals(device, format) {
     return activeCount > 0;
   }
 
-  return { update, draw, isActive };
+  // What can be picked on the canvas: [x, y, radius], radius in heights of the domain (never too small to aim at).
+  async function readBodies() {
+    if (!isActive() || !bodyBuffer) return null;
+    const height = lastHeight, count = activeCount, raw = await readFloats(device, bodyBuffer, count * 48);
+    return Array.from({ length: count }, (_, i) => [raw[i * 12], raw[i * 12 + 1], Math.max(.018, raw[i * 12 + 8] / height)]);
+  }
+
+  return { update, draw, isActive, readBodies };
 }

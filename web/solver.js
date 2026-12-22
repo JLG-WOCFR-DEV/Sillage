@@ -1207,6 +1207,15 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     // Starts a fresh measuring window, so one scene's samples never mix with the previous one's.
     clearGpuStats: () => { rawGpuRing.length = 0; gpuTiming.droppedQueries = 0; },
     readRibbons: () => ribbons.readNodes(),
+    // The body under a point of the domain: {key (its switch in the settings), at, radius}, or null.
+    async pickBody([x, y]) {
+      const found = await Promise.all(Object.entries({ petalsEnabled: petals, rigidsEnabled: rigids, ribbonsEnabled: ribbons }).map(async ([key, engine]) => {
+        const bodies = await engine.readBodies() ?? [];
+        // reach: 0 at the centre of a body, 1 at its edge.
+        return bodies.map(([bx, by, radius]) => ({ key, at: [bx, by], radius, reach: Math.hypot((bx - x) * 1.6, by - y) / radius }));
+      }));
+      return found.flat().reduce((best, item) => item.reach <= (best?.reach ?? 1) ? item : best, null);
+    },
     readMpm: () => mpm.readParticles(),
     readGround,
     getGpuStats: () => ({

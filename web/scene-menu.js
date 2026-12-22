@@ -1,6 +1,7 @@
 // "Cette scène": the settings that matter for what is on screen, next to the image.
 // It borrows the groups of the settings panel while it is open (no second copy to keep in step),
 // says which settings have no effect here with a way out, and lists the matters that can be added.
+import { makeBorrower } from "./borrow.js";
 import { showsGlow, showsFluid } from "./solver.js";
 
 const el=id=>document.getElementById(id);
@@ -15,9 +16,8 @@ const matters=[
 ];
 const viewGroups={4:"smokeGroup",5:"filmGroup",6:"cosineGroup",12:"schlierenGroup",13:"licGroup",14:"causticsGroup",15:"ferroGroup",16:"combustionGroup"};
 
-export function makeSceneMenu({config,refreshColors,historyBlocker,openSection}){
-  const menu=el("sceneSettings"),borrowed=el("sceneGroups");
-  const homes=new Map();
+export function makeSceneMenu({config,refreshColors,historyBlocker,openSection,onOpen}){
+  const menu=el("sceneSettings"),borrower=makeBorrower(el("sceneGroups"),"« Cette scène »");
   const isOpen=()=>menu.matches(":popover-open");
 
   const groupOf=id=>el(id).closest("fieldset");
@@ -30,15 +30,6 @@ export function makeSceneMenu({config,refreshColors,historyBlocker,openSection})
     if(config.particles>0)groups.push(groupOf("tracerRanges"));
     // The fluid alone: its movement is what there is to set.
     return groups.length?groups:[groupOf("motionRanges")];
-  }
-  function borrow(group){
-    if(homes.has(group))return;
-    const home=document.createComment("prêté à « Cette scène »");
-    group.before(home);homes.set(group,home);borrowed.append(group);
-  }
-  function giveBack(){
-    for(const [group,home] of homes)home.replaceWith(group);
-    homes.clear();
   }
   // What has no effect on this scene, and the button that changes that.
   function blocked(){
@@ -53,7 +44,7 @@ export function makeSceneMenu({config,refreshColors,historyBlocker,openSection})
   }
   function sync(){
     // A group stays while the menu is open, even turned off, so its switch does not run away.
-    for(const group of wantedGroups())borrow(group);
+    for(const group of wantedGroups())borrower.take(group);
     const notes=blocked();
     el("sceneBlocked").hidden=!notes.length;
     el("sceneBlockedList").replaceChildren(...notes.map(([text,label,act])=>{
@@ -61,7 +52,7 @@ export function makeSceneMenu({config,refreshColors,historyBlocker,openSection})
       if(act){const button=document.createElement("button");button.type="button";button.textContent=label;button.onclick=()=>{act();sync();menu.focus();};row.append(button);}
       return row;
     }));
-    for(const chip of el("sceneAdd").children)chip.hidden=!!config[chip.dataset.matter]||homes.has(groupOf(chip.dataset.matter));
+    for(const chip of el("sceneAdd").children)chip.hidden=!!config[chip.dataset.matter]||borrower.has(groupOf(chip.dataset.matter));
   }
   for(const [key,,name] of matters){
     const chip=document.createElement("button");
@@ -73,11 +64,11 @@ export function makeSceneMenu({config,refreshColors,historyBlocker,openSection})
     el("sceneAdd").append(chip);
   }
   el("sceneAll").onclick=()=>{
-    const first=homes.keys().next().value,section=homes.get(first)?.parentElement.closest("section").id??"color";
+    const section=borrower.homeOf(borrower.first())?.closest("section").id??"color";
     menu.hidePopover();openSection(section);
   };
   // Filled before it opens, so that it is placed at its real size.
-  menu.addEventListener("beforetoggle",e=>{if(e.newState==="open")sync();});
-  menu.addEventListener("toggle",e=>{if(e.newState==="closed")giveBack();});
+  menu.addEventListener("beforetoggle",e=>{if(e.newState==="open"){onOpen();sync();}});
+  menu.addEventListener("toggle",e=>{if(e.newState==="closed")borrower.giveBack();});
   return {refresh(){if(isOpen())sync();}};
 }

@@ -21,6 +21,18 @@ export async function withErrorScope(device, filter, fn) {
   return { value, error: thrown ?? scopeError, thrown, scopeError };
 }
 
+/** Copies the first bytes of a GPU buffer (COPY_SRC) back to the page, without blocking it. */
+export async function readFloats(device, buffer, bytes) {
+  const copy = device.createBuffer({ label: "relecture", size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const encoder = device.createCommandEncoder();
+  encoder.copyBufferToBuffer(buffer, 0, copy, 0, bytes);
+  device.queue.submit([encoder.finish()]);
+  await copy.mapAsync(GPUMapMode.READ);
+  const values = new Float32Array(copy.getMappedRange().slice(0));
+  copy.destroy();
+  return values;
+}
+
 /**
  * A device whose create* calls each run inside their own validation scope, opened and closed in the same
  * instant. Several modules can then build at once while images are being drawn: an error always lands on the
