@@ -2,7 +2,7 @@ import {makeTracers} from "./particles.js";
 import {makeSwarm} from "./swarm.js";
 import {makeObstacles, obstaclePlacement} from "./obstacles.js";
 import {makePressureSolver} from "./pressure.js";
-import {makeStrokeList, maxStrokes} from "./strokes.js";
+import {makeStrokeList, makeFlowClock, maxStrokes} from "./strokes.js";
 import {makeReactionDiffusion} from "./reaction-diffusion.js";
 import {makePhysarum} from "./physarum.js";
 import {makeMpm} from "./mpm.js";
@@ -86,6 +86,13 @@ const renderTargets = {display:"rgba16float", finishFrame:null, finishFrameHDR:"
 // Renderings of the "display" shader that fit in a pipeline of their own (see fixedMode in fluid.wgsl):
 // no overlay, no 2.5D volume.
 const showsOverlay = config => !!(config.vectors || config.overlayCurl || config.overlayHeat || config.overlayPressure || config.overlayStreams || config.overlayEddies || config.overlayError);
+const isSchlierenMono = config => config.mode===12 && ((config.palette ?? "scene")==="scene" || config.palette==="graphite");
+// Views that read as paper or as a chart keep neither halo nor rays, unless an engine draws over them.
+export const showsGlow = config => (![3,7,8,9,10].includes(config.mode) && !isSchlierenMono(config)) || !!config.swarm || !!config.rdEnabled || !!config.physarum || !!config.mpmEnabled || !!config.petalsEnabled || !!config.pourEnabled || !!config.rigidsEnabled || !!config.ribbonsEnabled || !!config.wavesEnabled || !!config.lightningEnabled;
+// The swarm, the pour and the waves replace the picture of the fluid, unless something needs it.
+export const showsFluid = config => (!config.swarm && !config.pourEnabled && !config.wavesEnabled) || showsOverlay(config)
+  || !!config.tunnel || (config.obstacle ?? "none") !== "none" || !!config.wallStrokes?.length
+  || !!(config.rdEnabled || config.physarum || config.mpmEnabled || config.rigidsEnabled || config.ribbonsEnabled || config.lightningEnabled);
 const plainRendering = config => !showsOverlay(config) && !config.overlayWalls && !config.volume25d;
 
 // config: the scene about to be shown; what it needs compiles first. onEngine(name, state): an optional engine changed state.
@@ -207,6 +214,9 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   const resources = {
     settings:{buffer:device.createBuffer({size:640, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})},
     strokes:{buffer:device.createBuffer({label:"gestes et éléments",size:maxStrokes*64, usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST})},
+    // The same two for the velocity, whose steps are not those of the image (see makeFlowClock).
+    flowSettings:{buffer:device.createBuffer({size:640, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST})},
+    flowStrokes:{buffer:device.createBuffer({label:"gestes pour la vitesse",size:maxStrokes*64, usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST})},
     sampler:device.createSampler({minFilter:"linear",magFilter:"linear"})
   };
   const textures = {};
@@ -219,7 +229,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   allocate("empty",[1,1]);
   const groups = new Map();
   function bindings(kernel, fields) {
-    const ids = ["settings",fields.v,fields.d,fields.a,fields.p,fields.out,"sampler","solid","strokes",fields.x ?? "empty"];
+    const ids = [fields.flow?"flowSettings":"settings",fields.v,fields.d,fields.a,fields.p,fields.out,"sampler","solid",fields.flow?"flowStrokes":"strokes",fields.x ?? "empty"];
     const key = kernel + "/" + slots[kernel].map(i=>ids[i]).join("/");
     if (!groups.has(key)) {
       groups.set(key,device.createBindGroup({layout:pipelines[kernel].getBindGroupLayout(0),
@@ -228,7 +238,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     return groups.get(key);
   }
   const uniform = new Float32Array(160);
-  const strokeList = makeStrokeList();
+  const strokeList = makeStrokeList(), flowStrokes = makeStrokeList(), flowUniform = new Float32Array(160);
+  const flowClock = makeFlowClock();
   // Transported colour (c0/c1), an optional photo and the camera flow live beside the ink.
   let colourIdx = 0, colourReady = false, photoPending = false, photoSource = null;
   let cameraFrame = null, cameraIdx = 0, cameraFresh = false;
@@ -340,7 +351,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     const encoder=device.createCommandEncoder();
     for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:entry.textures[field]},{texture:textures[name]},[textures[name].width,textures[name].height]);
     device.queue.submit([encoder.finish()]);
-    time=entry.time;diffusionClock=entry.diffusionClock;fluidStill=false;
+    time=entry.time;diffusionClock=entry.diffusionClock;fluidStill=false;flowClock.reset();
     pressureSolver.invalidateCache();
     historyPool.push(entry);
     return entry.meta;
@@ -374,7 +385,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     const encoder=device.createCommandEncoder();
     for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:bookmarkEntry.textures[field]},{texture:textures[name]},[textures[name].width,textures[name].height]);
     device.queue.submit([encoder.finish()]);
-    time=bookmarkEntry.time;diffusionClock=bookmarkEntry.diffusionClock;fluidStill=false;
+    time=bookmarkEntry.time;diffusionClock=bookmarkEntry.diffusionClock;fluidStill=false;flowClock.reset();
     pressureSolver.invalidateCache();
     return bookmarkEntry.meta;
   }
@@ -386,8 +397,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     const quality=config.quality ?? defaultQuality;
     const nextProfile=qualityProfiles[quality];
     const optical=opticsQuality[quality];
-    const schlierenMono=config.mode===12 && ((config.palette ?? "scene")==="scene" || config.palette==="graphite");
-    const artistic=(![3,7,8,9,10].includes(config.mode) && !schlierenMono) || !!config.swarm || !!config.rdEnabled || !!config.physarum || !!config.mpmEnabled || !!config.petalsEnabled || !!config.pourEnabled || !!config.rigidsEnabled || !!config.ribbonsEnabled || !!config.wavesEnabled || !!config.lightningEnabled;
+    const schlierenMono=isSchlierenMono(config);
+    const artistic=showsGlow(config);
     configureOutput(!!config.hdr);
     const colourActive=config.mode===10 || config.mode===11;
     const bloom=artistic && config.bloomEnabled!==false ? config.bloom??1 : 0;
@@ -448,7 +459,6 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     pressureSolver.prepareFrame(grid, tunnel, inflow, retention, solverMode, solidChanged);
 
     time = reset ? 0 : time + dt;
-    projectedDt = dt > 0 && config.initial !== 6 && config.projection !== false ? dt : 0;
     uniform.set([dt,time,config.curl,config.radius/100,...config.brush,config.scene,config.mode,+config.auto,+config.drawing]);
     uniform.set(config.brushStart ?? config.brush.slice(0,2),12);
     uniform[14]=(config.phase ?? 0)/360;
@@ -547,6 +557,20 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       && config.mode !== 16 && (config.wallPhysics ?? 0) !== 3
       && !physarum.isActive() && !pour.isActive() && !rigids.isActive() && !lightning.isActive();
     fluidStill = leftAlone && (fluidStill || !!reset);
+    // The velocity takes its own steps, near 1/60 s: none on some images of a fast display, two on a slow one.
+    const movesFluid = dt > 0 && config.initial !== 6 && !fluidStill;
+    if (reset || fluidStill) flowClock.reset();
+    const flow = movesFluid ? flowClock.advance(config, dt, solidChanged || gridChanged) : null;
+    if (flow) {
+      flowUniform.set(uniform); flowUniform[0] = flow.dt;
+      const count = flowStrokes.build(flow.config, time);
+      flowUniform[132] = count;
+      device.queue.writeBuffer(resources.flowSettings.buffer, 0, flowUniform);
+      device.queue.writeBuffer(resources.flowStrokes.buffer, 0, flowStrokes.data, 0, Math.max(1, count) * 16);
+    }
+    // The aerodynamic loads divide the pressure by the step that produced it.
+    if (dt <= 0) projectedDt = 0;
+    else if (flow) projectedDt = config.projection !== false ? flow.dt : 0;
     const encoder=device.createCommandEncoder();
     const recordTs = hasTimestamps && !readPending && dt > 0 && render;
     if (hasTimestamps && readPending && dt > 0 && render) gpuTiming.droppedQueries++;
@@ -603,12 +627,12 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       run("cameraFlow",{a:"cam"+cameraIdx,d:"cam"+(1-cameraIdx),out:"camFlow"},camSize);
     }
     const cellLab=config.initial===6;
-    if (dt>0 && !cellLab && !fluidStill) {
+    const advanceVelocity = () => {
       const next = currentVelocity === "v0" ? "v1" : "v0";
       if (schemeId === 2) {
-        run("predictVelocity", {v: currentVelocity, out: "v2"});
+        run("predictVelocity",{flow:true,v: currentVelocity, out: "v2"});
       }
-      run("advectVelocity",{v:currentVelocity,d:"d"+ink,a:"v2",p:flowField,out:next});
+      run("advectVelocity",{flow:true,v:currentVelocity,d:"d"+ink,a:"v2",p:flowField,out:next});
       let velAfterAdv = next;
       // Physical kinematic viscosity (implicit Jacobi with no-slip obstacle walls)
       if (viscosity > 0) {
@@ -618,16 +642,16 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
         let dst = "v2";
         for (let vi = 0; vi < visIters; vi++) {
           dst = vi % 2 === 0 ? "v2" : "v3";
-          run("diffuseVelocity", {v: velAfterAdv, a: guess, out: dst});
+          run("diffuseVelocity",{flow:true,v: velAfterAdv, a: guess, out: dst});
           guess = dst;
         }
         velAfterAdv = dst;
       }
-      run("curlField",{v:velAfterAdv,out:"curl"});
-      run("confine",{v:velAfterAdv,a:"curl",out:currentVelocity});
+      run("curlField",{flow:true,v:velAfterAdv,out:"curl"});
+      run("confine",{flow:true,v:velAfterAdv,a:"curl",out:currentVelocity});
       if (config.mode === 16 && combReady) {
         const nextVel = currentVelocity === "v0" ? "v1" : "v0";
-        run("combustBuoyancy", {v: currentVelocity, d: "comb" + combIdx, out: nextVel});
+        run("combustBuoyancy",{flow:true,v: currentVelocity, d: "comb" + combIdx, out: nextVel});
         currentVelocity = nextVel;
       }
       if (physarum.isActive() && (config.physarumAgentToFluid ?? 0) > 0) {
@@ -638,7 +662,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
             groups.clear();
           }
           const nextVel = currentVelocity === "v0" ? "v1" : "v0";
-          run("applyExternalForce", {v: currentVelocity, x: "physarumForce", out: nextVel});
+          run("applyExternalForce",{flow:true,v: currentVelocity, x: "physarumForce", out: nextVel});
           currentVelocity = nextVel;
         }
       }
@@ -650,7 +674,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
             groups.clear();
           }
           const nextVel = currentVelocity === "v0" ? "v1" : "v0";
-          run("applyExternalForce", {v: currentVelocity, x: "pourForce", out: nextVel});
+          run("applyExternalForce",{flow:true,v: currentVelocity, x: "pourForce", out: nextVel});
           currentVelocity = nextVel;
         }
       }
@@ -662,7 +686,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
             groups.clear();
           }
           const nextVel = currentVelocity === "v0" ? "v1" : "v0";
-          run("applyExternalForce", {v: currentVelocity, x: "rigidsForce", out: nextVel});
+          run("applyExternalForce",{flow:true,v: currentVelocity, x: "rigidsForce", out: nextVel});
           currentVelocity = nextVel;
         }
       }
@@ -674,20 +698,12 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
             groups.clear();
           }
           const nextVel = currentVelocity === "v0" ? "v1" : "v0";
-          run("applyExternalForce", {v: currentVelocity, x: "lightningForce", out: nextVel});
+          run("applyExternalForce",{flow:true,v: currentVelocity, x: "lightningForce", out: nextVel});
           currentVelocity = nextVel;
         }
       }
-    }
-    compute.end();
-
-    // Pass 2: Pressure Poisson solve & MAC velocity projection
-    const runProjection = dt > 0 && !cellLab && !fluidStill && config.projection !== false;
-    compute = encoder.beginComputePass(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 2, endOfPassWriteIndex: 3 } } : undefined);
-    if (reset || gridChanged) {
-      pressureSolver.resetPressure(compute);
-    }
-    if (runProjection) {
+    };
+    const project = first => {
       const next = currentVelocity === "v0" ? "v1" : "v0";
       const iterations = config.iterations || profile.pressure;
       pressureSolver.solveAndProject(
@@ -701,12 +717,24 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
           iterations,
           mgCycles: config.mgCycles,
           retention,
-          clearPressure: reset || gridChanged,
-          solidChanged
+          clearPressure: first && (reset || gridChanged),
+          solidChanged: first && solidChanged
         }
       );
       currentVelocity = next;
+    };
+    const runProjection = !!flow && config.projection !== false;
+    // Steps before the last run here; the last one keeps its own timed pressure pass.
+    for (let i = 1; i < (flow?.steps ?? 0); i++) { advanceVelocity(); if (runProjection) project(i === 1); }
+    if (flow) advanceVelocity();
+    compute.end();
+
+    // Pass 2: Pressure Poisson solve & MAC velocity projection
+    compute = encoder.beginComputePass(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 2, endOfPassWriteIndex: 3 } } : undefined);
+    if (reset || gridChanged) {
+      pressureSolver.resetPressure(compute);
     }
+    if (runProjection) project(flow.steps === 1);
     compute.end();
 
     // Pass 3: Dye advection/diffusion, solid containment & Lagrangian tracers

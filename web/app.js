@@ -12,6 +12,7 @@ import { exportSeamlessLoop } from "./loop-export.js";
 import { exportSubstepPlan, computeCropRect, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
 import { makeGallery } from "./gallery.js";
 import { makeTimeline } from "./timeline.js";
+import { makeSceneMenu } from "./scene-menu.js";
 import { cloneElements, buildProjectPayload, validateProjectData, saveRecoverySnapshot, loadRecoverySnapshot } from "./project-io.js";
 
 const el = id => document.getElementById(id);
@@ -37,7 +38,7 @@ const outputChannel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("
 let outputSubscribers=0, lastOutputSync=0;
 let appearance=null, baseValues={};
 // The partition (timeline.js), made once the page is wired.
-let timeline=null;
+let timeline=null,sceneMenu=null;
 const aeroState={cx:null,cz:null,st:null,last:0,samples:[]};
 function queueMarks(){
   if(marksQueued)return;
@@ -244,7 +245,7 @@ let pendingShareImage = false;
 probeHardwareVideo().then(info => bridge.setMediaCapabilities({ hardwareVideo: info, systemAudio: audio.systemAudioAvailable() }));
 let pendingCopyImage = false;
 el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
-const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();broadcastOutputState?.();syncEngineNotice();syncLabWarn();if(solver){renderAero();syncStepBack();}},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
+const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();broadcastOutputState?.();syncEngineNotice();syncLabWarn();sceneMenu?.refresh();if(solver){renderAero();syncStepBack();}},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
 
 // Floating tool dock: tools, symmetry, brush size, ink colour, undo. Tool
 // buttons share [data-tool] with the panel, so settings.js highlights both.
@@ -2154,6 +2155,7 @@ function showSettings(open,which=openPanel??"create"){
   for(const tab of document.querySelectorAll(".sections [data-section]"))tab.hidden=tab.dataset.panel!==which;
   document.querySelector(`.sections [data-section="${lastSection[which]}"]`)?.click();
 }
+sceneMenu=makeSceneMenu({config,refreshColors,historyBlocker,openSection:section=>{lastSection.create=section;showSettings(true,"create");panel.focus({preventScroll:true});}});
 function togglePanel(which){
   showSettings(panel.hidden || openPanel!==which,which);
   // The panel itself takes the focus: Tab enters it, and Space still pauses.

@@ -95,10 +95,10 @@ export function makeStrokeList() {
     if (config.drawing) {
       const end = config.brush.slice(0, 2);
       gestures.push({ start: config.brushStart ?? end, end, force: config.brush.slice(2, 4),
-        pressure: config.pressure ?? 1, tilt: config.tilt ?? [0, 0], hue: 0, eraser: !!config.eraser, barrel: !!config.barrel });
+        pressure: config.pressure ?? 1, tilt: config.tilt ?? [0, 0], hue: 0, share: 1, eraser: !!config.eraser, barrel: !!config.barrel });
     }
     (config.contacts ?? []).forEach((c, i) => gestures.push({ start: c.start, end: c.end, force: c.force,
-      pressure: c.pressure ?? 1, tilt: c.tilt ?? [0, 0], hue: c.hue ?? (i + 1) * 2.1, eraser: !!c.eraser, barrel: !!c.barrel }));
+      pressure: c.pressure ?? 1, tilt: c.tilt ?? [0, 0], hue: c.hue ?? (i + 1) * 2.1, share: c.share ?? 1, eraser: !!c.eraser, barrel: !!c.barrel }));
 
     const comb = config.tool === "comb";
     const tines = comb ? Math.max(2, Math.round(config.combTines ?? 7)) : 1;
@@ -112,11 +112,11 @@ export function makeStrokeList() {
       const load = (.45 + .75 * pressure) * (comb ? .3 : 1);
       const hue = g.hue + g.tilt[0] * .035;
       // The pen's barrel button turns the wake the other way.
-      const swirl = (1 - .7 * tiltAmount) * (g.barrel ? -1 : 1);
+      const swirl = (1 - .7 * tiltAmount) * (g.barrel ? -1 : 1) * g.share;
       if (g.eraser) {
         // Windows Ink eraser: wide, no impulse, no ink; lifts pigment and calms the flow.
         if (!reserveGroup()) continue;
-        for (const t of transforms) push(mapPoint(g.start, t), mapPoint(g.end, t), [0, 0, 0, 1.6 * (.6 + .6 * pressure)], [5, 0, 0, 1], [1, 1, 1]);
+        for (const t of transforms) push(mapPoint(g.start, t), mapPoint(g.end, t), [0, 0, 0, 1.6 * (.6 + .6 * pressure)], [5, 0, 0, g.share], [1, 1, 1]);
         continue;
       }
       let dx = (g.end[0] - g.start[0]) * ASPECT, dy = g.end[1] - g.start[1];
@@ -141,4 +141,37 @@ export function makeStrokeList() {
     return count;
   }
   return { data, build, stats: () => ({ requested: lastRequested, emitted: lastEmitted, droppedGroups: lastDroppedGroups, capacity: maxStrokes }) };
+}
+
+// Every velocity step loses a little energy (semi-Lagrangian filtering, then projection), so one step per
+// image made a 165 Hz screen up to 40 % calmer than a 60 Hz one. The velocity keeps steps near 1/60 s whatever
+// the display: it skips images on a fast one and takes two or three steps on a slow one, or at double speed.
+// Gestures of skipped images are joined, with the same total push. Ink and grains still move on every image.
+const flowStep = 1 / 60, maxSkipped = 3, maxFlowSteps = 3;
+export function makeFlowClock() {
+  let owed = 0, skipped = 0, gestures = [];
+  const near = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) < 1e-6;
+  function collect(start, end, force, dt, rest) {
+    const push = [force[0] * dt, force[1] * dt];
+    const known = gestures.find(g => near(g.end, start) && g.eraser === rest.eraser && g.barrel === rest.barrel);
+    if (!known) { gestures.push({ start: [...start], end: [...end], force: push, share: dt, ...rest }); return; }
+    Object.assign(known, rest, { end: [...end], force: [known.force[0] + push[0], known.force[1] + push[1]], share: known.share + dt });
+  }
+  return {
+    reset() { owed = 0; skipped = 0; gestures = []; },
+    // The step due on this image, {dt, steps, config}, or null when the velocity waits for a later one.
+    advance(config, dt, now = false) {
+      if (config.drawing) collect(config.brushStart ?? config.brush.slice(0, 2), config.brush.slice(0, 2), config.brush.slice(2, 4), dt,
+        { pressure: config.pressure, tilt: config.tilt, eraser: !!config.eraser, barrel: !!config.barrel });
+      for (const c of config.contacts ?? []) collect(c.start, c.end, c.force, dt,
+        { pressure: c.pressure, tilt: c.tilt, eraser: !!c.eraser, barrel: !!c.barrel });
+      owed += dt;
+      if (!now && skipped < maxSkipped && owed + dt / 2 < flowStep - 1e-6) { skipped++; return null; }
+      const steps = Math.max(1, Math.min(maxFlowSteps, Math.round(owed / flowStep)));
+      const contacts = gestures.map(g => ({ ...g, force: g.force.map(v => v / owed), share: Math.min(1, g.share / owed) }));
+      const due = { dt: owed / steps, steps, config: { ...config, drawing: false, contacts } };
+      owed = 0; skipped = 0; gestures = [];
+      return due;
+    }
+  };
 }

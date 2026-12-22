@@ -602,6 +602,25 @@ scenarios.clavier = async () => {
   } finally { await page.close(); }
 };
 
+// "Cette scène" borrows groups of the settings panel: they must all go back, in order, or settings get lost.
+scenarios.cette_scene = async () => {
+  const page = await launch();
+  try {
+    await page.open(); await chooseLook(page, "swarm");
+    const order = () => page.ev(`[...document.querySelectorAll("#settings fieldset")].map(f=>f.querySelector("legend")?.textContent).join("|")`);
+    const home = await order();
+    await page.ev(`sceneSettingsButton.click()`); await wait(300);
+    const seen = await page.ev(`({shape:sceneGroups.contains(swarmShape),notes:sceneBlockedList.textContent})`);
+    t.check("cette scène : les réglages de l’essaim sont là, et ce qu’il cache est dit", seen.shape && seen.notes.includes("cachée par l’essaim"), JSON.stringify(seen));
+    await page.ev(`sceneBlockedList.querySelector("button").click();document.querySelector("[data-matter=petalsEnabled]").click()`); await wait(300);
+    const next = await page.ev(`({swarm:__sillage.config.swarm,petals:__sillage.config.petalsEnabled,group:sceneGroups.contains(petalShape)&&!petalsControls.hidden})`);
+    t.check("cette scène : couper l’essaim, ajouter des pétales et les régler", !next.swarm && next.petals && next.group, JSON.stringify(next));
+    await page.key("Escape", { keyCode: 27 }); await wait(300);
+    t.check("cette scène : le panneau retrouve tous ses groupes, dans l’ordre", await order() === home && await page.ev(`!sceneGroups.children.length`));
+    t.check("cette scène : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
 scenarios.variations = async () => {
   const page = await launch();
   try {
@@ -776,6 +795,24 @@ scenarios.cadence = async () => {
     }
     const pour = await measure("lacingneon", 1.5, true);
     t.check("cadence : lacingneon, un appui de 0,1 s garde la luminance", drift(pour) < .015, show(pour));
+    // One velocity step per image used to leave 36 % less energy at 165 Hz than at 60 Hz.
+    for (const look of ["panache", "silk"]) {
+      await choose(page, look); await until(page, "__sillage.solver.isReady(__sillage.config)"); await wait(500);
+      const energy = await page.ev(`(async()=>{
+        const s=__sillage.solver,cfg={...JSON.parse(JSON.stringify(__sillage.config)),quality:"standard"},out=[];
+        for(const hz of [60,30,165]){
+          s.frame(cfg,0,true);
+          for(let i=1;i<=3*hz;i++){
+            const t=i/hz,x=u=>.3+u,held=t>.5&&t<.9001;
+            s.frame(held?{...cfg,drawing:true,brush:[x(t-.5),.5,320,0],brushStart:[x(Math.max(0,t-.5-1/hz)),.5]}:cfg,1/hz,false,{render:false});
+            if(i%8===0)await s.ready();
+          }
+          out.push((await s.inspect({})).meanKE);
+        }
+        return out;
+      })()`);
+      t.check(`cadence : ${look}, le fluide garde la même énergie à 30, 60 et 165 Hz`, energy[0] > 1 && energy.every(e => Math.abs(e / energy[0] - 1) < .12), energy.map(e => e.toFixed(0)).join(" / "));
+    }
     t.check("cadence : aucune erreur", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
   } finally { await page.close(); }
 };

@@ -850,3 +850,12 @@ button.monitor{white-space:nowrap}
   .playback{gap:3px}.pb-group{gap:2px}
 }
 #lookTabs [aria-selected=true] small,#lookTabs [aria-pressed=true] small{color:inherit}
+
+/* "Cette scène": settings groups borrowed from the panel, always unfolded here */
+.brand-row{display:flex;gap:6px}
+#sceneSettings h3{margin:12px 0 6px;font:600 10px var(--mono);letter-spacing:1.2px;text-transform:uppercase;color:var(--muted)}
+#sceneSettings fieldset.folder.closed .folder-body{display:block}
+#sceneSettings .folder-head{pointer-events:none}#sceneSettings .folder-head .icon{display:none}
+.scene-add{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.scene-add .chip{width:auto}.scene-add .chip[hidden]{display:none}
+@media(pointer:coarse){.scene-add .chip{min-height:44px}}
