@@ -1,4 +1,4 @@
-import {experiments, looks, lookCategories, comparisonConfig} from "./experiments.js";
+import {experiments, looks, comparisonConfig} from "./experiments.js";
 import { setupSettings } from "./settings.js";
 import { makeSolver, qualityProfiles } from "./solver.js";
 import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera, recordingOptions, probeHardwareVideo } from "./studio.js";
@@ -9,7 +9,9 @@ import { createBridge } from "./bridge.js";
 import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js";
 import { makeAutoVj } from "./autovj.js";
 import { exportSeamlessLoop } from "./loop-export.js";
-import { exportSubstepPlan, generateVariations, createEmptyTimeline, evaluateTimeline, upsertKeyframe, removeKeyframe, buildLighthouseTimeline, computeCropRect, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
+import { exportSubstepPlan, computeCropRect, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
+import { makeGallery } from "./gallery.js";
+import { makeTimeline } from "./timeline.js";
 import { cloneElements, buildProjectPayload, validateProjectData, saveRecoverySnapshot, loadRecoverySnapshot } from "./project-io.js";
 
 const el = id => document.getElementById(id);
@@ -34,6 +36,8 @@ let editTimer=0;
 const outputChannel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("sillage-output-v1"):null;
 let outputSubscribers=0, lastOutputSync=0;
 let appearance=null, baseValues={};
+// The partition (timeline.js), made once the page is wired.
+let timeline=null;
 const aeroState={cx:null,cz:null,st:null,last:0,samples:[]};
 function queueMarks(){
   if(marksQueued)return;
@@ -441,16 +445,17 @@ function sceneBase(scene){
     :{tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler",...coupledOff};
 }
 function placeScenes(){placePopover(scenes);}
-// The gallery is a manual popover (it stays open while scenes are tried), so
-// Escape is handled here; focus goes back to the button that opened it.
-function closeGallery(){
-  if(!scenes.matches(":popover-open"))return false;
-  const inside=scenes.contains(document.activeElement)||document.activeElement===el("presetButton");
-  scenes.hidePopover();
-  if(inside)el("presetButton").focus();
-  return true;
+// The scene title sits on the bare image: dark ink over a light scene, light ink over a dark one.
+// Two thresholds, so that a scene close to the limit does not blink.
+async function syncGround(){
+  if(document.body.classList.contains("zen"))return;
+  const box=canvas.getBoundingClientRect(),r=el("sceneButton").getBoundingClientRect();
+  if(!box.width || !r.width)return;
+  const lightShare=await solver.readGround({x:(r.left-box.left)/box.width,y:(r.top-box.top)/box.height,w:r.width/box.width,h:r.height/box.height});
+  if(lightShare===null)return;
+  const light=document.body.classList.contains("light-scene");
+  document.body.classList.toggle("light-scene",lightShare>(light?.5:.7));
 }
-el("closeScenes").onclick=()=>closeGallery();
 for(const button of scenes.querySelectorAll("[data-scene]")){
   button.onclick=()=>{
     leaveLook();setExperiment(null);el("looks").value="";el("experiment").value="";
@@ -461,158 +466,11 @@ for(const button of scenes.querySelectorAll("[data-scene]")){
     rememberView();syncHostState();bridge.haptic("selection");restart();forgetEdits();
   };
 }
-const lookCards=[];
-const lookCategoryByKey=new Map();
-const assignedLooks=new Set();
-const resolvedCategories=lookCategories.map(cat=>{
-  const keys=cat.keys.filter(k=>Object.hasOwn(looks,k));
-  for(const k of keys){assignedLooks.add(k);lookCategoryByKey.set(k,cat.id);}
-  return {...cat,keys};
-});
-const extraLooks=Object.keys(looks).filter(k=>!assignedLooks.has(k));
-if(extraLooks.length){
-  const target=resolvedCategories[0];
-  for(const k of extraLooks){target.keys.push(k);lookCategoryByKey.set(k,target.id);}
-}
-// The four base scenes sit in the same filtered grid, as their own category.
-const sceneCount=scenes.querySelectorAll("[data-scene]").length;
-const totalLooks=sceneCount+resolvedCategories.reduce((sum,cat)=>sum+cat.keys.length,0);
-let activeLookCategory="all";
-try{
-  const savedCat=localStorage.getItem("sillage.presetCat.v1");
-  if(["all","scenes","mine","favorites","recents"].includes(savedCat) || resolvedCategories.some(c=>c.id===savedCat))activeLookCategory=savedCat;
-}catch{}
-const lookTabsEl=el("lookTabs"), lookGridEl=el("lookGrid"), lookCountEl=el("lookCount");
-// "Mes créations": the presets saved on this device, first in the gallery.
-const mineSection=document.createElement("section");
-mineSection.className="gallery-cat";mineSection.dataset.cat="mine";
-mineSection.innerHTML=`<div class="gallery-cat-head"><h4>Mes créations</h4><small>0</small></div><div class="gallery-grid"></div>`;
-lookGridEl.prepend(mineSection);
-const catSections=[...lookGridEl.querySelectorAll(".gallery-cat")];
-for(const cat of resolvedCategories){
-  const sec=document.createElement("section");
-  sec.className="gallery-cat";sec.dataset.cat=cat.id;
-  sec.innerHTML=`<div class="gallery-cat-head"><h4>${cat.label}</h4><small>${cat.keys.length}</small></div>`;
-  const grid=document.createElement("div");grid.className="gallery-grid";
-  for(const key of cat.keys){
-    const item=looks[key];
-    const card=document.createElement("button");
-    card.dataset.look=key;card.dataset.cat=cat.id;card.setAttribute("aria-pressed","false");
-    card.innerHTML=`<img src="presets/${key}.webp" alt="" loading="lazy"><span>${item.name}<small>${item.blurb??""}</small></span>`;
-    card.onclick=()=>{el("looks").value=key;el("looks").dispatchEvent(new Event("change"));};
-    grid.append(card);lookCards.push(card);
-  }
-  sec.append(grid);lookGridEl.append(sec);catSections.push(sec);
-}
-// Favourites and recently opened presets, kept on this device.
-const fold=text=>String(text??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
-const readList=key=>{try{const v=JSON.parse(localStorage.getItem(key));return Array.isArray(v)?v:[];}catch{return [];}};
-const writeList=(key,list)=>{try{localStorage.setItem(key,JSON.stringify(list));}catch{}};
-const favorites=new Set(readList("sillage.favorites.v1"));
-let recents=readList("sillage.recents.v1");
-const cardId=card=>card.dataset.look?"look:"+card.dataset.look:"scene:"+card.dataset.scene;
-// Every card gets a wrapper holding a favourite star beside it (a button cannot nest a button).
-const galleryCards=[...lookGridEl.querySelectorAll("[data-look],[data-scene]")];
-for(const card of galleryCards){
-  const wrap=document.createElement("div");wrap.className="gallery-card";
-  card.replaceWith(wrap);wrap.append(card);
-  card.dataset.search=fold(card.textContent);
-  const star=document.createElement("button");
-  star.type="button";star.className="fav";
-  const name=card.querySelector("span")?.firstChild?.textContent?.trim()||card.dataset.name||"";
-  const sync=()=>{const on=favorites.has(cardId(card));star.setAttribute("aria-pressed",String(on));star.title=on?"Retirer des favoris":"Ajouter aux favoris";star.setAttribute("aria-label",(on?"Retirer des favoris : ":"Ajouter aux favoris : ")+name);star.textContent=on?"★":"☆";};
-  star.onclick=e=>{e.stopPropagation();const id=cardId(card);favorites.has(id)?favorites.delete(id):favorites.add(id);writeList("sillage.favorites.v1",[...favorites]);sync();applyLookCategory(activeLookCategory);};
-  sync();wrap.append(star);
-}
-function renderMine(){
-  const list=refreshColors.presets.list();
-  const grid=mineSection.querySelector(".gallery-grid");
-  grid.replaceChildren();
-  list.forEach((preset,index)=>{
-    const wrap=document.createElement("div");wrap.className="gallery-card";
-    const card=document.createElement("button");card.type="button";card.dataset.preset=String(index);
-    const when=preset.saved?new Date(preset.saved).toLocaleDateString("fr-FR",{day:"numeric",month:"short"}):"";
-    card.innerHTML=`<img alt="" ${preset.thumb?"":"class=\"no-thumb\""}><span></span>`;
-    if(preset.thumb)card.querySelector("img").src=preset.thumb;
-    const label=card.querySelector("span");label.textContent=preset.name;
-    const small=document.createElement("small");small.textContent=["Ma création",when].filter(Boolean).join(" · ");label.append(small);
-    card.dataset.search=fold(preset.name+" ma creation mes creations");
-    card.onclick=()=>refreshColors.presets.load(index);
-    const del=document.createElement("button");del.type="button";del.className="fav del";del.textContent="×";
-    del.title="Supprimer ce préréglage";del.setAttribute("aria-label","Supprimer le préréglage : "+preset.name);
-    del.onclick=e=>{e.stopPropagation();if(refreshColors.presets.remove(index))(lookGridEl.querySelector("[data-preset]")??searchInput).focus();};
-    wrap.append(card,del);grid.append(wrap);
-  });
-  mineSection.querySelector(".gallery-cat-head small").textContent=list.length;
-}
-const searchInput=el("lookSearch");
-let searchText="";
-try{searchText=sessionStorage.getItem("sillage.presetSearch.v1")??"";}catch{}
-searchInput.value=searchText;
-const tabDefs=[{id:"all",label:"Toutes",count:totalLooks},{id:"mine",label:"Mes créations"},{id:"favorites",label:"★ Favoris"},{id:"recents",label:"Récents"},{id:"scenes",label:"Scènes",count:sceneCount},...resolvedCategories.map(c=>({id:c.id,label:c.label,count:c.keys.length}))];
-const catTabs=[];
-function applyLookCategory(catId){
-  activeLookCategory=catId;
-  try{localStorage.setItem("sillage.presetCat.v1",catId);}catch{}
-  for(const tab of catTabs)tab.setAttribute("aria-selected",String(tab.dataset.cat===catId));
-  const query=fold(searchText).trim().split(/\s+/).filter(Boolean);
-  const recentSet=new Set(recents);
-  const mixed=catId==="all"||catId==="favorites"||catId==="recents"||query.length>0;
-  let shown=0;
-  for(const sec of catSections){
-    let visibleInSection=0;
-    for(const card of sec.querySelectorAll("[data-look],[data-scene],[data-preset]")){
-      const id=cardId(card);
-      const ok=(catId==="all"||catId==="favorites"||catId==="recents"||sec.dataset.cat===catId)
-        &&(catId!=="favorites"||favorites.has(id))&&(catId!=="recents"||recentSet.has(id))
-        &&query.every(word=>card.dataset.search.includes(word));
-      card.parentElement.hidden=!ok;
-      if(ok)visibleInSection++;
-    }
-    sec.hidden=!visibleInSection;
-    const head=sec.querySelector(".gallery-cat-head");
-    if(head)head.hidden=!mixed;
-    shown+=visibleInSection;
-  }
-  const mineCount=refreshColors.presets.list().length;
-  for(const tab of catTabs)if(["favorites","recents","mine"].includes(tab.dataset.cat)){
-    const n=tab.dataset.cat==="favorites"?favorites.size:tab.dataset.cat==="recents"?recents.length:mineCount;tab.querySelector("small").textContent=n;
-  }
-  const total=totalLooks+mineCount;
-  if(lookCountEl)lookCountEl.textContent=shown===total?`${total}`:`${shown} / ${total}`;
-  const empty=el("lookEmpty");
-  empty.hidden=shown>0;
-  if(!shown)el("lookEmptyText").textContent=catId==="favorites"&&!query.length?"Aucun favori pour l’instant : touchez ☆ sur une vignette.":catId==="recents"&&!query.length?"Aucune scène ouverte récemment.":catId==="mine"&&!query.length?"Aucune création pour l’instant : enregistrez vos réglages sous « Mes préréglages », en bas de la galerie.":"Aucun préréglage ne correspond.";
-}
-for(const t of tabDefs){
-  const tab=document.createElement("button");
-  tab.type="button";tab.role="tab";tab.dataset.cat=t.id;tab.setAttribute("aria-selected",String(t.id===activeLookCategory));
-  tab.innerHTML=`${t.label}<small>${t.count??0}</small>`;
-  tab.onclick=()=>applyLookCategory(t.id);
-  lookTabsEl.append(tab);catTabs.push(tab);
-}
-searchInput.oninput=()=>{searchText=searchInput.value;try{sessionStorage.setItem("sillage.presetSearch.v1",searchText);}catch{}applyLookCategory(activeLookCategory);};
-searchInput.onkeydown=e=>{if(e.key!=="Escape")return;e.preventDefault();e.stopPropagation();if(searchInput.value){searchInput.value="";searchInput.oninput();}else closeGallery();};
-el("lookClearFilter").onclick=()=>{searchInput.value="";searchText="";try{sessionStorage.removeItem("sillage.presetSearch.v1");}catch{}applyLookCategory("all");searchInput.focus();};
-// The gallery reopens where it was left: same filter, same scroll position.
-let galleryScroll=0;
-scenes.addEventListener("scroll",()=>{galleryScroll=scenes.scrollTop;},{passive:true});
-scenes.addEventListener("toggle",e=>{if(e.newState==="open")requestAnimationFrame(()=>{scenes.scrollTop=galleryScroll;});});
-renderMine();
-applyLookCategory(activeLookCategory);
-document.addEventListener("sillage:presets",()=>{renderMine();applyLookCategory(activeLookCategory);});
-let lastRecent=null;
+// The panel itself (grid, search, favourites, variations) lives in gallery.js.
+const gallery=makeGallery({config,refreshColors,commitEdit,onChange:()=>{dirty=true;}});
 function syncGallery(){
-  if(!el("timelineDrawer").hidden)syncTimelineUi();
-  const look=el("looks").value;
-  const activeCat=look?lookCategoryByKey.get(look)||"":(scenes.querySelector('[data-scene][aria-pressed="true"]')?"scenes":"");
-  for(const card of lookCards)card.setAttribute("aria-pressed",String(card.dataset.look===look));
-  for(const tab of catTabs)tab.classList.toggle("has-active",tab.dataset.cat!=="all" && tab.dataset.cat===activeCat);
-  const current=look?"look:"+look:scenes.querySelector('[data-scene][aria-pressed="true"]')?"scene:"+scenes.querySelector('[data-scene][aria-pressed="true"]').dataset.scene:null;
-  if(current&&current!==lastRecent){
-    lastRecent=current;recents=[current,...recents.filter(id=>id!==current)].slice(0,12);writeList("sillage.recents.v1",recents);
-    if(activeLookCategory==="recents"||activeLookCategory==="all")applyLookCategory(activeLookCategory);
-  }
+  timeline?.refresh();
+  gallery.sync();
 }
 // Laboratory: an explicit on/off switch, a list of phenomena and a banner on
 // the canvas while it runs, with a button to leave.
@@ -798,7 +656,7 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
     }
     syncGallery();
     rememberView();restart();forgetEdits();
-    if(!el("variationsPanel").hidden)renderVariations();
+    gallery.refreshVariations();
     if(id==="looks" && item.burst && paused)toggle();
   };
 }
@@ -982,7 +840,7 @@ async function runLoopExport(format){
     const durationSec=Number(exportPrefs.loopDuration)||6;
     const fps=format==="gif"?24:(Number(exportPrefs.videoFps)||30);
     let exportTlClock=0;
-    const exportHasTl=timelineApplies();
+    const exportHasTl=timeline.applies();
     // A cropped or side-by-side loop is composed first; otherwise the canvas is read directly.
     const framed=(exportPrefs.aspect||"full")!=="full"||!!experiment;
     const source=framed?composite(newComposite()):canvas;
@@ -1002,7 +860,7 @@ async function runLoopExport(format){
         const {subN,stepDt}=exportSubstepPlan(dt,1/60);
         for(let s=0;s<subN;s++){
           advanceJets(stepDt);advanceStir(stepDt);advanceWander(stepDt);advanceWaves(stepDt);
-          const frameCfg=exportHasTl?{...config,...evaluateTimeline(timeline,exportTlClock)}:config;
+          const frameCfg=exportHasTl?{...config,...timeline.valuesAt(exportTlClock)}:config;
           offlineStep(frameCfg,stepDt,s===subN-1);
           exportTlClock+=stepDt;
         }
@@ -1042,8 +900,8 @@ el("exportContactSheet").onclick=async()=>{
     const ctx=sheet.getContext("2d");
     ctx.fillStyle="#0b0d12";ctx.fillRect(0,0,sheet.width,sheet.height);
     const stepCount=36; // 0.6 s at 60 Hz between tiles
-    const from=timelineTime,animated=timelineApplies();
-    const sheetConfig=t=>animated?{...config,...evaluateTimeline(timeline,from+t)}:config;
+    const from=timeline.time,animated=timeline.applies();
+    const sheetConfig=t=>animated?{...config,...timeline.valuesAt(from+t)}:config;
     for(let idx=0;idx<4;idx++){
       await offlineReady();
       if(idx>0){
@@ -1513,7 +1371,17 @@ function commitElement(){
   const element=draftElement();placing=null;
   config.elements=[...config.elements,element].slice(-maxElements);dirty=true;
 }
+// A selected element hidden by a group of controls makes that group step aside until it is deselected.
+function clearWayForSelection(){
+  const item=selected?.type==="element"?config.elements[selected.index]:null;
+  const {box}=canvasBox(),points=item?[screenOf(item.pos),handleOf(item)].map(([x,y])=>[x+box.left,y+box.top]):[];
+  for(const group of document.querySelectorAll(".pb-stack,.scene-menu,.dock,.brand,.top-actions")){
+    const r=points.length?group.getBoundingClientRect():null,pad=16;
+    group.classList.toggle("aside",points.some(([x,y])=>x>r.left-pad&&x<r.right+pad&&y>r.top-pad&&y<r.bottom+pad));
+  }
+}
 function drawMarks(){
+  clearWayForSelection();
   editHint=true;
   syncDock();
   const moving=config.tool==="move";
@@ -2286,7 +2154,11 @@ function showSettings(open,which=openPanel??"create"){
   for(const tab of document.querySelectorAll(".sections [data-section]"))tab.hidden=tab.dataset.panel!==which;
   document.querySelector(`.sections [data-section="${lastSection[which]}"]`)?.click();
 }
-function togglePanel(which){showSettings(panel.hidden || openPanel!==which,which);}
+function togglePanel(which){
+  showSettings(panel.hidden || openPanel!==which,which);
+  // The panel itself takes the focus: Tab enters it, and Space still pauses.
+  if(!panel.hidden)panel.focus({preventScroll:true});
+}
 // Effects are a tab of the creative panel: G opens it there, or closes the panel when already on it.
 function toggleEffects(){
   if(!panel.hidden && !el("effects").hidden){showSettings(false);return;}
@@ -2319,7 +2191,9 @@ for(const button of panelButtons)button.onclick=()=>togglePanel(button.dataset.o
 }
 el("closeSettings").onclick=()=>{showSettings(false);el("settingsButton").focus();};
 window.addEventListener("keydown",event=>{
-  if(event.key==="Escape" && !credits.open && !panel.hidden && !document.querySelector(":popover-open") && !selected) el("closeSettings").click();
+  if(event.key!=="Escape" || credits.open || document.querySelector(":popover-open") || selected)return;
+  if(!el("timelineDrawer").hidden && !panel.contains(document.activeElement))el("tlClose").click();
+  else if(!panel.hidden)el("closeSettings").click();
 });
 el("shortcutsButton").onclick=()=>{credits.showModal();el("shortcutsTitle").scrollIntoView({block:"start"});};
 // Zen hides every panel; the transport button also goes full screen, and
@@ -2499,7 +2373,7 @@ window.addEventListener("keydown",e=>{
   if(e.target.matches?.("input[type=checkbox],input[type=radio]") && e.key===" ")return;
   if(e.key==="Escape"){
     // The topmost auto popover closes natively first; the gallery only after it.
-    if(!document.querySelector(":popover-open:not(#scenes)") && closeGallery()){e.preventDefault();return;}
+    if(!document.querySelector(":popover-open:not(#scenes)") && gallery.close()){e.preventDefault();return;}
     cancelSun();
     if(selected){selected=null;drawMarks();}
     if(document.body.classList.contains("zen"))toggleZen();
@@ -2558,8 +2432,7 @@ el("resetEverything").onclick=()=>{
   if(document.body.classList.contains("zen"))toggleZen();
   try{for(const key of [navigationKey,"sillage.export.v1","sillage.cameraHud.v1",glassKey])localStorage.removeItem(key);}catch{}
   Object.assign(exportPrefs,{videoQuality:"high",videoFps:"60",loopDuration:"6",aspect:"full"});syncCropGuide();
-  timeline=createEmptyTimeline(6);timelineTime=0;timelinePlaying=false;timelineOwner=null;solver?.clearBookmark?.();
-  el("tlBookmarkLoad").textContent="↺ Retrouver";syncTimelineUi();
+  timeline.reset();
   hudOn.clear();for(const key of ["vectors","shapes","hud"])hudOn.add(key);showHudChips();
   applyGlass(glassDefault);
   refreshColors.resetDefaults();
@@ -2585,190 +2458,34 @@ el("surprise").onclick=()=>{
   el("looks").value=look;el("looks").dispatchEvent(new Event("change"));
   refreshColors({phase:Math.floor(Math.random()*360),curl:look==="karman"?0:4+Math.floor(Math.random()*12),film:look==="silk"?.85:0});
 };
-// C2 · Directed Variations (A Color, B Light, C Motion) with lockable groups and 1-step Ctrl+Z undo.
-// The three trials start from the same scene: choosing one replaces the previous one, and
-// choosing it again returns to the scene as it was.
-let variationSeed=1,variationBase={},variationActive=null;
-function lockedVariationKeys(){
-  const keys=[];
-  if(el("lockVarColor")?.checked)keys.push("palette","phase","saturation","smokeTint","mpmBifluidTheme");
-  if(el("lockVarLight")?.checked)keys.push("sunX","sunY","exposure","bloom","smokeShadow","smokeDensity");
-  if(el("lockVarMotion")?.checked)keys.push("curl","drag","symmetry","mpmGravity","mpmStiffness");
-  return keys;
-}
-function renderVariations(){
-  const grid=el("variationsGrid");
-  if(!grid)return;
-  const list=generateVariations(config,variationSeed,lockedVariationKeys());
-  variationActive=null;
-  variationBase=Object.fromEntries(list.flatMap(item=>Object.keys(item.patch)).map(key=>[key,config[key]]));
-  grid.replaceChildren(...list.map(item=>{
-    const btn=document.createElement("button");
-    btn.type="button";btn.className="var-card";btn.dataset.variation=item.id;
-    btn.innerHTML=`<strong>${item.label}</strong><small>${item.summary}</small>`;
-    btn.title=item.blurb;btn.setAttribute("aria-pressed","false");
-    btn.disabled=!Object.keys(item.patch).length;
-    btn.onclick=()=>{
-      if(!Object.keys(item.patch).length)return;
-      commitEdit(true);
-      variationActive=variationActive===item.id?null:item.id;
-      refreshColors({...variationBase,...(variationActive?item.patch:{})});commitEdit(true);dirty=true;
-      for(const card of grid.children)card.setAttribute("aria-pressed",String(card.dataset.variation===variationActive));
-    };
-    return btn;
-  }));
-}
-el("variationsToggle").onclick=()=>{
-  const panel=el("variationsPanel");
-  const open=panel.hidden;
-  panel.hidden=!open;
-  el("variationsToggle").setAttribute("aria-expanded",String(open));
-  if(open)renderVariations();
-};
-el("variationsRoll").onclick=()=>{variationSeed=(variationSeed+1)&0x7fffffff;renderVariations();};
-for(const id of ["lockVarColor","lockVarLight","lockVarMotion"])el(id).onchange=renderVariations;
-
-// C3 · Partition temporelle (Timeline 4/6/8 s): keyframes for light, density, and phase, saved in projects.
-let timeline=createEmptyTimeline(6);
-let timelineTime=0;
-let timelinePlaying=false;
-// A partition belongs to the scene it was written on: elsewhere it sleeps, keys kept.
-let timelineOwner=null;
-const compositionKey=()=>config.scene+"/"+(appearance??"");
-function timelineHasKeys(){return timeline.tracks.some(tr=>tr.keys.length>0);}
-function timelineApplies(){return timelineHasKeys()&&timelineOwner===compositionKey();}
-// Stopping, or leaving the keys, keeps the image exactly as it is shown.
-function stopTimeline(){
-  if(!timelinePlaying)return;
-  timelinePlaying=false;
-  if(timelineApplies())refreshColors(evaluateTimeline(timeline,timelineTime));
-}
-function syncBookmarkUi(){
-  const saveBtn=el("tlBookmarkSave"),loadBtn=el("tlBookmarkLoad");
-  if(!saveBtn||!loadBtn)return;
-  const blocker=historyBlocker();
-  saveBtn.disabled=!!blocker || !solver;
-  saveBtn.title=blocker?`Garder l’instant · ${blocker}`:"Mémoriser l’état exact du fluide à cet instant";
-  const has=!blocker && !!solver?.hasBookmark?.();
-  loadBtn.disabled=!has;
-}
-function showTimelineTime(){
-  const dur=timeline.duration,seconds=v=>v.toFixed(2).replace(".",",");
-  el("tlScrub").value=timelineTime.toFixed(2);paintRange(el("tlScrub"));
-  el("tlTime").textContent=`${seconds(timelineTime)} / ${seconds(dur)} s`;
-  el("tlTracks").style.setProperty("--head",(timelineTime/dur*100).toFixed(2)+"%");
-}
-function seekTimeline(t){
-  timelineTime=Math.max(0,Math.min(timeline.duration,t));
-  if(timelineApplies()){refreshColors(evaluateTimeline(timeline,timelineTime));dirty=true;}
-  showTimelineTime();
-}
-function syncTimelineUi(){
-  const dur=timeline.duration;
-  el("tlDuration").value=String(dur);
-  el("tlScrub").max=String(dur);
-  showTimelineTime();
-  const has=timelineHasKeys(),asleep=has&&!timelineApplies();
-  el("tlPlay").textContent=timelinePlaying?"■ Arrêter":"▶ Lire";
-  el("tlPlay").disabled=!timelineApplies();el("tlClear").disabled=!has;
-  el("tlHint").textContent=asleep?"Ces clés appartiennent à une autre scène : elles y restent en veille. « + Clé ici » commence une partition pour celle-ci."
-    :has?"Une clé : cliquer pour y aller, Suppr ou double-clic pour l’effacer."
-    :"Réglez la lumière, la densité ou la phase, puis « + Clé ici ». Avancez dans le temps et recommencez.";
-  el("tlTracks").classList.toggle("asleep",asleep);
-  el("tlPlay").setAttribute("aria-pressed",String(timelinePlaying));
-  syncBookmarkUi();
-  const box=el("tlTracks");
-  const fr=v=>v.toFixed(2).replace(".",",");
-  box.replaceChildren(...timeline.tracks.map(tr=>{
-    const row=document.createElement("div");row.className="tl-track";
-    const lbl=document.createElement("span");lbl.textContent=tr.label;
-    const lane=document.createElement("div");lane.className="tl-lane";
-    lane.onclick=e=>{const r=lane.getBoundingClientRect();seekTimeline((e.clientX-r.left)/r.width*dur);};
-    for(const k of tr.keys){
-      const dot=document.createElement("button");dot.type="button";dot.className="tl-key";
-      dot.style.left=(k.t/dur*100).toFixed(2)+"%";
-      dot.title=`${tr.label} à ${fr(k.t)} s : ${fr(k.v)}`;
-      dot.setAttribute("aria-label",dot.title);
-      const remove=()=>{timeline=removeKeyframe(timeline,tr.key,k.t);if(!timelineHasKeys())timelinePlaying=false;syncTimelineUi();};
-      dot.onclick=e=>{e.stopPropagation();seekTimeline(k.t);};
-      dot.ondblclick=e=>{e.stopPropagation();remove();};
-      dot.onkeydown=e=>{if(e.key!=="Delete"&&e.key!=="Backspace")return;e.preventDefault();e.stopPropagation();remove();el("tlScrub").focus();};
-      lane.append(dot);
-    }
-    row.append(lbl,lane);return row;
-  }));
-}
-el("timelineButton").onclick=()=>{
-  const drawer=el("timelineDrawer");
-  const open=drawer.hidden;
-  drawer.hidden=!open;
-  el("timelineButton").setAttribute("aria-expanded",String(open));
-  if(open)syncTimelineUi();
-};
-el("tlClose").onclick=()=>{el("timelineDrawer").hidden=true;el("timelineButton").setAttribute("aria-expanded","false");};
-el("tlDuration").onchange=()=>{
-  const d=Number(el("tlDuration").value)||6;
-  timeline={duration:d,tracks:timeline.tracks.map(tr=>({...tr,keys:tr.keys.filter(k=>k.t<=d)}))};
-  timelineTime=Math.min(timelineTime,d);
-  if(!timelineHasKeys())timelinePlaying=false;
-  syncTimelineUi();
-};
-el("tlScrub").oninput=()=>{
-  seekTimeline(el("tlScrub").valueAsNumber);
-};
-el("tlPlay").onclick=()=>{
-  if(timelinePlaying)stopTimeline();
-  else if(timelineApplies()){timelinePlaying=true;if(paused)toggle();}
-  syncTimelineUi();
-};
-el("tlAddKey").onclick=()=>{
-  // Keys of another scene are replaced only when this one gets its own first key.
-  if(!timelineApplies()){timeline=createEmptyTimeline(timeline.duration);timelineOwner=compositionKey();}
-  // While it plays, a key holds what is on screen, not the settings underneath.
-  const shown=timelinePlaying?{...config,...evaluateTimeline(timeline,timelineTime)}:config;
-  for(const tr of timeline.tracks){
-    const val=shown[tr.key];
-    if(typeof val==="number" && Number.isFinite(val))timeline=upsertKeyframe(timeline,tr.key,timelineTime,val);
+// C3 · Partition temporelle: see timeline.js. The bookmark keeps the clocks of this file with the fluid.
+timeline=makeTimeline({
+  config,refreshColors,
+  composition:()=>config.scene+"/"+(appearance??""),
+  openLook:key=>{if(appearance!==key){el("looks").value=key;el("looks").dispatchEvent(new Event("change"));}},
+  play:()=>{if(paused)toggle();},
+  onChange:()=>{dirty=true;},
+  bookmark:{
+    blocker:()=>historyBlocker(),
+    ready:()=>!!solver,
+    has:()=>!!solver?.hasBookmark?.(),
+    save:timelineTime=>solver.saveBookmark({simClock,waveClock,timelineTime})?simClock:null,
+    restore:()=>{
+      const meta=solver.restoreBookmark();
+      if(meta){simClock=meta.simClock??simClock;waveClock=meta.waveClock??waveClock;}
+      return meta;
+    },
+    clear:()=>solver?.clearBookmark?.()
   }
-  syncTimelineUi();
-};
-el("tlLighthouse").onclick=()=>{
-  if(appearance!=="panache"){el("looks").value="panache";el("looks").dispatchEvent(new Event("change"));}
-  timeline=buildLighthouseTimeline();timelineOwner=compositionKey();
-  timelineTime=0;
-  timelinePlaying=true;
-  if(paused)toggle();
-  syncTimelineUi();
-};
-el("tlClear").onclick=()=>{timeline=createEmptyTimeline(timeline.duration);timelinePlaying=false;timelineTime=0;syncTimelineUi();};
-el("tlBookmarkSave").onclick=()=>{
-  if(!solver||historyBlocker())return;
-  if(solver.saveBookmark({simClock,waveClock,timelineTime})){
-    el("tlBookmarkLoad").textContent=`↺ ${simClock.toFixed(1).replace(".",",")} s`;
-  }
-  syncBookmarkUi();
-};
-el("tlBookmarkLoad").onclick=()=>{
-  if(!solver||historyBlocker())return;
-  const meta=solver.restoreBookmark();
-  if(meta){
-    simClock=meta.simClock??simClock;waveClock=meta.waveClock??waveClock;
-    if(Number.isFinite(meta.timelineTime))timelineTime=meta.timelineTime;
-    dirty=true;syncTimelineUi();
-  }else{
-    el("tlBookmarkLoad").textContent="↺ Retrouver";
-    syncBookmarkUi();
-  }
-};
+});
 // Projects: the whole composition in one file (scene, look or lab, settings, elements, walls and
 // the imported photo), unlike the share link which only carries settings. The camera stream and
 // permissions are never saved. A file is validated completely before anything on screen changes.
 function projectData(){
   const mine=experiment?.own?{param:experiment.param,valueA:experiment.valueA,valueB:experiment.valueB}:null;
-  const tl=timelineApplies()?timeline:null;
   return buildProjectPayload({
     name:el("sceneTitle").textContent,scene:config.scene,look:appearance||null,lab:el("experiment").value||null,
-    mine,timeline:tl,values:refreshColors.snapshot(),elements:config.elements,walls:config.wallStrokes,photo:projectPhoto
+    mine,timeline:timeline.data(),values:refreshColors.snapshot(),elements:config.elements,walls:config.wallStrokes,photo:projectPhoto
   });
 }
 function validateProject(p){
@@ -2796,9 +2513,7 @@ async function applyProject(p){
     config.wallStrokes=p.walls;config.wallVersion++;
   }
   selected=null;hovered=null;
-  timeline=p.timeline?{duration:p.timeline.duration,tracks:p.timeline.tracks.map(tr=>({...tr,keys:tr.keys.map(k=>({...k}))}))}:createEmptyTimeline(6);
-  timelineTime=0;timelinePlaying=false;timelineOwner=p.timeline?compositionKey():null;
-  if(!el("timelineDrawer").hidden)syncTimelineUi();
+  timeline.load(p.timeline);
   if(bitmap){await keepProjectPhoto(bitmap);solver?.setPhoto(bitmap);bitmap.close();el("clearPhoto").disabled=false;syncLabWarn();}
   else{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;syncLabWarn();}
   restart();drawMarks();rememberView();forgetEdits();
@@ -2998,14 +2713,8 @@ async function tick(now){
             pressure:step.pressure,tilt:step.tilt,eraser:!!step.eraser,barrel:!!step.barrel,tool:step.tool,symmetry:step.symmetry,elements:replayElements??[],...step.modulation};
         }else{replayElements=null;showTake();}
       }
-      let timelinePatch=null;
-      if(timelinePlaying && timelineHasKeys() && !timelineApplies()){timelinePlaying=false;syncTimelineUi();}
-      if(timelinePlaying && timelineApplies() && !take.playing && !reset){
-        timelineTime=(timelineTime+dt)%timeline.duration;
-        timelinePatch=evaluateTimeline(timeline,timelineTime);
-        overrides=overrides?{...overrides,...timelinePatch}:timelinePatch;
-        if(!el("timelineDrawer").hidden)showTimelineTime();
-      }
+      const timelinePatch=timeline.advance(dt,!take.playing && !reset);
+      if(timelinePatch)overrides=overrides?{...overrides,...timelinePatch}:timelinePatch;
       const live=overrides?{...config,...overrides}:config;
       // A take also keeps what the partition was playing, or its replay would lose the light.
       const heard=take.playing?null:audioModulation(config,sound);
@@ -3073,7 +2782,7 @@ async function tick(now){
       }
       syncOrb();
       if(solver.getStrokeStats?.().droppedGroups>0 || syncEngineNotice.lastWarn)syncEngineNotice();
-      if(!el("timelineDrawer").hidden)syncBookmarkUi();
+      timeline.refreshBookmark();
       if(outputSubscribers>0){
         if(config.drawing || config.contacts.length || overrides)broadcastOutputGesture(overrides);
         if(now-lastOutputSync>1000){lastOutputSync=now;broadcastOutputState(false);}
@@ -3114,6 +2823,7 @@ async function tick(now){
       el("perfHistory").textContent=historyMiB?`${historyMiB.toLocaleString("fr-FR",{maximumFractionDigits:0})} Mio`:"aucune";
       if(take.playing||take.recording)showTake();
       syncStepBack();
+      syncGround();
       renderAero();
       if(recording){const t=Math.floor((now-recording.started)/1000);el("recTime").textContent=Math.floor(t/60)+":"+String(t%60).padStart(2,"0");}
       windowStart=now;frames=0;

@@ -574,6 +574,34 @@ scenarios.recuperation = async () => {
   } finally { await page.close(); }
 };
 
+// Keyboard: each drawer takes the focus, Escape closes it and gives the focus back.
+// A source under the transport can still be dragged: the buttons step aside.
+scenarios.clavier = async () => {
+  const page = await launch();
+  try {
+    await page.open(); await chooseLook(page, "smokestage");
+    for (const [opener, panel] of [["timelineButton", "timelineDrawer"], ["settingsButton", "settings"], ["presetButton", "scenes"], ["sceneButton", "scenes"]]) {
+      await page.ev(`${opener}.focus()`); await page.key("Enter", { keyCode: 13 }); await wait(250);
+      if (panel !== "scenes") t.check(`clavier : ${panel} prend le focus`, await page.ev(`${panel}.contains(document.activeElement)`));
+      await page.key("Escape", { keyCode: 27 }); await wait(250);
+      const after = await page.ev(`({shut:!${panel}.checkVisibility(),focus:document.activeElement.id})`);
+      t.check(`clavier : Échap ferme ${panel} et revient à ${opener}`, after.shut && after.focus === opener, JSON.stringify(after));
+    }
+    const at = await page.ev(`(()=>{const r=document.querySelector("canvas").getBoundingClientRect(),p=__sillage.config.elements[0].pos;return [r.left+p[0]*r.width,r.top+p[1]*r.height]})()`);
+    const top = () => page.ev(`!!document.elementFromPoint(${at}).closest(".pb-stack")`);
+    const pos = () => page.ev(`__sillage.config.elements[0].pos.join()`);
+    const covered = await top(), from = await pos();
+    await page.ev(`dockLayers.click();document.querySelector("#layersList .layer-main").click();layersMenu.hidePopover()`); await wait(300);
+    const freed = !await top();
+    await page.mouse("mousePressed", ...at);
+    for (let i = 1; i <= 6; i++) { await page.mouse("mouseMoved", at[0] + i * 20, at[1] - i * 35); await wait(20); }
+    await page.mouse("mouseReleased", at[0] + 120, at[1] - 210); await wait(300);
+    t.check("poignées : une source sous les commandes se déplace", covered && freed && await pos() !== from, JSON.stringify({ covered, freed, from, to: await pos() }));
+    t.check("poignées : les commandes reviennent", await top() && await page.ev(`!document.querySelector(".aside")`));
+    t.check("clavier : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
 scenarios.variations = async () => {
   const page = await launch();
   try {

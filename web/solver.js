@@ -106,16 +106,18 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   device.lost.then(info => { lost = true; if (!released) onError("Périphérique graphique perdu. Rechargez la page. " + info.message); });
   const context = canvas.getContext("webgpu");
   const format = navigator.gpu.getPreferredCanvasFormat();
-  context.configure({device, format, alphaMode:"premultiplied"});
+  // COPY_SRC lets readGround() look at a few output pixels without stalling the page.
+  const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC;
+  context.configure({device, format, usage, alphaMode:"premultiplied"});
   let outputHDR = false;
   // Extended range output: values above 1 reach HDR displays instead of clipping.
   function configureOutput(hdr) {
     if (hdr === outputHDR) return;
     try {
-      context.configure(hdr ? {device, format:"rgba16float", alphaMode:"premultiplied", toneMapping:{mode:"extended"}}
-                            : {device, format, alphaMode:"premultiplied"});
+      context.configure(hdr ? {device, format:"rgba16float", usage, alphaMode:"premultiplied", toneMapping:{mode:"extended"}}
+                            : {device, format, usage, alphaMode:"premultiplied"});
       outputHDR = hdr;
-    } catch { context.configure({device, format, alphaMode:"premultiplied"}); outputHDR = false; }
+    } catch { context.configure({device, format, usage, alphaMode:"premultiplied"}); outputHDR = false; }
   }
   const code = await source ?? await loadShader();
   if (code === null) throw Error("Chargement du solveur impossible.");
@@ -782,7 +784,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     lightning.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
     compute.end();
 
-    let halo="empty",shafts="empty",opticsTimed=false;
+    let halo="empty",shafts="empty",opticsTimed=false,finishGround=null;
     if (render) {
     fitTexture("sceneHDR",[canvas.width,canvas.height]);
     const overlays = showsOverlay(config), display = displayFor(config);
@@ -855,7 +857,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       }
       compute.end();
     }
-    const output=encoder.beginRenderPass({colorAttachments:[{view:context.getCurrentTexture().createView(),
+    const shown=context.getCurrentTexture();
+    const output=encoder.beginRenderPass({colorAttachments:[{view:shown.createView(),
       clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}],
       ...(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 10, endOfPassWriteIndex: 11 } } : {})});
     const finish=outputHDR?"finishFrameHDR":"finishFrame";
@@ -863,12 +866,14 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     output.setBindGroup(0,bindings(finish,{d:"sceneHDR",a:halo,v:shafts,p:"curl"}));
     output.draw(3);
     output.end();
+    if (groundAsk && !groundAsk.taken) finishGround = copyGround(encoder, shown);
     }
     if (recordTs) {
       encoder.resolveQuerySet(querySet, 0, 12, resolveBuf, 0);
       encoder.copyBufferToBuffer(resolveBuf, 0, readBuf, 0, 12 * 8);
     }
     device.queue.submit([encoder.finish()]);
+    finishGround?.();
 
     if (recordTs) {
       readPending = true;
@@ -962,6 +967,39 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     buf.unmap();
     buf.destroy();
     return { w, h, strideHalf: stride / 2, raw };
+  }
+
+  // Share (0 to 1) of the image behind part of the interface where dark ink reads better than light ink,
+  // read from the next frame drawn. A share, not an average: a few highlights must not decide for a dark scene.
+  let groundAsk = null, groundBuf = null;
+  function readGround(area) {
+    if (groundAsk) return Promise.resolve(null);
+    return new Promise(done => { groundAsk = { area, done }; });
+  }
+  function copyGround(encoder, texture) {
+    groundAsk.taken = true;
+    const { area, done } = groundAsk, rows = 4, bytes = texture.format === "rgba16float" ? 8 : 4;
+    const x = Math.max(0, Math.min(texture.width - 1, Math.floor(area.x * texture.width)));
+    const w = Math.max(1, Math.min(texture.width - x, Math.ceil(area.w * texture.width), 1024));
+    const stride = Math.ceil(w * bytes / 256) * 256;
+    groundBuf ??= device.createBuffer({ label: "fond", size: 8192 * rows, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    for (let r = 0; r < rows; r++) {
+      const y = Math.max(0, Math.min(texture.height - 1, Math.floor((area.y + area.h * (r + .5) / rows) * texture.height)));
+      encoder.copyTextureToBuffer({ texture, origin: [x, y] }, { buffer: groundBuf, offset: r * stride, bytesPerRow: stride }, [w, 1]);
+    }
+    return () => groundBuf.mapAsync(GPUMapMode.READ).then(() => {
+      const raw = bytes === 8 ? new Float16Array(groundBuf.getMappedRange()) : new Uint8Array(groundBuf.getMappedRange());
+      const linear = v => { const c = bytes === 8 ? Math.min(1, Math.max(0, v)) : v / 255; return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; };
+      const [red, blue] = texture.format.startsWith("bgra") ? [2, 0] : [0, 2];
+      let sum = 0, n = 0;
+      for (let r = 0; r < rows; r++) for (let i = 0; i < w; i += 6) {
+        const at = r * stride / raw.BYTES_PER_ELEMENT + i * 4;
+        const luminance = .2126 * linear(raw[at + red]) + .7152 * linear(raw[at + 1]) + .0722 * linear(raw[at + blue]);
+        if (luminance > .18) sum++;
+        n++;
+      }
+      groundBuf.unmap(); done(sum / n);
+    }).catch(() => done(null)).finally(() => { groundAsk = null; });
   }
 
   // One-texel readback under the cursor: velocity, pressure, ink and heat.
@@ -1142,6 +1180,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     clearGpuStats: () => { rawGpuRing.length = 0; gpuTiming.droppedQueries = 0; },
     readRibbons: () => ribbons.readNodes(),
     readMpm: () => mpm.readParticles(),
+    readGround,
     getGpuStats: () => ({
       supported: hasTimestamps,
       samples: gpuTiming.samples,

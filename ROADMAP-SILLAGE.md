@@ -26,12 +26,13 @@ Plan proposé le 20 décembre 2026 à partir de `1eb7be0` · WebGPU dans le navi
 | **G3 + E2** · Cyanotype, cadrage & planche | **Fait (cœur + UI)** | Palette & rendu **Cyanotype** sur papier (`mode 10`), contrat `computeCropRect`, guides **Toile / 1:1 / 16:9 / 9:16**, export PNG recadré et **Planche 4 instants (2×2 PNG)** (`web/contracts.js`, `web/app.js`, `web/experiments.js`) | Peigne Ebru éditable |
 | **C4** · Marque-page d’instant | **Partiel (fluide livré)** | `saveBookmark` / `restoreBookmark` / `clearBookmark` GPU hors tampon tournant, allocation paresseuse, honnêteté via `historyBlocker()` et boutons **★ Garder / ↺ Retrouver** dans la Timeline (`web/solver.js`, `web/app.js`, `web/index.html`) | Pilote marque-page MPM 32 Mio & restauration multi-slots |
 | **C5** · Parcours Labo & CSV | **Partiel (v1 livrée)** | 3 parcours guidés (*Pourquoi le panache monte-t-il ?*, *Que change la pression ?*, *Quand deux couches s’inversent-elles ?*) avec prédiction & limite 2D + bouton **CSV** d’export des mesures A/B (`web/contracts.js`, `web/app.js`, `web/index.html`) | Courbe temps réel superposée & étude utilisateurs |
-| **A1 + A2** · Extraction & sentinelles | **Démarré** | Extraction pure [web/project-io.js](web/project-io.js) + sentinelle d’alignement `Settings` (`640 B`) / `Stroke` (`64 B`) WGSL↔JS ([tests/inventory.mjs](tests/inventory.mjs)) | `parameter-schema.js`, `frame-plan.js` et découpage `gallery.js` |
+| **A1 + A2** · Extraction & sentinelles | **Partiel (partition et galerie sorties)** | [web/timeline.js](web/timeline.js), [web/gallery.js](web/gallery.js) (galerie et variations) et [web/project-io.js](web/project-io.js) sortis de `app.js` (3 165 → 2 844 lignes) ; sentinelle d’alignement `Settings` (`640 B`) / `Stroke` (`64 B`) WGSL↔JS ([tests/inventory.mjs](tests/inventory.mjs)) | `parameter-schema.js`, `frame-plan.js` |
+| **G4** · Commandes lisibles | **Partiel (contraste, clavier, exclusion livrés)** | Titre de scène en encre sombre ou claire selon l’image (`readGround`, copie GPU sans blocage), verre assombri derrière les commandes, retour du focus sur Échap, commandes qui s’écartent d’une source sélectionnée, cibles de 44 px au doigt (`web/solver.js`, `web/app.js`, `web/style.css`), scénario `clavier` | Zoom 200 %, stylet, projecteur ; 11 boutons de 39 à 43 px de large à 390 px ; sources hors écran au téléphone (Panache, Fumée aurore, Cyanotype) |
 | **P1** · Collecte GPU brute | **Partiel (instrumentation livrée)** | Tampon circulaire 240 échantillons bruts par passe + `droppedQueries` + `getGpuStats()` avec `p50`/`p95`/`p99`/`max` sans faux 0 ms (`web/solver.js`, `web/contracts.js`) | Campagne multi-machines (mobile, Mac M4, iGPU) |
 | **C1** · Récupération locale IndexedDB | **Partiel (2 générations livrées)** | Sauvegarde automatique IndexedDB (`latest` + `previous`) uniquement sur édition validée + bouton **Récupération locale** dans Exporter (`web/project-io.js`, `web/app.js`, `web/index.html`) | Format projet v2 avec branche parente & reconnexion de médias |
 | **Q1** · Banc numérique local | **Partiel (premier périmètre livré)** | [tests/physics-bench.mjs](tests/physics-bench.mjs) : MAC boîte fermée (`noProj 3,95 → Jacobi 0,84 → Multigrille 0,069`), soufflerie cylindre (`v_n = 0,0000`, `relDiv = 3,89 %`), bifluide 262k/500k sans erreur GPU sur 90 pas et chronométré image par image, transfert par tuiles comparé au transfert direct mot à mot, bornes `i32` Q1a | Étalonnage PhysStudio & angle du sable |
 | **P2** · Optimisations isolées | **Bifluide et drapeau faits** | Bifluide 500k : transfert P2G par tuiles, fluide sauté tant qu’il est exactement au repos → 4,77 → 2,27 ms par image à 1440p Ultra, résultat identique au bit près (`web/mpm.js`, `web/solver.js`). Drapeau : 5,6 → 2,1 ms | Après un geste, le fluide (≈ 0,3 ms) tourne jusqu’à la remise à zéro |
-| **J2–J6** · Restant (matériel / fond) | **À faire** | — | G4 (audit contraste/exclusion), E3 (projecteur longue durée), V1 (recette Mac/mobile/natif) |
+| **J2–J6** · Restant (matériel / fond) | **À faire** | — | E3 (projecteur longue durée), V1 (recette Mac/mobile/natif) |
 
 ### Bilan du 22 décembre 2026
 
@@ -105,16 +106,17 @@ Comparaisons avec `3aa1827`, versions alternées sur la même RTX 4080.
 | Contrats du registre | `tests/inventory.mjs` |
 | Même image à 30, 60 et 120 Hz (7 des 8 vérifications échouent sur `3aa1827`) | `cadence` |
 | Parcours d’en-tête : lumière, variations, instant gardé, partition 6 s, boucle décodée, projet rouvert dans un profil neuf, clé à 2 s modifiée | `parcours` |
+| Clavier : focus dans chaque tiroir, Échap le referme et rend le focus ; une source sous les commandes se déplace | `clavier` |
 | Planche remplie, export en onglet masqué | `export_cadre` |
 | Onglets ouverts par les extensions de la machine refermés : ils masquaient la page testée et figeaient des scénarios | `tests/harness.mjs` |
 
 **Priorités suivantes**
 
-1. **G4, accessibilité & contraste** (`web/style.css`, `web/index.html`, `web/app.js`) — contraste ≥ 4,5:1 des commandes sur scènes claires (*Cyanotype*, *Papier*, *Encre de Chine*), zones d’exclusion transport ↔ poignées de sources (*Panache*), parcours complet au clavier (y compris Partition C3, Variations C2 et Labo C5) avec retour du focus sur Échap.
-2. **A1, découpage de `app.js`** — sortir d’abord la partition (`web/timeline.js`) et la galerie (`web/gallery.js`), couverts par `partition`, `variations` et `parcours` (et enregistrer chaque module dans `serve.mjs`).
-3. **Fluide à pas fixe** (`web/solver.js`) — le solveur avance encore d’un pas par image ; mesurer l’écart à 30/60/120 Hz après un même geste avant de choisir un pas fixe ou une limite de pas.
-4. **Boucle vidéo** (`web/loop-export.js`) — le GIF est décodé et vérifié par `parcours` ; faire de même pour MP4/WebM.
-5. **V1, vrais appareils** — Mac M4 et téléphone (toutes les mesures actuelles viennent d’une seule RTX 4080).
+1. **Fluide à pas fixe** (`web/solver.js`) : le solveur avance encore d’un pas par image. Mesurer l’écart à 30, 60 et 120 Hz après un même geste avant de choisir un pas fixe ou une limite de pas.
+2. **Boucle vidéo** (`web/loop-export.js`) : le GIF est décodé et vérifié par `parcours`. Faire de même pour MP4 et WebM.
+3. **V1, vrais appareils** : Mac M4 et téléphone. Toutes les mesures actuelles viennent d’une seule RTX 4080.
+4. **G4, sources hors écran au téléphone** : le cadre 1,6 est rogné en portrait. Signaler ces sources ou proposer un cadrage, sans toucher au repère physique.
+5. **A1, suite** : `parameter-schema.js` et `frame-plan.js`, seulement quand un réglage ou un moteur nouveau en a besoin.
 
 <a id="jalons"></a>
 ## 1. Jalons et décisions
