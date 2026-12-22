@@ -376,7 +376,7 @@ async function startSyncMode() {
   }
 
   try {
-    solver = await makeSolver(canvas, handleError);
+    solver = await makeSolver(canvas, handleError, { config });
   } catch (err) {
     handleError(err?.message || String(err));
     return;
@@ -397,7 +397,11 @@ async function startSyncMode() {
       }
     }
 
-    if (!paused || dirty || reset) {
+    // The last image stays while the engines of a new scene compile.
+    const ready = solver.isReady(config);
+    if (!ready) solver.prepare(config).catch(err => handleError(err?.message || String(err)));
+
+    if (ready && (!paused || dirty || reset)) {
       const dt = reset
         ? 0
         : paused

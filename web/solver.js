@@ -13,6 +13,7 @@ import {makeRibbons} from "./ribbons.js";
 import {makeWaves} from "./waves.js";
 import {makeLightning} from "./lightning.js";
 import {withErrorScope, computePercentiles} from "./contracts.js";
+import {makeEngineRegistry, inertEngine} from "./engines.js";
 
 const opticsQuality={eco:{width:320,levels:4,samples:24},standard:{width:640,levels:5,samples:48},ultra:{width:960,levels:6,samples:64}};
 export const qualityProfiles = {
@@ -82,17 +83,27 @@ const kernels = {
 };
 const renderTargets = {display:"rgba16float", finishFrame:null, finishFrameHDR:"rgba16float"};
 
-export async function makeSolver(canvas, onError) {
+// Renderings of the "display" shader that fit in a pipeline of their own (see fixedMode in fluid.wgsl):
+// no overlay, no 2.5D volume.
+const showsOverlay = config => !!(config.vectors || config.overlayCurl || config.overlayHeat || config.overlayPressure || config.overlayStreams || config.overlayEddies || config.overlayError);
+const plainRendering = config => !showsOverlay(config) && !config.overlayWalls && !config.volume25d;
+
+// config: the scene about to be shown; what it needs compiles first. onEngine(name, state): an optional engine changed state.
+export async function makeSolver(canvas, onError, { config: opening = null, onEngine = () => {} } = {}) {
   const defaultQuality = (canvas.clientWidth || canvas.width) < 600 ? "eco" : "standard";
   if (!navigator.gpu) throw Error("WebGPU est indisponible. Ouvrez la démo sur localhost ou HTTPS avec un navigateur compatible.");
+  // Loads while the graphics card answers. In a task of its own: Chrome aborts requests made in the same task
+  // as the studio's setup (it fills dozens of pictures from data URLs). Asked once more below if that failed.
+  const loadShader = () => fetch("./fluid.wgsl").then(response => response.ok ? response.text() : null).catch(() => null);
+  const source = new Promise(resolve => setTimeout(resolve)).then(loadShader);
   const adapter = await navigator.gpu.requestAdapter({powerPreference: "high-performance"});
   if (!adapter) throw Error("Aucun adaptateur WebGPU disponible. Vérifiez l’accélération graphique du navigateur.");
   const hasTimestamps = adapter.features.has("timestamp-query");
   const device = await adapter.requestDevice(hasTimestamps ? { requiredFeatures: ["timestamp-query"] } : undefined);
   // A solver released on purpose (the Lab's second view) must not look like a crash.
-  let released = false;
+  let released = false, lost = false;
   device.addEventListener("uncapturederror", event => { if (!released) onError(event.error.message); });
-  device.lost.then(info => { if (!released) onError("Périphérique graphique perdu. Rechargez la page. " + info.message); });
+  device.lost.then(info => { lost = true; if (!released) onError("Périphérique graphique perdu. Rechargez la page. " + info.message); });
   const context = canvas.getContext("webgpu");
   const format = navigator.gpu.getPreferredCanvasFormat();
   context.configure({device, format, alphaMode:"premultiplied"});
@@ -106,62 +117,76 @@ export async function makeSolver(canvas, onError) {
       outputHDR = hdr;
     } catch { context.configure({device, format, alphaMode:"premultiplied"}); outputHDR = false; }
   }
-  const response = await fetch("./fluid.wgsl");
-  if (!response.ok) throw Error("Chargement du solveur impossible.");
-  const shader = device.createShaderModule({code:await response.text()});
-  const diagnostics = await shader.getCompilationInfo();
-  const errors = diagnostics.messages.filter(m=>m.type==="error");
-  if (errors.length) throw Error(errors.map(m=>m.lineNum+" · "+m.message).join("\n"));
-  const pipelines = {};
-  await Promise.all(Object.keys(kernels).map(async name => {
-    pipelines[name] = name in renderTargets
+  const code = await source ?? await loadShader();
+  if (code === null) throw Error("Chargement du solveur impossible.");
+  const shader = device.createShaderModule({code});
+  const pipelines = {}, slots = {...kernels};
+  // "display" alone or "display:<mode>" for a single rendering.
+  const buildPipeline = async name => {
+    const [entryPoint, mode] = name.split(":");
+    slots[name] = kernels[entryPoint];
+    pipelines[name] = entryPoint in renderTargets
       ? await device.createRenderPipelineAsync({label:name,layout:"auto",vertex:{module:shader,entryPoint:"vertex"},
-          fragment:{module:shader,entryPoint:name==="finishFrameHDR"?"finishFrame":name,targets:[{format:renderTargets[name]??format}]},primitive:{topology:"triangle-list"}})
+          fragment:{module:shader,entryPoint:entryPoint==="finishFrameHDR"?"finishFrame":entryPoint,targets:[{format:renderTargets[entryPoint]??format}],
+            ...(mode === undefined ? {} : {constants:{fixedMode:Number(mode)}})},primitive:{topology:"triangle-list"}})
       : await device.createComputePipelineAsync({label:name,layout:"auto",compute:{module:shader,entryPoint:name}});
-  }));
-  // Optional engines load on their own: one that fails to compile becomes an inert stub
-  // instead of taking the whole studio down. `unavailable` tells the interface which ones.
-  const unavailable = {};
-  // "then" stays undefined so awaiting the stub does not hang on a fake thenable.
-  const inert = new Proxy({}, { get: (_, key) => key === "then" ? undefined : () => null });
-  const engineMakers = {
-    tracers: () => makeTracers(device,"rgba16float"),
-    swarm: () => makeSwarm(device,"rgba16float"),
-    rd: () => makeReactionDiffusion(device,"rgba16float"),
-    physarum: () => makePhysarum(device,"rgba16float"),
-    mpm: () => makeMpm(device,"rgba16float"),
-    petals: () => makePetals(device,"rgba16float"),
-    pour: () => makePour(device,"rgba16float"),
-    rigids: () => makeRigids(device,"rgba16float"),
-    ribbons: () => makeRibbons(device,"rgba16float"),
-    waves: () => makeWaves(device,"rgba16float"),
-    lightning: () => makeLightning(device,"rgba16float")
   };
-  const markUnavailable = (name, error) => {
-    unavailable[name] = error?.message || String(error);
-    console.warn("Sillage · " + name + " indisponible :", unavailable[name]);
+  const building = new Map();
+  const pipelineReady = name => {
+    if (!building.has(name)) building.set(name, buildPipeline(name));
+    return building.get(name);
   };
-  // Fast path: every engine compiles in parallel under one validation scope.
-  device.pushErrorScope("validation");
-  const [obstacles, pressureSolver] = await Promise.all([makeObstacles(device), makePressureSolver(device)]);
-  const names = Object.keys(engineMakers);
-  const settled = await Promise.allSettled(names.map(name => engineMakers[name]()));
-  const scoped = await device.popErrorScope().catch(() => null);
-  const engines = {};
-  names.forEach((name, i) => {
-    if (settled[i].status === "fulfilled") engines[name] = settled[i].value;
-    else { markUnavailable(name, settled[i].reason); engines[name] = inert; }
-  });
-  // A validation error no engine owned up to: rebuild them one by one, each in its own
-  // linear error scope, to find the culprit. Slower, but only on a browser that rejected something.
-  if (scoped && !Object.keys(unavailable).length) {
-    for (const name of names) {
-      const { value: engine, error } = await withErrorScope(device, "validation", () => engineMakers[name]());
-      if (error) { markUnavailable(name, error); engines[name] = inert; } else engines[name] = engine;
+  // The pipeline that draws this configuration today, or null while none is compiled.
+  const displayFor = config => pipelines.display ? "display" : plainRendering(config) && pipelines["display:" + config.mode] ? "display:" + config.mode : null;
+  // Asks for the quickest one: the single rendering when that is enough, the full shader otherwise.
+  const prepareDisplay = config => displayFor(config) ? Promise.resolve() : pipelineReady(plainRendering(config) ? "display:" + config.mode : "display");
+
+  // Optional engines, compiled on demand; until then, and for good if one fails, an inert stand-in.
+  let tracers = inertEngine, swarm = inertEngine, rd = inertEngine, physarum = inertEngine, mpm = inertEngine, petals = inertEngine,
+    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine;
+  const install = {
+    tracers: e => tracers = e, swarm: e => swarm = e, rd: e => rd = e, physarum: e => physarum = e, mpm: e => mpm = e, petals: e => petals = e,
+    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e
+  };
+  const engines = makeEngineRegistry(device, {
+    tracers: d => makeTracers(d,"rgba16float"),
+    swarm: d => makeSwarm(d,"rgba16float"),
+    rd: d => makeReactionDiffusion(d,"rgba16float"),
+    physarum: d => makePhysarum(d,"rgba16float"),
+    mpm: d => makeMpm(d,"rgba16float"),
+    petals: d => makePetals(d,"rgba16float"),
+    pour: d => makePour(d,"rgba16float"),
+    rigids: d => makeRigids(d,"rgba16float"),
+    ribbons: d => makeRibbons(d,"rgba16float"),
+    waves: d => makeWaves(d,"rgba16float"),
+    lightning: d => makeLightning(d,"rgba16float")
+  }, {
+    install: (name, engine) => install[name](engine),
+    isGone: () => released || lost,
+    onChange(name, state, error) {
+      if (state === "failed") console.warn("Sillage · " + name + " indisponible :", error);
+      onEngine(name, state);
     }
-    if (!Object.keys(unavailable).length) throw Error(scoped.message);
+  });
+  const isReady = config => !!displayFor(config) && !engines.missing(config).length;
+  const prepare = config => Promise.all([prepareDisplay(config), engines.prepare(config)]).then(() => {});
+  // The rest, in the background, once the first image is out.
+  let warming = null;
+  const warmUp = () => warming ??= Promise.all([pipelineReady("display"), engines.warmUp()]).then(() => {}, error => { if (!released && !lost) onError(error.message); });
+
+  // The core compiles in parallel under one validation scope: nothing else uses the device yet, except
+  // engines the opening scene asks for, whose own scopes open and close in between.
+  if (opening) engines.prepare(opening);
+  const core = await withErrorScope(device, "validation", () => Promise.all([
+    makeObstacles(device), makePressureSolver(device),
+    opening ? prepareDisplay(opening) : pipelineReady("display"),
+    ...Object.keys(kernels).filter(name => name !== "display").map(pipelineReady)
+  ]));
+  if (core.error) {
+    const messages = (await shader.getCompilationInfo()).messages.filter(m => m.type === "error");
+    throw messages.length ? Error(messages.map(m => m.lineNum + " · " + m.message).join("\n")) : Error(core.error.message || String(core.error));
   }
-  const { tracers, swarm, rd, physarum, mpm, petals, pour, rigids, ribbons, waves, lightning } = engines;
+  const [obstacles, pressureSolver] = core.value;
 
   // Hardware GPU timestamp-query instrumentation (6 timestamps: pre-pressure, pressure, post-pressure/dye).
   let querySet = null, resolveBuf = null, readBuf = null, readPending = false;
@@ -193,10 +218,10 @@ export async function makeSolver(canvas, onError) {
   const groups = new Map();
   function bindings(kernel, fields) {
     const ids = ["settings",fields.v,fields.d,fields.a,fields.p,fields.out,"sampler","solid","strokes",fields.x ?? "empty"];
-    const key = kernel + "/" + kernels[kernel].map(i=>ids[i]).join("/");
+    const key = kernel + "/" + slots[kernel].map(i=>ids[i]).join("/");
     if (!groups.has(key)) {
       groups.set(key,device.createBindGroup({layout:pipelines[kernel].getBindGroupLayout(0),
-        entries:kernels[kernel].map(binding=>({binding,resource:resources[ids[binding]]}))}));
+        entries:slots[kernel].map(binding=>({binding,resource:resources[ids[binding]]}))}));
     }
     return groups.get(key);
   }
@@ -257,6 +282,9 @@ export async function makeSolver(canvas, onError) {
     lastColors=colors;
   }
   let ink = 0, time = 0, diffusionClock=0, currentVelocity="v0", projectedDt=0;
+  // True while ink, velocity and pressure are exactly zero everywhere: the scene started empty and nothing
+  // has touched the fluid since. Solving it would write the same zeros again, so frame() skips the work.
+  let fluidStill = false;
 
   // Step back: GPU copies of the transported state (ink, colour, velocity and
   // pressure) taken before simulated steps, as many as fit in the budget. The
@@ -310,7 +338,7 @@ export async function makeSolver(canvas, onError) {
     const encoder=device.createCommandEncoder();
     for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:entry.textures[field]},{texture:textures[name]},[textures[name].width,textures[name].height]);
     device.queue.submit([encoder.finish()]);
-    time=entry.time;diffusionClock=entry.diffusionClock;
+    time=entry.time;diffusionClock=entry.diffusionClock;fluidStill=false;
     pressureSolver.invalidateCache();
     historyPool.push(entry);
     return entry.meta;
@@ -344,13 +372,15 @@ export async function makeSolver(canvas, onError) {
     const encoder=device.createCommandEncoder();
     for(const [field,name] of Object.entries(fields))encoder.copyTextureToTexture({texture:bookmarkEntry.textures[field]},{texture:textures[name]},[textures[name].width,textures[name].height]);
     device.queue.submit([encoder.finish()]);
-    time=bookmarkEntry.time;diffusionClock=bookmarkEntry.diffusionClock;
+    time=bookmarkEntry.time;diffusionClock=bookmarkEntry.diffusionClock;fluidStill=false;
     pressureSolver.invalidateCache();
     return bookmarkEntry.meta;
   }
 
   // render:false advances the simulation without drawing (extra catch-up steps of the wind tunnel).
+  // A configuration that is not ready (see isReady) is drawn without its missing engines, which start compiling.
   function frame(config, dt, reset, { render = true } = {}) {
+    if (!isReady(config)) prepare(config).catch(error => { if (!released && !lost) onError(error.message); });
     const quality=config.quality ?? defaultQuality;
     const nextProfile=qualityProfiles[quality];
     const optical=opticsQuality[quality];
@@ -509,11 +539,18 @@ export async function makeSolver(canvas, onError) {
     if (config.mode === 16) {
       combAllocated = ensureCombustion(combSize);
     }
+    // Whatever can move or colour the fluid ends the rest, until the next empty start (see fluidStill).
+    // Walls keep a still fluid still, except heated ones.
+    const leftAlone = config.initial === 2 && !tunnel && !config.auto && strokeCount === 0 && !(camera > 0) && !colourActive && !photoSource
+      && config.mode !== 16 && (config.wallPhysics ?? 0) !== 3
+      && !physarum.isActive() && !pour.isActive() && !rigids.isActive() && !lightning.isActive();
+    fluidStill = leftAlone && (fluidStill || !!reset);
     const encoder=device.createCommandEncoder();
     const recordTs = hasTimestamps && !readPending && dt > 0 && render;
     if (hasTimestamps && readPending && dt > 0 && render) gpuTiming.droppedQueries++;
     if (reset || gridChanged) {
-      encoder.beginRenderPass({colorAttachments:[{view:resources.p0,clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]}).end();
+      // The rotation field too: the final pass reads it, and a still fluid does not rewrite it.
+      for (const name of ["p0","curl"]) encoder.beginRenderPass({colorAttachments:[{view:resources[name],clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]}).end();
     }
     if ((reset && combReady) || combAllocated) {
       combIdx = 0;
@@ -564,7 +601,7 @@ export async function makeSolver(canvas, onError) {
       run("cameraFlow",{a:"cam"+cameraIdx,d:"cam"+(1-cameraIdx),out:"camFlow"},camSize);
     }
     const cellLab=config.initial===6;
-    if (dt>0 && !cellLab) {
+    if (dt>0 && !cellLab && !fluidStill) {
       const next = currentVelocity === "v0" ? "v1" : "v0";
       if (schemeId === 2) {
         run("predictVelocity", {v: currentVelocity, out: "v2"});
@@ -643,7 +680,7 @@ export async function makeSolver(canvas, onError) {
     compute.end();
 
     // Pass 2: Pressure Poisson solve & MAC velocity projection
-    const runProjection = dt > 0 && !cellLab && config.projection !== false;
+    const runProjection = dt > 0 && !cellLab && !fluidStill && config.projection !== false;
     compute = encoder.beginComputePass(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 2, endOfPassWriteIndex: 3 } } : undefined);
     if (reset || gridChanged) {
       pressureSolver.resetPressure(compute);
@@ -685,7 +722,7 @@ export async function makeSolver(canvas, onError) {
         }
         ink=1-ink;
       }
-    }else if(dt>0){
+    }else if(dt>0 && !fluidStill){
       const src="d"+ink, dst="d"+(1-ink);
       run("predictDye",{v:currentVelocity,d:src,out:"predict"},inkSize);
       run("advectDye",{v:currentVelocity,d:src,a:"predict",p:flowField,out:dst},inkSize);
@@ -706,7 +743,7 @@ export async function makeSolver(canvas, onError) {
         run("advectReactCombust",{v:currentVelocity,d:combSrc,a:"d"+ink,out:combDst},combSize);
         combIdx=1-combIdx;
       }
-    }else if(solidChanged && solidActive){
+    }else if(dt<=0 && solidChanged && solidActive){
       // Immediately enforce zero normal velocity and clear pigment inside freshly painted obstacles even while paused.
       const vNext = currentVelocity === "v0" ? "v1" : "v0";
       run("clearSolidVelocity", {v: currentVelocity, out: vNext});
@@ -748,10 +785,14 @@ export async function makeSolver(canvas, onError) {
     let halo="empty",shafts="empty",opticsTimed=false;
     if (render) {
     fitTexture("sceneHDR",[canvas.width,canvas.height]);
+    const overlays = showsOverlay(config), display = displayFor(config);
+    const fluidShown = (!swarm.isActive() && !pour.isActive() && !waves.isActive()) || overlays || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive() || rigids.isActive() || ribbons.isActive() || lightning.isActive();
+    // These renderings draw a still fluid as plain black: clearing does the same.
+    const blackFluid = fluidStill && !overlays && !solidActive && !config.volume25d && [0,1,2,5,6].includes(config.mode);
     const pass=encoder.beginRenderPass({colorAttachments:[{view:resources.sceneHDR,
-      clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}],
+      clearValue:[0,0,0,fluidShown && blackFluid && !config.transparent ? 1 : 0],loadOp:"clear",storeOp:"store"}],
       ...(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 6, endOfPassWriteIndex: 7 } } : {})});
-    if((!swarm.isActive() && !pour.isActive() && !waves.isActive()) || config.vectors || config.overlayCurl || config.overlayHeat || config.overlayPressure || config.overlayStreams || config.overlayEddies || config.overlayError || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive() || rigids.isActive() || ribbons.isActive() || lightning.isActive()){
+    if(fluidShown && !blackFluid && display){
       let displayAux = colourReady ? "c" + colourIdx : "empty";
       let displayExtra = "empty";
       if (config.mode === 13 && licReady) displayExtra = "licNoise";
@@ -761,8 +802,8 @@ export async function makeSolver(canvas, onError) {
         displayAux = "comb" + combIdx;
         displayExtra = "combShadow";
       }
-      pass.setPipeline(pipelines.display);
-      pass.setBindGroup(0,bindings("display",{v:currentVelocity,d:"d"+ink,a:displayAux,p:"p0",x:displayExtra}));
+      pass.setPipeline(pipelines[display]);
+      pass.setBindGroup(0,bindings(display,{v:currentVelocity,d:"d"+ink,a:displayAux,p:"p0",x:displayExtra}));
       pass.draw(3);
     }
     if (!turingBridge) rd.draw(pass);
@@ -1079,21 +1120,28 @@ export async function makeSolver(canvas, onError) {
     restoreBookmark,
     clearBookmark,
     hasBookmark: () => !!bookmarkEntry,
-    unavailable: () => ({ ...unavailable }),
+    // Optional engines and renderings compile on demand: isReady(config) tells whether a scene can be shown,
+    // prepare(config) compiles what it misses, warmUp() everything else.
+    isReady,
+    prepare,
+    warmUp,
+    engineStates: engines.states,
+    unavailable: engines.failures,
     inspect,
     probe,
     aero,
     setPhoto,
     setCamera,
-    dropMpmWave: (x, y) => mpm.dropWave(x, y),
-    setSwarmLogo: (source, maskMode) => swarm.setLogo?.(source, maskMode),
-    setSwarmObj: (objText) => swarm.setObj?.(objText),
-    resetPour: () => pour.resetPour(),
+    dropMpmWave: (x, y) => engines.use("mpm", engine => engine.dropWave(x, y)),
+    setSwarmLogo: (source, maskMode) => engines.use("swarm", engine => engine.setLogo(source, maskMode)),
+    setSwarmObj: (objText) => engines.use("swarm", engine => engine.setObj(objText)),
+    resetPour: () => engines.use("pour", engine => engine.resetPour()),
     hdrCapable: () => typeof matchMedia === "function" && matchMedia("(dynamic-range: high)").matches,
     getGpuTiming: () => ({ ...gpuTiming }),
     // Starts a fresh measuring window, so one scene's samples never mix with the previous one's.
     clearGpuStats: () => { rawGpuRing.length = 0; gpuTiming.droppedQueries = 0; },
     readRibbons: () => ribbons.readNodes(),
+    readMpm: () => mpm.readParticles(),
     getGpuStats: () => ({
       supported: hasTimestamps,
       samples: gpuTiming.samples,
@@ -1106,6 +1154,7 @@ export async function makeSolver(canvas, onError) {
       post: computePercentiles(rawGpuRing.map(r => r.postMs))
     }),
     getStrokeStats: () => strokeList.stats(),
+    isFluidStill: () => fluidStill,
     ready: () => device.queue.onSubmittedWorkDone(),
     adapter: adapter.info?.description || adapter.info?.vendor || "WebGPU",
     gpuInfo: {

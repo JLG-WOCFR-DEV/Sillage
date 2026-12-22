@@ -22,6 +22,39 @@ export async function withErrorScope(device, filter, fn) {
 }
 
 /**
+ * A device whose create* calls each run inside their own validation scope, opened and closed in the same
+ * instant. Several modules can then build at once while images are being drawn: an error always lands on the
+ * module that made it, and scopes never interleave. settle() ends the watch and gives the first error, or null.
+ */
+export function guardedDevice(device) {
+  const checks = [], bound = new Map();
+  let watching = true;
+  const proxy = new Proxy(device, {
+    get(target, key) {
+      const value = target[key];
+      if (typeof value !== "function") return value;
+      if (!bound.has(key)) {
+        const guarded = /^create(?!.*Async$)/.test(String(key));
+        bound.set(key, !guarded ? value.bind(target) : (...args) => {
+          if (!watching) return value.apply(target, args);
+          target.pushErrorScope("validation");
+          try { return value.apply(target, args); }
+          finally { checks.push(target.popErrorScope().catch(() => null)); }
+        });
+      }
+      return bound.get(key);
+    }
+  });
+  return {
+    device: proxy,
+    async settle() {
+      watching = false;
+      return (await Promise.all(checks)).find(Boolean) ?? null;
+    }
+  };
+}
+
+/**
  * Exact cumulative-rounding GIF centisecond delays.
  * Postcondition: sum(delays) === Math.round(frameCount * 100 / fps) when every step >= 2 cs.
  */

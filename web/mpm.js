@@ -12,6 +12,9 @@ import { bifluidRadiusPx } from "./contracts.js";
 
 export const maxMpmParticles = 524288;
 
+// From this many particles on, the P2G sums by sorted tile (see p2gTiled).
+const TILED_MIN = 65536;
+
 const SPLAT_W = 320;
 const SPLAT_H = 200;
 
@@ -105,6 +108,9 @@ const DP_ALPHA: f32 = 0.326598632;
 @group(0) @binding(10) var solidTex: texture_2d<f32>;
 @group(0) @binding(11) var<storage, read> strokesBuf: array<Stroke>;
 @group(0) @binding(12) var linSampler: sampler;
+@group(0) @binding(13) var<storage, read_write> tileAtomic: array<atomic<u32>>;
+@group(0) @binding(14) var<storage, read_write> orderRW: array<u32>;
+@group(0) @binding(15) var<storage, read> orderRO: array<u32>;
 
 fn hashU32(seedIn: u32) -> f32 {
   var x = seedIn;
@@ -455,26 +461,31 @@ fn clearMpmGrid(@builtin(global_invocation_id) id: vec3u) {
   atomicStore(&gridAtomic[idx], 0i);
 }
 
-// Particle-to-Grid (P2G): 4 unified constitutive models + quadratic B-spline MLS-MPM transfer.
-@compute @workgroup_size(128)
-fn p2g(@builtin(global_invocation_id) id: vec3u) {
-  let idx = id.x;
-  let total = u32(cfg.simCfg.z);
-  if (idx >= total) {
-    return;
-  }
+// What one particle gives to the 3x3 nodes around it.
+struct Transfer {
+  baseNode: vec2i,
+  fx: vec2f,
+  baseMom: vec2f,
+  aff0: vec2f,
+  aff1: vec2f,
+  mass: f32,
+}
 
-  let p = particlesRO[idx];
+fn particlePos(raw: vec2f) -> vec2f {
+  let dx = cfg.gridCfg.z;
+  return clamp(finiteVec2(raw, vec2f(0.8, 0.5)), vec2f(2.0 * dx), vec2f(1.6 - 2.0 * dx, 1.0 - 2.0 * dx));
+}
+
+// 4 unified constitutive models + affine MLS-MPM transfer matrix.
+fn particleTransfer(p: MpmParticle) -> Transfer {
   let dtSub = cfg.simCfg.x;
-  let gridW = i32(cfg.gridCfg.x);
-  let gridH = i32(cfg.gridCfg.y);
   let dx = cfg.gridCfg.z;
   let invDx = cfg.gridCfg.w;
   let matId = u32(cfg.physCfg.x + 0.5);
   let stiffness = clamp(cfg.physCfg.z, 0.25, 3.0);
   let c2Cap = cfg.optCfg.w;
 
-  let pos = clamp(finiteVec2(p.pos, vec2f(0.8, 0.5)), vec2f(2.0 * dx), vec2f(1.6 - 2.0 * dx, 1.0 - 2.0 * dx));
+  let pos = particlePos(p.pos);
   let vel = clamp(finiteVec2(p.vel, vec2f(0.0)), vec2f(-4.5), vec2f(4.5));
   let c0 = clamp(finiteVec2(p.c0, vec2f(0.0)), vec2f(-80.0), vec2f(80.0));
   let c1 = clamp(finiteVec2(p.c1, vec2f(0.0)), vec2f(-80.0), vec2f(80.0));
@@ -586,51 +597,201 @@ fn p2g(@builtin(global_invocation_id) id: vec3u) {
   let aff0 = mass * c0 + stressCoeff * tau0;
   let aff1 = mass * c1 + stressCoeff * tau1;
 
-  // Quadratic B-spline weights on 3x3 stencil.
   let xGrid = pos * invDx;
   let baseNode = vec2i(floor(xGrid - 0.5));
-  let fx = xGrid - vec2f(baseNode);
+  return Transfer(baseNode, xGrid - vec2f(baseNode), mass * vel, aff0, aff1, mass);
+}
 
-  let wx = array<f32, 3>(
-    0.5 * (1.5 - fx.x) * (1.5 - fx.x),
-    0.75 - (fx.x - 1.0) * (fx.x - 1.0),
-    0.5 * (fx.x - 0.5) * (fx.x - 0.5)
+// Quadratic B-spline weights on the 3 nodes of one axis.
+fn splineWeights(fx: f32) -> vec3f {
+  return vec3f(
+    0.5 * (1.5 - fx) * (1.5 - fx),
+    0.75 - (fx - 1.0) * (fx - 1.0),
+    0.5 * (fx - 0.5) * (fx - 0.5)
   );
-  let wy = array<f32, 3>(
-    0.5 * (1.5 - fx.y) * (1.5 - fx.y),
-    0.75 - (fx.y - 1.0) * (fx.y - 1.0),
-    0.5 * (fx.y - 0.5) * (fx.y - 0.5)
-  );
+}
 
-  let baseMom = mass * vel;
+// Fixed-point (mass, momentum) given to one node. The tight clamp bounds each contribution.
+fn nodeShare(t: Transfer, ox: i32, oy: i32, weight: f32) -> vec3i {
+  let dpos = (vec2f(f32(ox), f32(oy)) - t.fx) * cfg.gridCfg.z;
+  let mom = weight * (t.baseMom + t.aff0 * dpos.x + t.aff1 * dpos.y);
+  let mClamped = clamp(weight * t.mass, 0.0, 2.0);
+  let pClamped = clamp(finiteVec2(mom, vec2f(0.0)), vec2f(-8.0), vec2f(8.0));
+  return vec3i(round(vec3f(mClamped, pClamped) * FP_SCALE));
+}
 
+fn addToGrid(node: vec2i, share: vec3i) {
+  let cellBase = u32((node.y * i32(cfg.gridCfg.x) + node.x) * 3);
+  atomicAdd(&gridAtomic[cellBase], share.x);
+  atomicAdd(&gridAtomic[cellBase + 1u], share.y);
+  atomicAdd(&gridAtomic[cellBase + 2u], share.z);
+}
+
+fn insideGrid(node: vec2i) -> bool {
+  return all(node >= vec2i(0)) && all(node < vec2i(cfg.gridCfg.xy));
+}
+
+// Particle-to-Grid (P2G), direct: every particle adds to the shared grid.
+@compute @workgroup_size(128)
+fn p2g(@builtin(global_invocation_id) id: vec3u) {
+  let idx = id.x;
+  if (idx >= u32(cfg.simCfg.z)) {
+    return;
+  }
+  let t = particleTransfer(particlesRO[idx]);
+  let wx = splineWeights(t.fx.x);
+  let wy = splineWeights(t.fx.y);
   for (var oy = 0; oy < 3; oy++) {
-    let ny = baseNode.y + oy;
-    if (ny < 0 || ny >= gridH) {
-      continue;
-    }
-    let rowOffset = ny * gridW;
     for (var ox = 0; ox < 3; ox++) {
-      let nx = baseNode.x + ox;
-      if (nx < 0 || nx >= gridW) {
-        continue;
-      }
+      let node = t.baseNode + vec2i(ox, oy);
       let weight = wx[ox] * wy[oy];
-      if (weight <= 1e-6) {
-        continue;
+      if (weight > 1e-6 && insideGrid(node)) {
+        addToGrid(node, nodeShare(t, ox, oy, weight));
       }
-      let dpos = (vec2f(f32(ox), f32(oy)) - fx) * dx;
-      let mom = weight * (baseMom + aff0 * dpos.x + aff1 * dpos.y);
-
-      // Tight per-contribution clamp guarantees atomicAdd can never overflow i32.
-      let mClamped = clamp(weight * mass, 0.0, 2.0);
-      let pClamped = clamp(finiteVec2(mom, vec2f(0.0)), vec2f(-8.0), vec2f(8.0));
-
-      let cellBase = u32((rowOffset + nx) * 3);
-      atomicAdd(&gridAtomic[cellBase], i32(round(mClamped * FP_SCALE)));
-      atomicAdd(&gridAtomic[cellBase + 1u], i32(round(pClamped.x * FP_SCALE)));
-      atomicAdd(&gridAtomic[cellBase + 2u], i32(round(pClamped.y * FP_SCALE)));
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// P2G for large counts. Half a million particles mean 13 million atomic additions per substep on a
+// few thousand nodes, and they queue up. Once per frame the particle numbers (not the particles: the
+// draw order stays) are sorted by 4x4-cell tile; each workgroup then sums its 128 neighbours in its own
+// memory and adds the totals to the grid. The sums are integers, so the grid is the same to the last
+// bit whatever the order: a poor sort costs time, never accuracy.
+// ---------------------------------------------------------------------------
+const TILE: i32 = 4;
+const TILE_ROWS: u32 = 128u; // tiles per row and rows of tiles stay below this (512-cell grids)
+
+fn tileDims() -> vec2u {
+  return (vec2u(cfg.gridCfg.xy) + vec2u(3u)) / 4u;
+}
+
+fn tileOf(raw: vec2f) -> vec2u {
+  return vec2u(max(vec2i(particlePos(raw) * cfg.gridCfg.w) / TILE, vec2i(0)));
+}
+
+// tileAtomic: one counter per tile (row-major), then one total per row of tiles.
+@compute @workgroup_size(256)
+fn clearTiles(@builtin(global_invocation_id) id: vec3u) {
+  let dims = tileDims();
+  if (id.x < dims.x * dims.y + TILE_ROWS) {
+    atomicStore(&tileAtomic[id.x], 0u);
+  }
+}
+
+@compute @workgroup_size(128)
+fn countTiles(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < u32(cfg.simCfg.z)) {
+    let dims = tileDims();
+    let tile = tileOf(particlesRO[id.x].pos);
+    atomicAdd(&tileAtomic[tile.y * dims.x + tile.x], 1u);
+  }
+}
+
+var<workgroup> scan: array<u32, 128>;
+
+// Exclusive prefix sum of scan[]; returns what stands before this lane.
+fn prefixSum(lane: u32, own: u32) -> u32 {
+  scan[lane] = own;
+  workgroupBarrier();
+  for (var step = 1u; step < 128u; step *= 2u) {
+    var before = 0u;
+    if (lane >= step) {
+      before = scan[lane - step];
+    }
+    workgroupBarrier();
+    scan[lane] += before;
+    workgroupBarrier();
+  }
+  return scan[lane] - own;
+}
+
+// One workgroup per row: counts become offsets within the row, the total goes to the end.
+@compute @workgroup_size(128)
+fn scanTileRow(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) row: vec3u) {
+  let dims = tileDims();
+  let cell = row.x * dims.x + lane;
+  var own = 0u;
+  if (lane < dims.x) {
+    own = atomicLoad(&tileAtomic[cell]);
+  }
+  let before = prefixSum(lane, own);
+  if (lane < dims.x) {
+    atomicStore(&tileAtomic[cell], before);
+  }
+  if (lane == 127u) {
+    atomicStore(&tileAtomic[dims.x * dims.y + row.x], before + own);
+  }
+}
+
+// One workgroup: row totals become row offsets.
+@compute @workgroup_size(128)
+fn scanTileRows(@builtin(local_invocation_index) lane: u32) {
+  let dims = tileDims();
+  let slot = dims.x * dims.y + lane;
+  let before = prefixSum(lane, atomicLoad(&tileAtomic[slot]));
+  atomicStore(&tileAtomic[slot], before);
+}
+
+@compute @workgroup_size(128)
+fn orderByTile(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < u32(cfg.simCfg.z)) {
+    let dims = tileDims();
+    let tile = tileOf(particlesRO[id.x].pos);
+    let rowStart = atomicLoad(&tileAtomic[dims.x * dims.y + tile.y]);
+    orderRW[rowStart + atomicAdd(&tileAtomic[tile.y * dims.x + tile.x], 1u)] = id.x;
+  }
+}
+
+// Nodes a workgroup sums on its own: three tiles side by side, their stencil and some drift.
+const LOCAL_W: i32 = 16;
+const LOCAL_H: i32 = 8;
+var<workgroup> localSum: array<atomic<i32>, 384>;
+var<workgroup> localMinX: atomic<i32>;
+var<workgroup> localMinY: atomic<i32>;
+
+@compute @workgroup_size(128)
+fn p2gTiled(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lane: u32) {
+  let live = id.x < u32(cfg.simCfg.z);
+  var t: Transfer;
+  if (live) {
+    t = particleTransfer(particlesRO[orderRO[id.x]]);
+    // Offset by 65536 because workgroup memory starts at zero and this keeps a minimum.
+    atomicMin(&localMinX, t.baseNode.x - 65536);
+    atomicMin(&localMinY, t.baseNode.y - 65536);
+  }
+  workgroupBarrier();
+  let origin = vec2i(atomicLoad(&localMinX), atomicLoad(&localMinY)) + 65536;
+  if (live) {
+    let wx = splineWeights(t.fx.x);
+    let wy = splineWeights(t.fx.y);
+    let at = t.baseNode - origin;
+    let isLocal = at.x <= LOCAL_W - 3 && at.y <= LOCAL_H - 3;
+    for (var oy = 0; oy < 3; oy++) {
+      for (var ox = 0; ox < 3; ox++) {
+        let node = t.baseNode + vec2i(ox, oy);
+        let weight = wx[ox] * wy[oy];
+        if (weight <= 1e-6 || !insideGrid(node)) {
+          continue;
+        }
+        let share = nodeShare(t, ox, oy, weight);
+        if (isLocal) {
+          let slot = ((at.y + oy) * LOCAL_W + at.x + ox) * 3;
+          atomicAdd(&localSum[slot], share.x);
+          atomicAdd(&localSum[slot + 1], share.y);
+          atomicAdd(&localSum[slot + 2], share.z);
+        } else {
+          addToGrid(node, share);
+        }
+      }
+    }
+  }
+  workgroupBarrier();
+  // 128 lanes, 128 nodes: each lane hands one total to the grid.
+  let slot = i32(lane) * 3;
+  let sum = vec3i(atomicLoad(&localSum[slot]), atomicLoad(&localSum[slot + 1]), atomicLoad(&localSum[slot + 2]));
+  if (any(sum != vec3i(0))) {
+    addToGrid(origin + vec2i(i32(lane) % LOCAL_W, i32(lane) / LOCAL_W), sum);
   }
 }
 
@@ -1537,7 +1698,13 @@ export async function makeMpm(device, format) {
     blurVPipe,
     waterPipe,
     grainsPipe,
-    bifluidPipe
+    bifluidPipe,
+    clearTilesPipe,
+    countTilesPipe,
+    scanTileRowPipe,
+    scanTileRowsPipe,
+    orderByTilePipe,
+    p2gTiledPipe
   ] = await Promise.all([
     device.createComputePipelineAsync({ label: "mpmSeed", layout: "auto", compute: { module: shader, entryPoint: "seedParticles" } }),
     device.createComputePipelineAsync({ label: "mpmDrop", layout: "auto", compute: { module: shader, entryPoint: "dropParticles" } }),
@@ -1567,7 +1734,9 @@ export async function makeMpm(device, format) {
       layout: "auto",
       vertex: { module: shader, entryPoint: "vertBifluid" },
       fragment: { module: shader, entryPoint: "fragBifluid", targets: [{ format, blend }] }
-    })
+    }),
+    ...["clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled"].map(entryPoint =>
+      device.createComputePipelineAsync({ label: "mpm:" + entryPoint, layout: "auto", compute: { module: shader, entryPoint } }))
   ]);
 
   const linSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
@@ -1594,6 +1763,10 @@ export async function makeMpm(device, format) {
   // Cached bind groups.
   let clearGridGroup = null;
   let p2gGroup = null;
+  // Tile sort of the large counts: counters, sorted particle numbers and their bind groups.
+  let tileBuf = null;
+  let orderBuf = null;
+  let tileGroups = null;
   let clearSplatGroup = null;
   let splatGroup = null;
   let resolveSplatGroup = null;
@@ -1704,12 +1877,13 @@ export async function makeMpm(device, format) {
     particlesBuf = device.createBuffer({
       label: "mpmParticles",
       size: nextCap * 64,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC
     });
     particleCapacity = nextCap;
     initializedCount = 0;
 
     // Invalidate bind groups referencing particlesBuf.
+    tileGroups = null;
     seedGroup = null;
     dropGroup = null;
     p2gGroup = null;
@@ -1747,8 +1921,38 @@ export async function makeMpm(device, format) {
     });
     p2gGroup = null;
     g2pGroup = null;
+    tileGroups = null;
     updateGridGroups = new WeakMap();
     return true;
+  }
+
+  function ensureTileResources() {
+    const tileCount = Math.ceil(gridW / 4) * Math.ceil(gridH / 4) + 128;
+    if (!tileBuf || tileBuf.size < tileCount * 4) {
+      tileBuf?.destroy();
+      tileBuf = device.createBuffer({ label: "mpmTiles", size: tileCount * 4, usage: GPUBufferUsage.STORAGE });
+      tileGroups = null;
+    }
+    if (!orderBuf || orderBuf.size < particleCapacity * 4) {
+      orderBuf?.destroy();
+      orderBuf = device.createBuffer({ label: "mpmOrder", size: particleCapacity * 4, usage: GPUBufferUsage.STORAGE });
+      tileGroups = null;
+    }
+    if (!tileGroups) {
+      const buffers = { 0: paramsBuf, 2: particlesBuf, 3: gridAtomicBuf, 13: tileBuf, 14: orderBuf, 15: orderBuf };
+      const group = (pipe, ...bindings) => device.createBindGroup({
+        layout: pipe.getBindGroupLayout(0),
+        entries: bindings.map(binding => ({ binding, resource: { buffer: buffers[binding] } }))
+      });
+      tileGroups = {
+        clear: group(clearTilesPipe, 0, 13),
+        count: group(countTilesPipe, 0, 2, 13),
+        row: group(scanTileRowPipe, 0, 13),
+        rows: group(scanTileRowsPipe, 0, 13),
+        order: group(orderByTilePipe, 0, 2, 13, 14),
+        p2g: group(p2gTiledPipe, 0, 2, 3, 15)
+      };
+    }
   }
 
   function ensureBindGroups(velocityView, solidView, strokeBuf) {
@@ -2019,13 +2223,23 @@ export async function makeMpm(device, format) {
     }
 
     if (dtSub > 0) {
+      const tiled = config._mpmTiled ?? count >= TILED_MIN; // the bench forces either path
+      if (tiled) {
+        ensureTileResources();
+        const sort = (pipe, group, n) => { pass.setPipeline(pipe); pass.setBindGroup(0, group); pass.dispatchWorkgroups(n); };
+        sort(clearTilesPipe, tileGroups.clear, Math.ceil((Math.ceil(gridW / 4) * Math.ceil(gridH / 4) + 128) / 256));
+        sort(countTilesPipe, tileGroups.count, particleWG);
+        sort(scanTileRowPipe, tileGroups.row, Math.ceil(gridH / 4));
+        sort(scanTileRowsPipe, tileGroups.rows, 1);
+        sort(orderByTilePipe, tileGroups.order, particleWG);
+      }
       for (let step = 0; step < substeps; step++) {
         pass.setPipeline(clearGridPipe);
         pass.setBindGroup(0, clearGridGroup);
         pass.dispatchWorkgroups(clearGridWG);
 
-        pass.setPipeline(p2gPipe);
-        pass.setBindGroup(0, p2gGroup);
+        pass.setPipeline(tiled ? p2gTiledPipe : p2gPipe);
+        pass.setBindGroup(0, tiled ? tileGroups.p2g : p2gGroup);
         pass.dispatchWorkgroups(particleWG);
 
         pass.setPipeline(updateGridPipe);
@@ -2092,5 +2306,19 @@ export async function makeMpm(device, format) {
     return enabled && activeCount > 0;
   }
 
-  return { update, draw, dropWave, isActive };
+  // Particle state (16 floats each: pos, vel, C, F, Jp, material, hue, mass) for the numerical bench.
+  async function readParticles() {
+    if (!isActive()) return null;
+    const bytes = activeCount * 64;
+    const copy = device.createBuffer({ size: bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const encoder = device.createCommandEncoder();
+    encoder.copyBufferToBuffer(particlesBuf, 0, copy, 0, bytes);
+    device.queue.submit([encoder.finish()]);
+    await copy.mapAsync(GPUMapMode.READ);
+    const data = new Float32Array(copy.getMappedRange().slice(0));
+    copy.destroy();
+    return data;
+  }
+
+  return { update, draw, dropWave, isActive, readParticles };
 }

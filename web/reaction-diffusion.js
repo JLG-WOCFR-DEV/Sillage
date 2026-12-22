@@ -14,6 +14,8 @@ export const rdPresets = {
   waves: { feed: 0.014, kill: 0.045 }
 };
 
+import { fixedSteps } from "./contracts.js";
+
 const qualitySpecs = {
   eco: { size: [320, 200], substeps: 6 },
   standard: { size: [640, 400], substeps: 8 },
@@ -251,7 +253,8 @@ fn advectSeedRd(@builtin(global_invocation_id) id: vec3u) {
       if (g > 0.02) {
         let load = max(s.style.y, 0.25);
         let grain = 0.88 + 0.24 * hash21(uv * 211.0 + vec2f(cfg.simCfg.y * 2.7, f32(idx) * 3.1));
-        let strength = clamp(g * load * (0.48 + 7.5 * dt), 0.0, 0.88);
+        // 0.605 per 60 Hz frame: the same time under the brush leaves the same dose at any frame rate.
+        let strength = 1.0 - pow(1.0 - clamp(g * load * 0.605, 0.0, 0.88), dt * 60.0);
         let goalV = clamp(0.36 * grain, 0.22, 0.50);
         vVal = max(vVal, mix(vVal, goalV, strength));
         uVal = min(uVal, mix(uVal, 0.46, strength * 0.85));
@@ -365,7 +368,8 @@ fn stepGrayScott(@builtin(global_invocation_id) id: vec3u) {
 
   // Bounded explicit Euler step: guarantees subDt * max(du, dv) <= 0.95 (no checkerboard instability).
   let maxDiff = max(max(du, dv), 0.1);
-  let subDt = clamp(cfg.simCfg.x * 58.0, 0.12, 0.95 / maxDiff);
+  // The step is fixed: the frame rate only changes how many of them a frame runs.
+  let subDt = min(58.0 / 60.0, 0.95 / maxDiff);
 
   let uvv = u * v * v;
   let dU = du * lap.x - uvv + feed * (1.0 - u);
@@ -575,6 +579,7 @@ export async function makeReactionDiffusion(device, format = "rgba16float") {
   let ping = 0;
   let enabled = false;
   let needsSeed = true;
+  let owedSteps = 0;
 
   function clearBindGroups() {
     seedGroup = null;
@@ -763,6 +768,7 @@ export async function makeReactionDiffusion(device, format = "rgba16float") {
       pass.setBindGroup(0, getSeedGroup(solidRes));
       pass.dispatchWorkgroups(wgX, wgY);
       ping = 0;
+      owedSteps = 0;
       needsSeed = false;
     }
 
@@ -773,10 +779,12 @@ export async function makeReactionDiffusion(device, format = "rgba16float") {
       pass.dispatchWorkgroups(wgX, wgY);
       ping = 1 - ping;
 
-      // 6 (eco) or 8 (standard/ultra) Gray-Scott substeps ping-ponging rd0 <-> rd1.
-      const substeps = spec.substeps;
+      // Gray-Scott substeps ping-ponging rd0 <-> rd1: 6 (eco) or 8 (standard/ultra) per 60 Hz frame,
+      // up to twice that for a 30 Hz frame. Below 30 Hz the pattern slows down instead of the machine.
+      const due = fixedSteps(owedSteps, dt, spec.substeps * 60, spec.substeps * 2);
+      owedSteps = due.owed;
       pass.setPipeline(stepPipeline);
-      for (let s = 0; s < substeps; s++) {
+      for (let s = 0; s < due.steps; s++) {
         pass.setBindGroup(0, getStepGroup(solidRes, ping));
         pass.dispatchWorkgroups(wgX, wgY);
         ping = 1 - ping;

@@ -17,10 +17,10 @@ Plan proposé le 20 décembre 2026 à partir de `1eb7be0` · WebGPU dans le navi
 | **F1** · Sources & Panache | **Fait (cœur + reset)** | Persistance `elements`/`initial` au rechargement, clonage profond des recettes, survie des suppressions volontaires et bouton **Repartir du préréglage** (`web/app.js`, `web/index.html`) | Séparation UI « réglages » vs « composition » |
 | **F2** · Labo & itérations | **Fait** | Liste d’itérations unifiée (`0,4,8,12,20,36,40,60,80`), relecture de A au changement de paramètre, export/ouverture portable de `mine` (`web/app.js`, `web/settings.js`, `web/index.html`) | Récupération guidée des anciens fichiers v1 sans objet `mine` |
 | **F3** · Peigne & symétries | **Correctif borné fait** | Réservation par groupes complets, priorité aux éléments persistants avant le peigne, compteur `stats()` + avertissement UI non bloquant (`web/strokes.js`, `web/app.js`) | Option tuilage si > 256 traits requis |
-| **F4 + E1** · Temps MPM & GIF | **Correctifs cœur faits** | Sous-division export hors ligne (`≤ 1/60 s`) pour temps MPM exact à 24/30 Hz (`web/app.js`) + délais GIF par arrondis cumulés exacts (`web/loop-export.js`) | Horloge unifiée direct/export (A2) et encodage vidéo horodaté |
+| **F4 + E1** · Temps MPM & GIF | **Correctifs cœur faits** | Sous-division export hors ligne (`≤ 1/60 s`) pour temps MPM exact à 24/30 Hz (`web/app.js`) + délais GIF par arrondis cumulés exacts (`web/loop-export.js`) ; image lue dans la même tâche que son rendu : les boucles n’étaient que des images noires | Horloge unifiée direct/export (A2) et encodage vidéo horodaté |
 | **G1** · Bifluide 1440p/4K | **Fait (cœur + thèmes)** | Rayon adaptatif 16:10 (`0 %` trous à 1440p), mode Continu / Grains, thèmes A/B (*Or & Ardoise*, *Indigo & Ivoire*, *Corail & Émeraude*, *Palette active*) (`web/mpm.js`, `web/contracts.js`, `web/index.html`, `web/settings.js`) | Option d’accumulation bi-couverture si besoin |
 | **G2** · Panaches & fumée | **Fait (cœur + recettes)** | Activation explicite `smokeVolumetric` découplée des curseurs (bit `8192`), migration de *Poussière boréale* et *Bain moussant*, + 2 nouvelles recettes **Scène noire** et **Fumée aurore** avec vignettes `.webp` (`web/fluid.wgsl`, `web/solver.js`, `web/experiments.js`) | Prototype ombre demi-résolution si requis par P1 |
-| **A3 + P3** · Validation & VRAM | **Correctifs cœur faits** | Dépilage garanti de `popErrorScope()` (`web/solver.js`), allocation paresseuse des textures de surface MPM hors bifluide, plafond Éco cohérent `32 768` (`web/mpm.js`, `web/app.js`) | Registre complet des 11 moteurs + inventaire VRAM global |
+| **A3 + P3** · Registre des moteurs & VRAM | **Fait (registre)** | 11 moteurs optionnels compilés à la demande ([web/engines.js](web/engines.js)) : promesses partagées, préchauffage après la première image, panne isolée, perte GPU ; l’ancienne scène continue pendant la compilation. Allocation paresseuse des textures MPM, plafond Éco `32 768` | Inventaire VRAM global ; libérer un moteur inutilisé |
 | **C2** · Variations dirigées | **Partiel (cœur + UI)** | Générateur déterministe `generateVariations` (A Couleur, B Lumière, C Mouvement), panneau **Variations A/B/C** dans la galerie avec verrous et annulation en 1 clic (`Ctrl+Z`), testé sur 100 tirages (`web/contracts.js`, `web/app.js`, `web/index.html`, `tests/inventory.mjs`) | Miniatures visuelles pré-calculées au repos |
 | **C3** · Partition temporelle | **Partiel (v1 livrée)** | Tiroir Timeline 4/6/8 s (`#timelineDrawer`, 4 pistes : Lumière X/Y, Densité, Phase en arc court), exemple **« Phare »** 6 s, lecture live, évaluation dans l’export de boucle et sauvegarde/validation dans `.sillage.json` (`web/contracts.js`, `web/app.js`, `web/index.html`) | Pistes de force par identifiant d’élément & journal étendu des prises |
 | **G3 + E2** · Cyanotype, cadrage & planche | **Fait (cœur + UI)** | Palette & rendu **Cyanotype** sur papier (`mode 10`), contrat `computeCropRect`, guides **Toile / 1:1 / 16:9 / 9:16**, export PNG recadré et **Planche 4 instants (2×2 PNG)** (`web/contracts.js`, `web/app.js`, `web/experiments.js`) | Peigne Ebru éditable |
@@ -29,8 +29,8 @@ Plan proposé le 20 décembre 2026 à partir de `1eb7be0` · WebGPU dans le navi
 | **A1 + A2** · Extraction & sentinelles | **Démarré** | Extraction pure [web/project-io.js](web/project-io.js) + sentinelle d’alignement `Settings` (`640 B`) / `Stroke` (`64 B`) WGSL↔JS ([tests/inventory.mjs](tests/inventory.mjs)) | `parameter-schema.js`, `frame-plan.js` et découpage `gallery.js` |
 | **P1** · Collecte GPU brute | **Partiel (instrumentation livrée)** | Tampon circulaire 240 échantillons bruts par passe + `droppedQueries` + `getGpuStats()` avec `p50`/`p95`/`p99`/`max` sans faux 0 ms (`web/solver.js`, `web/contracts.js`) | Campagne multi-machines (mobile, Mac M4, iGPU) |
 | **C1** · Récupération locale IndexedDB | **Partiel (2 générations livrées)** | Sauvegarde automatique IndexedDB (`latest` + `previous`) uniquement sur édition validée + bouton **Récupération locale** dans Exporter (`web/project-io.js`, `web/app.js`, `web/index.html`) | Format projet v2 avec branche parente & reconnexion de médias |
-| **Q1** · Banc numérique local | **Partiel (premier périmètre livré)** | [tests/physics-bench.mjs](tests/physics-bench.mjs) : MAC boîte fermée (`noProj 3,95 → Jacobi 0,84 → Multigrille 0,069`), soufflerie cylindre (`v_n = 0,0000`, `relDiv = 3,89 %`), bifluide 262k/500k sans erreur GPU sur 90 pas et chronométré image par image (2,7 ms / 4,9 ms), bornes `i32` Q1a | Étalonnage PhysStudio & angle du sable |
-| **P2** · Optimisations isolées | **Démarré** | Tissu du drapeau résolu en parallèle (`web/ribbons.js`) : 5,6 → 2,1 ms par image à 1440p Ultra, étirement médian 15 → 6 % | Coût du bifluide 500k (4,9 ms), voir ci-dessous |
+| **Q1** · Banc numérique local | **Partiel (premier périmètre livré)** | [tests/physics-bench.mjs](tests/physics-bench.mjs) : MAC boîte fermée (`noProj 3,95 → Jacobi 0,84 → Multigrille 0,069`), soufflerie cylindre (`v_n = 0,0000`, `relDiv = 3,89 %`), bifluide 262k/500k sans erreur GPU sur 90 pas et chronométré image par image, transfert par tuiles comparé au transfert direct mot à mot, bornes `i32` Q1a | Étalonnage PhysStudio & angle du sable |
+| **P2** · Optimisations isolées | **Bifluide et drapeau faits** | Bifluide 500k : transfert P2G par tuiles, fluide sauté tant qu’il est exactement au repos → 4,77 → 2,27 ms par image à 1440p Ultra, résultat identique au bit près (`web/mpm.js`, `web/solver.js`). Drapeau : 5,6 → 2,1 ms | Après un geste, le fluide (≈ 0,3 ms) tourne jusqu’à la remise à zéro |
 | **J2–J6** · Restant (matériel / fond) | **À faire** | — | G4 (audit contraste/exclusion), E3 (projecteur longue durée), V1 (recette Mac/mobile/natif) |
 
 ### Bilan du 22 décembre 2026
@@ -50,17 +50,71 @@ Défauts reproduits, corrigés, puis couverts par un test ou un contrat :
 | Drapeau, Physarum | Images brûlées, sans relief | `niveaux`, `drapeau` |
 | Banc Q1 | Le coût affiché du bifluide (0,214 ms) était celui d’une autre scène | Au moins 30 mesures exigées par scène |
 
-Coût GPU mesuré le même jour (RTX 4080, 2560×1440, Ultra, médiane par image) : 1,5 ms pour la scène médiane, 4,9 ms pour Rayleigh-Taylor 500k, 3,0 ms pour Barrage bicolore, 2,7 ms pour Kármán. La carte change de fréquence selon la charge : comparer deux versions en alternance, jamais deux mesures isolées.
+Coût GPU mesuré le même jour (RTX 4080, 2560×1440, Ultra, médiane par image) : 1,5 ms pour la scène médiane, 2,7 ms pour Kármán. Le bifluide figure dans le tableau ci-dessous. La carte change de fréquence selon la charge : comparer deux versions en alternance, jamais deux mesures isolées.
+
+### Moteurs, démarrage et cadence · 22 décembre 2026
+
+Comparaisons avec `3aa1827`, versions alternées sur la même RTX 4080.
+
+**Bifluide et MPM** (`node tests/ab.mjs`, 2560×1440, médiane des blocs, tous les blocs gagnés) :
+
+| Scène | p50 avant → après | p95 avant → après |
+|---|---|---|
+| Rayleigh-Taylor 500k, Ultra (8 blocs) | 4,77 → 2,27 ms (−52 %) | 4,84 → 2,34 ms |
+| Rayleigh-Taylor, Équilibrée | 4,20 → 1,91 ms (−55 %) | 4,97 → 2,39 ms |
+| Barrage bicolore, Ultra | 3,02 → 1,37 ms (−55 %) | 3,30 → 1,63 ms |
+| Gelée, Ultra | 1,84 → 0,75 ms (−59 %) | 2,99 → 0,83 ms |
+| Soie et Kármán (témoins) | inchangées | inchangées |
+
+- La passe P2G prenait 3,65 ms sur 4,8 : les particules se disputaient les mêmes additions atomiques. Elles sont maintenant classées par tuile une fois par image et additionnées dans la mémoire du groupe. Le fluide invisible ne coûtait que 0,25 ms environ ; le levier (a) était donc secondaire.
+- Une seconde série, carte à fréquence plus basse, donne 9,25 → 3,31 ms : le rapport compte plus que la valeur absolue.
+
+**Première ouverture** (`node tests/startup.mjs`, 4 profils neufs par version) :
+
+| Mesure | Avant | Après |
+|---|---|---|
+| Navigation → première image | 5,56 s (5,04–5,83) | 2,88 s (2,56–6,11) |
+| Carte prête → première image | 3,62 s (3,12–3,94) | 0,89 s (0,82–0,94) |
+| Tous les moteurs prêts | 5,58 s (5,05–5,85) | 5,87 s (5,50–9,20) |
+
+- Une première série donnait 6,73 → 3,45 s, soit le même rapport. Un des quatre profils a attendu la carte graphique plus longtemps (6,11 s) ; le temps après son ouverture est resté stable.
+- Le diagnostic précédent était faux : les 11 moteurs ne pesaient que 0,5 à 1,2 s. Le shader d’affichage complet prenait 2,7 s à lui seul. Une variante limitée au rendu demandé sert la première image, puis le shader complet arrive en arrière-plan.
+- L’objectif de 1,5 s est tenu à partir du moment où la carte est ouverte, pas depuis la navigation : le navigateur prend environ 2 s avant de la fournir dans ce banc. Un profil neuf ne vide pas le cache de shaders du pilote ; une machine qui n’a jamais ouvert Sillage attendra plus.
+
+**Cadence d’écran** (luminance moyenne entre 1 et 4 s simulées, 2 et 8 s pour Physarum ; écart à 60 Hz) :
+
+| Scène | Avant, 30 Hz / 120 Hz | Après, 30 Hz / 120 Hz |
+|---|---|---|
+| Corail Turing | −31 % / −34 % | 0 / 0 |
+| Encre Turing | −25 % / −28 % | 0 / 0 |
+| Swipe Pailleté | −3,9 % / +8,9 % | −0,2 % / +0,2 % |
+| Lacing Néon | −2,4 % / +5,6 % | +0,1 % / −0,2 % |
+| Gel & Chrome 3D | −1,9 % / +3,3 % | −0,2 % / +0,2 % |
+| Réseau Physarum | +5,2 % / −7,3 % | non modifié |
+
+- `fixedSteps` règle les sous-pas de Gray-Scott et de Cahn-Hilliard. L’advection et les gestes restent calculés à chaque image, avec une dose rapportée au temps. À 60 Hz, l’image et le coût ne changent pas ; à 30 Hz le nombre de sous-pas double, et en dessous le motif ralentit.
+- Physarum normalise déjà dépôt, évaporation et rotation par le temps, contrairement à ce qu’indiquait la version précédente de ce document. L’écart restant vient de la longueur des sauts d’agents. Un pas fixe à 60 Hz saccaderait à 120 Hz et doublerait le coût à 30 Hz : laissé tel quel.
+- Un geste qui pousse le fluide reste sensible à la cadence, car le fluide lui-même avance une fois par image.
+
+**Défauts trouvés par le parcours complet** : la boucle exportée était noire ou figée et les quatre images de la planche étaient noires. Une toile WebGPU se vide dès que le navigateur a pris son image, et l’export la lisait après une attente. Corrigé pour les deux, y compris dans un onglet masqué.
+
+| Garde-fou | Où |
+|---|---|
+| Transfert par tuiles identique au bit près, fluide sauté seulement au repos exact | `tests/physics-bench.mjs` |
+| 20 sélections rapides et retour pendant la compilation, Labo, moteur en panne, perte GPU | `moteurs`, `moteurs_labo`, `moteurs_panne`, `moteurs_perte` |
+| Contrats du registre | `tests/inventory.mjs` |
+| Même image à 30, 60 et 120 Hz (7 des 8 vérifications échouent sur `3aa1827`) | `cadence` |
+| Parcours d’en-tête : lumière, variations, instant gardé, partition 6 s, boucle décodée, projet rouvert dans un profil neuf, clé à 2 s modifiée | `parcours` |
+| Planche remplie, export en onglet masqué | `export_cadre` |
+| Onglets ouverts par les extensions de la machine refermés : ils masquaient la page testée et figeaient des scénarios | `tests/harness.mjs` |
 
 **Priorités suivantes**
 
-1. **P2, bifluide 500k** (`web/solver.js`, `web/mpm.js`) — seule scène proche de 5 ms sur RTX 4080, donc la première à risquer de saccader ailleurs. Mesurer passe par passe en A/B alterné avant de choisir entre deux leviers identifiés : (a) éviter d’exécuter le solveur fluide complet (pression multigrille + advection 2048×1280 + `display`) sous MPM bifluide pur sans vent/solides/surimpressions ; (b) réduire ou optimiser la boucle MPM (12 sous-pas en Ultra × 500k particules, 48 dispatchs/image) sans déplacer les fronts.
-2. **P1/A3, première ouverture** (`web/solver.js`) — 4,2 s avant la première image sur un profil neuf (RTX 4080) parce que `makeSolver()` compile les 11 moteurs optionnels avant même d’afficher *Soie* (qui n’en utilise aucun). Introduire le registre paresseux A3 : compiler à la demande avec déduplication de promesse, préchauffer en arrière-plan après la première image, viser < 1,5 s à froid sans bloquer un changement rapide de scène.
-3. **Pas de temps fixe sur les moteurs dépendants de la fréquence** (`web/reaction-diffusion.js`, `web/pour.js`, `web/physarum.js`) — `reaction-diffusion.js` (6/8 sous-pas Gray-Scott par image), `pour.js` (2 sous-pas Cahn-Hilliard + plafond `subDt`) et `physarum.js` (dépôt par image non normalisé en temps) varient encore selon le rafraîchissement d’écran. Mesurer chacun à 30/60/120 Hz, appliquer `fixedSteps` et verrouiller par test de parité.
-4. **G4, accessibilité & contraste** (`web/style.css`, `web/index.html`, `web/app.js`) — contraste ≥ 4,5:1 des commandes sur scènes claires (*Cyanotype*, *Papier*, *Encre de Chine*), zones d’exclusion transport ↔ poignées de sources (*Panache*), parcours complet au clavier (y compris Partition C3, Variations C2 et Labo C5) avec retour du focus sur Échap.
-5. **A1, découpage de `app.js`** — sortir d’abord la partition (`web/timeline.js`) et la galerie (`web/gallery.js`), maintenant couverts par `partition` et `variations` (et enregistrer chaque module dans `serve.mjs`).
-6. **Test bout-en-bout du parcours cible (6 s)** (`tests/run.mjs`) — automatiser en un seul scénario le parcours complet d’en-tête : *Panache → lumière → 3 variations → marque-page GPU → partition 6 s → export boucle → sauvegarde projet → rechargement neuf → édition de la clé à 2 s*.
-7. **V1, vrais appareils** — Mac M4 et téléphone (toutes les mesures actuelles viennent d’une seule RTX 4080).
+1. **G4, accessibilité & contraste** (`web/style.css`, `web/index.html`, `web/app.js`) — contraste ≥ 4,5:1 des commandes sur scènes claires (*Cyanotype*, *Papier*, *Encre de Chine*), zones d’exclusion transport ↔ poignées de sources (*Panache*), parcours complet au clavier (y compris Partition C3, Variations C2 et Labo C5) avec retour du focus sur Échap.
+2. **A1, découpage de `app.js`** — sortir d’abord la partition (`web/timeline.js`) et la galerie (`web/gallery.js`), couverts par `partition`, `variations` et `parcours` (et enregistrer chaque module dans `serve.mjs`).
+3. **Fluide à pas fixe** (`web/solver.js`) — le solveur avance encore d’un pas par image ; mesurer l’écart à 30/60/120 Hz après un même geste avant de choisir un pas fixe ou une limite de pas.
+4. **Boucle vidéo** (`web/loop-export.js`) — le GIF est décodé et vérifié par `parcours` ; faire de même pour MP4/WebM.
+5. **V1, vrais appareils** — Mac M4 et téléphone (toutes les mesures actuelles viennent d’une seule RTX 4080).
 
 <a id="jalons"></a>
 ## 1. Jalons et décisions

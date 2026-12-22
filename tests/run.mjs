@@ -57,7 +57,7 @@ scenarios.camera = async () => {
   try {
     await page.open();
     const cam = () => page.ev(`({checked:cameraEnabled.checked,monitor:!cameraMonitor.hidden,track:document.querySelector("#cameraView video")?.srcObject?.getVideoTracks?.()[0]?.readyState??null,cfg:__sillage.config.camera})`);
-    await page.ev(`cameraEnabled.click()`); await wait(2500);
+    await page.ev(`cameraEnabled.click()`); await until(page, `!cameraMonitor.hidden&&!!__sillage.config.camera`); await wait(300);
     let c = await cam();
     t.check("caméra : activation", c.checked && c.monitor && c.cfg, JSON.stringify(c));
     await page.ev(`const r=document.getElementById("cameraGain");r.value=2;r.dispatchEvent(new Event("input",{bubbles:true}));r.dispatchEvent(new Event("change",{bubbles:true}))`); await wait(600);
@@ -374,7 +374,7 @@ scenarios.labo_avertissement = async () => {
     await page.open();
     await page.ev(`labToggle.click()`); await wait(2500);
     t.check("labo : pas d’avertissement sans entrée propre à A", await page.ev(`labWarn.hidden`));
-    await page.ev(`cameraEnabled.click()`); await wait(2500);
+    await page.ev(`cameraEnabled.click()`); await until(page, `!cameraMonitor.hidden&&!!__sillage.config.camera`); await wait(300);
     t.check("labo : la caméra (vue A seule) est signalée", await page.ev(`!labWarn.hidden && /caméra/.test(labWarn.textContent)`), await page.ev(`labWarn.textContent`));
     await page.ev(`cameraEnabled.click()`); await wait(400);
     t.check("labo : l’avertissement disparaît avec la caméra", await page.ev(`labWarn.hidden`));
@@ -532,10 +532,14 @@ scenarios.export_cadre = async () => {
     const gif = await page.ev(`(async()=>{const b=window.__dl.at(-1)?.blob;if(!b)return null;const i=await createImageBitmap(b);return [i.width,i.height]})()`);
     t.check("export : la boucle GIF respecte le cadrage 1:1", gif && gif[0] === gif[1], JSON.stringify(gif));
     await page.ev(`window.__dl=[];exportContactSheet.click()`); await downloaded(page);
-    const sheet = await page.ev(`(async()=>{const b=window.__dl.at(-1)?.blob;if(!b)return null;const i=await createImageBitmap(b);return [i.width,i.height]})()`);
+    const sheet = await page.ev(`(async()=>{const b=window.__dl.at(-1)?.blob;if(!b)return null;const i=await createImageBitmap(b);const g=new OffscreenCanvas(i.width,i.height).getContext("2d");g.drawImage(i,0,0);const lit=[];for(const [x,y] of [[0,0],[1,0],[0,1],[1,1]]){const w=i.width>>1,h=(i.height-34)>>1,p=g.getImageData(x*w+40,y*h+60,w-80,h-100).data;let m=0;for(let k=0;k<p.length;k+=4)m=Math.max(m,p[k],p[k+1],p[k+2]);lit.push(m);}return [i.width,i.height,lit]})()`);
+    t.check("export : les quatre images de la planche sont remplies", sheet && sheet[2].every(m => m > 40), JSON.stringify(sheet?.[2]));
     t.check("export : la planche prend la forme du cadrage", sheet && Math.abs(sheet[0] - (sheet[1] - 34)) <= 2, JSON.stringify(sheet));
     await wait(300);
     t.check("export : l’atelier reprend ensuite", await frameDiffers(page));
+    // In a hidden tab the browser stops the display: the export must still end.
+    await page.ev(`window.__dl=[];Object.defineProperty(document,"hidden",{value:true,configurable:true});window.requestAnimationFrame=()=>0;looks.value="coral";looks.dispatchEvent(new Event("change"));exportLoopGif.click()`);
+    t.check("export : il aboutit aussi dans un onglet masqué", await downloaded(page, 30));
     t.check("export : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
   } finally { await page.close(); }
 };
@@ -617,6 +621,137 @@ scenarios.drapeau = async () => {
   } finally { await page.close(); }
 };
 
+// The path the roadmap promises, from a preset to a file reopened the next day in another profile.
+scenarios.parcours = async () => {
+  const setRange = (page, id, v) => page.ev(`${id}.value=${v};${id}.dispatchEvent(new Event("input"));${id}.dispatchEvent(new Event("change"))`);
+  const light = page => page.ev("[__sillage.config.sunX,__sillage.config.sunY]");
+  const lightKeys = page => page.ev(`(__sillageProject.data().timeline?.tracks.find(t=>t.key==="sunX")?.keys??[]).map(k=>[k.t,+k.v.toFixed(3)])`);
+  let project = null, keysBefore = null;
+  const page = await launch();
+  try {
+    await page.open(); await catchDownloads(page); await chooseLook(page, "panache");
+    const from = await light(page);
+    await page.ev(`document.querySelector("[data-tool=move]").click()`); await wait(150);
+    const at = await page.ev(`(()=>{const b=primary.getBoundingClientRect();return [b.left+__sillage.config.sunX*b.width,b.top+__sillage.config.sunY*b.height,b.width,b.height]})()`);
+    await page.mouse("mouseMoved", at[0], at[1]); await wait(100);
+    await page.mouse("mousePressed", at[0], at[1]);
+    for (let i = 1; i <= 8; i++) { await page.mouse("mouseMoved", at[0] - i * at[2] * .02, at[1] + i * at[3] * .01); await wait(30); }
+    await page.mouse("mouseReleased", at[0] - .16 * at[2], at[1] + .08 * at[3]); await wait(150);
+    const moved = await light(page);
+    t.check("parcours : la lumière suit la souris", Math.abs(moved[0] - from[0] + .16) < .03 && Math.abs(moved[1] - from[1] - .08) < .03, JSON.stringify({ from, moved }));
+
+    const look = () => page.ev(`JSON.stringify(["palette","phase","sunX","sunY","smokeDensity","smokeShadow","curl","drag"].map(k=>__sillage.config[k]))`);
+    const original = await look(), tries = [];
+    await page.ev(`presetButton.click();variationsToggle.click()`); await wait(300);
+    for (const id of ["A", "B", "C"]) { await page.ev(`document.querySelector("[data-variation=${id}]").click()`); await wait(200); tries.push(await look()); }
+    t.check("parcours : trois interprétations différentes", new Set([original, ...tries]).size === 4);
+    await page.ev(`document.querySelector("[data-variation=C]").click()`); await wait(200);
+    t.check("parcours : l’original revient", await look() === original);
+    await page.key("Escape", { keyCode: 27 }); await wait(200);
+
+    await page.ev(`timelineButton.click()`); await wait(300);
+    await page.ev(`tlBookmarkSave.click()`); await wait(900);
+    const kept = await page.ev(`({ready:!tlBookmarkLoad.disabled,label:tlBookmarkLoad.textContent})`);
+    await page.ev(`tlBookmarkLoad.click()`); await wait(200);
+    t.check("parcours : l’instant gardé se retrouve", kept.ready && /\d/.test(kept.label) && (await state(page)).failed === false, JSON.stringify(kept));
+
+    for (const [time, x] of [[0, .2], [2, .5], [4, .8], [6, .2]]) {
+      await setRange(page, "tlScrub", time); await setRange(page, "sunX", x); await wait(60);
+      await page.ev(`tlAddKey.click()`); await wait(60);
+    }
+    keysBefore = await lightKeys(page);
+    t.check("parcours : quatre clés de lumière sur 6 s", JSON.stringify(keysBefore) === "[[0,0.2],[2,0.5],[4,0.8],[6,0.2]]", JSON.stringify(keysBefore));
+
+    await page.ev(`document.querySelector('[data-pref=loopDuration] [data-value="6"]').click();exportLoopGif.click()`);
+    await downloaded(page, 60);
+    const gif = await page.ev(`(async()=>{const b=window.__dl.at(-1)?.blob;if(!b)return null;
+      const d=new ImageDecoder({data:await b.arrayBuffer(),type:"image/gif"});await d.tracks.ready;await d.completed;
+      const n=d.tracks.selectedTrack.frameCount,light=[];let us=0,dark=0;
+      const g=new OffscreenCanvas(96,60).getContext("2d",{willReadFrequently:true});
+      for(let i=0;i<n;i++){const {image}=await d.decode({frameIndex:i});us+=image.duration;
+        g.drawImage(image,0,0,96,60);image.close();
+        const p=[...g.getImageData(0,0,96,60).data];if(!p.some((v,k)=>k%4<3&&v>40))dark++;
+        if(i===0||i===Math.round(n/2))light.push(p);}
+      return {n,dark,seconds:us/1e6,gap:light[0].reduce((s,v,i)=>s+Math.abs(v-light[1][i]),0)/light[0].length};})()`);
+    t.check("parcours : la boucle décodée dure 6 s, sans image vide, et elle bouge", gif && Math.abs(gif.seconds - 6) < .02 && gif.n >= 100 && gif.dark === 0 && gif.gap > 1, JSON.stringify(gif));
+
+    await page.ev(`window.__dl=[];saveProject.click()`); await downloaded(page, 15);
+    const file = await page.ev(`(async()=>{const d=window.__dl.at(-1);return d&&{name:d.name,text:await d.blob.text()}})()`);
+    project = file?.text;
+    t.check("parcours : le projet s’enregistre", /\.json$/.test(file?.name ?? "") && JSON.parse(project).timeline.duration === 6, file?.name);
+    t.check("parcours : aucune exception le premier jour", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+
+  const next = await launch();
+  try {
+    await next.open(); await catchDownloads(next);
+    await next.ev(`(()=>{const d=new DataTransfer();d.items.add(new File([${JSON.stringify(project)}],"panache.sillage.json",{type:"application/json"}));projectFile.files=d.files;projectFile.dispatchEvent(new Event("change"));})()`);
+    await until(next, `__sillageProject.data().timeline?.duration===6`); await wait(500);
+    const reopened = await next.ev(`({title:sceneTitle.textContent,sources:__sillage.config.elements.length})`);
+    t.check("parcours : tout revient dans un profil neuf", reopened.title.startsWith("Panache") && reopened.sources === 2 && JSON.stringify(await lightKeys(next)) === JSON.stringify(keysBefore), JSON.stringify(reopened));
+    await next.ev(`timelineButton.click()`); await wait(300);
+    await setRange(next, "tlScrub", 2); await setRange(next, "sunX", .35); await wait(60);
+    await next.ev(`tlAddKey.click()`); await wait(100);
+    const edited = await lightKeys(next);
+    t.check("parcours : seule la clé à 2 s change", JSON.stringify(edited) === "[[0,0.2],[2,0.35],[4,0.8],[6,0.2]]", JSON.stringify(edited));
+    await setRange(next, "tlScrub", 1); await wait(100);
+    const half = (await light(next))[0];
+    t.check("parcours : la lumière passe par la nouvelle valeur", half > .2 && half < .35, String(half));
+    await next.ev(`window.__dl=[];saveProject.click()`); await downloaded(next, 15);
+    const again = await next.ev(`(async()=>JSON.parse(await window.__dl.at(-1).blob.text()).timeline.tracks.find(t=>t.key==="sunX").keys.find(k=>k.t===2).v)()`);
+    t.check("parcours : la retouche est dans le nouveau fichier", Math.abs(again - .35) < 1e-6, String(again));
+    t.check("parcours : aucune exception le lendemain", next.errors.length === 0 && !(await state(next)).failed, next.errors.slice(0, 2).join(" | "));
+  } finally { await next.close(); }
+};
+
+// The same simulated time must give the same picture at 30, 60 and 120 Hz.
+scenarios.cadence = async () => {
+  const page = await launch({ width: 960, height: 600 });
+  try {
+    await page.open();
+    await page.ev("pause.click()"); await wait(300);
+    const rates = [60, 30, 120];
+    const measure = async (look, seconds, press = false) => {
+      await choose(page, look);
+      await until(page, "__sillage.solver.isReady(__sillage.config)");
+      await wait(500); // the paused studio seeds the scene once on its own
+      return page.ev(`(async()=>{
+        const s=__sillage.solver,cfg={...JSON.parse(JSON.stringify(__sillage.config)),quality:"standard"},W=primary.width,H=primary.height,shot={},out={};
+        const g=new OffscreenCanvas(W,H).getContext("2d",{willReadFrequently:true});
+        for(const hz of [${rates}]){
+          s.frame(cfg,0,true);
+          const n=Math.round(${seconds}*hz);
+          for(let i=1;i<=n;i++){
+            const held=${press}&&i/hz>.5&&i/hz<.6005;
+            s.frame(held?{...cfg,drawing:true,brush:[.5,.5,0,0],brushStart:[.5,.5]}:cfg,1/hz,false,{render:i===n});
+            if(i===n){g.drawImage(primary,0,0);shot[hz]=g.getImageData(0,0,W,H).data;}
+            if(i%8===0)await s.ready();
+          }
+          const a=shot[hz],b=shot[60];let light=0,gap=0;
+          for(let k=0;k<a.length;k+=4){light+=.21*a[k]+.72*a[k+1]+.07*a[k+2];gap+=Math.abs(a[k+1]-b[k+1]);}
+          out[hz]={light:light/(W*H),gap:gap/(W*H)};
+        }
+        return out;
+      })()`);
+    };
+    const drift = r => Math.max(...[30, 120].map(hz => Math.abs(r[hz].light / r[60].light - 1)));
+    const show = r => rates.map(hz => `${hz} Hz ${r[hz].light.toFixed(2)} (écart ${r[hz].gap.toFixed(2)})`).join(" · ");
+    for (const look of ["coral", "turingink"]) {
+      const r = await measure(look, 3);
+      t.check(`cadence : ${look} donne la même image à 30, 60 et 120 Hz`, r[60].light > 1 && r[30].gap < .1 && r[120].gap < .1, show(r));
+    }
+    const pressed = await measure("coral", 1.5, true);
+    t.check("cadence : coral, un appui de 0,1 s dépose la même dose", pressed[30].gap < .3 && pressed[120].gap < .3, show(pressed));
+    for (const look of ["lacingneon", "swipeglitter", "gelchrome"]) {
+      const r = await measure(look, 3);
+      t.check(`cadence : ${look} garde sa luminance à 1,5 % près`, drift(r) < .015, show(r));
+    }
+    const pour = await measure("lacingneon", 1.5, true);
+    t.check("cadence : lacingneon, un appui de 0,1 s garde la luminance", drift(pour) < .015, show(pour));
+    t.check("cadence : aucune erreur", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
 // Three scenes once shipped unreadable: a burnt flag, a burnt network, waves too faint to be seen.
 scenarios.niveaux = async () => {
   const page = await launch({ width: 960, height: 600 });
@@ -635,6 +770,89 @@ scenarios.niveaux = async () => {
     t.check("niveaux : la soie du drapeau n’est pas brûlée", flag.burnt < 3, show(flag));
     t.check("niveaux : le réseau Physarum n’est pas brûlé", net.burnt < 5 && net.lit > 8, show(net));
     t.check("niveaux : les ondes remplissent l’image", waves.lit > 40 && waves.burnt < 3, show(waves));
+  } finally { await page.close(); }
+};
+
+// Engines compile on demand (web/engines.js). Slowed builds make the waits visible and countable.
+const slowEngine = (maker, ms) => js => js.replace(new RegExp("export async function " + maker + "\\([^)]*\\) \\{"), m => `${m}\n  (window.__builds ??= []).push("${maker}");await new Promise(r => setTimeout(r, ${ms}));`);
+// Waits for a condition instead of a fixed delay: compile times depend on what else the machine does.
+const until = async (page, expression, limit = 12000) => {
+  const end = Date.now() + limit;
+  while (Date.now() < end) { if (await page.ev(expression).catch(() => false)) return true; await wait(100); }
+  return false;
+};
+const choose = (page, look) => page.ev(`looks.value=${JSON.stringify(look)};looks.dispatchEvent(new Event("change"))`);
+scenarios.moteurs = async () => {
+  const page = await launch({ rewrite: { "mpm.js": slowEngine("makeMpm", 2500), "waves.js": slowEngine("makeWaves", 700), "particles.js": slowEngine("makeTracers", 700) } });
+  const look = () => page.ev(`({states:__sillage.solver.engineStates(),ready:__sillage.solver.isReady(__sillage.config),failed:!failure.hidden,notice:engineNotice.hidden?null:engineNotice.textContent,clock:__sillage.simClock,title:sceneTitle.textContent})`);
+  try {
+    await page.open("", 100, 30000, { warm: false });
+    let s = await look();
+    t.check("moteurs : Soie s’anime avant que tout soit compilé", !s.failed && s.ready && s.states.mpm !== "ready" && await frameDiffers(page), JSON.stringify(s.states));
+    await choose(page, "mpmjelly"); await wait(700);
+    s = await look();
+    t.check("moteurs : la scène choisie se prépare, l’ancienne bouge encore", !s.ready && s.states.mpm === "preparing" && /Préparation/.test(s.notice ?? "") && s.clock === 0 && await frameDiffers(page), `${s.notice} · horloge ${s.clock}`);
+    await choose(page, "silk"); await wait(500);
+    s = await look();
+    t.check("moteurs : retour en arrière pendant la compilation", s.ready && !s.notice && s.clock > 0 && s.states.mpm === "preparing", `${s.title} · ${s.clock.toFixed(2)} s`);
+    await page.ev(`__sillage.solver.prepare({...__sillage.config,mpmEnabled:true})`); await wait(400);
+    s = await look();
+    t.check("moteurs : le moteur arrivé trop tard ne change pas la scène", s.states.mpm === "ready" && !s.failed && s.clock > 1 && !(await page.ev(`__sillage.config.mpmEnabled`)));
+    const keys = ["mpmjelly", "youngwaves", "silk", "swarm", "karman", "turingink", "mpmrayleigh", "chladni", "coral", "smoke"];
+    const last = await page.ev(`(async()=>{const keys=${JSON.stringify(keys)}.filter(k=>[...looks.options].some(o=>o.value===k));for(let i=0;i<20;i++){looks.value=keys[(i*7+3)%keys.length];looks.dispatchEvent(new Event("change"));await new Promise(r=>setTimeout(r,i%3*25));}looks.value="chladni";looks.dispatchEvent(new Event("change"));return looks.value;})()`);
+    await page.ev(`__sillage.solver.warmUp()`); await wait(900);
+    s = await look();
+    t.check("moteurs : vingt sélections rapides finissent sur la dernière scène", last === "chladni" && s.ready && !s.failed && !s.notice && s.clock > .2 && await frameDiffers(page), `${s.title} · ${s.clock.toFixed(2)} s`);
+    const builds = await page.ev(`__builds`);
+    t.check("moteurs : chaque moteur n’est compilé qu’une fois", builds.length === 3 && new Set(builds).size === 3, builds.join(", "));
+    t.check("moteurs : tous prêts en arrière-plan, sans erreur", Object.values(s.states).every(v => v === "ready") && !page.errors.length, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
+scenarios.moteurs_labo = async () => {
+  const page = await launch({ rewrite: { "app.js": js => js.replace("if(!warmed)", "if(false)"), "mpm.js": slowEngine("makeMpm", 600) } });
+  try {
+    await page.open("", 300, 30000, { warm: false });
+    await page.ev(`labToggle.click()`); await until(page, `__sillage.secondary.alive&&__sillage.simClock>.1`);
+    let s = await page.ev(`({a:__sillage.solver.engineStates(),b:__sillage.secondary.solver?.engineStates(),ms:__sillage.secondary.openMs})`);
+    t.check("moteurs, Labo : la seconde vue ne compile aucun moteur inutile", s.b && Object.values(s.b).every(v => v === "absent"), `ouverture ${s.ms.toFixed(0)} ms`);
+    await page.ev(`labToggle.click()`); await wait(300);
+    await choose(page, "mpmjelly"); await until(page, `__sillage.config.mpmEnabled&&__sillage.simClock>.1&&__sillage.solver.isReady(__sillage.config)`);
+    await page.ev(`labButton.click();mineParam.value="curl";mineParam.dispatchEvent(new Event("change"));mineValue.selectedIndex=mineValue.options.length-1;mineStart.click()`); await wait(300);
+    await until(page, `document.body.classList.contains("comparing")&&__sillage.secondary.solver?.engineStates().mpm==="ready"&&__sillage.simClock>.1`);
+    s = await page.ev(`({a:__sillage.solver.engineStates(),b:__sillage.secondary.solver?.engineStates(),comparing:document.body.classList.contains("comparing"),clock:__sillage.simClock,failed:!failure.hidden})`);
+    t.check("moteurs, Labo : les deux vues attendent leur matière et partent ensemble", s.comparing && !s.failed && s.a.mpm === "ready" && s.b.mpm === "ready" && s.b.swarm === "absent" && s.clock > 0, `horloge ${s.clock.toFixed(2)} s`);
+    t.check("moteurs, Labo : aucune erreur", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
+scenarios.moteurs_panne = async () => {
+  // One shader that does not compile, one resource the device refuses: each engine answers for its own error.
+  const page = await launch({ rewrite: { "waves.js": js => js.replace("export async function makeWaves(", "export async function makeWaves(device){device.createShaderModule({code:'fn non('});throw Error('ondes cassées');}\nasync function unusedWaves("),
+    "rigids.js": js => js.replace(/export async function makeRigids\([^)]*\) \{/, m => m + "\n  device.createBuffer({ size: 64, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.STORAGE });") } });
+  try {
+    await page.open();
+    const missing = await page.ev(`__sillage.solver.unavailable()`);
+    t.check("moteurs en panne : les deux fautifs, et eux seuls", Object.keys(missing).sort().join() === "rigids,waves", JSON.stringify(missing).slice(0, 220));
+    await choose(page, "youngwaves"); await wait(900);
+    let s = await state(page);
+    t.check("moteurs en panne : la scène l’explique sans rester en attente", !s.failed && /ondes/.test(s.notice ?? "") && await page.ev(`__sillage.simClock>0`), s.notice ?? "pas de message");
+    await choose(page, "mpmjelly"); await until(page, `__sillage.simClock>.1&&__sillage.solver.isReady(__sillage.config)`);
+    s = await state(page);
+    const speed = await page.ev(`__sillage.solver.readMpm().then(d=>{let v=0;for(let i=0;i<d.length;i+=16)v+=Math.hypot(d[i+2],d[i+3]);return v*16/d.length})`);
+    t.check("moteurs en panne : les autres scènes marchent", !s.failed && !s.notice && speed > .01, `${s.notice ?? "aucun message"} · vitesse moyenne ${speed.toFixed(3)}`);
+  } finally { await page.close(); }
+};
+
+scenarios.moteurs_perte = async () => {
+  const page = await launch({ rewrite: { "mpm.js": slowEngine("makeMpm", 1200), "solver.js": js => js.replace("const context = canvas.getContext(\"webgpu\");", "window.__device = device;\n  const context = canvas.getContext(\"webgpu\");") } });
+  try {
+    await page.open("", 100, 30000, { warm: false });
+    await choose(page, "mpmjelly"); await wait(300);
+    const during = await page.ev(`__sillage.solver.engineStates().mpm`);
+    await page.ev(`__device.destroy()`); await wait(2500);
+    const f = await page.ev(`({text:failure.hidden?"":failure.innerText.slice(0,120),missing:Object.keys(__sillage.solver.unavailable())})`);
+    t.check("moteurs : perte de la carte pendant une compilation", during === "preparing" && /carte graphique/i.test(f.text) && !f.missing.length, f.text.replace(/\s+/g, " ") + " " + f.missing.join());
   } finally { await page.close(); }
 };
 

@@ -877,6 +877,19 @@ syncCropGuide();
 let loopExportController=null;
 // While an export steps the simulation itself, the display loop must not draw over its images.
 let offline=false;
+// Drawing waits for the engines of a freshly chosen scene; the previous one keeps moving meanwhile.
+let holdSince=0,lastLive=null,warmed=false;
+const sceneReady=()=>experiment?!!secondarySolver&&solver.isReady(comparisonConfig(config,experiment,false))&&secondarySolver.isReady(comparisonConfig(config,experiment,true)):solver.isReady(config);
+// A hidden page draws nothing, so an export started there builds what it needs itself and does not wait for the display.
+async function sceneSettled(){
+  while(!failed&&(!sceneReady()||reset&&!document.hidden)){
+    if(document.hidden){
+      const compiling=experiment?[solver.prepare(comparisonConfig(config,experiment,false)),secondarySolver?.prepare(comparisonConfig(config,experiment,true))]:[solver.prepare(config)];
+      await Promise.all(compiling).catch(error=>failure(error.message));
+    }
+    await new Promise(resolve=>{const timer=setTimeout(resolve,100);requestAnimationFrame(()=>{clearTimeout(timer);resolve();});});
+  }
+}
 function offlineStep(cfg,dt,render){
   if(experiment){
     solver.frame(comparisonConfig(cfg,experiment,false),dt,false,{render});
@@ -884,6 +897,8 @@ function offlineStep(cfg,dt,render){
   }else solver.frame(cfg,dt,false,{render});
   simClock+=dt;
 }
+// A WebGPU canvas empties as soon as the browser takes its image: an export waits for the card before
+// it draws, never between drawing and reading.
 const offlineReady=()=>Promise.all([solver.ready(),experiment&&secondarySolver?.ready()]);
 function showRecording(){
   const on=!!recording || !!loopExportController;
@@ -955,6 +970,7 @@ async function runLoopExport(format){
   if(loopExportController || recording || !solver)return;
   const controller=new AbortController();
   loopExportController=controller;
+  await sceneSettled();
   const wasPaused=paused;
   paused=true;offline=true;
   el("recTime").textContent="Boucle 0 %";
@@ -978,6 +994,7 @@ async function runLoopExport(format){
       signal:controller.signal,
       onProgress:(fraction)=>{el("recTime").textContent="Boucle "+Math.round(fraction*100)+" %";},
       stepFrame:async(dt)=>{
+        await offlineReady();
         config.singleStep=false;
         config.drawing=!!stirring||wanderActive();
         config.contacts=[];
@@ -989,7 +1006,6 @@ async function runLoopExport(format){
           offlineStep(frameCfg,stepDt,s===subN-1);
           exportTlClock+=stepDt;
         }
-        await offlineReady();
         if(framed)composite(source);
       }
     });
@@ -1013,6 +1029,8 @@ el("exportLoopVideo").onclick=()=>runLoopExport("video");
 el("exportContactSheet").onclick=async()=>{
   if(exportMenu.matches(":popover-open"))exportMenu.hidePopover();
   if(!solver || loopExportController || recording)return;
+  await sceneSettled();
+  if(offline)return;
   const wasPaused=paused;
   paused=true;offline=true;
   try{
@@ -1027,13 +1045,13 @@ el("exportContactSheet").onclick=async()=>{
     const from=timelineTime,animated=timelineApplies();
     const sheetConfig=t=>animated?{...config,...evaluateTimeline(timeline,from+t)}:config;
     for(let idx=0;idx<4;idx++){
+      await offlineReady();
       if(idx>0){
         for(let s=0;s<stepCount;s++){
           advanceJets(1/60);advanceStir(1/60);advanceWander(1/60);advanceWaves(1/60);
           offlineStep(sheetConfig(idx*.6-.6+(s+1)/60),1/60,s===stepCount-1);
         }
       }else offlineStep(sheetConfig(0),0,true);
-      await offlineReady();
       const frame=composite(newComposite());
       const col=idx%2,row=Math.floor(idx/2);
       const x=pad+col*(tileW+pad),y=pad+row*(tileH+pad);
@@ -1830,9 +1848,9 @@ function useSwarmLogo(file){
   if(!isImage)return;
   const url=URL.createObjectURL(file);
   const img=new Image();
-  img.onload=()=>{
+  img.onload=async()=>{
     try{
-      solver.setSwarmLogo?.(img,config.swarmLogoMask??"auto");
+      await solver.setSwarmLogo?.(img,config.swarmLogoMask??"auto");
       dirty=true;
     }catch(error){window.alert("Logo illisible : "+error.message);}
     finally{URL.revokeObjectURL(url);}
@@ -1846,7 +1864,7 @@ async function useSwarmObj(file){
   if(!file || !solver)return;
   try{
     const text=await file.text();
-    const info=solver.setSwarmObj?.(text);
+    const info=await solver.setSwarmObj?.(text);
     if(!info){window.alert("Fichier .obj invalide ou vide.");return;}
     el("swarmObjStatus").textContent=`${file.name} (${info.vCount.toLocaleString("fr-FR")} sommets, ${info.triCount.toLocaleString("fr-FR")} triangles)`;
     refreshColors({swarm:true,swarmShape:"obj",volume25d:true});
@@ -2859,6 +2877,8 @@ function syncEngineNotice(){
     notice.textContent="Indisponible sur ce navigateur : "+names.join(", ")+". Le reste de la scène fonctionne.";
     return;
   }
+  // A short wait needs no message.
+  if(holdSince && performance.now()-holdSince>250){notice.hidden=false;notice.textContent="Préparation de la scène…";return;}
   const st=solver.getStrokeStats?.();
   if(st && st.droppedGroups>0){
     const msg=`Limite de ${st.capacity} traits atteinte (${st.emitted}/${st.requested}) : réduisez les dents du peigne ou la symétrie.`;
@@ -2899,6 +2919,21 @@ function failure(message){
   window.nsh?.postMessage("Erreur WebGPU");
 }
 let lastEditCheck=0;
+// One image while the chosen scene compiles: the previous one, still under the pointer.
+async function holdScene(now){
+  holdSince||=now;
+  const wanted=experiment?comparisonConfig(config,experiment,false):config;
+  const compiling=[solver.prepare(wanted)];
+  if(experiment)compiling.push(secondarySolver.prepare(comparisonConfig(config,experiment,true)));
+  for(const work of compiling)work.catch(error=>failure(error.message));
+  syncEngineNotice();
+  if(experiment||paused||!lastLive||!solver.isReady(lastLive))return;
+  const dt=Math.min((now-(previous||now-16.67))/1000,1/30)*config.speed;
+  if(now-lastInput>70){config.brush[2]=0;config.brush[3]=0;}
+  solver.frame({...lastLive,brush:config.brush,brushStart:config.brushStart,drawing:activePointer!==null,contacts:[]},dt,false);
+  config.brushStart=lastPoint;
+  await solver.ready();
+}
 async function tick(now){
   if(failed)return;
   try{
@@ -2912,9 +2947,14 @@ async function tick(now){
     }
     if(experiment&&!secondarySolver){
       const started=performance.now();
-      secondarySolver=await makeSolver(secondary,failure);
+      secondarySolver=await makeSolver(secondary,failure,{config:comparisonConfig(config,experiment,true),onEngine:syncEngineNotice});
       secondaryOpenMs=performance.now()-started;
     }
+    if(!offline&&!sceneReady()){
+      await holdScene(now);
+      previous=now;requestAnimationFrame(tick);return;
+    }
+    if(holdSince){holdSince=0;syncEngineNotice();}
     if(!offline&&(!paused||dirty||reset||take.playing)){
       const elapsed=(now-(previous||now-16.67))/1000;
       let dt=reset?0:stepOnce?1/60:paused?0:Math.min(elapsed,1/30)*config.speed;
@@ -2987,6 +3027,7 @@ async function tick(now){
         camParCurr[0]*=0.85; camParCurr[1]*=0.85;
         live._camYaw=0; live._camPitch=0;
       }
+      lastLive=experiment?null:{...live};
       if(experiment){
         solver.frame(comparisonConfig(live,experiment,false),dt,reset);
         secondarySolver.frame(comparisonConfig(live,experiment,true),dt,reset);
@@ -3055,6 +3096,8 @@ async function tick(now){
       config.brushStart=lastPoint;
       for(const [id,touch] of touches){touch.start=touch.end;if(touch.released)touches.delete(id);}
       if(experiment)await Promise.all([solver.ready(),secondarySolver.ready()]);else await solver.ready();
+      // The first image is out: the other scenes compile in the background.
+      if(!warmed){warmed=true;solver.warmUp();}
     }
     previous=now;
     if(!paused)frames++;
@@ -3079,7 +3122,7 @@ async function tick(now){
   }catch(e){failure(e.message);}
 }
 try{
-  solver=await makeSolver(canvas,failure);
+  solver=await makeSolver(canvas,failure,{config,onEngine:syncEngineNotice});
   window.__sillage={get solver(){return solver;},get config(){return config;},get simClock(){return simClock;},get secondary(){return {alive:!!secondarySolver,openMs:secondaryOpenMs,solver:secondarySolver};},get experiment(){return experiment;},restart};
   document.querySelector(".engine").title=solver.adapter;el("perfAdapter").textContent=solver.adapter;
   bridge.setGpuCapabilities(solver.gpuInfo);

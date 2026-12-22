@@ -7,10 +7,12 @@
 import { readFileSync, existsSync } from "node:fs";
 import { looks, lookCategories, experiments } from "../web/experiments.js";
 import { makeStrokeList, maxStrokes, symmetries } from "../web/strokes.js";
+import { makeEngineRegistry, engineNeeds } from "../web/engines.js";
 import { buildProjectPayload, validateProjectData } from "../web/project-io.js";
 import {
   I32_MAX,
   withErrorScope,
+  guardedDevice,
   gifFrameDelaysCs,
   exportSubstepPlan,
   strokeGroupBudget,
@@ -94,6 +96,39 @@ check("serve.mjs : tous les modules JS importés sont dans la liste blanche", mi
   const r1 = await withErrorScope(mockDevice, "validation", async () => { throw Error("ctor-boom"); });
   const r2 = await withErrorScope(mockDevice, "validation", async () => "ok-val");
   check("contrat A3 : withErrorScope dépile 1:1 même après exception", depth === 0 && pops === 2 && r1.error.message === "ctor-boom" && r2.error.message === "validation-err");
+}
+
+// 3b. A3 registry: two engines building at once on one device, each blamed for its own error only
+{
+  const scopes = [], created = [];
+  const device = {
+    limits: { maxBufferSize: 1 },
+    pushErrorScope() { scopes.push(null); },
+    popErrorScope() { return Promise.resolve(scopes.pop()); },
+    createBuffer(d) { created.push(d.owner); if (d.bad) scopes[scopes.length - 1] ??= { message: "refusé " + d.owner }; return d; },
+    async createComputePipelineAsync(d) { return d; }
+  };
+  const pause = () => new Promise(r => setTimeout(r));
+  let builds = 0, gone = false;
+  const maker = (owner, bad) => async d => { builds++; d.createBuffer({ owner }); await pause(); d.createBuffer({ owner, bad }); await d.createComputePipelineAsync({}); return { owner, limit: d.limits.maxBufferSize, late: () => d.createBuffer({ owner: owner + " plus tard" }) }; };
+  const installed = {};
+  const reg = makeEngineRegistry(device, { mpm: maker("mpm", false), waves: maker("waves", true), rd: maker("rd", false), pour: async () => { builds++; throw Error("pour"); }, swarm: maker("swarm", false) },
+    { install: (name, e) => { installed[name] = e; }, isGone: () => gone });
+  const scene = { mpmEnabled: true, wavesEnabled: true, pourEnabled: true, pourMode: 2 };
+  const wanted = reg.missing(scene).sort().join();
+  await Promise.all([reg.prepare(scene), reg.prepare(scene), reg.request("mpm")]);
+  const failures = reg.failures();
+  installed.mpm.late();
+  check("contrat A3 : le registre partage une compilation et attribue chaque erreur à son moteur",
+    wanted === "mpm,pour,rd,waves" && builds === 4 && !scopes.length && Object.keys(installed).sort().join() === "mpm,rd" && installed.mpm.limit === 1
+      && failures.waves === "refusé waves" && failures.pour === "pour" && !reg.missing(scene).length && reg.state("swarm") === "absent" && created.at(-1) === "mpm plus tard", JSON.stringify(failures));
+  check("contrat A3 : use() rend null pour un moteur en panne, le résultat sinon", (await reg.use("waves", e => e.owner)) === null && (await reg.use("mpm", e => e.owner)) === "mpm");
+  const late = reg.request("swarm"); gone = true; await late;
+  check("contrat A3 : un moteur fini après la perte de la carte est ignoré", !installed.swarm && !reg.failures().swarm);
+  // Every engine flag of every look is known to the registry.
+  const flags = ["swarm", "rdEnabled", "physarum", "mpmEnabled", "petalsEnabled", "pourEnabled", "rigidsEnabled", "ribbonsEnabled", "wavesEnabled", "lightningEnabled"];
+  const orphan = Object.entries(looks).filter(([, l]) => flags.some(f => l[f]) && !Object.values(engineNeeds).some(need => need(l)));
+  check("contrat A3 : chaque scène couplée réclame son moteur", orphan.length === 0 && engineNeeds.tracers({ particles: 1 }) && !engineNeeds.tracers({}), orphan.map(o => o[0]).join());
 }
 
 // 4. F3 stroke group budget & makeStrokeList exhaustive property tests

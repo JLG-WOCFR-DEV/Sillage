@@ -5,6 +5,8 @@
 //   - Strict 16-byte uniform alignment (PourParams = 384 bytes, 24 vec4f)
 //   - Strictly lazy allocation (0 ms / 0 MB when pourEnabled is false)
 
+import { fixedSteps } from "./contracts.js";
+
 const qualitySpecs = {
   eco:      { size: [512, 320], ebruSize: [512, 320], substeps: 2 },
   standard: { size: [640, 400], ebruSize: [640, 400], substeps: 2 },
@@ -448,6 +450,11 @@ fn seedPour(@builtin(global_invocation_id) id: vec3u) {
   textureStore(veilDst, id.xy, vec4f(veilCol, veilAlpha));
 }
 
+// What a tool leaves in one frame, from its effect in a 60 Hz frame: the same time under the hand
+// must leave the same trace at any frame rate.
+fn dose(share: f32) -> f32 { return 1.0 - pow(1.0 - clamp(share, 0.0, 1.0), cfg.gridCfg.x * 60.0); }
+fn dosed(amount: f32) -> f32 { return amount * cfg.gridCfg.x * 60.0; }
+
 // ============================================================================
 // 2. ADVECT POUR & APPLY 6 POURING TOOLS (5.1)
 // ============================================================================
@@ -481,38 +488,38 @@ fn advectPour(@builtin(global_invocation_id) id: vec3u) {
       let str = clamp(st.style.w, 0.2, 3.0);
       if (skind == 5u) {
         // Eraser clears veil back to deep base.
-        ph.x = mix(ph.x, 0.05, fall * 0.6);
+        ph.x = mix(ph.x, 0.05, dose(fall * 0.6));
       } else if (toolKind == 0u) {
         // Flip Cup / Verser: concentric pigment rings + silicone oil + activator veil rim.
         let ring = 0.5 + 0.5 * sin(d / max(rad * 0.26, 1e-4) - t * 4.0);
         let paintCol = mixKubelkaMunk(st.tint.rgb, samplePalette(st.style.z / TAU + 0.25 * ring), 0.45);
-        bs = vec4f(mixKubelkaMunk(bs.rgb, paintCol, fall * 0.65), max(bs.a, fall * cfg.optCfg.w));
-        ph.y = clamp(ph.y + fall * (0.45 * ring) * cfg.cahnCfg.w, 0.0, 1.0);
-        ph.z = clamp(ph.z + fall * 0.28 * str, 0.15, 1.5);
-        ph.x = mix(ph.x, select(0.15, 0.88, ring > 0.55), fall * 0.55);
+        bs = vec4f(mixKubelkaMunk(bs.rgb, paintCol, dose(fall * 0.65)), max(bs.a, fall * cfg.optCfg.w));
+        ph.y = clamp(ph.y + dosed(fall * (0.45 * ring) * cfg.cahnCfg.w), 0.0, 1.0);
+        ph.z = clamp(ph.z + dosed(fall * 0.28 * str), 0.15, 1.5);
+        ph.x = mix(ph.x, select(0.15, 0.88, ring > 0.55), dose(fall * 0.55));
       } else if (toolKind == 1u) {
         // Swipe Card / Raclette: stretches thin activator veil across deep pigments -> triggers lacing!
         let swipeFall = exp(-(d * d) / max(rad * rad * 1.4, 1e-5));
-        ph.x = mix(ph.x, 0.68, swipeFall * 0.48);
-        ph.y = clamp(ph.y + swipeFall * 0.35 * cfg.cahnCfg.w, 0.0, 1.0);
-        vl = vec4f(mix(vl.rgb, st.tint.rgb, swipeFall * 0.25), clamp(vl.a + swipeFall * 0.2, 0.0, 1.0));
-        bs.a = clamp(bs.a + swipeFall * 0.35 * cfg.optCfg.w, 0.0, 1.0);
+        ph.x = mix(ph.x, 0.68, dose(swipeFall * 0.48));
+        ph.y = clamp(ph.y + dosed(swipeFall * 0.35 * cfg.cahnCfg.w), 0.0, 1.0);
+        vl = vec4f(mix(vl.rgb, st.tint.rgb, dose(swipeFall * 0.25)), clamp(vl.a + dosed(swipeFall * 0.2), 0.0, 1.0));
+        bs.a = clamp(bs.a + dosed(swipeFall * 0.35 * cfg.optCfg.w), 0.0, 1.0);
       } else if (toolKind == 2u) {
         // Torch / Chalumeau: thermal pulse bursts silicone oil into crisp micro-cells!
         let nCell = hash21(floor(uv * 110.0) + vec2f(floor(t * 4.0), 1.0));
         let pop = smoothstep(0.55, 0.92, nCell) * fall;
-        ph.y = clamp(ph.y + fall * 0.55 * cfg.cahnCfg.w, 0.0, 1.0);
-        ph.x = mix(ph.x, 0.02, pop * 0.85);
-        vl.a = clamp(vl.a - pop * 0.35, 0.1, 1.0);
+        ph.y = clamp(ph.y + dosed(fall * 0.55 * cfg.cahnCfg.w), 0.0, 1.0);
+        ph.x = mix(ph.x, 0.02, dose(pop * 0.85));
+        vl.a = clamp(vl.a - dosed(pop * 0.35), 0.1, 1.0);
       } else if (toolKind == 3u) {
         // Dutch Pour / Souffle: thins veil & exposes vivid base petals outward.
-        ph.z = max(0.12, ph.z - fall * 0.18);
-        ph.x = mix(ph.x, 0.12, fall * 0.42);
-        bs = vec4f(mixKubelkaMunk(bs.rgb, st.tint.rgb, fall * 0.25), bs.a);
+        ph.z = max(0.12, ph.z - dosed(fall * 0.18));
+        ph.x = mix(ph.x, 0.12, dose(fall * 0.42));
+        bs = vec4f(mixKubelkaMunk(bs.rgb, st.tint.rgb, dose(fall * 0.25)), bs.a);
       } else {
         // Spin Table / Tilt: subtle pigment refresh on touch.
-        bs = vec4f(mixKubelkaMunk(bs.rgb, st.tint.rgb, fall * 0.30), bs.a);
-        ph.z = clamp(ph.z + fall * 0.12, 0.15, 1.5);
+        bs = vec4f(mixKubelkaMunk(bs.rgb, st.tint.rgb, dose(fall * 0.30)), bs.a);
+        ph.z = clamp(ph.z + dosed(fall * 0.12), 0.15, 1.5);
       }
     }
   }
@@ -1088,6 +1095,7 @@ export async function makePour(device, format = "rgba16float") {
   let idx = 0, psiIdx = 0;
   let active = false;
   let needSeed = true;
+  let owedSteps = 0;
   let lastMode = -1;
   let lastVariant = -1;
   let lastRdView = null;
@@ -1218,7 +1226,7 @@ export async function makePour(device, format = "rgba16float") {
     const tunnelShift = config.tunnel ? (1 - sy) / 2 : 0;
     const substeps = qSpec.substeps;
     const dtClamped = Math.min(Math.max(dt, 0), 1 / 30);
-    const subDt = dtClamped > 0 ? Math.min(0.18, dtClamped * 9.0 / substeps) : 0;
+    const subDt = Math.min(0.18, 9.0 / 60 / substeps); // fixed: the frame rate only changes how many substeps run
 
     const volOn = !!config.volume25d;
     const volDepth = volOn ? Math.max(0.2, Math.min(2.4, config.volumeDepth ?? 1.0)) : 0;
@@ -1244,6 +1252,7 @@ export async function makePour(device, format = "rgba16float") {
     if (pourMode === 0) {
       if (needSeed) {
         idx = 0;
+        owedSteps = 0;
         pass.setPipeline(seedPipe);
         pass.setBindGroup(0, seedBg);
         pass.dispatchWorkgroups(wgX, wgY);
@@ -1276,8 +1285,10 @@ export async function makePour(device, format = "rgba16float") {
         pass.dispatchWorkgroups(wgX, wgY);
         idx = 1 - idx;
 
-        // 2 stabilized Cahn-Hilliard substeps (ping-pong phaseTex)
-        for (let s = 0; s < substeps; s++) {
+        // Stabilized Cahn-Hilliard substeps (ping-pong phaseTex): the quality's count per 60 Hz frame.
+        const due = fixedSteps(owedSteps, dtClamped, substeps * 60, substeps * 2);
+        owedSteps = due.owed;
+        for (let s = 0; s < due.steps; s++) {
           pass.setPipeline(chemPotPipe);
           pass.setBindGroup(0, chemBgs[idx]);
           pass.dispatchWorkgroups(wgX, wgY);

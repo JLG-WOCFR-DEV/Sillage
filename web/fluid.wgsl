@@ -1159,6 +1159,11 @@ fn blackbody(kelvin: f32) -> vec3f {
 }
 
 struct Vertex { @builtin(position) pos:vec4f, @location(0) uv:vec2f }
+// The full "display" pipeline holds every rendering and takes seconds to compile the first time. Setting
+// fixedMode builds one rendering alone, without overlays or 2.5D volume, in a fraction of that: the first image
+// uses it while the full one compiles in the background.
+override fixedMode:f32=-1;
+fn shownMode()->f32{if(fixedMode>=0){return fixedMode;}return cfg.flags.y;}
 @vertex fn vertex(@builtin(vertex_index) i:u32)->Vertex {
   let p=vec2f(f32((i<<1u)&2u),f32(i&2u));
   return Vertex(vec4f(p*vec2f(2,-2)+vec2f(-1,1),0,1),p);
@@ -1237,7 +1242,7 @@ fn smokeShade(uv:vec2f,depth:f32,tint:vec3f,grad:vec2f)->vec3f{
   return albedo*(direct+ambient)*alpha+core*(1.0-alpha);
 }
 fn shade(uv:vec2f)->vec3f {
-  if(cfg.flags.y==2){
+  if(shownMode()==2){
     let v=faceVelocity(uv);let angle=atan2(v.y,v.x)/6.28318;
     return spectrum(angle+.46+cfg.look.z)*smoothstep(0.0,60.0,length(v));
   }
@@ -1252,19 +1257,19 @@ fn shade(uv:vec2f)->vec3f {
   let phase=0.10+cfg.step.y*cfg.options.w*.1+cfg.look.z+0.76*log2(1.0+depth)+0.34*tracers.x+0.12*tracers.y;
   let tint=spectrum(phase);
   let coverage=smoothstep(.008,.20,depth);
-  if(cfg.flags.y==3){return mix(vec3f(.975,.959,.919),vec3f(.055,.058,.068),1.0-exp(-2.6*depth));}
-  if(cfg.flags.y==4){
+  if(shownMode()==3){return mix(vec3f(.975,.959,.919),vec3f(.055,.058,.068),1.0-exp(-2.6*depth));}
+  if(shownMode()==4){
     if((u32(cfg.obstacleExtra.w) & 8192u) != 0u){return smokeShade(uv,depth,tint,grad);}
     let gas=1.0-exp(-1.85*depth);
     return gas*(.15+.95*sqrt(max(tint,vec3f(0))))*(.76+.24*tracers.y);
   }
-  if(cfg.flags.y==6){
+  if(shownMode()==6){
     let band=.5+.5*cos(6.283185*(phase+cfg.bands.xyz));
     return coverage*band*band*(.68+.46*depth);
   }
   let normal=normalize(vec3f(-grad*7.0,1));
   let relief=0.74+0.31*dot(normal,vec3f(-.48,-.64,.6));
-  if(cfg.flags.y==5){
+  if(shownMode()==5){
     let n=normalize(vec3f(-grad*18.0,1));
     let reflection=reflect(vec3f(0,0,-1),n);
     let glint=pow(max(0.0,dot(reflection,normalize(vec3f(-.55,-.4,.9)))),14.0);
@@ -1276,7 +1281,7 @@ fn shade(uv:vec2f)->vec3f {
     let surface=mix(.78*tint,(.23+.98*interference)*(.52+.48*tint),cfg.diffusionLab.z);
     return coverage*(surface+cfg.optics.w*(glint*vec3f(.95,.91,.85)+rim*spectrum(phase+.19)));
   }
-  if(cfg.flags.y==1){
+  if(shownMode()==1){
     let edge=1.0-exp(-12.0*length(grad));
     let contour=pow(.5+.5*cos(phase*6.28318*3.0),10.0);
     var lineColor=mix(vec3f(.99,.026,.29),vec3f(.12,.27,1.0),.5+.5*sin(phase*11.0));
@@ -1297,7 +1302,7 @@ fn colourShade(uv:vec2f)->vec3f{
   let wet=vec2f(textureSampleLevel(dye,linearSampler,uv+vec2f(hd.x,0),0).x-textureSampleLevel(dye,linearSampler,uv-vec2f(hd.x,0),0).x,
                 textureSampleLevel(dye,linearSampler,uv+vec2f(0,hd.y),0).x-textureSampleLevel(dye,linearSampler,uv-vec2f(0,hd.y),0).x)
            *vec2f(textureDimensions(dye))/vec2f(1280,800);
-  if(cfg.flags.y==10){
+  if(shownMode()==10){
     let grain=paperGrain(uv);
     let edgeGrad=vec2f(colourAt(uv+vec2f(hc.x,0)).a-colourAt(uv-vec2f(hc.x,0)).a,
                        colourAt(uv+vec2f(0,hc.y)).a-colourAt(uv-vec2f(0,hc.y)).a)*vec2f(textureDimensions(aux))/vec2f(1280,800);
@@ -1884,10 +1889,10 @@ fn compositeSolid(base: vec3f, uv: vec2f, crisp: vec3f, aa: f32, isLightBg: bool
 }
 fn sampleVolHeight(q: vec2f) -> f32 {
   let cq = clamp(q, vec2f(0.001), vec2f(0.999));
-  if (cfg.flags.y == 15) {
+  if (shownMode() == 15) {
     return clamp(textureSampleLevel(extraTex, linearSampler, cq, 0).x * 0.85, 0.0, 1.0);
   }
-  if (cfg.flags.y == 16) {
+  if (shownMode() == 16) {
     let cb = textureSampleLevel(aux, linearSampler, cq, 0);
     return clamp((cb.g * 0.7 + cb.b * 0.55) * 0.75, 0.0, 1.0);
   }
@@ -1918,11 +1923,11 @@ fn cellDivergence(p:vec2i)->f32{
   let solidSample = sampleSolid(uv);
   let crispSolid = select(vec3f(1.0, 0.0, -1.0), evalCrispSolid(uv, solidSample), cfg.obstacleExtra.y > 0.5);
   let aa = max(fwidth(crispSolid.x), 0.0012);
-  if(cfg.flags.y>=7 && cfg.flags.y<=9){
+  if(shownMode()>=7 && shownMode()<=9){
     let dims=vec2i(textureDimensions(vel));
     let p=clamp(vec2i(uv*vec2f(dims)),vec2i(0),dims-1);
     var value=cell(pressure,p).x*.045;
-    if(cfg.flags.y==7){
+    if(shownMode()==7){
       if (isSolidCell(p)) {
         value = 0.0;
       } else {
@@ -1935,7 +1940,7 @@ fn cellDivergence(p:vec2i)->f32{
         value = (uR - uL) + (vB - vT);
       }
     }
-    if(cfg.flags.y==9){
+    if(shownMode()==9){
       let size=vec2f(textureDimensions(dye));
       value=cell(dye,vec2i(uv*size)).x;
       let f=abs(fract(uv*size)-.5);
@@ -1954,7 +1959,7 @@ fn cellDivergence(p:vec2i)->f32{
   var sUv = uv;
   var volShadow = 1.0;
   var volRim = 0.0;
-  let volActive = cfg.vol25d.x > 0.5 && cfg.flags.y != 12 && cfg.flags.y != 13 && cfg.flags.y != 3 && cfg.flags.y != 10;
+  let volActive = fixedMode < 0 && cfg.vol25d.x > 0.5 && shownMode() != 12 && shownMode() != 13 && shownMode() != 3 && shownMode() != 10;
   if (volActive) {
     let dScale = clamp(cfg.vol25d.y, 0.2, 2.4);
     let edgeFade = smoothstep(0.0, 0.06, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
@@ -1999,17 +2004,17 @@ fn cellDivergence(p:vec2i)->f32{
   }
 
   var c=vec3f(0);
-  if(cfg.flags.y==12){
+  if(shownMode()==12){
     c=schlierenShade(uv);
-  }else if(cfg.flags.y==13){
+  }else if(shownMode()==13){
     c=licShade(uv);
-  }else if(cfg.flags.y==14){
+  }else if(shownMode()==14){
     c=causticsShade(sUv);
-  }else if(cfg.flags.y==15){
+  }else if(shownMode()==15){
     c=ferroShade(sUv);
-  }else if(cfg.flags.y==16){
+  }else if(shownMode()==16){
     c=combustShade(sUv);
-  }else if(cfg.flags.y>=10){
+  }else if(shownMode()>=10){
     c=colourShade(sUv);
   }else{
     c=shade(sUv);
@@ -2018,7 +2023,7 @@ fn cellDivergence(p:vec2i)->f32{
     c = c * mix(0.45, 1.08, volShadow) + vec3f(0.95, 0.97, 1.0) * volRim;
   }
 
-  if(cfg.flags.y==1){
+  if(shownMode()==1){
     let px=1.0/vec2f(textureDimensions(dye));
     let row=floor(uv.y*180.0);
     let drift=sin(row*57.13+floor(cfg.step.y*8.0)*3.71);
@@ -2030,7 +2035,7 @@ fn cellDivergence(p:vec2i)->f32{
   }
   // Analysis overlays, one bit each: 1 arrows, 2 wall behaviour, 4 rotation, 8 heat,
   // 16 pressure, 32 streamlines, 64 closed eddies, 128 solver error.
-  let overlay=u32(cfg.options.x+.5);
+  let overlay=select(u32(cfg.options.x+.5),0u,fixedMode>=0);
   if((overlay&16u)!=0u){
     // Pressure relative to its surroundings (a ring of eight samples), so a
     // background gradient such as the tunnel's inlet-to-outlet drop is removed:
@@ -2154,16 +2159,16 @@ fn cellDivergence(p:vec2i)->f32{
   c=mix(vec3f(luminance(c)),c,cfg.grading.x)*cfg.grading.y;
   var mapped=max(c,vec3f(0));
   if (cfg.obstacleExtra.y > 0.5) {
-    mapped = compositeSolid(mapped, uv, crispSolid, aa, cfg.flags.y == 3 || cfg.flags.y == 10 || cfg.flags.y == 12, false);
+    mapped = compositeSolid(mapped, uv, crispSolid, aa, shownMode() == 3 || shownMode() == 10 || shownMode() == 12, false);
   }
   let solidCover = select(0.0, 1.0 - smoothstep(-aa, aa, crispSolid.x), cfg.obstacleExtra.y > 0.5);
   var inkCover=smoothstep(.0,.13,textureSampleLevel(dye,linearSampler,uv,0).x);
-  if(cfg.flags.y==11){inkCover=max(inkCover,min(1.0,colourAt(uv).a*4.0));}
-  if(cfg.flags.y==16){
+  if(shownMode()==11){inkCover=max(inkCover,min(1.0,colourAt(uv).a*4.0));}
+  if(shownMode()==16){
     let cCov=textureSampleLevel(aux,linearSampler,clamp(uv,vec2f(0.0),vec2f(1.0)),0);
     inkCover=max(inkCover,clamp(cCov.g*0.85+cCov.b*1.45,0.0,1.0));
   }
-  if(cfg.flags.y==13 || cfg.flags.y==14 || cfg.flags.y==15){inkCover=1.0;}
+  if(shownMode()==13 || shownMode()==14 || shownMode()==15){inkCover=1.0;}
   let coverage=max(inkCover, solidCover);
   if(cfg.background.w>0){return vec4f(mapped*coverage,coverage);}
   return vec4f(mapped,1);

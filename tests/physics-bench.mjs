@@ -89,6 +89,43 @@ try {
   check("Q1 Bifluide : Barrage 262k et Rayleigh-Taylor 500k stables sur 90 pas (0 erreur)",
     page.errors.length === 0 && [biRes.mpmdambreak, biRes.mpmrayleigh].every(g => !g.supported || (g.frame.count >= 30 && g.frame.p50 > 0)),
     [["dam", biRes.mpmdambreak], ["rt", biRes.mpmrayleigh]].map(([k, g]) => `${k}_p50=${g.frame?.p50 ?? "n/a"}ms (${g.frame?.count ?? 0} mesures)`).join(" ") + ` errs=${page.errors.length}`);
+
+  // P2: the tiled transfer must land on the very same bits as the direct one, gesture included,
+  // and the fluid may only be skipped while it is exactly at rest.
+  // Every reset draws new particles, so two solvers run the same history side by side.
+  const p2 = await page.ev(`(async () => {
+    const { makeSolver } = await import("./solver.js"), out = {};
+    for (const key of ["mpmrayleigh", "mpmjelly"]) {
+      looks.value = key;
+      looks.dispatchEvent(new Event("change"));
+      const base = JSON.parse(JSON.stringify(__sillage.config)), runs = [];
+      for (const tiled of [false, true]) {
+        const canvas = Object.assign(document.createElement("canvas"), { width: 640, height: 400 }), cfg = { ...base, _mpmTiled: tiled };
+        const s = await makeSolver(canvas, m => console.error(m), { config: cfg });
+        await s.prepare(cfg);
+        s.frame(cfg, 0, true);
+        for (let i = 0; i < 60; i++) { s.frame(cfg, 1 / 60, false, { render: i === 59 }); if (i % 8 === 0) await s.ready(); }
+        const still = s.isFluidStill(), atRest = (await s.inspect({})).meanKE;
+        for (let i = 0; i < 40; i++) {
+          const x = .3 + i * .01;
+          s.frame({ ...cfg, drawing: true, brush: [x, .6, 1.2, -.4], brushStart: [x - .01, .6] }, 1 / 60, false, { render: i === 39 });
+          if (i % 8 === 0) await s.ready();
+        }
+        runs.push({ still, atRest, stirred: s.isFluidStill(), moving: (await s.inspect({})).meanKE, words: new Uint32Array((await s.readMpm()).buffer) });
+      }
+      const [direct, tiled] = runs.map(r => r.words);
+      let differ = 0;
+      for (let i = 0; i < direct.length; i++) if (direct[i] !== tiled[i]) differ++;
+      out[key] = { count: direct.length / 16, differ, runs: runs.map(({ words, ...rest }) => rest) };
+    }
+    return out;
+  })()`);
+  for (const [key, r] of Object.entries(p2)) {
+    check(`P2 ${key} : transfert par tuiles identique au transfert direct, au bit près`, r.count > 0 && r.differ === 0, `${r.count} particules, ${r.differ} mot(s) différent(s)`);
+    check(`P2 ${key} : fluide sauté seulement au repos exact, repris dès le geste`,
+      r.runs.every(x => x.still === true && x.atRest === 0 && x.stirred === false && x.moving > 0), `KE repos=${r.runs[1].atRest} geste=${r.runs[1].moving.toFixed(2)}`);
+  }
+  check("P2 : aucune erreur GPU ou JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
 } finally {
   await page.close();
 }
