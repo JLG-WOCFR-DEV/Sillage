@@ -563,6 +563,12 @@ scenarios.boucle_video = async () => {
       return {ext:file.name.split(".").pop(),images:at<0?0:view.getUint32(at+12),seconds:v.duration,lit:Math.max(...first.filter((_,i)=>i%4<3)),step:gap(first,next),seam:gap(last,first),half:gap(first,half)};})()`);
     t.check("boucle vidéo : MP4 de 240 images et 4 s exactes", film?.ext === "mp4" && film.images === 240 && Math.abs(film.seconds - 4) < .001, JSON.stringify(film));
     t.check("boucle vidéo : le raccord ne se voit pas", film && film.lit > 60 && film.half > 3 * film.seam && film.seam < 2.5 * film.step);
+    // The export holds the scene: the gestures a preset plays by itself must go on inside it.
+    await chooseLook(page, "orb"); await page.ev(`window.__dl=[];if(!document.body.classList.contains("paused"))pause.click()`); await wait(300);
+    const brush = () => page.ev(`__sillage.config.brush.slice(0,2)`);
+    const before = await brush(); await page.ev(`exportLoopVideo.click()`); await downloaded(page); await wait(300);
+    const after = await brush(), paused = await page.ev(`document.body.classList.contains("paused")`);
+    t.check("boucle vidéo : le pinceau du préréglage continue, et la pause revient", paused && Math.hypot(after[0] - before[0], after[1] - before[1]) > .03, JSON.stringify({ before, after, paused }));
     t.check("boucle vidéo : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
   } finally { await page.close(); }
 };

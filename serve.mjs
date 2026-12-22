@@ -4,7 +4,7 @@ const files = new Map([
   ["/",["index.html","text/html"]],["/output",["output.html","text/html"]],["/output.html",["output.html","text/html"]],
   ["/style.css",["style.css","text/css"]],
   ["/settings.js",["settings.js","text/javascript"]],["/app.js",["app.js","text/javascript"]],["/solver.js",["solver.js","text/javascript"]],
-  ...["experiments.js","contracts.js","engines.js","gallery.js","timeline.js","scene-menu.js","object-menu.js","borrow.js","mp4.js","project-io.js","particles.js","swarm.js","swarm-shapes.js","obstacles.js","pressure.js","strokes.js","studio.js","bridge.js","camera-hud.js","reaction-diffusion.js","physarum.js","mpm.js","petals.js","pour.js","rigids.js","ribbons.js","waves.js","lightning.js","autovj.js","output.js","loop-export.js","gif-encoder.js"].map(name=>["/"+name,[name,"text/javascript"]]),
+  ...["experiments.js","contracts.js","engines.js","gallery.js","timeline.js","scene-menu.js","object-menu.js","borrow.js","mp4.js","export-menu.js","output-link.js","project-io.js","particles.js","swarm.js","swarm-shapes.js","obstacles.js","pressure.js","strokes.js","studio.js","bridge.js","camera-hud.js","reaction-diffusion.js","physarum.js","mpm.js","petals.js","pour.js","rigids.js","ribbons.js","waves.js","lightning.js","autovj.js","output.js","loop-export.js","gif-encoder.js"].map(name=>["/"+name,[name,"text/javascript"]]),
   ["/fluid.wgsl",["fluid.wgsl","text/plain"]],
   ...["confluence","polaire","incandescence"].map(name=>["/"+name+".webp",[name+".webp","image/webp"]]),
   ["/soufflerie.png",["soufflerie.png","image/png"]]

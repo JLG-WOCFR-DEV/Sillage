@@ -1,15 +1,16 @@
 import {experiments, looks, comparisonConfig} from "./experiments.js";
 import { setupSettings } from "./settings.js";
 import { makeSolver, qualityProfiles } from "./solver.js";
-import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera, recordingOptions, probeHardwareVideo } from "./studio.js";
+import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera, probeHardwareVideo } from "./studio.js";
 import { makeCameraHud, hudLayers } from "./camera-hud.js";
 import { paintRange } from "./settings.js";
 import { maxElements, cyclingTint, hexToRgb } from "./strokes.js";
 import { createBridge } from "./bridge.js";
 import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js";
 import { makeAutoVj } from "./autovj.js";
-import { exportSeamlessLoop } from "./loop-export.js";
-import { exportSubstepPlan, computeCropRect, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
+import { makeExports } from "./export-menu.js";
+import { makeOutputLink } from "./output-link.js";
+import { LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
 import { makeGallery } from "./gallery.js";
 import { makeTimeline } from "./timeline.js";
 import { makeSceneMenu } from "./scene-menu.js";
@@ -22,7 +23,7 @@ const sessionId = Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const canvas = document.querySelector("canvas");
 
 const config = {scene:0, viewSpan:1, drawing:false, brush:[0.5,0.5,0,0], brushStart:[0.5,0.5], wallStrokes:[], wallVersion:0, elements:[], pressure:1, tilt:[0,0]};
-let paused=false, reset=true, dirty=true, failed=false, solver, activePointer=null, pulse=false;
+let paused=false, offline=false, reset=true, dirty=true, failed=false, solver, activePointer=null, pulse=false;
 let lastInput=0, lastPoint=[0.5,0.5], previous=0, frames=0, windowStart=0;
 let stirring=null, stirCount=0, stepOnce=false, jets=[];
 const touches=new Map();
@@ -35,8 +36,14 @@ let simClock=0, aeroTick=0, tunnelLag=0, tunnelBehind=0, tunnelBehindShown=false
 const edits={past:[],future:[],current:null,pending:null};
 const viewKeys=["tool","speed","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","quality","grid","iterations","hdr"];
 let editTimer=0;
-const outputChannel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("sillage-output-v1"):null;
-let outputSubscribers=0, lastOutputSync=0;
+// The second screen: see output-link.js.
+const output=makeOutputLink({
+  canvas,flashLabel,
+  state:()=>({config:{...refreshColors.snapshot(),scene:config.scene,elements:config.elements,wallStrokes:config.wallStrokes,wallVersion:config.wallVersion},scene:config.scene,paused}),
+  gesture:()=>({drawing:!!config.drawing,brush:[...config.brush],brushStart:[...(config.brushStart??config.brush.slice(0,2))],
+    contacts:config.contacts??[],elements:config.elements,pressure:config.pressure??1,tilt:config.tilt??[0,0],
+    eraser:!!config.eraser,barrel:!!config.barrel,tool:config.tool,symmetry:config.symmetry})
+});
 let appearance=null, baseValues={};
 // The partition (timeline.js), made once the page is wired.
 let timeline=null,sceneMenu=null;
@@ -48,7 +55,7 @@ function queueMarks(){
 }
 const secondary=el("secondary");
 let secondaryOpenMs=0, pendingThumb=null;
-let experiment=null, secondarySolver=null, pendingCapture=false, recording=null;
+let experiment=null, secondarySolver=null, pendingCapture=false, exporter=null;
 // The Lab's second view owns a whole GPU device (its fields, history, engines).
 // It is released a while after leaving the Lab; a quick return reuses it.
 const secondaryKeep=20000;
@@ -98,7 +105,7 @@ function syncHostState(){
   bridge.sendState({
     paused,
     sceneName: el("sceneTitle")?.textContent || "Sillage",
-    recording: !!recording
+    recording: !!exporter?.recording
   });
 }
 // Swaps a button's icon (and optional visible text) from the SVG sprite.
@@ -112,12 +119,12 @@ function showState(){
   document.body.classList.toggle("paused",paused);syncStepBack();
   syncHostState();
 }
-function toggle(){paused=!paused; showState(); previous=0; broadcastOutputState?.();}
+function toggle(){paused=!paused; showState(); previous=0; output.sendState();}
 function restart(){
   reset=true;dirty=true;stepOnce=false;jets=[];stirring=null;stirCount=0;pulse=false;
   simClock=0;lastSnapshot=-1;solver?.clearHistory?.();resetAero();waveClock=0;waveNext=.2;waves=[];waveCount=0;
   if(solver)syncStepBack();
-  broadcastOutputState?.(true);
+  output.sendState(true);
   // Looks that start on black open with a volley of splats, like the classic WebGL demo.
   const opening=!experiment && appearance && looks[appearance]?.burst;
   if(opening)burst(opening,190);
@@ -246,7 +253,7 @@ let pendingShareImage = false;
 probeHardwareVideo().then(info => bridge.setMediaCapabilities({ hardwareVideo: info, systemAudio: audio.systemAudioAvailable() }));
 let pendingCopyImage = false;
 el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
-const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();broadcastOutputState?.();syncEngineNotice();syncLabWarn();sceneMenu?.refresh();if(solver){renderAero();syncStepBack();}},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
+const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();output.sendState();syncEngineNotice();syncLabWarn();sceneMenu?.refresh();if(solver){renderAero();syncStepBack();}},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
 
 // Floating tool dock: tools, symmetry, brush size, ink colour, undo. Tool
 // buttons share [data-tool] with the panel, so settings.js highlights both.
@@ -685,59 +692,10 @@ try{
   }
 }catch{}
 el("capture").onclick=()=>{pendingCapture=true;dirty=true;};
-function composite(target){
-  const rect=el("surfaces").getBoundingClientRect();
-  const scale=canvas.width/canvas.clientWidth;
-  const fullW=Math.round(rect.width*scale),fullH=Math.round(rect.height*scale);
-  // A recording keeps the framing and size it started with, even if the window changes.
-  target.framing??=exportPrefs.aspect||"full";
-  const crop=computeCropRect(fullW,fullH,target.framing);
-  if(!target.width){target.width=crop.width;target.height=crop.height;}
-  const kx=target.width/crop.width,ky=target.height/crop.height;
-  const sx=fullW/rect.width*kx,sy=fullH/rect.height*ky;
-  const ctx=target.getContext("2d");
-  ctx.clearRect(0,0,target.width,target.height);
-  for(const surface of experiment?[canvas,secondary]:[canvas]){
-    const r=surface.getBoundingClientRect();
-    ctx.drawImage(surface,(r.left-rect.left)*sx-crop.x*kx,(r.top-rect.top)*sy-crop.y*ky,r.width*sx,r.height*sy);
-  }
-  return target;
-}
-// A small JPEG of the current image, cropped to the gallery's 16:10 cards.
-function thumbnailOf(source){
-  const t=document.createElement("canvas");t.width=240;t.height=150;
-  const ratio=t.width/t.height,sw=Math.min(source.width,source.height*ratio),sh=sw/ratio;
-  t.getContext("2d").drawImage(source,(source.width-sw)/2,(source.height-sh)/2,sw,sh,0,0,t.width,t.height);
-  try{return t.toDataURL("image/jpeg",.72);}catch{return null;}
-}
 refreshColors.thumbnail=()=>new Promise(resolve=>{
   pendingThumb=resolve;dirty=true;
   setTimeout(()=>{if(pendingThumb===resolve){pendingThumb=null;resolve(null);}},800);
 });
-function newComposite(){const target=document.createElement("canvas");target.width=0;return target;}
-el("record").disabled=!window.MediaRecorder || !canvas.captureStream;
-// Export preferences, kept per browser.
-const exportPrefs={videoQuality:"high",videoFps:"60",loopDuration:"6",aspect:"full"};
-try{Object.assign(exportPrefs,JSON.parse(localStorage.getItem("sillage.export.v1"))??{});}catch{}
-function syncCropGuide(){
-  const guide=el("cropGuide"),frame=el("cropFrame"),lbl=el("cropLabel");
-  if(!guide||!frame)return;
-  const aspect=exportPrefs.aspect||"full";
-  if(aspect==="full"){guide.hidden=true;return;}
-  const rect=el("surfaces").getBoundingClientRect();
-  const c=computeCropRect(rect.width,rect.height,aspect);
-  guide.hidden=false;
-  frame.style.left=(rect.left+c.x)+"px";
-  frame.style.top=(rect.top+c.y)+"px";
-  frame.style.width=c.width+"px";
-  frame.style.height=c.height+"px";
-  if(lbl)lbl.textContent=`${aspect} · ${Math.round(c.width*(canvas.width/Math.max(1,canvas.clientWidth)))}×${Math.round(c.height*(canvas.width/Math.max(1,canvas.clientWidth)))}`;
-}
-new ResizeObserver(syncCropGuide).observe(el("surfaces"));
-syncCropGuide();
-let loopExportController=null;
-// While an export steps the simulation itself, the display loop must not draw over its images.
-let offline=false;
 // Drawing waits for the engines of a freshly chosen scene; the previous one keeps moving meanwhile.
 let holdSince=0,lastLive=null,warmed=false;
 const sceneReady=()=>experiment?!!secondarySolver&&solver.isReady(comparisonConfig(config,experiment,false))&&secondarySolver.isReady(comparisonConfig(config,experiment,true)):solver.isReady(config);
@@ -751,245 +709,35 @@ async function sceneSettled(){
     await new Promise(resolve=>{const timer=setTimeout(resolve,100);requestAnimationFrame(()=>{clearTimeout(timer);resolve();});});
   }
 }
-function offlineStep(cfg,dt,render){
-  if(experiment){
-    solver.frame(comparisonConfig(cfg,experiment,false),dt,false,{render});
-    secondarySolver?.frame(comparisonConfig(cfg,experiment,true),dt,false,{render});
-  }else solver.frame(cfg,dt,false,{render});
-  simClock+=dt;
-}
-// A WebGPU canvas empties as soon as the browser takes its image: an export waits for the card before
-// it draws, never between drawing and reading.
-const offlineReady=()=>Promise.all([solver.ready(),experiment&&secondarySolver?.ready()]);
-function showRecording(){
-  const on=!!recording || !!loopExportController;
-  el("recIndicator").hidden=!on;
-  el("exportButton").classList.toggle("recording",on);
-  el("recordLabel").textContent=recording?"Arrêter l’enregistrement":"Enregistrer une vidéo";
-  el("record").querySelector("use").setAttribute("href",recording?"#i-stop":"#i-rec");
-}
-el("recIndicator").onclick=()=>{
-  if(loopExportController){loopExportController.abort();return;}
-  el("record").click();
-};
-el("record").onclick=()=>{
-  if(el("exportMenu").matches(":popover-open"))el("exportMenu").hidePopover();
-  if(recording){if(recording.recorder.state==="recording")recording.recorder.stop();return;}
-  const fps=Number(exportPrefs.videoFps)||60,quality={standard:.55,high:1,max:2}[exportPrefs.videoQuality]??1;
-  const target=newComposite();composite(target);
-  const stream=target.captureStream(fps);
-  try{
-    const options=recordingOptions(target.width,target.height,fps,quality);
-    const recorder=new MediaRecorder(stream,options.mimeType?{mimeType:options.mimeType,videoBitsPerSecond:options.videoBitsPerSecond}:{videoBitsPerSecond:options.videoBitsPerSecond});
-    const chunks=[];
-    recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
-    recorder.onstop=()=>{
-      stream.getTracks().forEach(track=>track.stop());
-      recording=null;showRecording();syncHostState();
-      if(!chunks.length)return;
-      const link=document.createElement("a");
-      link.href=URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType}));
-      link.download="Sillage."+ (recorder.mimeType.includes("mp4")?"mp4":"webm");
-      link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
-    };
-    recorder.start(1000);recording={target,recorder,started:performance.now()};showRecording();syncHostState();dirty=true;
-  }catch(error){stream.getTracks().forEach(track=>track.stop());window.alert(error.message);}
-};
-const exportMenu=el("exportMenu");
-exportMenu.addEventListener("toggle",e=>{
-  if(e.newState!=="open")return;
-  el("exportTransparent").checked=!!config.transparent;
-  el("exportCodec").textContent=el("capVideo").textContent&&el("capVideo").textContent!=="—"?"· "+el("capVideo").textContent:"";
-  el("exportTakeMenu").disabled=el("takeExport").disabled;
-  syncCropGuide();
-  loadRecoverySnapshot(sessionId).then(snap=>{
-    const btn=el("recoverProject"),lbl=el("recoverLabel");
-    if(!btn||!lbl)return;
-    btn.disabled=!snap;
-    const at=snap&&new Date(snap.savedAt);
-    lbl.textContent=snap?`Session précédente · ${snap.name||"sans nom"}`:"Aucune session à récupérer";
-    btn.title=snap?`Rouvrir la composition de la session précédente${Number.isFinite(+at)?", enregistrée le "+at.toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"}):""}`:"La composition de la session précédente apparaîtra ici";
-  });
-  for(const seg of exportMenu.querySelectorAll("[data-pref]"))
-    for(const b of seg.querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.value===exportPrefs[seg.dataset.pref]));
+// Files that leave the studio: see export-menu.js. While it steps the simulation, the display loop must not draw over its images.
+exporter=makeExports({
+  canvas,config,refreshColors,sessionId,
+  surfaces:()=>experiment?[canvas,secondary]:[canvas],
+  partition:()=>timeline,
+  onChange:()=>{syncHostState();dirty=true;},
+  sim:{
+    exists:()=>!!solver,
+    settle:sceneSettled,
+    ready:()=>Promise.all([solver.ready(),experiment&&secondarySolver?.ready()]),
+    hold(){
+      if(offline)return null;
+      const wasPaused=paused;
+      paused=true;offline=true;
+      return ()=>{paused=wasPaused;offline=false;previous=0;dirty=true;};
+    },
+    step(values,dt,render){
+      config.singleStep=false;config.contacts=[];
+      config.drawing=!!stirring||wanderActive();
+      advanceJets(dt);advanceStir(dt);advanceWander(dt);advanceWaves(dt);
+      const live=values?{...config,...values}:config;
+      if(experiment){
+        solver.frame(comparisonConfig(live,experiment,false),dt,false,{render});
+        secondarySolver?.frame(comparisonConfig(live,experiment,true),dt,false,{render});
+      }else solver.frame(live,dt,false,{render});
+      simClock+=dt;
+    }
+  }
 });
-for(const seg of exportMenu.querySelectorAll("[data-pref]")){
-  for(const b of seg.querySelectorAll("button"))b.onclick=()=>{
-    exportPrefs[seg.dataset.pref]=b.dataset.value;
-    try{localStorage.setItem("sillage.export.v1",JSON.stringify(exportPrefs));}catch{}
-    for(const other of seg.querySelectorAll("button"))other.setAttribute("aria-pressed",String(other===b));
-    if(seg.dataset.pref==="aspect")syncCropGuide();
-  };
-}
-el("exportTransparent").onchange=e=>refreshColors({transparent:e.target.checked});
-el("exportTakeMenu").onclick=()=>{exportMenu.hidePopover();el("takeExport").click();};
-for(const id of ["capture","copyImage","shareImage","share","openOutput"])el(id).addEventListener("click",()=>{if(exportMenu.matches(":popover-open"))exportMenu.hidePopover();});
-
-// Phase 4.3: Seamless loop export (MP4/WebM & GIF89a)
-async function runLoopExport(format){
-  if(exportMenu.matches(":popover-open"))exportMenu.hidePopover();
-  if(loopExportController || recording || !solver)return;
-  const controller=new AbortController();
-  loopExportController=controller;
-  await sceneSettled();
-  const wasPaused=paused;
-  paused=true;offline=true;
-  el("recTime").textContent="Boucle 0 %";
-  el("exportLoopVideo").disabled=true;
-  el("exportLoopGif").disabled=true;
-  el("record").disabled=true;
-  showRecording();
-  try{
-    const durationSec=Number(exportPrefs.loopDuration)||6;
-    const fps=format==="gif"?24:(Number(exportPrefs.videoFps)||30);
-    let exportTlClock=0;
-    const exportHasTl=timeline.applies();
-    // A cropped or side-by-side loop is composed first; otherwise the canvas is read directly.
-    const framed=(exportPrefs.aspect||"full")!=="full"||!!experiment;
-    const source=framed?composite(newComposite()):canvas;
-    const result=await exportSeamlessLoop({
-      canvas:source,
-      durationSec,
-      fps,
-      format,
-      signal:controller.signal,
-      onProgress:(fraction)=>{el("recTime").textContent="Boucle "+Math.round(fraction*100)+" %";},
-      stepFrame:async(dt)=>{
-        await offlineReady();
-        config.singleStep=false;
-        config.drawing=!!stirring||wanderActive();
-        config.contacts=[];
-        // Subdivide offline export frames (24/30 fps) into <= 1/60 s physical steps so MPM integrates exact time.
-        const {subN,stepDt}=exportSubstepPlan(dt,1/60);
-        for(let s=0;s<subN;s++){
-          advanceJets(stepDt);advanceStir(stepDt);advanceWander(stepDt);advanceWaves(stepDt);
-          const frameCfg=exportHasTl?{...config,...timeline.valuesAt(exportTlClock)}:config;
-          offlineStep(frameCfg,stepDt,s===subN-1);
-          exportTlClock+=stepDt;
-        }
-        if(framed)composite(source);
-      }
-    });
-    const url=URL.createObjectURL(result.blob);
-    const link=document.createElement("a");
-    link.href=url;link.download="sillage-boucle."+result.ext;link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),30000);
-  }catch(err){
-    if(err?.name!=="AbortError")window.alert("Export de boucle impossible : "+(err?.message||err));
-  }finally{
-    loopExportController=null;
-    el("exportLoopVideo").disabled=false;
-    el("exportLoopGif").disabled=false;
-    el("record").disabled=!window.MediaRecorder || !canvas.captureStream;
-    paused=wasPaused;offline=false;
-    previous=0;dirty=true;
-    showRecording();
-  }
-}
-el("exportLoopVideo").onclick=()=>runLoopExport("video");
-el("exportContactSheet").onclick=async()=>{
-  if(exportMenu.matches(":popover-open"))exportMenu.hidePopover();
-  if(!solver || loopExportController || recording)return;
-  await sceneSettled();
-  if(offline)return;
-  const wasPaused=paused;
-  paused=true;offline=true;
-  try{
-    // Tiles take the shape of the chosen framing, so nothing is letterboxed.
-    const probe=composite(newComposite()),ratio=probe.width/probe.height;
-    const area=640*400,tileH=Math.round(Math.sqrt(area/ratio)),tileW=Math.round(tileH*ratio),pad=12,foot=34;
-    const sheet=document.createElement("canvas");
-    sheet.width=tileW*2+pad*3;sheet.height=tileH*2+pad*3+foot;
-    const ctx=sheet.getContext("2d");
-    ctx.fillStyle="#0b0d12";ctx.fillRect(0,0,sheet.width,sheet.height);
-    const stepCount=36; // 0.6 s at 60 Hz between tiles
-    const from=timeline.time,animated=timeline.applies();
-    const sheetConfig=t=>animated?{...config,...timeline.valuesAt(from+t)}:config;
-    for(let idx=0;idx<4;idx++){
-      await offlineReady();
-      if(idx>0){
-        for(let s=0;s<stepCount;s++){
-          advanceJets(1/60);advanceStir(1/60);advanceWander(1/60);advanceWaves(1/60);
-          offlineStep(sheetConfig(idx*.6-.6+(s+1)/60),1/60,s===stepCount-1);
-        }
-      }else offlineStep(sheetConfig(0),0,true);
-      const frame=composite(newComposite());
-      const col=idx%2,row=Math.floor(idx/2);
-      const x=pad+col*(tileW+pad),y=pad+row*(tileH+pad);
-      const scale=Math.min(tileW/Math.max(1,frame.width),tileH/Math.max(1,frame.height));
-      const dw=Math.round(frame.width*scale),dh=Math.round(frame.height*scale);
-      ctx.fillStyle="#000";ctx.fillRect(x,y,tileW,tileH);
-      ctx.drawImage(frame,x+Math.floor((tileW-dw)/2),y+Math.floor((tileH-dh)/2),dw,dh);
-      ctx.fillStyle="rgba(0,0,0,.62)";ctx.fillRect(x+8,y+8,74,20);
-      ctx.fillStyle="#fff";ctx.font="600 12px ui-monospace,monospace";
-      ctx.fillText(`+${(idx*0.6).toFixed(1).replace(".",",")} s`,x+14,y+22);
-    }
-    ctx.fillStyle="rgba(255,255,255,.78)";ctx.font="600 13px system-ui,sans-serif";
-    ctx.fillText(`Sillage · ${el("sceneTitle").textContent||"Composition"} · ${(exportPrefs.aspect||"full")==="full"?"Toile":exportPrefs.aspect}`,pad,sheet.height-12);
-    const blob=await new Promise(r=>sheet.toBlob(r,"image/png"));
-    if(blob){
-      const url=URL.createObjectURL(blob);
-      const a=document.createElement("a");a.href=url;a.download="sillage-planche.png";
-      document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),15000);
-    }
-  }finally{
-    paused=wasPaused;offline=false;previous=0;dirty=true;
-  }
-};
-el("exportLoopGif").onclick=()=>runLoopExport("gif");
-
-// Phase 4.2: Detached fullscreen output (Dual-Screen / Projector / OBS)
-function broadcastOutputState(forceReset=false){
-  if(!outputChannel || outputSubscribers<=0)return;
-  try{
-    const snap={...refreshColors.snapshot(),scene:config.scene,elements:config.elements,wallStrokes:config.wallStrokes,wallVersion:config.wallVersion};
-    outputChannel.postMessage({type:"state",config:snap,scene:config.scene,paused,reset:!!forceReset});
-  }catch{}
-}
-function broadcastOutputGesture(overrides){
-  if(!outputChannel || outputSubscribers<=0)return;
-  try{
-    outputChannel.postMessage({
-      type:"gesture",drawing:!!config.drawing,brush:[...config.brush],brushStart:[...(config.brushStart??config.brush.slice(0,2))],
-      contacts:config.contacts??[],elements:config.elements,pressure:config.pressure??1,tilt:config.tilt??[0,0],
-      eraser:!!config.eraser,barrel:!!config.barrel,tool:config.tool,symmetry:config.symmetry,
-      modulation:overrides||null
-    });
-  }catch{}
-}
-if(outputChannel){
-  outputChannel.addEventListener("message",event=>{
-    const msg=event.data;
-    if(!msg || typeof msg!=="object")return;
-    if(msg.type==="ready"){
-      if(msg.mode==="stream"){
-        if(canvas.captureStream && !window.__sillageOutputStream)window.__sillageOutputStream=canvas.captureStream(60);
-        outputChannel.postMessage({type:"stream-ready"});
-      }else if(msg.mode==="sync"){
-        outputSubscribers++;
-        broadcastOutputState(true);
-      }
-    }else if(msg.type==="closed" && msg.mode==="sync"){
-      outputSubscribers=Math.max(0,outputSubscribers-1);
-    }
-  });
-}
-el("openOutput").onclick=()=>{
-  if(canvas.captureStream){
-    try{window.__sillageOutputStream=canvas.captureStream(60);}catch{}
-  }
-  window.open("/output","sillage-output","popup,width=1280,height=800");
-  try{outputChannel?.postMessage({type:"stream-ready"});}catch{}
-};
-el("copyObsUrl").onclick=async()=>{
-  const obsUrl=new URL("/output?mode=sync",location.href).href;
-  try{
-    await navigator.clipboard.writeText(obsUrl);
-    flashLabel(el("copyObsUrl"),"Lien OBS copié");
-  }catch{
-    window.prompt("Copier le lien OBS",obsUrl);
-  }
-};
 // Shows a short confirmation in a menu item's label, then restores it.
 function flashLabel(button,text){
   const label=button.querySelector("span");
@@ -998,14 +746,6 @@ function flashLabel(button,text){
   button.dataset.label??=label.textContent;
   label.textContent=text;
   button.flashTimer=setTimeout(()=>{label.textContent=button.dataset.label;},1800);
-}
-function exportFrame(){
-  composite(newComposite()).toBlob(blob=>{
-    if(!blob)return;
-    const url=URL.createObjectURL(blob),link=document.createElement("a");
-    link.href=url;link.download="Sillage-"+el("sceneTitle").textContent+".png";link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),30000);
-  },"image/png");
 }
 let sunArmed=false,sunPointer=null;
 function moveSun(e){
@@ -2014,7 +1754,7 @@ function advanceJets(dt){
 // glossy ball rides on it, as in the classic "ball in ink" demos. Pointer
 // strokes take over and the ball follows them.
 let wanderClock=0;
-function wanderActive(){return !!(appearance && looks[appearance]?.wander) && !experiment && activePointer===null && !stirring && !take.playing && !paused;}
+function wanderActive(){return !!(appearance && looks[appearance]?.wander) && !experiment && activePointer===null && !stirring && !take.playing && (!paused||offline);}
 function advanceWander(dt){
   if(!wanderActive()||dt<=0)return;
   wanderClock+=dt;const t=wanderClock;
@@ -2033,7 +1773,7 @@ const orb=el("orb");
 // against the clock of the cycling ink: warm from one side, cool from the other.
 const waveJets=5,waveColours=[[.02,.53],[.9,.42],[.11,.6],[.8,.33]];
 
-function wavesActive(){return !!(appearance && looks[appearance]?.waves) && !experiment && !take.playing && !paused;}
+function wavesActive(){return !!(appearance && looks[appearance]?.waves) && !experiment && !take.playing && (!paused||offline);}
 function launchWaves(){
   const center=.5+(Math.random()-.5)*.12,band=.3+.1*Math.random(),speed=400+60*Math.random();
   const colours=waveColours[waveCount++%waveColours.length];
@@ -2499,16 +2239,14 @@ resetMenu.addEventListener("toggle",e=>{
 el("resetEverything").onclick=()=>{
   resetMenu.hidePopover();
   take.cancel();replayElements=null;
-  loopExportController?.abort();
-  if(recording?.recorder.state==="recording")recording.recorder.stop();
+  exporter.reset();
   audio.stop();autoVj.reset();syncAutoVjHud(autoVj.getState());showAudio();
   setCameraEnabled(false);
   solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;syncLabWarn();
   config.elements=[];config.wallStrokes=[];config.wallVersion++;selected=null;hovered=null;
   cancelSun();
   if(document.body.classList.contains("zen"))toggleZen();
-  try{for(const key of [navigationKey,"sillage.export.v1","sillage.cameraHud.v1",glassKey])localStorage.removeItem(key);}catch{}
-  Object.assign(exportPrefs,{videoQuality:"high",videoFps:"60",loopDuration:"6",aspect:"full"});syncCropGuide();
+  try{for(const key of [navigationKey,"sillage.cameraHud.v1",glassKey])localStorage.removeItem(key);}catch{}
   timeline.reset();
   hudOn.clear();for(const key of ["vectors","shapes","hud"])hudOn.add(key);showHudChips();
   applyGlass(glassDefault);
@@ -2860,21 +2598,18 @@ async function tick(now){
       syncOrb();
       if(solver.getStrokeStats?.().droppedGroups>0 || syncEngineNotice.lastWarn)syncEngineNotice();
       timeline.refreshBookmark();
-      if(outputSubscribers>0){
-        if(config.drawing || config.contacts.length || overrides)broadcastOutputGesture(overrides);
-        if(now-lastOutputSync>1000){lastOutputSync=now;broadcastOutputState(false);}
-      }
-      if(recording)composite(recording.target);
+      output.afterImage(now,config.drawing||config.contacts.length>0,overrides);
+      exporter.afterImage();
       if(camera)cameraHud.draw(hudOn,hudOn.has("fluid")?canvas:null,config.cameraGain??1);
-      if(pendingCapture){pendingCapture=false;exportFrame();}
-      if(pendingThumb){const done=pendingThumb;pendingThumb=null;done(thumbnailOf(composite(newComposite())));}
+      if(pendingCapture){pendingCapture=false;exporter.saveImage();}
+      if(pendingThumb){const done=pendingThumb;pendingThumb=null;done(exporter.thumbnail());}
       if(pendingCopyImage){
         pendingCopyImage=false;
-        bridge.copyImage(composite(newComposite())).then(()=>flashLabel(el("copyImage"),"Image copiée")).catch(()=>flashLabel(el("copyImage"),"Copie refusée"));
+        bridge.copyImage(exporter.composite()).then(()=>flashLabel(el("copyImage"),"Image copiée")).catch(()=>flashLabel(el("copyImage"),"Copie refusée"));
       }
       if(pendingShareImage){
         pendingShareImage=false;
-        bridge.shareImage(composite(newComposite()),"Sillage — "+el("sceneTitle").textContent)
+        bridge.shareImage(exporter.composite(),"Sillage — "+el("sceneTitle").textContent)
           .then(result=>flashLabel(el("shareImage"),result?.action==="shared"?"Image partagée":"Partage annulé"))
           .catch(()=>flashLabel(el("shareImage"),"Partage impossible"));
       }
@@ -2902,7 +2637,7 @@ async function tick(now){
       syncStepBack();
       syncGround();
       renderAero();
-      if(recording){const t=Math.floor((now-recording.started)/1000);el("recTime").textContent=Math.floor(t/60)+":"+String(t%60).padStart(2,"0");}
+      exporter.showClock(now);
       windowStart=now;frames=0;
     }
     requestAnimationFrame(tick);
