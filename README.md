@@ -48,6 +48,7 @@ Un nouveau profil démarre sur **Soie irisée**. Le bouton **Préréglages** (P)
 | --- | --- |
 | Poussière boréale, Soie irisée, Encre sur papier, Plasma spectral, Aurore, Coulée de lave | Variations maison |
 | Eau libre 2D, Sable granulaire, Gelée élastique, Barrage bicolore | Matière en particules dans une cuve qui se balance. Le réglage **Balancement** va de 0 (cuve immobile) à 1. **Retournement de la cuve** la bascule comme un sablier toutes les 5 à 120 secondes (0 : jamais ; sans effet avec un obstacle). Le sable se retourne toutes les 30 secondes et reprend alors des couches de couleur nettes |
+| Sablier | Un vrai sablier : le sable passe un col étroit en 25 secondes environ, chaque grain y prend la couleur du moment et le tas grandit en strates. Le sablier se retourne toutes les 30 secondes. **Forme de la cuve** donne aussi ce verre à l’eau et au sable des autres préréglages |
 | Barrage bicolore, Rayleigh-Taylor | Deux liquides qui se mélangent. **Rendu bifluide** : *Continu* dessine deux vraies surfaces, *Grains fins* montre les particules. **Tension de surface** regroupe chaque liquide en gouttes : 0 laisse le mélange se faire. Rayleigh-Taylor se retourne toutes les 40 secondes |
 | Bain moussant | Un million de grains, d’après GPU Fluid Experiments de haxiomic |
 | Bombe de bain | Encres pastel aux couleurs des bombes de bain et un million de grains de mousse colorés par la vitesse, d’après [BathBombFluidDynamics](https://ollyc2015.github.io/BathBombFluidDynamics/) |

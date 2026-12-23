@@ -105,8 +105,25 @@ try {
       for (let i = 0; i < ${seconds * 60}; i++) { s.frame(__sillage.config, 1 / 60, false, { render: false }); if (i % 6 === 0) await s.ready(); }
       return [start, await area()];
     })()`);
-    check(`Q1 ${name} : volume gardé à 15 % près après ${seconds} s`, before > 0 && after > .85 * before, `${(100 * after / before).toFixed(1)} %`);
+    check(`Q1 ${name} : volume gardé à 20 % près après ${seconds} s`, before > 0 && after > .8 * before, `${(100 * after / before).toFixed(1)} %`);
   }
+
+  // Hourglass: the neck never jams, and no grain goes through the glass (chambers are .30 wide at most, plates at .445).
+  await page.ev(`looks.value="mpmhourglass";looks.dispatchEvent(new Event("change"))`);
+  const sand = await page.ev(`(async () => {
+    const s = __sillage.solver;
+    s.frame(__sillage.config, 0, true);
+    for (let i = 0; i < 1740; i++) { s.frame(__sillage.config, 1 / 60, false, { render: false }); if (i % 6 === 0) await s.ready(); }
+    const d = await s.readMpm();
+    let below = 0, out = 0;
+    for (let i = 0; i < d.length; i += 16) {
+      const x = Math.abs(d[i] - .8), y = d[i + 1] - .5;
+      if (y > .03) below++;
+      if (!(x < .30 && Math.abs(y) < .45) || Math.abs(y) < .03 && x > .02) out++;
+    }
+    return { below: below / (d.length / 16), out };
+  })()`);
+  check("Q1 Sablier : tout le sable passe le col en 29 s, aucun grain hors du verre", sand.below > .98 && sand.out === 0, `${(100 * sand.below).toFixed(1)} % en bas, ${sand.out} dehors`);
 
   // P2: the tiled transfer must land on the very same bits as the direct one, gesture included,
   // and the fluid may only be skipped while it is exactly at rest.

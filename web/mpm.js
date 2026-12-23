@@ -34,6 +34,22 @@ const seededArea = (matId, visibleTop) =>
   (matId === 0 ? .58 * .64 + Math.PI * .14 * .14 * 1.15 * .85 : .92 * .5) * (visibleTop > .01 ? 1 - visibleTop - .08 : 1);
 const KEEP_VOLUME_RATE = 5; // per second
 
+// The hourglass, for the window it is seen through: half width of a chamber, of the neck, half height.
+// glassWidth and the filled area repeat the shader's.
+const GLASS_FILL = .74; // share of the height of the upper chamber
+function glassShape(aspect, visibleTop, dx) {
+  const height = (1 - visibleTop) / 2 - .055;
+  return [Math.min(.30, height * .67, .8 * Math.min(1, aspect / 1.6) - .05), Math.max(.012, 2.6 * dx), height];
+}
+function glassArea([wide, neck, height]) {
+  let sum = 0;
+  for (let i = 0; i < 64; i++) {
+    const t = (i + .5) / 64 * GLASS_FILL, x = Math.min(1, t / .75);
+    sum += neck + (wide - neck) * x * x * (3 - 2 * x) - .009;
+  }
+  return 2 * height * GLASS_FILL * sum / 64;
+}
+
 const QUALITY_TIERS = {
   eco: { gridW: 160, gridH: 100, defaultCount: 32768, maxCount: 32768, substeps: 4 },
   standard: { gridW: 256, gridH: 160, defaultCount: 65536, maxCount: maxMpmParticles, substeps: 6 },
@@ -95,6 +111,8 @@ struct MpmParams {
   // new layers of the sand (share of the grains that have theirs, number of the turn), then for water and sand:
   // particles per cell at the start, and how fast packed matter pushes back (share per substep)
   layerCfg: vec4f,
+  // hourglass: half width of a chamber, half width of the neck, half height (0 = plain tank)
+  glassCfg: vec4f,
 }
 
 struct MpmParticle {
@@ -179,6 +197,56 @@ fn sampleSolidUv(uv: vec2f) -> vec4f {
   return textureSampleLevel(solidTex, linSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0);
 }
 
+// The hourglass. t = 0 at the neck, 1 at the end of a chamber.
+fn isHourglass() -> bool { return cfg.glassCfg.z > 0.0; }
+fn hasWalls() -> bool { return cfg.boundsCfg.y > 0.5 || isHourglass(); }
+
+fn glassWidth(t: f32) -> f32 {
+  let shoulder = max(t - 0.75, 0.0) / 0.33;
+  return cfg.glassCfg.y + (cfg.glassCfg.x - cfg.glassCfg.y) * smoothstep(0.0, 0.75, t) * sqrt(max(1.0 - shoulder * shoulder, 0.0));
+}
+
+// Distance to the glass, positive inside. q starts from the middle of the neck.
+fn glassDistance(q: vec2f) -> f32 {
+  let high = cfg.glassCfg.z;
+  let t = min(abs(q.y) / high, 1.0);
+  let slope = (glassWidth(min(t + 0.01, 1.0)) - glassWidth(max(t - 0.01, 0.0))) / (0.02 * high);
+  return min((glassWidth(t) - abs(q.x)) / sqrt(1.0 + slope * slope), high - abs(q.y));
+}
+
+// Nearest wall, obstacle or glass: g = distance, ba = direction away from it.
+fn wallAt(uv: vec2f) -> vec4f {
+  var wall = vec4f(0.0, 1000.0, 0.0, 0.0);
+  if (cfg.boundsCfg.y > 0.5) { wall = sampleSolidUv(uv); }
+  if (isHourglass()) {
+    let q = (uv - vec2f(0.5, cfg.turnCfg.w)) * ASPECT_VEC;
+    let near = glassDistance(q);
+    if (near < wall.g) {
+      let e = 0.002;
+      let away = vec2f(glassDistance(q + vec2f(e, 0.0)) - glassDistance(q - vec2f(e, 0.0)),
+                       glassDistance(q + vec2f(0.0, e)) - glassDistance(q - vec2f(0.0, e)));
+      wall = vec4f(0.0, near, away / max(length(away), 1e-6));
+    }
+  }
+  return wall;
+}
+
+// Even filling of the upper chamber.
+fn glassSeed(u1: f32, u2: f32) -> vec2f {
+  var total = 0.0;
+  for (var i = 0; i < 64; i++) { total += glassWidth((f32(i) + 0.5) / 64.0 * GLASS_FILL) - 0.009; }
+  var left = u2 * total;
+  var t = 0.0;
+  for (var i = 0; i < 64; i++) {
+    let row = glassWidth((f32(i) + 0.5) / 64.0 * GLASS_FILL) - 0.009;
+    t = (f32(i) + clamp(left / row, 0.0, 1.0)) / 64.0 * GLASS_FILL;
+    if (left <= row) { break; }
+    left -= row;
+  }
+  return vec2f(0.8 + (2.0 * u1 - 1.0) * (glassWidth(t) - 0.009), cfg.turnCfg.w - t * cfg.glassCfg.z);
+}
+const GLASS_FILL: f32 = ${GLASS_FILL};
+
 fn sampleFluidVelPhys(uv: vec2f) -> vec2f {
   if (cfg.boundsCfg.x > 0.5 && uv.x <= 0.0) {
     return vec2f(cfg.boundsCfg.z / 200.0, 0.0);
@@ -238,7 +306,7 @@ fn pushPosOutOfSolid(posIn: vec2f, margin: f32, dx: f32) -> vec2f {
     return p;
   }
   for (var iter = 0u; iter < 3u; iter++) {
-    let sVal = sampleSolidUv(p * INV_ASPECT_VEC);
+    let sVal = wallAt(p * INV_ASPECT_VEC);
     if (sVal.g >= margin) {
       break;
     }
@@ -258,22 +326,23 @@ fn findClearSpawn(basePos: vec2f, seed: u32, dx: f32) -> vec2f {
   let lo = vec2f(2.2 * dx, 2.2 * dx);
   let hi = vec2f(1.6 - 2.2 * dx, 1.0 - 2.2 * dx);
   var candidate = clamp(basePos, lo, hi);
-  if (cfg.boundsCfg.y < 0.5) {
+  if (!hasWalls()) {
     return candidate;
   }
-  if (sampleSolidUv(candidate * INV_ASPECT_VEC).g > margin) {
+  if (wallAt(candidate * INV_ASPECT_VEC).g > margin) {
     return candidate;
   }
   let pushed = pushPosOutOfSolid(candidate, margin, dx);
-  if (sampleSolidUv(pushed * INV_ASPECT_VEC).g > margin * 0.5) {
+  if (wallAt(pushed * INV_ASPECT_VEC).g > margin * 0.5) {
     return pushed;
   }
   for (var attempt = 0u; attempt < 10u; attempt++) {
     let s = seed + attempt * 1597u;
     let rx = 0.08 + 1.44 * hashU32(s * 2u + 3u);
     let ry = 0.08 + 0.48 * hashU32(s * 2u + 7u);
-    let alt = clamp(vec2f(rx, ry), lo, hi);
-    if (sampleSolidUv(alt * INV_ASPECT_VEC).g > margin) {
+    let inGlass = vec2f(0.8 + (rx - 0.8) * cfg.glassCfg.x / 0.72, cfg.turnCfg.w - ry * cfg.glassCfg.z);
+    let alt = clamp(select(vec2f(rx, ry), inGlass, isHourglass()), lo, hi);
+    if (wallAt(alt * INV_ASPECT_VEC).g > margin) {
       return alt;
     }
   }
@@ -434,6 +503,11 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
   // Keep initial spawn cleanly inside the visible vertical band on ultrawide monitors.
   if (matId < 4u && visTop > 0.01) {
     pos.y = visTop + 0.05 + pos.y * (1.0 - visTop - 0.08);
+  }
+  if (isHourglass()) {
+    pos = glassSeed(u1, u2);
+    vel = vec2f(0.0);
+    hue = sandHue(floor(pos.y / LAYER_HEIGHT), i);
   }
   pos = findClearSpawn(pos, seed + 911u, dx);
 
@@ -885,7 +959,7 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
   let forceGain = cfg.viewCfg.w;
 
   // Gestures are made on the picture: while the tank turns, they are applied there.
-  let turning = cfg.turnCfg.z > 1.0;
+  let turning = cfg.turnCfg.y != 0.0;
   let seen = select(uv, outOfTank(uv), turning);
   vel = toPicture(vel);
   for (var si = 0u; si < strokeCount; si++) {
@@ -966,8 +1040,9 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
   }
 
   // Exact SDF obstacle & painted-wall collisions with Coulomb tangential friction.
-  if (cfg.boundsCfg.y > 0.5) {
-    let sVal = sampleSolidUv(uv);
+  if (hasWalls()) {
+    let sVal = wallAt(uv);
+    if (isHourglass()) { muWall *= mix(0.15, 1.0, smoothstep(0.85, 1.0, abs(sVal.a))); } // glass slides, its floor holds
     let gridMargin = 1.25 * dx;
     if (sVal.g <= gridMargin) {
       let nLen = length(sVal.ba);
@@ -1108,7 +1183,7 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
     let jMin = select(0.55, 0.58, matId >= 4u);
     let jMax = select(1.50, 1.45, matId >= 4u);
     var jNext = clamp(finiteF32(p.f0.x, 1.0) * (1.0 + dtSub * trC), jMin, jMax);
-    if (matId == 0u) { jNext = mix(jNext, min(jNext, 1.0 / packed), cfg.layerCfg.w); }
+    if (matId == 0u) { jNext = mix(jNext, clamp(cfg.layerCfg.z / max(density, 0.01), 0.5, 1.2), cfg.layerCfg.w); }
     p.f0 = vec2f(jNext, 0.0);
     p.f1 = vec2f(0.0, 1.0);
     if (matId == 0u) {
@@ -1186,10 +1261,10 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
   if (nextPos.y > maxB.y) { nextPos.y = maxB.y; newVel.y = min(newVel.y, 0.0); }
 
   // Strict SDF obstacle containment: zero particles end up inside obstacles or painted walls.
-  if (cfg.boundsCfg.y > 0.5) {
+  if (hasWalls()) {
     let pMargin = max(0.0045, 0.9 * dx);
     for (var pushIt = 0u; pushIt < 2u; pushIt++) {
-      let sVal = sampleSolidUv(nextPos * INV_ASPECT_VEC);
+      let sVal = wallAt(nextPos * INV_ASPECT_VEC);
       if (sVal.g >= pMargin) {
         break;
       }
@@ -1312,7 +1387,8 @@ fn resolveSplat(@builtin(global_invocation_id) id: vec3u) {
     textureStore(surfaceDstTex, id.xy, sums / cfg.tiltCfg.z);
     return;
   }
-  let baseDens = max(0.85, cfg.simCfg.z / 16000.0);
+  var baseDens = max(0.85, cfg.simCfg.z / 16000.0);
+  if (isHourglass()) { baseDens = 1.15 * cfg.layerCfg.z * pow(cfg.gridCfg.y / cfg.renderCfg.y, 2.0); }
   let normDens = clamp(rawMass / baseDens, 0.0, 4.0);
   let invM = 1.0 / max(rawMass, 1e-5);
   let avgVx = clamp(f32(vxFp) * INV_SPLAT_SCALE * invM, -4.5, 4.5);
@@ -1440,10 +1516,21 @@ fn turnParticles(@builtin(global_invocation_id) id: vec3u) {
 // Many turns would blend the coloured layers into one colour: at the start of each turn the sand takes new ones.
 @compute @workgroup_size(128)
 fn layerSand(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= u32(cfg.simCfg.z) || hashU32(id.x * 61u + 7u) > cfg.layerCfg.x) { return; }
-  let layer = floor((1.0 - particlesRW[id.x].pos.y) / LAYER_HEIGHT) + 5.0 * cfg.layerCfg.y;
-  particlesRW[id.x].huePhase = fract(layer * 0.381966 + (hashU32(id.x * 733u + 47u) - 0.5) * 0.05 + 0.08);
+  if (id.x >= u32(cfg.simCfg.z)) { return; }
+  let y = particlesRW[id.x].pos.y;
+  if (isHourglass()) {
+    // Each grain takes the colour of the moment when it goes through the neck: the heap below grows in layers.
+    if (abs(y - cfg.turnCfg.w) < 0.025) { particlesRW[id.x].huePhase = sandHue(floor(cfg.simCfg.y / NECK_SECONDS), id.x); }
+  } else if (hashU32(id.x * 61u + 7u) <= cfg.layerCfg.x) {
+    particlesRW[id.x].huePhase = sandHue(floor((1.0 - y) / LAYER_HEIGHT) + 5.0 * cfg.layerCfg.y, id.x);
+  }
 }
+
+fn sandHue(layer: f32, i: u32) -> f32 {
+  return fract(layer * 0.381966 + (hashU32(i * 733u + 47u) - 0.5) * 0.05 + 0.08);
+}
+
+const NECK_SECONDS: f32 = 2.4;
 
 const LAYER_HEIGHT: f32 = 0.06;
 const KEEP_VOLUME: f32 = 0.4;
@@ -1542,7 +1629,7 @@ fn fragWater(v: WaterVert) -> @location(0) vec4f {
   }
 
   let inside = intoTank(uv);
-  if (cfg.turnCfg.z > 1.0) {
+  if (cfg.turnCfg.z > 1.0 && !isHourglass()) {
     let glass = tankGlass(inside);
     if (glass.x < 0.0) { return vec4f(GLASS, glass.y); }
   }
@@ -1819,7 +1906,7 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
     return vec4f(0.0);
   }
   let inside = intoTank(uv);
-  if (cfg.turnCfg.z > 1.0) {
+  if (cfg.turnCfg.z > 1.0 && !isHourglass()) {
     let glass = tankGlass(inside);
     if (glass.x < 0.0) { return vec4f(GLASS, glass.y); }
   }
@@ -1858,12 +1945,43 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
   return vec4f(max(rgb, vec3f(0.0)), cover * clamp(cfg.optCfg.z, 0.0, 1.0));
 }
 
+// Glass, plates and posts of the hourglass, over the matter. q starts from the middle of the neck.
+fn hourglass(q: vec2f) -> vec4f {
+  let wide = cfg.glassCfg.x;
+  let high = cfg.glassCfg.z;
+  let soft = 1.2 * cfg.turnCfg.z / cfg.viewCfg.y;
+  let sun = normalize(vec3f(toTank(vec2f((cfg.dropCfg.x - 0.5) * 1.6, cfg.dropCfg.y - 0.5)), 0.45));
+  // Brass plates: a half cylinder seen from the side.
+  let plate = abs(q) - vec2f(wide + 0.030, high + 0.022);
+  let round = vec2f(0.0, sign(q.y) * (abs(q.y) - high - 0.022) / 0.018);
+  let onPlate = smoothstep(soft, -soft, max(plate.x, abs(plate.y) - 0.018));
+  let post = (abs(q.x) - wide - 0.012) / 0.006;
+  let onPost = smoothstep(soft, -soft, (abs(post) - 1.0) * 0.006) * step(abs(q.y), high + 0.01);
+  let slant = clamp(select(vec2f(post * sign(q.x), 0.0), round, abs(q.y) > high + 0.002), vec2f(-1.0), vec2f(1.0));
+  let n = vec3f(slant * 0.9, sqrt(max(1.0 - 0.81 * dot(slant, slant), 0.05)));
+  let lit = max(dot(n, sun), 0.0);
+  let brass = vec3f(0.62, 0.40, 0.17) * (0.10 + 0.75 * lit) + vec3f(1.0, 0.85, 0.6) * 0.7 * pow(lit, 24.0);
+  let metal = max(onPlate, onPost * 0.9);
+  // Glass: bright where it is seen edge on, with a long reflection on each side.
+  let d = glassDistance(q);
+  let t = abs(q.y) / high;
+  let side = mix(1.0, 0.6, smoothstep(-0.12, 0.12, toPicture(q).x));
+  let wall = smoothstep(soft, -soft, abs(d - 0.0005) - 0.0022);
+  let rim = 0.24 * exp(-max(d, 0.0) / 0.014) * step(0.0, d);
+  let streak = 0.42 * exp(-pow((d - 0.030) / 0.0065, 2.0)) * smoothstep(0.30, 0.50, t) * smoothstep(0.86, 0.70, t);
+  let shine = clamp(wall * 0.8 * side + rim * side + streak * side, 0.0, 0.85) * step(-0.004, d);
+  return mix(vec4f(0.80, 0.90, 1.0, shine), vec4f(brass, 1.0), metal);
+}
+
 // The glass alone, for the matter drawn grain by grain.
 @fragment
 fn fragGlass(v: WaterVert) -> @location(0) vec4f {
   let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
   let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
-  let glass = tankGlass(intoTank((v.screenUv - 0.5) * scale + 0.5 + vec2f(0.0, (1.0 - scale.y) * 0.5)));
+  let uv = (v.screenUv - 0.5) * scale + 0.5 + vec2f(0.0, (1.0 - scale.y) * 0.5);
+  let inside = intoTank(uv);
+  if (isHourglass()) { return hourglass((inside - vec2f(0.5, cfg.turnCfg.w)) * ASPECT_VEC); }
+  let glass = tankGlass(inside);
   return vec4f(GLASS, select(0.0, glass.y, glass.x < 0.0));
 }
 
@@ -2009,8 +2127,8 @@ export async function makeMpm(device, format) {
 
   const linSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 
-  // Uniform data (20 * vec4f = 320 bytes = 80 floats). Allocated lazily on first activation.
-  const uData = new Float32Array(80);
+  // Uniform data (21 * vec4f = 336 bytes = 84 floats). Allocated lazily on first activation.
+  const uData = new Float32Array(84);
   let paramsBuf = null;
   let emptyStrokesBuf = null;
 
@@ -2050,6 +2168,7 @@ export async function makeMpm(device, format) {
   let layerGroup = null;
   let glassGroup = null;
   let turning = false;
+  let hourglass = false;
 
   let seedGroup = null;
   let dropGroup = null;
@@ -2412,9 +2531,13 @@ export async function makeMpm(device, format) {
     const matId = Math.max(0, Math.min(5, Math.floor(config.mpmMaterial ?? 0)));
     const isBi = matId >= 4;
 
+    const glass = config.mpmTank === 1 && (matId === 0 || matId === 2);
+
     let targetW = tier.gridW;
     let targetH = tier.gridH;
-    if (isBi) {
+    if (glass) { // the neck needs a fine grid
+      [targetW, targetH] = config.quality === "eco" ? [256, 160] : config.quality === "ultra" ? [384, 240] : [352, 220];
+    } else if (isBi) {
       if (config.quality === "eco") {
         targetW = 192; targetH = 120;
       } else if (config.quality === "ultra") {
@@ -2439,7 +2562,8 @@ export async function makeMpm(device, format) {
     const strokeBuf = strokesBuffer?.buffer ?? strokesBuffer ?? emptyStrokesBuf;
     const updateGridGroup = ensureBindGroups(velocityView, solidView, strokeBuf);
 
-    const matChanged = matId !== currentMatId && initializedCount > 0;
+    const matChanged = (matId !== currentMatId || glass !== hourglass) && initializedCount > 0;
+    hourglass = glass;
     const countChangedBi = isBi && count !== activeCount && initializedCount > 0;
     currentMatId = matId;
     activeCount = count;
@@ -2451,7 +2575,7 @@ export async function makeMpm(device, format) {
 
     const dtClamped = Math.min(Math.max(dt || 0, 0), 1 / 60);
     // Water runs 2 extra substeps; high-resolution bifluid uses 8..12 substeps for crisp CFL stability.
-    const substeps = isBi
+    const substeps = isBi || glass
       ? (config.quality === "eco" ? 8 : config.quality === "ultra" ? 12 : 10)
       : (matId === 0 ? tier.substeps + 2 : tier.substeps);
     const dtSub = dtClamped / substeps;
@@ -2483,7 +2607,7 @@ export async function makeMpm(device, format) {
     const densityScale = Math.sqrt(65536 / count);
     const grainRadiusPx = isBi
       ? bifluidRadiusPx(canvas.width, canvas.height, count, matId, bifluidStyle)
-      : (config.mpmGrainSize ?? 3.6) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
+      : (config.mpmGrainSize ?? (hourglass ? 2.4 : 3.6)) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
 
     let runDrop = false;
     let dropStart = 0;
@@ -2537,9 +2661,16 @@ export async function makeMpm(device, format) {
     }
     uData.set([gravityX, bifluidTheme, isBi ? count / (splatW * splatH * seededFill(matId, dx, visibleTop)) : 0, (config.mpmTension ?? 0) * dtClamped], 68);
     // Far enough for the corners to stay in the picture.
-    const halfW = .8 * Math.min(1, canvas.width / canvas.height / 1.6), halfH = .5 * (1 - visibleTop), c = Math.abs(Math.cos(angle)), s = Math.sin(angle);
-    const distance = angle ? Math.max((halfW * c + halfH * s) / halfW, (halfW * s + halfH * c) / halfH) : 1;
-    uData.set([Math.cos(angle), s, distance, (1 + visibleTop) / 2, layers, done, count * dx * dx / seededArea(matId, visibleTop), 1 - Math.exp(-KEEP_VOLUME_RATE * dtSub)], 72);
+    const aspect = canvas.width / canvas.height, shape = hourglass ? glassShape(aspect, visibleTop, dx) : [0, 0, 0];
+    const halfW = .8 * Math.min(1, aspect / 1.6), halfH = .5 * (1 - visibleTop), c = Math.abs(Math.cos(angle)), s = Math.sin(angle);
+    const [w, h] = hourglass ? [shape[0] + .03, shape[2] + .04] : [halfW, halfH];
+    const distance = angle ? Math.max(1, (w * c + h * s) / halfW, (w * s + h * c) / halfH) : 1;
+    const area = hourglass ? glassArea(shape) : seededArea(matId, visibleTop);
+    uData.set([
+      Math.cos(angle), s, distance, (1 + visibleTop) / 2,
+      layers, done, count * dx * dx / area, 1 - Math.exp(-KEEP_VOLUME_RATE * dtSub),
+      ...shape, 0
+    ], 72);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
     const particleWG = Math.ceil(count / 128);
@@ -2560,7 +2691,7 @@ export async function makeMpm(device, format) {
       pass.dispatchWorkgroups(Math.ceil(dropCount / 128));
     }
 
-    if (layers > 0 && time - (done + 1) * every < LAYER_SECONDS + .1) {
+    if (hourglass ? matId === 2 && dtSub > 0 : layers > 0 && time - (done + 1) * every < LAYER_SECONDS + .1) {
       layerGroup ??= device.createBindGroup({
         layout: layerSandPipe.getBindGroupLayout(0),
         entries: [{ binding: 0, resource: { buffer: paramsBuf } }, { binding: 1, resource: { buffer: particlesBuf } }]
@@ -2651,16 +2782,18 @@ export async function makeMpm(device, format) {
     }
   }
 
+  function drawGlass(pass) {
+    glassGroup ??= device.createBindGroup({ layout: glassPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: paramsBuf } }] });
+    pass.setPipeline(glassPipe);
+    pass.setBindGroup(0, glassGroup);
+    pass.draw(3);
+  }
+
   function draw(pass) {
     if (!enabled || !activeCount || !particlesBuf) {
       return;
     }
-    if (turning && !(currentMatId === 0 || currentMatId >= 4 && drawsMap)) {
-      glassGroup ??= device.createBindGroup({ layout: glassPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: paramsBuf } }] });
-      pass.setPipeline(glassPipe);
-      pass.setBindGroup(0, glassGroup);
-      pass.draw(3);
-    }
+    if (turning && !hourglass && !(currentMatId === 0 || currentMatId >= 4 && drawsMap)) drawGlass(pass);
     if (currentMatId === 0) {
       if (!waterGroup) return;
       pass.setPipeline(waterPipe);
@@ -2682,6 +2815,7 @@ export async function makeMpm(device, format) {
       pass.setBindGroup(0, grainsGroup);
       pass.draw(6, activeCount);
     }
+    if (hourglass) drawGlass(pass);
   }
 
   function isActive() {
@@ -2706,9 +2840,9 @@ export async function makeMpm(device, format) {
   // The surface is only drawn again when the matter moves, so a paused scene needs it too.
   const keep = () => isActive() ? {
     gpu: [[particlesBuf, initializedCount * 64], surfaceTexA],
-    memo: { initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop, mapFresh, turned }
+    memo: { initializedCount, activeCount, currentMatId, hourglass, dropCursor, dropCounter, pendingDrop, mapFresh, turned }
   } : null;
-  function recall(memo) { ({ initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop, mapFresh, turned } = memo); }
+  function recall(memo) { ({ initializedCount, activeCount, currentMatId, hourglass, dropCursor, dropCounter, pendingDrop, mapFresh, turned } = memo); }
 
   return { update, draw, dropWave, isActive, readParticles, keep, recall };
 }
