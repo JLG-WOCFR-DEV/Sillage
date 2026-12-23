@@ -96,6 +96,8 @@ Les deux vues partagent l’état initial, l’horloge et tous les gestes. Dessi
 | Bloom, Sunrays | Comparaison synchronisée avec et sans halo ou faisceaux radiaux |
 | Palette cosinus, contours lumineux | Transformation d’une même densité en bandes colorées et en contours néon |
 
+Dans le bandeau du Laboratoire, **Courbe** suit les deux vues en direct sur les 20 dernières secondes : énergie du mouvement ou erreur de divergence, avec l’écart de B par rapport à A. **CSV** exporte la courbe affichée. Sans courbe, il mesure les deux vues pendant 4 s.
+
 ### Réglages en surimpression
 
 Le bouton **Réglages** (Ctrl/⌘ + ,) ouvre l’inspecteur : Couleur, Fluide, Soufflerie, Studio, Particules, Effets. G ouvre directement l’onglet Effets. Calcul, Appareil et Son et caméra sont des menus à gauche, sous l’identité.

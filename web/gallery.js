@@ -238,5 +238,17 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
   // Another look is on screen: the open trials start again from it.
   function refreshVariations(){if(!el("variationsPanel").hidden)renderVariations();}
 
-  return {close,sync,refreshVariations};
+  // Chrome compiles its own shaders the first time it draws these rounded pictures and shadows, and shows no
+  // new image meanwhile (0.14 s). Drawn once unseen while the studio loads, the gallery then opens at once.
+  // Only the four scenes are drawn: the other pictures still load when someone looks at them.
+  async function warmUp(){
+    const pictures=[...scenes.querySelectorAll("[data-scene] img")];
+    await Promise.all(pictures.map(img=>img.decode().catch(()=>{})));
+    if(document.querySelector(":popover-open"))return; // a menu opened meanwhile must stay
+    scenes.classList.add("unseen");scenes.inert=true;scenes.showPopover();
+    for(let i=0;i<3;i++)await new Promise(resolve=>requestAnimationFrame(resolve));
+    scenes.hidePopover();scenes.classList.remove("unseen");scenes.inert=false;
+  }
+
+  return {close,sync,refreshVariations,warmUp};
 }

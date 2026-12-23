@@ -667,6 +667,13 @@ scenarios.labo_mesures = async () => {
     t.check("mesures : une série datée, pas un point à t = 0", rows.length >= 8 && rows.at(-1)[0] - rows[0][0] > 2, `${rows.length} lignes, ${rows[0]?.[0]} → ${rows.at(-1)?.[0]} s`);
     t.check("mesures : les colonnes nomment ce qu’elles contiennent", lines[0].includes("energie_cinetique") && !lines[0].includes("vitesse"), lines[0]);
     t.check("mesures : l’encre chauffée gagne de l’énergie", rows.at(-1)[2] > rows.at(-1)[1]);
+    await page.ev(`labCurveButton.click()`); await wait(4000);
+    const curve = await page.ev(`({shown:!labCurve.hidden,a:labCurveA.textContent,b:labCurveB.textContent,gap:labCurveGap.textContent})`);
+    t.check("courbe : les deux vues sont suivies en direct", curve.shown && curve.a === "0" && parseFloat(curve.b) > 0, JSON.stringify(curve));
+    // The file holds what the graph shows, at once: no second measurement.
+    const files = await page.ev(`window.__dl.length`);
+    await page.ev(`labExportCsv.click()`); await wait(700);
+    t.check("courbe : le CSV sort la courbe affichée, sans attendre", await page.ev(`window.__dl.length`) === files + 1);
   } finally { await page.close(); }
 };
 

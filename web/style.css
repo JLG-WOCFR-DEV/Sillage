@@ -621,7 +621,19 @@ button.monitor:hover,button.monitor:focus-visible{background:#ffffff12}
 .lab-banner span{font:600 10.5px var(--mono);letter-spacing:1.2px;text-transform:uppercase;color:#7dffb2}
 .lab-banner b{overflow:hidden;text-overflow:ellipsis}
 .zen .lab-banner{display:none}
-@media(max-width:1000px){.lab-banner{top:calc(var(--top) + 52px)}.comparing .case-label{top:132px}}
+.lab-curve{top:calc(var(--top) + 50px)}
+.lab-curve select{flex:1;height:28px;pointer-events:auto}
+.aero-hud.lab-curve dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,.8fr)}
+.lab-curve dt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#labCurveNameA{color:#8fe3ff}#labCurveNameB{color:#f0b46c}
+#labCurveGraph{display:block;width:100%;height:64px}
+#labCurveNote{display:block;margin-top:3px;font-size:9.5px;color:#9fa3aa}
+.lab-banner .chip{flex:none}
+/* The banner takes the first free row: beside the two groups of buttons, under them, then under Préréglages. */
+@media(max-width:1600px){.lab-banner{top:calc(var(--top) + 52px)}.comparing .case-label{top:132px}.lab-curve{top:calc(var(--top) + 100px)}}
+@media(max-width:1200px){.lab-banner{top:calc(var(--top) + 98px)}.comparing .case-label{top:calc(var(--top) + 146px)}.lab-curve{top:auto;bottom:calc(var(--bottom) + 166px)}}
+@media(max-width:1200px) and (max-height:500px) and (min-width:760px){.lab-banner{top:calc(var(--top) + 52px);left:auto;right:var(--pad);translate:none}.comparing .case-label{top:calc(var(--top) + 98px);max-width:60%}.lab-curve{top:calc(var(--top) + 138px);bottom:auto;left:auto;right:var(--pad);translate:none;width:206px}.aero-hud.lab-curve canvas{height:44px}}
+@media(max-width:620px){.lab-banner{left:72px;right:var(--pad);translate:none;max-width:none}.lab-banner span{display:none}.lab-banner b{flex:1;font-size:0}.comparing .surface:first-child .case-label{top:calc(var(--top) + 146px)}.comparing .surface:last-child .case-label{top:12px}}
 
 /* Context menu of an element */
 .element-menu{position:fixed;z-index:20;width:244px;padding:8px 10px 10px;border-radius:14px;color:var(--text);font-size:12.5px;--tint:#8fe3ff}
@@ -771,6 +783,11 @@ button.monitor{white-space:nowrap}
 .gallery-tabs{top:32px}
 .gallery-card{position:relative;display:grid}
 .gallery-card[hidden]{display:none}
+/* See warmUp() in gallery.js. */
+#scenes.unseen{opacity:0;pointer-events:none}
+#scenes.unseen .gallery-cat{display:none}
+#scenes.unseen .gallery-cat[data-cat=scenes]{display:block}
+#scenes.unseen [data-cat=scenes] .gallery-card{display:grid}
 #scenes .gallery-grid button.fav{position:absolute;top:8px;right:8px;width:26px;height:26px;padding:0;display:grid;place-items:center;border-radius:50%;background:#0d0e14b8;border:1px solid #ffffff2e;color:#fff;font-size:14px;line-height:1;opacity:0;transform:none;transition:opacity .12s}
 #scenes .gallery-card:hover button.fav,#scenes .gallery-grid button.fav:focus-visible,#scenes .gallery-grid button.fav[aria-pressed=true]{opacity:1}
 #scenes .gallery-grid button.fav[aria-pressed=true]{color:#ffd76a;border-color:#ffd76a88}

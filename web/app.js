@@ -13,6 +13,7 @@ import { makeOutputLink } from "./output-link.js";
 import { domainView, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
 import { makeGallery } from "./gallery.js";
 import { makeTrials } from "./trials.js";
+import { makeLabCurve } from "./lab-curve.js";
 import { makeTimeline } from "./timeline.js";
 import { makeSceneMenu } from "./scene-menu.js";
 import { makeObjectMenu } from "./object-menu.js";
@@ -107,6 +108,7 @@ function setExperiment(next) {
   }
   resizeCanvas();
   syncLabWarn();
+  labCurve.follow(next);
   gallery.refreshVariations();
 }
 
@@ -481,6 +483,7 @@ for(const button of scenes.querySelectorAll("[data-scene]")){
 }
 // The panel itself (grid, search, favourites, variations) lives in gallery.js.
 const trials=makeTrials({picture:()=>exporter.thumbnail(),blocker:historyBlocker});
+const labCurve=makeLabCurve({measure:measureBoth,ready:()=>!!secondarySolver});
 const gallery=makeGallery({config,refreshColors,commitEdit,trials,onChange:()=>{dirty=true;}});
 function syncGallery(){
   timeline?.refresh();
@@ -620,18 +623,23 @@ el("labQuit").onclick=()=>labOff();
     }));
   }
 }
-// Both views are read together about five times a second for four seconds; when paused, once.
+// One measurement of both views, at the same instant.
+async function measureBoth(){
+  const t=simClock,[a,b]=await Promise.all([solver.inspect({}),secondarySolver?.inspect({})]);
+  return {t,aEnergy:a?.meanKE,bEnergy:b?.meanKE,aDiv:a?.rmsDiv,bDiv:b?.rmsDiv};
+}
+// The file holds the curve on screen. Without one, both views are read about five times a second for four
+// seconds; when paused, once.
 let measuring=false;
 el("labExportCsv").onclick=async()=>{
   if(!solver||measuring||!experiment)return;
   const button=el("labExportCsv"),label=button.lastChild,measured=experiment;
-  const rows=[],started=performance.now(),span=paused?0:4000;
+  const rows=[...labCurve.rows],started=performance.now(),span=paused?0:4000;
   measuring=true;button.disabled=true;
   try{
-    do{
-      const t=simClock;
-      const [a,b]=await Promise.all([solver.inspect({}),secondarySolver?.inspect({})]);
-      rows.push({t,aEnergy:a?.meanKE,bEnergy:b?.meanKE,aDiv:a?.rmsDiv,bDiv:b?.rmsDiv});
+    if(rows.length<8)rows.length=0;
+    if(!rows.length)do{
+      rows.push(await measureBoth());
       const elapsed=performance.now()-started;
       label.textContent=span?`Mesure ${Math.min(100,Math.round(elapsed/span*100))} %`:"Mesure…";
       if(elapsed<span)await new Promise(r=>setTimeout(r,200));
@@ -2607,6 +2615,7 @@ async function tick(now){
       syncOrb();
       if(solver.getStrokeStats?.().droppedGroups>0 || syncEngineNotice.lastWarn)syncEngineNotice();
       timeline.refreshBookmark();
+      labCurve.tick(now,simClock);
       output.afterImage(now,config.drawing||config.contacts.length>0,overrides);
       exporter.afterImage();
       if(camera)cameraHud.draw(hudOn,hudOn.has("fluid")?canvas:null,config.cameraGain??1);
@@ -2626,8 +2635,8 @@ async function tick(now){
       config.brushStart=lastPoint;
       for(const [id,touch] of touches){touch.start=touch.end;if(touch.released)touches.delete(id);}
       if(experiment)await Promise.all([solver.ready(),secondarySolver.ready()]);else await solver.ready();
-      // The first image is out: the other scenes compile in the background.
-      if(!warmed){warmed=true;solver.warmUp();}
+      // The first image is out: the other scenes compile in the background, and the gallery gets ready.
+      if(!warmed){warmed=true;gallery.warmUp();solver.warmUp();}
     }
     previous=now;
     if(!paused)frames++;

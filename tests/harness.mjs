@@ -105,7 +105,7 @@ export async function launch({ width = 1280, height = 800, mobile = false, touch
       const start = Date.now();
       while (Date.now() - start < timeout) {
         await wait(150);
-        const ready = await page.ev(`!!window.__sillage || !document.getElementById("failure")?.hidden`).catch(() => false);
+        const ready = await page.ev(`!!window.__sillage || document.getElementById("failure")?.hidden === false`).catch(() => false);
         if (ready) break;
       }
       await show();
@@ -119,7 +119,7 @@ export async function launch({ width = 1280, height = 800, mobile = false, touch
       await send("Page.reload");
       for (let i = 0; i < 200; i++) {
         await wait(150);
-        if (await page.ev(`!window.__beforeReload && (!!window.__sillage || !document.getElementById("failure")?.hidden)`).catch(() => false)) break;
+        if (await page.ev(`!window.__beforeReload && (!!window.__sillage || document.getElementById("failure")?.hidden === false)`).catch(() => false)) break;
       }
       await show();
       await page.ev(`window.__sillage?.solver?.warmUp?.()`).catch(() => {});
@@ -132,7 +132,9 @@ export async function launch({ width = 1280, height = 800, mobile = false, touch
       await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers });
     },
     async mouse(type, x, y, button = "left") { await send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 }); },
-    async close() { try { ws.close(); } catch {} chrome.kill(); server.close(); await wait(300); try { rmSync(profile, { recursive: true, force: true }); } catch {} }
+    async close() { try { ws.close(); } catch {} chrome.kill(); server.close(); await wait(300);
+      // Chrome's helpers hold the profile a little longer than Chrome itself: without retries it stays in the temp folder.
+      try { rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch {} }
   };
   return page;
 }
