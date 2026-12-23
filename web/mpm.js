@@ -39,6 +39,16 @@ const QUALITY_TIERS = {
 // Water sways near its own rhythm, sand goes past its 30 degree slope.
 const SWAY = [[.10, 1.75], [.42, .9], [.72, .55], [.60, .6], [.09, 1.35], [.05, 1]];
 
+// The two-phase tank turns over like an hourglass every "every" seconds (0 = never). Angle of the picture, and
+// number of turns done. Both depend on the time alone, so exports and kept instants repeat them.
+const TURN_SECONDS = 2.6;
+function turnOver(time, every) {
+  if (!(every > 0)) return { angle: 0, done: 0 };
+  const done = Math.max(0, Math.floor((time - TURN_SECONDS) / every));
+  const x = Math.min(1, Math.max(0, (time - (done + 1) * every) / TURN_SECONDS));
+  return { angle: Math.PI * x * x * (3 - 2 * x), done };
+}
+
 const DEFAULT_PALETTE = new Float32Array([
   0.04, 0.24, 0.42, 0.0,
   0.07, 0.48, 0.66, 0.0,
@@ -74,6 +84,8 @@ struct MpmParams {
   // sideways part of the gravity (0 = level), two-phase colours (0..3), particles per full map cell,
   // surface tension times the duration of the frame
   tiltCfg: vec4f,
+  // picture of the turning tank: cosine, sine, distance (1 = fills the picture), middle height
+  turnCfg: vec4f,
 }
 
 struct MpmParticle {
@@ -1213,7 +1225,7 @@ fn splatMpm(@builtin(global_invocation_id) id: vec3u) {
   let auxVal = clamp(finiteF32(p.jp, 0.0), select(0.0, -0.2, isBi), 2.0);
   if (isBi) { vel = vec2f(select(0.0, 1.0, p.huePhase > 0.5), length(vel)); }
 
-  let xSplat = pos * invSplatDx;
+  let xSplat = pos * invSplatDx - 0.5; // node i is drawn at the middle of texel i
   let baseNode = vec2i(floor(xSplat - 0.5));
   let fx = xSplat - vec2f(baseNode);
 
@@ -1394,6 +1406,15 @@ fn pullParticles(@builtin(global_invocation_id) id: vec3u) {
   let kick = pull.zw * BORDER_TENSION * cfg.tiltCfg.w / max(particlesRW[id.x].mass, 0.1);
   particlesRW[id.x].vel += clamp(kick, vec2f(-0.08), vec2f(0.08));
 }
+
+// End of a turn: the matter takes the place where the picture shows it, and "down" is down again.
+@compute @workgroup_size(128)
+fn turnParticles(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= u32(cfg.simCfg.z)) { return; }
+  particlesRW[id.x].pos = vec2f(1.6, 2.0 * cfg.turnCfg.w) - particlesRW[id.x].pos;
+  particlesRW[id.x].vel = -particlesRW[id.x].vel;
+}
+
 const KEEP_VOLUME: f32 = 0.4;
 const BORDER_DRIFT: f32 = 0.0016;
 const BORDER_TENSION: f32 = 0.0002;
@@ -1401,6 +1422,18 @@ const BORDER_TENSION: f32 = 0.0002;
 // ---------------------------------------------------------------------------
 // 2.5D Free-Surface Liquid Renderer (Material 0: Eau libre)
 // ---------------------------------------------------------------------------
+
+// The turning tank: from the picture to the tank and back.
+fn intoTank(uv: vec2f) -> vec2f {
+  let q = (uv - vec2f(0.5, cfg.turnCfg.w)) * ASPECT_VEC * cfg.turnCfg.z;
+  let c = cfg.turnCfg.xy;
+  return vec2f(c.x * q.x + c.y * q.y, c.x * q.y - c.y * q.x) * INV_ASPECT_VEC + vec2f(0.5, cfg.turnCfg.w);
+}
+fn outOfTank(uv: vec2f) -> vec2f {
+  let q = (uv - vec2f(0.5, cfg.turnCfg.w)) * ASPECT_VEC / cfg.turnCfg.z;
+  let c = cfg.turnCfg.xy;
+  return vec2f(c.x * q.x - c.y * q.y, c.x * q.y + c.y * q.x) * INV_ASPECT_VEC + vec2f(0.5, cfg.turnCfg.w);
+}
 
 struct WaterVert {
   @builtin(position) clipPos: vec4f,
@@ -1733,9 +1766,20 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
   if (cfg.boundsCfg.y > 0.5 && sampleSolidUv(uv).g <= 0.0) {
     return vec4f(0.0);
   }
+  let inside = intoTank(uv);
+  let turning = cfg.turnCfg.z > 1.0;
+  if (turning) {
+    // Glass of the tank, seen only while it turns.
+    let wall = (0.5 - abs(inside - vec2f(0.5, cfg.turnCfg.w)) - vec2f(0.0, cfg.turnCfg.w - 0.5)) * ASPECT_VEC;
+    let off = min(wall.x, wall.y);
+    let line = 0.0022 * cfg.turnCfg.z;
+    if (off < 0.0) {
+      return vec4f(vec3f(0.30, 0.33, 0.38), smoothstep(-2.0 * line, -line, off) * smoothstep(1.0, 1.3, cfg.turnCfg.z));
+    }
+  }
   // Particles stop short of the walls: a thin band is stretched up to the edge, two colours would leave streaks.
   let gap = 2.05 * cfg.gridCfg.z * INV_ASPECT_VEC + 1.5 / cfg.renderCfg.xy;
-  let place = uv + max(gap - uv / 3.0, vec2f(0.0)) - max(gap - (1.0 - uv) / 3.0, vec2f(0.0));
+  let place = inside + max(gap - inside / 3.0, vec2f(0.0)) - max(gap - (1.0 - inside) / 3.0, vec2f(0.0));
   let s = surfaceAt(place);
   let cover = smoothstep(0.06, 0.24, s.r);
   if (cover < 0.004) {
@@ -1755,7 +1799,8 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
   let north = surfaceAt(place - vec2f(0.0, texel.y));
   let border = vec2f(west.g / max(west.r, 0.02) - east.g / max(east.r, 0.02), north.g / max(north.r, 0.02) - south.g / max(south.r, 0.02));
   let edge = smoothstep(vec2f(0.0), vec2f(0.6), vec2f(east.r, south.r)) - smoothstep(vec2f(0.0), vec2f(0.6), vec2f(west.r, north.r));
-  let surfN = normalize(vec3f(-(border * 0.55 + edge * 0.8), 1.0));
+  let slope = -(border * 0.55 + edge * 0.8);
+  let surfN = normalize(vec3f(cfg.turnCfg.x * slope.x - cfg.turnCfg.y * slope.y, cfg.turnCfg.x * slope.y + cfg.turnCfg.y * slope.x, 1.0));
   let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
   let lightDir = normalize(vec3f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y, 0.8));
   let halfVec = normalize(lightDir + vec3f(0.0, 0.0, 1.0));
@@ -1783,7 +1828,7 @@ fn vertBifluid(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: 
   );
   let corner = corners[vIdx % 6u];
 
-  let uv = clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(1.0));
+  let uv = outOfTank(clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(1.0)));
   let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
   let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
   let shift = vec2f(0.0, (1.0 - scale.y) * 0.5);
@@ -1852,6 +1897,7 @@ export async function makeMpm(device, format) {
     gatherSharePipe,
     borderPullPipe,
     pullParticlesPipe,
+    turnParticlesPipe,
     clearTilesPipe,
     countTilesPipe,
     scanTileRowPipe,
@@ -1894,14 +1940,14 @@ export async function makeMpm(device, format) {
       vertex: { module: shader, entryPoint: "vertWater" },
       fragment: { module: shader, entryPoint: "fragBifluidSurface", targets: [{ format, blend }] }
     }),
-    ...["gatherShare", "borderPull", "pullParticles", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled"].map(entryPoint =>
+    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled"].map(entryPoint =>
       device.createComputePipelineAsync({ label: "mpm:" + entryPoint, layout: "auto", compute: { module: shader, entryPoint } }))
   ]);
 
   const linSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 
-  // Uniform data (18 * vec4f = 288 bytes = 72 floats). Allocated lazily on first activation.
-  const uData = new Float32Array(72);
+  // Uniform data (19 * vec4f = 304 bytes = 76 floats). Allocated lazily on first activation.
+  const uData = new Float32Array(76);
   let paramsBuf = null;
   let emptyStrokesBuf = null;
 
@@ -1937,6 +1983,7 @@ export async function makeMpm(device, format) {
   let bifluidGroup = null;
   let bifluidSurfaceGroup = null;
   let tension = null; // textures and bind groups of the surface tension
+  let turnGroup = null;
 
   let seedGroup = null;
   let dropGroup = null;
@@ -1955,6 +2002,7 @@ export async function makeMpm(device, format) {
   let dropCursor = 0;
   let dropCounter = 1;
   let pendingDrop = null;
+  let turned = { every: 0, done: 0 }; // turns of the tank already given to the particles
 
   function ensureBaseResources() {
     if (!paramsBuf) {
@@ -2060,6 +2108,7 @@ export async function makeMpm(device, format) {
     grainsGroup = null;
     bifluidGroup = null;
     if (tension) tension.particles = null;
+    turnGroup = null;
     return true;
   }
 
@@ -2348,8 +2397,15 @@ export async function makeMpm(device, format) {
 
     const gravityScale = matId === 0 ? 3.2 : matId === 4 ? 1.45 : matId === 5 ? 0.65 : 2.1;
     const lean = (config.mpmSway ?? 0) * SWAY[matId][0] * Math.sin(time * SWAY[matId][1]) * (.8 + .2 * Math.sin(time * .23));
-    const gravityX = (config.mpmGravity ?? 1.0) * gravityScale * Math.sin(lean);
-    const gravityY = (config.mpmGravity ?? 1.0) * gravityScale * Math.cos(lean);
+    const every = isBi && !solidActive ? config.mpmTurn ?? 0 : 0; // an obstacle cannot turn with the tank
+    const { angle, done } = turnOver(time, every);
+    if (needsFullSeed || turned.every !== every) turned = { every, done };
+    const runTurn = done !== turned.done;
+    turned = { every, done };
+    // The matter turns with its tank: gravity is weak meanwhile and comes back at the end.
+    const fall = (config.mpmGravity ?? 1.0) * gravityScale * (1 - .9 * Math.sin(angle));
+    const gravityX = fall * Math.sin(lean + angle);
+    const gravityY = fall * Math.cos(lean + angle);
     const stiffness = config.mpmStiffness ?? 1.0;
     const safeStrokeCount = Math.min(256, Math.max(0, Math.floor(strokeCount ?? 0)));
 
@@ -2412,6 +2468,10 @@ export async function makeMpm(device, format) {
       uData.set(DEFAULT_PALETTE, 36);
     }
     uData.set([gravityX, bifluidTheme, isBi ? count / (splatW * splatH * seededFill(matId, dx, visibleTop)) : 0, (config.mpmTension ?? 0) * dtClamped], 68);
+    // Far enough for the corners to stay in the picture.
+    const halfW = .8 * Math.min(1, canvas.width / canvas.height / 1.6), halfH = .5 * (1 - visibleTop), c = Math.abs(Math.cos(angle)), s = Math.sin(angle);
+    const distance = angle ? Math.max((halfW * c + halfH * s) / halfW, (halfW * s + halfH * c) / halfH) : 1;
+    uData.set([Math.cos(angle), s, distance, (1 + visibleTop) / 2], 72);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
     const particleWG = Math.ceil(count / 128);
@@ -2430,6 +2490,17 @@ export async function makeMpm(device, format) {
       pass.setPipeline(dropPipe);
       pass.setBindGroup(0, dropGroup);
       pass.dispatchWorkgroups(Math.ceil(dropCount / 128));
+    }
+
+    if (runTurn) {
+      turnGroup ??= device.createBindGroup({
+        layout: turnParticlesPipe.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: paramsBuf } }, { binding: 1, resource: { buffer: particlesBuf } }]
+      });
+      pass.setPipeline(turnParticlesPipe);
+      pass.setBindGroup(0, turnGroup);
+      pass.dispatchWorkgroups(particleWG);
+      mapFresh = false;
     }
 
     if (dtSub > 0 && isBi && mapFresh && !needsSeedDispatch && !runDrop) {
@@ -2551,9 +2622,9 @@ export async function makeMpm(device, format) {
   // The surface is only drawn again when the matter moves, so a paused scene needs it too.
   const keep = () => isActive() ? {
     gpu: [[particlesBuf, initializedCount * 64], surfaceTexA],
-    memo: { initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop, mapFresh }
+    memo: { initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop, mapFresh, turned }
   } : null;
-  function recall(memo) { ({ initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop, mapFresh } = memo); }
+  function recall(memo) { ({ initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop, mapFresh, turned } = memo); }
 
   return { update, draw, dropWave, isActive, readParticles, keep, recall };
 }

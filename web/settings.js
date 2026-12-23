@@ -98,7 +98,8 @@ const ranges={
     ["mpmSway","Balancement",0,1,.05,0,"×"]
   ],
   mpmBifluidRanges:[
-    ["mpmTension","Tension de surface",0,2,.05,0,"×"]
+    ["mpmTension","Tension de surface",0,2,.05,0,"×"],
+    ["mpmTurn","Retournement de la cuve",0,120,5,0," s"]
   ],
   physarumRanges:[
     ["physarumSensorAngle","Angle capteurs",10,75,1,32,"deg"],

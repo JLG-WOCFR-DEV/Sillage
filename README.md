@@ -48,7 +48,7 @@ Un nouveau profil démarre sur **Soie irisée**. Le bouton **Préréglages** (P)
 | --- | --- |
 | Poussière boréale, Soie irisée, Encre sur papier, Plasma spectral, Aurore, Coulée de lave | Variations maison |
 | Eau libre 2D, Sable granulaire, Gelée élastique, Barrage bicolore | Matière en particules dans une cuve qui se balance. Le réglage **Balancement** va de 0 (cuve immobile) à 1 |
-| Barrage bicolore, Rayleigh-Taylor | Deux liquides qui se mélangent. **Rendu bifluide** : *Continu* dessine deux vraies surfaces, *Grains fins* montre les particules. **Tension de surface** regroupe chaque liquide en gouttes : 0 laisse le mélange se faire |
+| Barrage bicolore, Rayleigh-Taylor | Deux liquides qui se mélangent. **Rendu bifluide** : *Continu* dessine deux vraies surfaces, *Grains fins* montre les particules. **Tension de surface** regroupe chaque liquide en gouttes : 0 laisse le mélange se faire. **Retournement de la cuve** la bascule comme un sablier toutes les 5 à 120 secondes (0 : jamais ; sans effet avec un obstacle) |
 | Bain moussant | Un million de grains, d’après GPU Fluid Experiments de haxiomic |
 | Bombe de bain | Encres pastel aux couleurs des bombes de bain et un million de grains de mousse colorés par la vitesse, d’après [BathBombFluidDynamics](https://ollyc2015.github.io/BathBombFluidDynamics/) |
 | Éclaboussures | Fond noir, volée d’éclaboussures au départ, confinement 30, relief, halo et rayons, d’après la [WebGL Fluid Simulation](https://paveldogreat.github.io/WebGL-Fluid-Simulation/) de Pavel Dobryakov |
