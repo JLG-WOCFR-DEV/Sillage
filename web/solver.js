@@ -71,6 +71,7 @@ const kernels = {
   advectReactCombust:[0,1,2,3,5,6,7,8],
   combustBuoyancy:[0,1,2,5,6,7],
   applyExternalForce:[0,1,5,6,7,9],
+  addDust:[2,5,6,9],
   combustLight:[0,2,5,6,7],
   display:[0,1,2,3,4,6,7,9],
   prefilterBloom:[0,2,5,6],
@@ -563,11 +564,12 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     if (config.mode === 16) {
       combAllocated = ensureCombustion(combSize);
     }
+    const dustView = config.mpmEnabled && !reset ? mpm.getDustView?.() : null;
     // Whatever can move or colour the fluid ends the rest, until the next empty start (see fluidStill).
     // Walls keep a still fluid still, except heated ones.
     const leftAlone = config.initial === 2 && !tunnel && !config.auto && strokeCount === 0 && !(camera > 0) && !colourActive && !photoSource
       && config.mode !== 16 && (config.wallPhysics ?? 0) !== 3
-      && !physarum.isActive() && !pour.isActive() && !rigids.isActive() && !lightning.isActive();
+      && !dustView && !physarum.isActive() && !pour.isActive() && !rigids.isActive() && !lightning.isActive();
     fluidStill = leftAlone && (fluidStill || !!reset);
     // The velocity takes its own steps, near 1/60 s: none on some images of a fast display, two on a slow one.
     const movesFluid = dt > 0 && config.initial !== 6 && !fluidStill;
@@ -639,6 +641,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       run("cameraFlow",{a:"cam"+cameraIdx,d:"cam"+(1-cameraIdx),out:"camFlow"},camSize);
     }
     const cellLab=config.initial===6;
+    // A texture that belongs to an engine: the bindings made with the former one are void.
+    const borrow = (name, view) => { if (resources[name] !== view) { resources[name] = view; groups.clear(); } };
     const advanceVelocity = () => {
       const next = currentVelocity === "v0" ? "v1" : "v0";
       if (schemeId === 2) {
@@ -666,53 +670,19 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
         run("combustBuoyancy",{flow:true,v: currentVelocity, d: "comb" + combIdx, out: nextVel});
         currentVelocity = nextVel;
       }
-      if (physarum.isActive() && (config.physarumAgentToFluid ?? 0) > 0) {
-        const forceView = physarum.getForceView();
-        if (forceView) {
-          if (resources.physarumForce !== forceView) {
-            resources.physarumForce = forceView;
-            groups.clear();
-          }
-          const nextVel = currentVelocity === "v0" ? "v1" : "v0";
-          run("applyExternalForce",{flow:true,v: currentVelocity, x: "physarumForce", out: nextVel});
-          currentVelocity = nextVel;
-        }
-      }
-      if (pour.isActive()) {
-        const pForce = pour.getForceView();
-        if (pForce) {
-          if (resources.pourForce !== pForce) {
-            resources.pourForce = pForce;
-            groups.clear();
-          }
-          const nextVel = currentVelocity === "v0" ? "v1" : "v0";
-          run("applyExternalForce",{flow:true,v: currentVelocity, x: "pourForce", out: nextVel});
-          currentVelocity = nextVel;
-        }
-      }
-      if (rigids.isActive()) {
-        const rForce = rigids.getForceView();
-        if (rForce) {
-          if (resources.rigidsForce !== rForce) {
-            resources.rigidsForce = rForce;
-            groups.clear();
-          }
-          const nextVel = currentVelocity === "v0" ? "v1" : "v0";
-          run("applyExternalForce",{flow:true,v: currentVelocity, x: "rigidsForce", out: nextVel});
-          currentVelocity = nextVel;
-        }
-      }
-      if (lightning.isActive()) {
-        const lForce = lightning.getForceView();
-        if (lForce) {
-          if (resources.lightningForce !== lForce) {
-            resources.lightningForce = lForce;
-            groups.clear();
-          }
-          const nextVel = currentVelocity === "v0" ? "v1" : "v0";
-          run("applyExternalForce",{flow:true,v: currentVelocity, x: "lightningForce", out: nextVel});
-          currentVelocity = nextVel;
-        }
+      // Engines that push the fluid.
+      for (const [name, view] of [
+        ["physarumForce", physarum.isActive() && (config.physarumAgentToFluid ?? 0) > 0 && physarum.getForceView()],
+        ["pourForce", pour.isActive() && pour.getForceView()],
+        ["rigidsForce", rigids.isActive() && rigids.getForceView()],
+        ["lightningForce", lightning.isActive() && lightning.getForceView()],
+        ["mpmDust", dustView]
+      ]) {
+        if (!view) continue;
+        borrow(name, view);
+        const nextVel = currentVelocity === "v0" ? "v1" : "v0";
+        run("applyExternalForce",{flow:true,v: currentVelocity, x: name, out: nextVel});
+        currentVelocity = nextVel;
       }
     };
     const project = first => {
@@ -771,6 +741,11 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       if(uniform[57]>0){
         run("diffuseDye",{d:dst,out:src},inkSize);
       }else{
+        ink=1-ink;
+      }
+      if(dustView){
+        borrow("mpmDust",dustView);
+        run("addDust",{d:"d"+ink,x:"mpmDust",out:"d"+(1-ink)},inkSize);
         ink=1-ink;
       }
       if(colourActive){
@@ -852,7 +827,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     pour.draw(pass);
     waves.draw(pass);
     physarum.draw(pass);
-    mpm.draw(pass);
+    mpm.draw(pass,resources["d"+ink]);
     swarm.draw(pass);
     tracers.draw(pass);
     ribbons.draw(pass);

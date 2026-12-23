@@ -196,7 +196,7 @@ export function generateVariations(config, seed = 1, lockedKeys = []) {
   };
 
   const isSmoke = config.mode === 4 && config.smokeVolumetric !== false;
-  const isBifluid = !!config.mpmEnabled && Number(config.mpmMaterial ?? 0) >= 4;
+  const isBifluid = !!config.mpmEnabled && [4, 5].includes(Number(config.mpmMaterial ?? 0));
 
   // A · Couleur (keeps motion & light, varies chromatic palette / phase / theme)
   const patchA = {}, notesA = [];

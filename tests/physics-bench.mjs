@@ -123,6 +123,27 @@ try {
   })()`);
   check("Q1 Château de sable : debout mouillé, écroulé sec", castle.wet > .48 && castle.dry < .45, `hauteur ${castle.wet.toFixed(2)} mouillé, ${castle.dry.toFixed(2)} sec`);
 
+  // Brick wall: it stands until the ball flies, falls down, and every brick is back in place for the next round.
+  await page.ev(`looks.value="mpmwall";looks.dispatchEvent(new Event("change"))`);
+  const wall = await page.ev(`(async () => {
+    const s = __sillage.solver, moved = [];
+    let step = 0;
+    s.frame(__sillage.config, 0, true);
+    for (const until of [48, 300, 744]) {
+      for (; step < until; step++) { s.frame(__sillage.config, 1 / 60, false, { render: false }); if (step % 6 === 0) await s.ready(); }
+      const d = await s.readMpm();
+      let bricks = 0, out = 0;
+      for (let i = 0; i < d.length; i += 16) {
+        if (d[i + 14] > 1.5) continue; // the ball
+        bricks++;
+        if (d[i] < .64 || d[i] > 1.20 || d[i + 1] < .31) out++;
+      }
+      moved.push(out / bricks);
+    }
+    return moved;
+  })()`);
+  check("Q1 Mur de briques : debout avant le choc, écroulé après, reconstruit ensuite", wall[0] < .01 && wall[1] > .2 && wall[2] < .01, wall.map(v => (100 * v).toFixed(1) + " %").join(", ") + " hors du mur");
+
   // Hourglass: the neck never jams, and no grain goes through the glass (chambers are .30 wide at most, plates at .445).
   await page.ev(`looks.value="mpmhourglass";looks.dispatchEvent(new Event("change"))`);
   const sand = await page.ev(`(async () => {

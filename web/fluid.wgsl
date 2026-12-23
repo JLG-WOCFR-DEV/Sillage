@@ -1039,6 +1039,15 @@ fn blackbody(kelvin: f32) -> vec3f {
   textureStore(result, id.xy, vec4f(v, 0.0, 1.0));
 }
 
+// Dust raised by the grains (mpm.js): push in xy for applyExternalForce, dose in z for the ink.
+@compute @workgroup_size(8, 8) fn addDust(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(result);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let dose = textureSampleLevel(extraTex, linearSampler, uv, 0).z;
+  textureStore(result, id.xy, cell(dye, vec2i(id.xy)) + vec4f(pigment(dose, 0.5, 0.5), dose)); // warm: the cloud rises
+}
+
 @compute @workgroup_size(8, 8) fn advectReactCombust(@builtin(global_invocation_id) id: vec3u) {
   let dims = textureDimensions(result);
   if (any(id.xy >= dims)) { return; }
@@ -1234,8 +1243,8 @@ fn smokeShade(uv:vec2f,depth:f32,tint:vec3f,grad:vec2f)->vec3f{
   let dist=length(toLight);
   let dir=toLight/max(dist,1e-4);
   let lightCol=vec3f(1.0,.93,.82);
-  // Glow of the light itself, drawn even where there is no smoke.
-  let core=lightCol*(1.1*exp(-dist*dist/.00009)+.05*exp(-dist*dist/.012));
+  // Glow of the light itself, drawn even where there is no smoke. In the corner (0, 0) the light is out of the picture.
+  let core=lightCol*(1.1*exp(-dist*dist/.00009)+.05*exp(-dist*dist/.012))*f32(any(cfg.sun.xy>vec2f(0)));
   if(alpha<.001){return core;}
   let reach=min(dist,.42);
   let steps=16;

@@ -95,12 +95,19 @@ const ranges={
   mpmRanges:[
     ["mpmGravity","Gravité",-2,2,.05,1," g"],
     ["mpmStiffness","Rigidité",.3,2.5,.05,1,"×"],
-    ["mpmSway","Balancement",0,1,.05,0,"×"],
+    ["mpmSway","Balancement",0,1,.05,0,"×"]
+  ],
+  mpmTurnRanges:[
     ["mpmTurn","Retournement de la cuve",0,120,5,0," s"]
   ],
   mpmSandRanges:[
     ["mpmWetness","Humidité",0,1,.05,0,"%"],
     ["mpmFriction","Frottement des grains",10,45,1,30,"°"]
+  ],
+  mpmWallRanges:[
+    ["mpmSolid","Solidité du mur",.2,3,.1,1,"×"],
+    ["mpmDust","Poussière",0,2,.05,1,"×"],
+    ["mpmRebuild","Reconstruction du mur",0,60,1,12," s"]
   ],
   mpmBifluidRanges:[
     ["mpmTension","Tension de surface",0,2,.05,0,"×"]
@@ -225,7 +232,7 @@ export function setupSettings(config,onChange,onPresetScene){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
   const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","smokeVolumetric","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
+  const selects={grid:[64,128,320,512],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -343,7 +350,9 @@ export function setupSettings(config,onChange,onPresetScene){
     el("mpmControls").hidden=!config.mpmEnabled;
     el("mpmTankGroup").hidden=![0,2,5].includes(Number(config.mpmMaterial??0));
     el("mpmSandRanges").hidden=Number(config.mpmMaterial??0)!==2;
-    el("mpmBifluidGroup").hidden=!config.mpmEnabled || Number(config.mpmMaterial??0)<4;
+    el("mpmWallRanges").hidden=Number(config.mpmMaterial??0)!==6;
+    el("mpmTurnRanges").hidden=Number(config.mpmMaterial??0)===6;
+    el("mpmBifluidGroup").hidden=!config.mpmEnabled || ![4,5].includes(Number(config.mpmMaterial??0));
     el("physarumControls").hidden=!config.physarum;
     el("petalsControls").hidden=!config.petalsEnabled;
     el("pourControls").hidden=!config.pourEnabled;

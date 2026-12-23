@@ -34,6 +34,15 @@ const seededArea = (matId, visibleTop, castle) =>
   (matId === 0 ? .58 * .64 + Math.PI * .14 * .14 * 1.15 * .85 : castle ? CASTLE_AREA : .92 * .5) * (visibleTop > .01 ? 1 - visibleTop - (castle ? 0 : .08) : 1);
 const KEEP_VOLUME_RATE = 5; // per second
 
+// The brick wall (sand with bricks and mortar): left edge, width and height; radius of the ball, place it waits at.
+const WALL = { left: .66, wide: .52, high: .66 }, BALL = { radius: .075, x: .17, y: .40 };
+const WALL_STIFFNESS = 8; // sand has 1.45
+const WALL_HOLD = 1.1;    // stretch that breaks a brick, for a stiffness of 1
+const WALL_WAIT = .9;     // seconds before the ball flies
+const WALL_GATHER = 2.2;  // seconds the bricks take to fly back
+const DUST_SIZE = [256, 160];
+const BALL_AREA = Math.PI * BALL.radius ** 2, wallArea = visibleTop => WALL.wide * WALL.high * (1 - visibleTop) + BALL_AREA;
+
 const WET_HOLD = .3; // stretch that tears the wettest sand apart, for a stiffness of 1
 
 // Wet sand starts as a castle. Left half, as columns: left edge, width, bottom and top above the floor.
@@ -138,9 +147,14 @@ struct MpmParams {
   layerCfg: vec4f,
   // hourglass: half width of a chamber, half width of the neck, half height (0 = plain tank); wetness of the sand
   glassCfg: vec4f,
-  // part of it that is filled at the start, from -1 (top) to 1 (bottom); without glass: 1 = sand castle; sand: friction (Drucker-Prager cone),
+  // part of it that is filled at the start, from -1 (top) to 1 (bottom); without glass: 1 = sand castle, 2 = brick wall; sand: friction (Drucker-Prager cone),
   // stretch that tears it apart
   fillCfg: vec4f,
+  // brick wall: share of the grains in the ball, action (1 hold the ball, 2 throw it, 3 gather the bricks, 4 build),
+  // progress of the gathering before and after this image
+  wallCfg: vec4f,
+  // where the ball goes (0..1.6, 0..1), and whether it does; dust
+  aimCfg: vec4f,
 }
 
 struct MpmParticle {
@@ -151,7 +165,7 @@ struct MpmParticle {
   f0: vec2f,
   f1: vec2f,
   jp: f32,
-  matKind: f32,
+  dust: f32, // raised since the last image
   huePhase: f32,
   mass: f32,
 }
@@ -174,6 +188,7 @@ struct Svd2 {
 const ASPECT_VEC: vec2f = vec2f(1.6, 1.0);
 const INV_ASPECT_VEC: vec2f = vec2f(0.625, 1.0);
 const FP_SCALE: f32 = 65536.0;
+const BALL_MASS: f32 = 3.0;
 const INV_FP_SCALE: f32 = 1.0 / 65536.0;
 const SPLAT_SCALE: f32 = 1024.0;
 const INV_SPLAT_SCALE: f32 = 1.0 / 1024.0;
@@ -225,6 +240,30 @@ fn sampleSolidUv(uv: vec2f) -> vec4f {
 
 // How hard the two liquids resist being pressed.
 fn liquidBulk() -> f32 { return max(min(0.467 * clamp(cfg.physCfg.z, 0.25, 3.0), cfg.optCfg.w / 7.0), 0.1); }
+
+fn isWall() -> bool { return cfg.fillCfg.x > 1.5; }
+fn isBall(i: u32) -> bool { return isWall() && f32(i) < cfg.wallCfg.x * cfg.simCfg.z; }
+
+// Where a grain of the ball lies from its middle.
+fn ballOffset(i: u32) -> vec2f {
+  let angle = f32(i * 3242174889u) / 4294967296.0 * 6.2831853;
+  return ${BALL.radius} * sqrt((f32(i) + 0.5) / (cfg.wallCfg.x * cfg.simCfg.z)) * vec2f(cos(angle), sin(angle));
+}
+
+// Place of a grain in the wall that has just been built, then its colour (-1 mortar, 0..1 brick, 2 ball) and its strength.
+fn wallHome(i: u32) -> vec4f {
+  let floorY = 1.0 - 2.05 * cfg.gridCfg.z;
+  let tall = 1.0 - clamp(cfg.dropBox.w, 0.0, 0.55); // wide windows cut the top of the tank
+  if (isBall(i)) { return vec4f(vec2f(${BALL.x}, floorY - ${BALL.y} * tall) + ballOffset(i), 2.0, 1.0); }
+  let q = vec2f(f32(i * 3242174889u), f32(i * 2447445414u)) / 4294967296.0 * vec2f(${WALL.wide}, ${WALL.high} * tall);
+  let brick = vec2f(0.104, 0.047);
+  let row = floor(q.y / brick.y);
+  let along = q.x / brick.x + 0.5 * (row % 2.0);
+  let edge = min(min(fract(along), 1.0 - fract(along)) * brick.x, min(fract(q.y / brick.y), 1.0 - fract(q.y / brick.y)) * brick.y);
+  let mortar = edge < 0.0045;
+  let tone = hashU32(u32(row) * 97u + u32(floor(along)) * 13u + 5u);
+  return vec4f(${WALL.left} + q.x, floorY - q.y, select(tone, -1.0, mortar), select(1.0, 0.22, mortar));
+}
 
 // The hourglass. t = 0 at the neck, 1 at the end of a chamber.
 fn isHourglass() -> bool { return cfg.glassCfg.z > 0.0; }
@@ -447,7 +486,13 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
     pos = vec2f(0.34 + u1 * 0.92, 0.16 + u2 * 0.50);
     vel = vec2f(0.0, 0.04);
     hue = fract(floor(u2 * 8.0) * 0.381966 + (u3 - 0.5) * 0.05 + 0.08);
-    if (cfg.fillCfg.x > 0.5 && !isHourglass()) {
+    if (isWall()) {
+      let home = wallHome(i);
+      pos = home.xy;
+      vel = vec2f(0.0);
+      hue = home.z;
+      if (hue > 1.5) { mVal = BALL_MASS; }
+    } else if (cfg.fillCfg.x > 0.5 && !isHourglass()) {
       let columns = array<vec4f, ${CASTLE.length}>(${castleColumns});
       var c = 0u;
       while (c < ${CASTLE.length - 1}u && u1 > columns[c].w) { c++; }
@@ -543,7 +588,7 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
   }
 
   // Keep initial spawn cleanly inside the visible vertical band on ultrawide monitors.
-  if (matId < 4u && visTop > 0.01) {
+  if (matId < 4u && visTop > 0.01 && !isWall()) {
     if (cfg.fillCfg.x > 0.5) { pos.y = 1.0 - (1.0 - pos.y) * (1.0 - visTop); } // the castle stays on the floor
     else { pos.y = visTop + 0.05 + pos.y * (1.0 - visTop - 0.08); }
   }
@@ -573,7 +618,8 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
   p.f0 = vec2f(jInit, 0.0);
   p.f1 = vec2f(0.0, 1.0);
   p.jp = select(1.0, 0.0, matId == 0u || matId >= 4u);
-  p.matKind = f32(matId);
+  if (isWall()) { p.jp = wallHome(i).w; }
+  p.dust = 0.0;
   p.huePhase = hue;
   p.mass = mVal;
   particlesRW[i] = p;
@@ -590,6 +636,7 @@ fn dropParticles(@builtin(global_invocation_id) id: vec3u) {
   }
 
   let idx = (u32(cfg.dropCfg.z) + localIdx) % total;
+  if (isBall(idx)) { return; }
   let dx = cfg.gridCfg.z;
   let matId = u32(cfg.physCfg.x + 0.5);
   let seed = localIdx * 1013u + u32(cfg.dropBox.z) * 4099u + 71u;
@@ -625,7 +672,7 @@ fn dropParticles(@builtin(global_invocation_id) id: vec3u) {
   p.f0 = vec2f(1.0, 0.0);
   p.f1 = vec2f(0.0, 1.0);
   p.jp = select(1.0, select(0.0, 0.35, matId == 0u), matId == 0u || matId >= 4u);
-  p.matKind = f32(matId);
+  p.dust = 0.0;
   p.huePhase = select(fract(u3 * 0.7 + cfg.boundsCfg.w), select(0.15, 0.85, isAltDrop), matId >= 4u);
   p.mass = select(1.0, select(1.0, 1.48, isAltDrop), matId == 5u);
   particlesRW[idx] = p;
@@ -731,7 +778,7 @@ fn particleTransfer(p: MpmParticle) -> Transfer {
     let eps = vec2f(log(sSafe.x), log(sSafe.y));
     let trEps = eps.x + eps.y;
 
-    let youngE = min(1.45 * stiffness, 0.72 * c2Cap);
+    let youngE = min(select(1.45, ${WALL_STIFFNESS.toFixed(1)}, isWall()) * stiffness, 0.72 * c2Cap);
     let nu = 0.25;
     let mu = youngE / (2.0 * (1.0 + nu));
     let lam = (youngE * nu) / ((1.0 + nu) * (1.0 - 2.0 * nu));
@@ -1020,6 +1067,7 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
     let s = strokesBuf[si];
     let kind = u32(s.style.x + 0.5);
     if (kind == 0u) {
+      if (isWall()) { continue; } // the ball follows the pointer instead
       let path = (s.seg.zw - s.seg.xy) * ASPECT_VEC;
       let offs = (seen - s.seg.xy) * ASPECT_VEC;
       let segLen2 = max(dot(path, path), 1e-6);
@@ -1229,7 +1277,16 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
   newC1 = clamp(finiteVec2(newC1, vec2f(0.0)), vec2f(-90.0), vec2f(90.0));
 
   // A particle forgets little by little that it is packed, and the matter would shrink: the grid reminds it.
-  let packed = clamp(density / max(cfg.layerCfg.z, 0.01), 1.0, 2.0);
+  let packed = clamp(density / max(cfg.layerCfg.z * max(p.mass, 1.0), 0.01), 1.0, 2.0);
+
+  let ball = isBall(idx);
+  if (ball && cfg.aimCfg.z > 0.5) {
+    let off = ballOffset(idx);
+    let want = (cfg.aimCfg.xy + p.f0 * off.x + p.f1 * off.y - pos) * 14.0;
+    newVel = mix(newVel, want * min(1.0, 3.6 / max(length(want), 1e-4)), 1.0 - exp(-dtSub * 60.0));
+    newC0 = vec2f(0.0);
+    newC1 = vec2f(0.0);
+  }
 
   // Update deformation gradient F & plasticity projection.
   if (isFluid) {
@@ -1262,7 +1319,7 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
 
     let sv = svd2d(ft0, ft1);
 
-    if (matId == 1u) {
+    if (matId == 1u || ball) {
       // Gelée: elastic singular-value safety clamp.
       let sNew = clamp(sv.s, vec2f(0.30), vec2f(2.60));
       p.f0 = sv.u0 * (sNew.x * sv.v0.x) + sv.u1 * (sNew.y * sv.v1.x);
@@ -1275,7 +1332,10 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
       let trEps = eps.x + eps.y;
       var epsProj = eps;
       // Wet grains hold together while they are packed. Once torn apart they are loose, until pressed again.
-      let hold = cfg.fillCfg.w * smoothstep(0.55, 0.9, density / max(cfg.layerCfg.z, 0.01));
+      // Bricks and mortar break for good, and the break raises dust.
+      let strength = p.jp;
+      let hold = cfg.fillCfg.w * select(smoothstep(0.55, 0.9, density / max(cfg.layerCfg.z, 0.01)), strength, isWall());
+      var torn = trEps - hold;
       if (trEps > hold) {
         // Pulled too far: project to the tip of the cone.
         epsProj = vec2f(0.5 * hold);
@@ -1284,6 +1344,7 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
         let devNorm = length(dev);
         // For nu = 0.25 in 2D: (d*lambda + 2*mu) / (2*mu) = (lambda + mu)/mu = 2.0.
         let deltaGamma = devNorm + 2.0 * (trEps - hold) * cfg.fillCfg.z;
+        torn = deltaGamma;
         if (deltaGamma > 0.0) {
           epsProj = eps - (deltaGamma / max(devNorm, 1e-6)) * dev;
         }
@@ -1293,6 +1354,16 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
       p.f0 = sv.u0 * (sNew.x * sv.v0.x) + sv.u1 * (sNew.y * sv.v1.x);
       p.f1 = sv.u0 * (sNew.x * sv.v0.y) + sv.u1 * (sNew.y * sv.v1.y);
       p.jp = clamp(-trEps * 4.0, 0.0, 1.0);
+      if (isWall()) {
+        p.jp = max(0.0, strength - max(torn, 0.0) * 25.0);
+        if (p.jp < 0.05) { p.jp = 0.0; }
+      }
+      if (cfg.aimCfg.w > 0.0) {
+        // Dust comes from what breaks, and from loose grains that are stopped short.
+        let shock = length(newVel - p.vel - vec2f(cfg.tiltCfg.x, cfg.physCfg.y) * dtSub);
+        let loose = select(0.0, 1.0, strength == 0.0);
+        p.dust += loose * max(shock - 8.0 * dtSub, 0.0) * 0.5 + select(0.0, 1.0, strength > 0.0 && p.jp == 0.0);
+      }
     } else {
       // Neige: Stomakhin et al. 2013 singular-value clamping [1 - 0.025, 1 + 0.0075].
       let sRaw = max(sv.s, vec2f(0.05));
@@ -1342,7 +1413,6 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
   p.vel = newVel;
   p.c0 = newC0;
   p.c1 = newC1;
-  p.matKind = f32(matId);
   particlesRW[idx] = p;
 }
 
@@ -1636,6 +1706,65 @@ fn layerSand(@builtin(global_invocation_id) id: vec3u) {
   }
 }
 
+// The brick wall between two crashes: the ball waits, flies, then everything goes back to its place, from the bottom up.
+@compute @workgroup_size(128)
+fn tendWall(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= u32(cfg.simCfg.z)) { return; }
+  let ball = isBall(i);
+  let action = u32(cfg.wallCfg.y + 0.5);
+  if (action <= 2u && !ball) { return; }
+  let home = wallHome(i);
+  var p = particlesRW[i];
+  var left = 0.0; // share of the way back that is still ahead
+  if (action == 3u) {
+    let start = select(0.55 * (1.0 - home.y) + 0.12 * hashU32(i * 17u + 3u), 0.0, ball);
+    let x = clamp((cfg.wallCfg.zw - start) / 0.45, vec2f(0.0), vec2f(1.0));
+    let ahead = (1.0 - x) * (1.0 - x) * (1.0 + 2.0 * x);
+    if (x.y <= 0.0) { p.vel = vec2f(0.0); particlesRW[i] = p; return; }
+    left = ahead.y / max(ahead.x, 1e-6);
+  }
+  p.pos = mix(home.xy, p.pos, left);
+  p.vel = select(vec2f(0.0), vec2f(3.4, -0.35), action == 2u);
+  p.c0 = vec2f(0.0);
+  p.c1 = vec2f(0.0);
+  p.f0 = vec2f(1.0, 0.0);
+  p.f1 = vec2f(0.0, 1.0);
+  p.huePhase = home.z;
+  p.jp = home.w;
+  p.mass = select(1.0, BALL_MASS, ball);
+  particlesRW[i] = p;
+}
+
+// Dust and push for the fluid: what the grains raised, and how the fast ones drag the air.
+@compute @workgroup_size(128)
+fn raiseDust(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= u32(cfg.simCfg.z)) { return; }
+  let p = particlesRW[id.x];
+  let cell = vec2u(clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(0.9999)) * vec2f(DUST_MAP));
+  let at = (cell.y * DUST_MAP.x + cell.x) * 3u;
+  // For the same tank, the effect does not depend on the number of grains.
+  let share = 65536.0 / cfg.simCfg.z;
+  let drag = p.vel * share * (0.05 + 0.5 * min(p.dust, 1.0));
+  atomicAdd(&splatAtomic[at], i32(round(clamp(drag.x, -8.0, 8.0) * SPLAT_SCALE)));
+  atomicAdd(&splatAtomic[at + 1u], i32(round(clamp(drag.y, -8.0, 8.0) * SPLAT_SCALE)));
+  if (p.dust > 0.0) {
+    atomicAdd(&splatAtomic[at + 2u], i32(round(min(p.dust * share, 8.0) * SPLAT_SCALE)));
+    particlesRW[id.x].dust = 0.0;
+  }
+}
+
+@compute @workgroup_size(8, 8)
+fn gatherDust(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= DUST_MAP)) { return; }
+  let at = (id.y * DUST_MAP.x + id.x) * 3u;
+  let s = vec3f(f32(atomicExchange(&splatAtomic[at], 0)), f32(atomicExchange(&splatAtomic[at + 1u], 0)), f32(atomicExchange(&splatAtomic[at + 2u], 0))) * INV_SPLAT_SCALE;
+  let push = s.xy * 30.0;
+  textureStore(surfaceDstTex, id.xy, vec4f(push * min(1.0, 14.0 / max(length(push), 1e-4)), min(s.z * cfg.aimCfg.w * 0.5, 3.0), 0.0));
+}
+
+const DUST_MAP: vec2u = vec2u(${DUST_SIZE});
+
 fn sandHue(layer: f32, i: u32) -> f32 {
   return fract(layer * 0.381966 + (hashU32(i * 733u + 47u) - 0.5) * 0.05 + 0.08);
 }
@@ -1824,7 +1953,8 @@ struct GrainVert {
   @location(1) baseColor: vec4f,
   @location(2) macroNormal: vec3f,
   @location(3) lightVec: vec3f,
-  @location(4) shadeInfo: vec4f, // sunShadow, matKind, sparkleSeed, strain
+  @location(4) shadeInfo: vec4f, // sunShadow, material (6 = the ball), sparkleSeed, strain
+  @location(5) veil: f32,
 }
 
 @vertex
@@ -1865,7 +1995,8 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
   let dU = textureSampleLevel(surfaceSrcTex, linSampler, clamp(place - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
   let dD = textureSampleLevel(surfaceSrcTex, linSampler, clamp(place + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
   let relief = select(1.9, 5.0, matId == 1u);
-  let macroN = normalize(vec3f(toPicture(vec2f(dL - dR, dU - dD)) * relief, 0.45));
+  var macroN = normalize(vec3f(toPicture(vec2f(dL - dR, dU - dD)) * relief, 0.45));
+  var look = f32(matId);
 
   // Sun direction and 2-tap 2.5D self-shadowing toward (sunX, sunY).
   let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
@@ -1895,6 +2026,18 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
     // Wet sand is darker and keeps more of its own colour.
     let wet = cfg.glassCfg.w;
     col = mix(dune, palCol * 1.05, 0.72 - 0.37 * wet) * compDark * (0.86 + 0.28 * sparkle) * (1.0 - 0.38 * wet);
+    if (isWall()) {
+      let clay = mix(vec3f(0.32, 0.135, 0.09), vec3f(0.60, 0.34, 0.23), p.huePhase);
+      col = mix(clay, palCol, 0.07) * (0.88 + 0.24 * sparkle);
+      if (p.huePhase < 0.0) { col = vec3f(0.62, 0.58, 0.52) * (0.85 + 0.3 * sparkle); }
+      if (isBall(iIdx)) {
+        // A polished ball: its normal comes from the place of the grain in it.
+        let off = ballOffset(iIdx) / ${BALL.radius};
+        macroN = vec3f(toPicture(p.f0 * off.x + p.f1 * off.y), sqrt(max(1.0 - dot(off, off), 0.0)));
+        col = vec3f(0.34, 0.37, 0.42);
+        look = 6.0;
+      }
+    }
   } else {
     // Neige / Mousse: crisp luminous snow with cool blue-violet compaction tint.
     let compact = clamp((1.0 - strain) * 2.2, 0.0, 0.55);
@@ -1908,7 +2051,9 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
     vec4f(col, clamp(cfg.optCfg.z, 0.0, 1.0)),
     macroN,
     lightDir,
-    vec4f(sunShadow, f32(matId), sparkle, strain)
+    vec4f(sunShadow, look, sparkle, strain),
+    // The ink of the fluid is the dust.
+    select(0.0, 0.8 - 0.8 * exp(-0.55 * textureSampleLevel(velocityTex, linSampler, uv, 0.0).x), cfg.aimCfg.w > 0.0)
   );
 }
 
@@ -1933,6 +2078,8 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
     microMix = 0.10; // Smooth glassy jelly surface
   } else if (matId == 2u) {
     microMix = 0.72; // Distinct granular sand facets
+  } else if (matId == 6u) {
+    microMix = 0.0; // polished ball
   } else {
     microMix = 0.48; // Soft powdery snow clumps
   }
@@ -1956,6 +2103,10 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
     // A film of water shines on the edge that faces the light.
     let film = cfg.glassCfg.w * pow(max(dot(normalize(mix(macroN, grainN, 0.35)), halfVec), 0.0), 18.0) * 0.30 * sunShadow;
     rgb = rgb * diff + vec3f(1.0, 0.95, 0.84) * glint + vec3f(0.86, 0.93, 1.0) * film;
+  } else if (matId == 6u) {
+    let sky = 0.5 - 0.5 * n.y;
+    let spec = pow(ndoth, 60.0) * 1.6 + pow(ndoth, 9.0) * 0.18;
+    rgb = rgb * (0.16 + 0.95 * ndotl + 0.35 * sky * sky) + vec3f(1.0, 0.97, 0.92) * spec + vec3f(0.30, 0.38, 0.50) * pow(1.0 - ndotv, 3.0) * 0.5;
   } else {
     // Neige: wrapped diffuse + cool shadow tint + icy sparkle.
     let wrapDiff = clamp((dot(n, lightDir) + 0.35) / 1.35, 0.0, 1.0) * sunShadow;
@@ -1966,6 +2117,9 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
 
   let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
   rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
+
+  // Dust in front of the grains.
+  rgb = mix(rgb, vec3f(0.52, 0.47, 0.40), g.veil);
 
   let edgeSoft = select(0.58, 0.42, matId == 1u);
   let alpha = smoothstep(1.0, edgeSoft, sqrt(r2)) * g.baseColor.a;
@@ -2199,7 +2353,10 @@ export async function makeMpm(device, format) {
     scanTileRowPipe,
     scanTileRowsPipe,
     orderByTilePipe,
-    p2gTiledPipe
+    p2gTiledPipe,
+    tendWallPipe,
+    raiseDustPipe,
+    gatherDustPipe
   ] = await Promise.all([
     device.createComputePipelineAsync({ label: "mpmSeed", layout: "auto", compute: { module: shader, entryPoint: "seedParticles" } }),
     device.createComputePipelineAsync({ label: "mpmDrop", layout: "auto", compute: { module: shader, entryPoint: "dropParticles" } }),
@@ -2242,14 +2399,14 @@ export async function makeMpm(device, format) {
       vertex: { module: shader, entryPoint: "vertWater" },
       fragment: { module: shader, entryPoint: "fragGlass", targets: [{ format, blend }] }
     }),
-    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "layerSand", "smoothBorder", "restoreBorder", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled"].map(entryPoint =>
+    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "layerSand", "smoothBorder", "restoreBorder", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled", "tendWall", "raiseDust", "gatherDust"].map(entryPoint =>
       device.createComputePipelineAsync({ label: "mpm:" + entryPoint, layout: "auto", compute: { module: shader, entryPoint } }))
   ]);
 
   const linSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 
-  // Uniform data (22 * vec4f = 352 bytes = 88 floats). Allocated lazily on first activation.
-  const uData = new Float32Array(88);
+  // Uniform data (24 * vec4f). Allocated lazily on first activation.
+  const uData = new Float32Array(96);
   let paramsBuf = null;
   let emptyStrokesBuf = null;
 
@@ -2266,7 +2423,10 @@ export async function makeMpm(device, format) {
   let surfaceTexB = null;
   let surfaceViewA = null;
   let surfaceViewB = null;
-  let castle = false; // the sand of now started as a castle
+  let build = 0; // how the sand of now started: 1 as a castle, 2 as a brick wall
+  let wallClock = null; // { start, round, thrown }
+  let dust = null; // map for the fluid, only for the scenes that raise dust
+  let dusty = false;
   let drawsMap = false; // the picture reads the surface map (two-phase "Grains" does not)
   let mapFresh = false; // the map shows the matter where it is now
 
@@ -2283,11 +2443,13 @@ export async function makeMpm(device, format) {
   let blurHGroup = null;
   let blurVGroup = null;
   let grainsGroup = null;
+  let grainsVeil = null;
   let bifluidGroup = null;
   let bifluidSurfaceGroup = null;
   let tension = null; // textures and bind groups of the surface tension
   let turnGroup = null;
   let layerGroup = null;
+  let wallGroup = null;
   let glassGroup = null;
   let border = null;
   let borderFresh = false; // the smoothed border goes with the map
@@ -2419,7 +2581,8 @@ export async function makeMpm(device, format) {
     grainsGroup = null;
     bifluidGroup = null;
     if (tension) tension.particles = null;
-    turnGroup = layerGroup = null;
+    turnGroup = layerGroup = wallGroup = null;
+    if (dust) dust.raise = null;
     return true;
   }
 
@@ -2502,6 +2665,26 @@ export async function makeMpm(device, format) {
       step(smoothBorderPipe, surfaceViewA, a), again[1], ...Array(BORDER_ROUNDS - 1).fill(again).flat()
     ] };
     return border;
+  }
+
+  function ensureDust() {
+    if (!dust) {
+      const buffer = device.createBuffer({ label: "mpmDustSum", size: DUST_SIZE[0] * DUST_SIZE[1] * 12, usage: GPUBufferUsage.STORAGE });
+      const texture = device.createTexture({
+        label: "mpmDust", size: DUST_SIZE, format: "rgba16float",
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
+      });
+      const view = texture.createView();
+      dust = { buffer, texture, view, raise: null, gather: device.createBindGroup({
+        layout: gatherDustPipe.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: paramsBuf } }, { binding: 6, resource: { buffer } }, { binding: 8, resource: view }]
+      }) };
+    }
+    dust.raise ??= device.createBindGroup({
+      layout: raiseDustPipe.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: paramsBuf } }, { binding: 1, resource: { buffer: particlesBuf } }, { binding: 6, resource: { buffer: dust.buffer } }]
+    });
+    return dust;
   }
 
   function ensureTension() {
@@ -2617,17 +2800,6 @@ export async function makeMpm(device, format) {
         ]
       });
     }
-    if (!grainsGroup && surfaceViewA) {
-      grainsGroup = device.createBindGroup({
-        layout: grainsPipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: paramsBuf } },
-          { binding: 2, resource: { buffer: particlesBuf } },
-          { binding: 7, resource: surfaceViewA },
-          { binding: 12, resource: linSampler }
-        ]
-      });
-    }
     if (!bifluidGroup) {
       bifluidGroup = device.createBindGroup({
         layout: bifluidPipe.getBindGroupLayout(0),
@@ -2673,14 +2845,15 @@ export async function makeMpm(device, format) {
     const tier = QUALITY_TIERS[config.quality] ?? QUALITY_TIERS.standard;
     const requested = Math.floor(config.mpmCount ?? tier.defaultCount);
     const count = Math.min(tier.maxCount, maxMpmParticles, Math.max(1024, requested));
-    const matId = Math.max(0, Math.min(5, Math.floor(config.mpmMaterial ?? 0)));
+    const wall = config.mpmMaterial === 6;
+    const matId = wall ? 2 : Math.max(0, Math.min(5, Math.floor(config.mpmMaterial ?? 0)));
     const isBi = matId >= 4;
 
-    const glass = config.mpmTank === 1 && [0, 2, 5].includes(matId);
+    const glass = config.mpmTank === 1 && [0, 2, 5].includes(matId) && !wall;
 
     let targetW = tier.gridW;
     let targetH = tier.gridH;
-    if (glass) { // the neck needs a fine grid
+    if (glass || wall) { // the neck and the mortar need a fine grid
       [targetW, targetH] = config.quality === "eco" ? [256, 160] : config.quality === "ultra" ? [384, 240] : [352, 220];
     } else if (isBi) {
       if (config.quality === "eco") {
@@ -2707,7 +2880,7 @@ export async function makeMpm(device, format) {
     const strokeBuf = strokesBuffer?.buffer ?? strokesBuffer ?? emptyStrokesBuf;
     const updateGridGroup = ensureBindGroups(velocityView, solidView, strokeBuf);
 
-    const matChanged = (matId !== currentMatId || glass !== hourglass) && initializedCount > 0;
+    const matChanged = (matId !== currentMatId || glass !== hourglass || wall !== (build === 2)) && initializedCount > 0;
     hourglass = glass;
     const countChangedBi = isBi && count !== activeCount && initializedCount > 0;
     currentMatId = matId;
@@ -2715,18 +2888,18 @@ export async function makeMpm(device, format) {
     enabled = true;
 
     const needsFullSeed = !!reset || initializedCount === 0 || matChanged || countChangedBi;
-    const wetness = matId === 2 ? config.mpmWetness ?? 0 : 0;
-    if (needsFullSeed) castle = wetness > 0 && !glass;
+    const wetness = matId === 2 && !wall ? config.mpmWetness ?? 0 : 0;
+    if (needsFullSeed) build = wall ? 2 : wetness > 0 && !glass ? 1 : 0;
     const initFrom = needsFullSeed ? 0 : initializedCount;
     const needsSeedDispatch = needsFullSeed || count > initializedCount;
 
     const dtClamped = Math.min(Math.max(dt || 0, 0), 1 / 60);
     // Water runs 2 extra substeps; high-resolution bifluid uses 8..12 substeps for crisp CFL stability.
-    const leastSteps = isBi || glass
+    const leastSteps = isBi || glass || wall
       ? (config.quality === "eco" ? 8 : config.quality === "ultra" ? 12 : 10)
       : (matId === 0 ? tier.substeps + 2 : tier.substeps);
     const stiffness = Math.min(3, Math.max(.25, config.mpmStiffness ?? 1.0));
-    const substeps = Math.max(leastSteps, Math.ceil(Math.sqrt(STIFFNESS_SPEED[matId] * stiffness / .44) * gridH / 60 - .01));
+    const substeps = Math.max(leastSteps, Math.ceil(Math.sqrt((wall ? WALL_STIFFNESS / .72 : STIFFNESS_SPEED[matId]) * stiffness / .44) * gridH / 60 - .01));
     const dtSub = dtClamped / substeps;
     const dx = 1.0 / gridH;
     const invDx = gridH;
@@ -2736,7 +2909,7 @@ export async function makeMpm(device, format) {
 
     const gravityScale = matId === 0 ? 3.2 : matId === 4 ? 1.45 : matId === 5 ? 0.65 : 2.1;
     const lean = (config.mpmSway ?? 0) * SWAY[matId][0] * Math.sin(time * SWAY[matId][1]) * (.8 + .2 * Math.sin(time * .23));
-    const every = !solidActive ? config.mpmTurn ?? 0 : 0; // an obstacle cannot turn with the tank
+    const every = !solidActive && !wall ? config.mpmTurn ?? 0 : 0; // an obstacle cannot turn with the tank; the wall is rebuilt instead
     const { angle, done } = turnOver(time, every);
     turning = angle > 0;
     const layers = matId === 2 && turning ? Math.min(1, (time - (done + 1) * every) / LAYER_SECONDS) : 0;
@@ -2756,6 +2929,23 @@ export async function makeMpm(device, format) {
     const grainRadiusPx = isBi
       ? bifluidRadiusPx(canvas.width, canvas.height, count, matId, bifluidStyle)
       : (config.mpmGrainSize ?? (hourglass ? 2.4 : 3.6)) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
+
+    // The wall lives in rounds: the ball waits, flies, then everything goes back to its place.
+    const aiming = wall && !!config.drawing, aim = config.brush ?? [0, 0];
+    let wallAction = 0, gathering = [0, 0];
+    if (wall && needsFullSeed) wallClock = { start: time, round: 0, thrown: false };
+    if (wall && dtSub > 0) {
+      const every = config.mpmRebuild ?? 0, since = time - wallClock.start, round = every ? Math.floor(since / every) : 0;
+      const at = since - round * every, progress = t => Math.max(0, (t - every) / WALL_GATHER + 1);
+      let thrown = wallClock.thrown;
+      if (round !== wallClock.round) { wallAction = 4; thrown = false; }
+      else if (every && progress(at) > 0) { wallAction = 3; gathering = [progress(at - dtClamped), progress(at)]; }
+      else if (aiming) thrown = true;
+      else if (at < WALL_WAIT) wallAction = thrown ? 0 : 1;
+      else if (!thrown) { wallAction = 2; thrown = true; }
+      wallClock = { ...wallClock, round, thrown };
+    }
+    dusty = wall && (config.mpmDust ?? 0) > 0;
 
     let runDrop = false;
     let dropStart = 0;
@@ -2807,8 +2997,8 @@ export async function makeMpm(device, format) {
     } else {
       uData.set(DEFAULT_PALETTE, 36);
     }
-    const aspect = canvas.width / canvas.height, shape = hourglass ? glassShape(aspect, visibleTop, dx, isBi) : [0, 0, 0], fill = hourglass ? glassFill(isBi) : [castle ? 1 : 0, 0];
-    const area = hourglass ? glassArea(shape, fill) : isBi ? 1.6 * seededFill(matId, dx, visibleTop) : seededArea(matId, visibleTop, castle);
+    const aspect = canvas.width / canvas.height, shape = hourglass ? glassShape(aspect, visibleTop, dx, isBi) : [0, 0, 0], fill = hourglass ? glassFill(isBi) : [build, 0];
+    const area = hourglass ? glassArea(shape, fill) : isBi ? 1.6 * seededFill(matId, dx, visibleTop) : build === 2 ? wallArea(visibleTop) : seededArea(matId, visibleTop, build === 1);
     uData.set([gravityX, bifluidTheme, isBi ? 1.6 * count / (splatW * splatH * area * (hourglass ? GLASS_PRESS : 1)) : 0, (config.mpmTension ?? 0) * dtClamped], 68);
     // Far enough for the corners to stay in the picture.
     const halfW = .8 * Math.min(1, aspect / 1.6), halfH = .5 * (1 - visibleTop), c = Math.abs(Math.cos(angle)), s = Math.sin(angle);
@@ -2819,7 +3009,9 @@ export async function makeMpm(device, format) {
       Math.cos(angle), s, distance, (1 + visibleTop) / 2,
       layers, done, count * dx * dx / area, 1 - Math.exp(-KEEP_VOLUME_RATE * dtSub),
       ...shape, wetness,
-      ...fill, Math.sqrt(2 / 3) * 2 * slope / (3 - slope), wetness * WET_HOLD / stiffness
+      ...fill, Math.sqrt(2 / 3) * 2 * slope / (3 - slope), (wall ? WALL_HOLD * (config.mpmSolid ?? 1) : wetness * WET_HOLD) / stiffness,
+      wall ? BALL_AREA / area : 0, wallAction, ...gathering,
+      aim[0] * 1.6, aim[1], aiming ? 1 : 0, dusty ? config.mpmDust : 0
     ], 72);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
@@ -2851,6 +3043,16 @@ export async function makeMpm(device, format) {
       pass.dispatchWorkgroups(particleWG);
     }
 
+    if (wallAction) {
+      wallGroup ??= device.createBindGroup({
+        layout: tendWallPipe.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: paramsBuf } }, { binding: 1, resource: { buffer: particlesBuf } }]
+      });
+      pass.setPipeline(tendWallPipe);
+      pass.setBindGroup(0, wallGroup);
+      pass.dispatchWorkgroups(particleWG);
+    }
+
     if (runTurn) {
       turnGroup ??= device.createBindGroup({
         layout: turnParticlesPipe.getBindGroupLayout(0),
@@ -2872,7 +3074,7 @@ export async function makeMpm(device, format) {
       }
     }
 
-    if (dtSub > 0) {
+    if (dtSub > 0 && wallAction !== 3) {
       const tiled = config._mpmTiled ?? count >= TILED_MIN; // the bench forces either path
       if (tiled) {
         ensureTileResources();
@@ -2900,6 +3102,16 @@ export async function makeMpm(device, format) {
         pass.setBindGroup(0, g2pGroup);
         pass.dispatchWorkgroups(particleWG);
       }
+    }
+
+    if (dtSub > 0 && dusty) {
+      const { raise, gather } = ensureDust();
+      pass.setPipeline(raiseDustPipe);
+      pass.setBindGroup(0, raise);
+      pass.dispatchWorkgroups(particleWG);
+      pass.setPipeline(gatherDustPipe);
+      pass.setBindGroup(0, gather);
+      pass.dispatchWorkgroups(DUST_SIZE[0] / 8, DUST_SIZE[1] / 8);
     }
 
     // Refresh the surface map when the matter moved.
@@ -2948,7 +3160,8 @@ export async function makeMpm(device, format) {
     pass.draw(3);
   }
 
-  function draw(pass) {
+  // ink = the fluid's ink, for the dust in front of the grains.
+  function draw(pass, ink) {
     if (!enabled || !activeCount || !particlesBuf) {
       return;
     }
@@ -2969,7 +3182,20 @@ export async function makeMpm(device, format) {
       pass.setBindGroup(0, bifluidGroup);
       pass.draw(6, activeCount);
     } else {
-      if (!grainsGroup) return;
+      const veil = dusty ? ink : surfaceViewA; // not read without dust
+      if (!grainsGroup || grainsVeil !== veil) {
+        grainsVeil = veil;
+        grainsGroup = device.createBindGroup({
+          layout: grainsPipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: paramsBuf } },
+            { binding: 2, resource: { buffer: particlesBuf } },
+            { binding: 7, resource: surfaceViewA },
+            { binding: 9, resource: veil },
+            { binding: 12, resource: linSampler }
+          ]
+        });
+      }
       pass.setPipeline(grainsPipe);
       pass.setBindGroup(0, grainsGroup);
       pass.draw(6, activeCount);
@@ -2995,13 +3221,16 @@ export async function makeMpm(device, format) {
     return data;
   }
 
+  // For the fluid: push in xy, dust in z. Null for the scenes that raise none.
+  const getDustView = () => isActive() && dusty && dust ? dust.view : null;
+
   // What a kept instant needs from this engine (see keepState in solver.js).
   // The surface is only drawn again when the matter moves, so a paused scene needs it too.
   const keep = () => isActive() ? {
-    gpu: [[particlesBuf, initializedCount * 64], surfaceTexA],
-    memo: { initializedCount, activeCount, currentMatId, hourglass, castle, dropCursor, dropCounter, pendingDrop, mapFresh, turned }
+    gpu: [[particlesBuf, initializedCount * 64], surfaceTexA, ...dusty && dust ? [dust.texture] : []],
+    memo: { initializedCount, activeCount, currentMatId, hourglass, build, wallClock, dropCursor, dropCounter, pendingDrop, mapFresh, turned }
   } : null;
-  function recall(memo) { ({ initializedCount, activeCount, currentMatId, hourglass, castle, dropCursor, dropCounter, pendingDrop, mapFresh, turned } = memo); borderFresh = false; }
+  function recall(memo) { ({ initializedCount, activeCount, currentMatId, hourglass, build, wallClock, dropCursor, dropCounter, pendingDrop, mapFresh, turned } = memo); borderFresh = false; }
 
-  return { update, draw, dropWave, isActive, readParticles, keep, recall };
+  return { update, draw, dropWave, isActive, getDustView, readParticles, keep, recall };
 }
