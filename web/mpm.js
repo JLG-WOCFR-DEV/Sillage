@@ -1613,9 +1613,10 @@ fn smoothSplat(p: vec2i, step: vec2i, first: bool) -> vec4f {
   for (var k = -reach; k <= reach; k++) {
     var s = textureLoad(surfaceSrcTex, clamp(p + step * k, vec2i(margin), last - margin), 0);
     if (matId == 0u) {
-      if (abs(k) <= 1) { fine += s.r * select(0.16, 0.68, k == 0); }
+      // Only the mass is carried on up to the walls: drops would leave streaks.
+      if (abs(k) <= 1) { fine += textureLoad(surfaceSrcTex, clamp(p + step * k, vec2i(0), last), 0).r * select(0.16, 0.68, k == 0); }
       if (first) {
-        let m = min(s.r, 2.0);
+        let m = min(s.r * 1.8, 1.0); // water or no water: a loose splash is as full as the deep
         s = vec4f(s.r, m, length(s.gb) * m, s.a * m);
       }
     }
@@ -1641,14 +1642,15 @@ fn blurSplatV(@builtin(global_invocation_id) id: vec3u) {
   textureStore(surfaceDstTex, id.xy, smoothSplat(vec2i(id.xy), vec2i(0, 1), false));
 }
 
-// Border between the two liquids, for the picture only: the silver share is averaged along the border, never
-// across it, so the bumps left by the particles go away and the threads keep their width. Alone, this would
+// Borders of the liquids, for the picture only: between the two liquids the silver share, between a liquid and
+// the air the density. They are averaged along the border, never across it, so the bumps left by the particles go away and the threads keep their width. Alone, this would
 // shrink the drops: every second pass gives back what the smooth shapes have lost (Taubin 1995).
 fn averageBorder(id: vec3u, giveBack: f32) {
   let size = vec2i(textureDimensions(surfaceSrcTex));
   let p = vec2i(id.xy);
   if (any(p >= size)) { return; }
   let here = textureLoad(surfaceSrcTex, p, 0);
+  let water = cfg.physCfg.x < 0.5;
   // Silver counts +, gold counts -. Direction of the border: the one along which this changes least around here.
   var side: array<f32, 49>;
   var low = 1000.0;
@@ -1659,9 +1661,22 @@ fn averageBorder(id: vec3u, giveBack: f32) {
     low = min(low, side[k]);
     high = max(high, side[k]);
   }
-  if (here.r < 0.02 || low > -0.02 || high < 0.02) {
-    textureStore(surfaceDstTex, p, here);
-    return;
+  let air = water || here.r < 0.02 || low > -0.02 || high < 0.02;
+  if (air) {
+    // No second liquid here: the border with the air, if there is one.
+    let level = select(0.15, AIR_EDGE, water);
+    low = 1000.0;
+    high = -1000.0;
+    for (var k = 0; k < 49; k++) {
+      let s = textureLoad(surfaceSrcTex, clamp(p + vec2i(k % 7, k / 7) - 3, vec2i(0), size - 1), 0);
+      side[k] = clamp(s.r, 0.0, 2.0 * level) - level;
+      low = min(low, side[k]);
+      high = max(high, side[k]);
+    }
+    if (low > 0.0 || high < 0.0) {
+      textureStore(surfaceDstTex, p, here);
+      return;
+    }
   }
   var xx = 0.0;
   var xy = 0.0;
@@ -1681,14 +1696,32 @@ fn averageBorder(id: vec3u, giveBack: f32) {
   let along = vec2f(-sin(angle), cos(angle));
   let clear = smoothstep(0.15, 0.6, gap / max(xx + yy, 1e-6)); // 0 where no direction stands out: tips, tiny drops
   var sum = vec2f(0.0);
+  var total = 0.0;
   for (var k = -5; k <= 5; k++) {
     let uv = (vec2f(p) + 0.5 + along * f32(k)) / vec2f(size);
     sum += textureSampleLevel(surfaceSrcTex, linSampler, uv, 0.0).rg * exp(-f32(k * k) / 9.0);
+    total += exp(-f32(k * k) / 9.0);
+  }
+  if (air) {
+    // Corners and tips have no direction: they are rounded evenly.
+    var round = 0.0;
+    var weight = 0.0;
+    for (var k = 0; k < 49; k++) {
+      let d = vec2f(f32(k % 7 - 3), f32(k / 7 - 3));
+      let w = exp(-dot(d, d) / 2.5);
+      round += side[k] * w;
+      weight += w;
+    }
+    let dens = max(here.r + mix(round / weight - side[24], sum.x / total - here.r, clear) * giveBack, 0.0);
+    textureStore(surfaceDstTex, p, select(here * dens / max(here.r, 0.02), vec4f(dens, here.gba), water));
+    return;
   }
   let share = here.g / here.r;
   let change = (sum.y / max(sum.x, 1e-4) - share) * clear;
   textureStore(surfaceDstTex, p, vec4f(here.r, here.r * clamp(share + change * giveBack, 0.0, 1.0), here.ba));
 }
+
+const AIR_EDGE: f32 = 0.2; // fine density at the edge of the water
 
 @compute @workgroup_size(8, 8)
 fn smoothBorder(@builtin(global_invocation_id) id: vec3u) { averageBorder(id, 1.0); }
@@ -1924,6 +1957,9 @@ fn surfaceAt(uv: vec2f) -> vec4f {
               + b.x * textureSampleLevel(surfaceSrcTex, linSampler, hi, 0.0));
 }
 
+// Positive in the water: the fine density draws the jets and the drops, the wide one fills the mass.
+fn waterEdge(s: vec4f) -> f32 { return max(s.r - AIR_EDGE, (s.g - 0.5) * 2.2); }
+
 // Surface map of the water: r = fine density (drops, spray), g = wide density (the mass of water),
 // b = speed, a = foam. b and a are weighted by the wide density.
 @fragment
@@ -1946,14 +1982,26 @@ fn fragWater(v: WaterVert) -> @location(0) vec4f {
     let glass = tankGlass(inside);
     if (glass.x < 0.0) { return vec4f(GLASS, glass.y); }
   }
-  let s = surfaceAt(inside);
-  // The mass of water has a clean edge; drops and thin sheets come from the fine density.
-  let mass = smoothstep(0.30, 0.46, s.g);
-  let spray = smoothstep(0.10, 0.42, s.r) * (1.0 - smoothstep(0.20, 0.42, s.g));
-  let cover = max(mass, spray);
+  // Particles stop short of the walls: the thin band in front of them is stretched up to the glass.
+  let gap = select(2.05 * cfg.gridCfg.z * INV_ASPECT_VEC + 0.5 / cfg.renderCfg.xy, vec2f(0.0), isHourglass());
+  let place = inside + max(gap - inside / 3.0, vec2f(0.0)) - max(gap - (1.0 - inside) / 3.0, vec2f(0.0));
+  let s = surfaceAt(place);
+  if (max(s.r, s.g) < 0.06) {
+    return vec4f(0.0);
+  }
+  let texel = 1.5 / cfg.renderCfg.xy;
+  let east = surfaceAt(place + vec2f(texel.x, 0.0));
+  let west = surfaceAt(place - vec2f(texel.x, 0.0));
+  let south = surfaceAt(place + vec2f(0.0, texel.y));
+  let north = surfaceAt(place - vec2f(0.0, texel.y));
+  // One edge for the mass, the jets and the drops, as sharp as the screen allows.
+  let steep = length(vec2f(waterEdge(east) - waterEdge(west), waterEdge(south) - waterEdge(north))) / 3.0;
+  let soft = clamp(steep * 1.1 * cfg.renderCfg.y * cfg.turnCfg.z * scale.y / cfg.viewCfg.y, 0.015, 0.12);
+  let cover = smoothstep(-soft, soft, waterEdge(s));
   if (cover < 0.004) {
     return vec4f(0.0);
   }
+  let spray = 1.0 - smoothstep(0.20, 0.42, s.g);
 
   let speed = s.b / max(s.g, 0.05);
   let churn = s.a / max(s.g, 0.05);
@@ -1982,11 +2030,6 @@ fn fragWater(v: WaterVert) -> @location(0) vec4f {
   rgb *= 1.0 + 0.30 * shafts * smoothstep(0.0, 0.07, crossed) * exp(-crossed * 3.4);
 
   // Relief of the surface: only the edge of the mass and the drops have a slope.
-  let texel = 1.5 / cfg.renderCfg.xy;
-  let east = surfaceAt(inside + vec2f(texel.x, 0.0));
-  let west = surfaceAt(inside - vec2f(texel.x, 0.0));
-  let south = surfaceAt(inside + vec2f(0.0, texel.y));
-  let north = surfaceAt(inside - vec2f(0.0, texel.y));
   let wide = vec2f(east.g - west.g, south.g - north.g);
   let fine = vec2f(east.r - west.r, south.r - north.r);
   let slope = mix(fine * 0.9, wide * 2.6 * (1.0 - smoothstep(0.55, 0.95, s.g)), smoothstep(0.25, 0.5, s.g));
@@ -2854,7 +2897,7 @@ export async function makeMpm(device, format) {
     const [a, b] = textures.map(texture => texture.createView());
     const step = (pipe, from, to) => [pipe, device.createBindGroup({
       layout: pipe.getBindGroupLayout(0),
-      entries: [{ binding: 7, resource: from }, { binding: 8, resource: to }, { binding: 12, resource: linSampler }]
+      entries: [{ binding: 0, resource: { buffer: paramsBuf } }, { binding: 7, resource: from }, { binding: 8, resource: to }, { binding: 12, resource: linSampler }]
     })];
     const again = [step(smoothBorderPipe, b, a), step(restoreBorderPipe, a, b)];
     border = { textures, drawn: b, passes: [
@@ -2979,7 +3022,7 @@ export async function makeMpm(device, format) {
         layout: waterPipe.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: paramsBuf } },
-          { binding: 7, resource: surfaceViewA },
+          { binding: 7, resource: ensureBorder().drawn },
           { binding: 10, resource: solidView },
           { binding: 12, resource: linSampler }
         ]
@@ -3342,7 +3385,7 @@ export async function makeMpm(device, format) {
       pass.setBindGroup(0, blurVGroup);
       pass.dispatchWorkgroups(splatWGX, splatWGY);
     }
-    if (isBi && drawsMap && !borderFresh) {
+    if ((isBi && drawsMap || matId === 0) && !borderFresh) {
       borderFresh = true;
       for (const [pipe, group] of ensureBorder().passes) {
         pass.setPipeline(pipe);
