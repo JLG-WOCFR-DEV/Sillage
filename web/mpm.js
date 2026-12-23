@@ -2575,6 +2575,89 @@ let mixK = clamp(0.28 + 0.72 * cue + 0.50 * spd, 0.0, 1.0);
   return rgb;
 }
 
+// What a thickness of 1 takes from the light, and how bright the liquid is.
+fn liquidInk(silver: bool) -> vec4f {
+  let tint = bifluidTint(silver, 0.1, 0.0);
+  let level = max(tint.r, max(tint.g, tint.b));
+  let ink = -log(clamp((tint + 0.004) / (level + 0.004), vec3f(0.03), vec3f(0.97)));
+  return vec4f(ink * clamp(1.1 / max(ink.r, max(ink.g, ink.b)), 1.0, mix(1.7, 1.0, smoothstep(0.5, 0.9, level))), level);
+}
+
+// How full the place is with one of the two liquids, whichever it is: 0.5 on a border, 1 in the middle of a mass.
+fn fullness(s: vec2f) -> f32 { return max(s.g, s.r - s.g); }
+fn dome(full: f32) -> f32 {
+  let t = clamp((full - 0.5) * 2.0, 0.0, 1.0);
+  return sqrt(1.0 - (1.0 - t) * (1.0 - t));
+}
+fn liquidCover(s: vec4f) -> vec2f {
+  let c = smoothstep(0.02, 0.28, s.r);
+  return vec2f(c, c * clamp(s.g / max(s.r, 0.02), 0.0, 1.0));
+}
+
+// Half the size of the map. rg = cover and silver around here, ba = the same three times as wide.
+fn spreadLiquids(p: vec2i, step: vec2f, first: bool) {
+  let size = vec2f(textureDimensions(surfaceDstTex));
+  if (any(vec2f(p) >= size)) { return; }
+  let uv = (vec2f(p) + 0.5) / size;
+  var sum = vec4f(0.0);
+  var total = 0.0;
+  for (var k = -7; k <= 7; k++) {
+    let w = exp(-f32(k * k) / 16.0);
+    let near = textureSampleLevel(surfaceSrcTex, linSampler, uv + step * f32(k) / size, 0.0);
+    let far = textureSampleLevel(surfaceSrcTex, linSampler, uv + step * f32(k) * 3.0 / size, 0.0);
+    sum += select(vec4f(near.rg, far.ba), vec4f(liquidCover(near), liquidCover(far)), first) * w;
+    total += w;
+  }
+  textureStore(surfaceDstTex, p, sum / total);
+}
+@compute @workgroup_size(8, 8)
+fn spreadLiquidsH(@builtin(global_invocation_id) id: vec3u) { spreadLiquids(vec2i(id.xy), vec2f(1.0, 0.0), true); }
+@compute @workgroup_size(8, 8)
+fn spreadLiquidsV(@builtin(global_invocation_id) id: vec3u) { spreadLiquids(vec2i(id.xy), vec2f(0.0, 1.0), false); }
+
+// rgb = light of the sun that is left here, after the liquids above. a = thickness of the liquid.
+@compute @workgroup_size(8, 8)
+fn lightLiquids(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(surfaceDstTex);
+  if (any(id.xy >= size)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(size);
+  let slant = clamp((cfg.dropCfg.x - outOfTank(uv).x) * 0.9, -0.7, 0.7);
+  let toward = toTank(normalize(vec2f(slant, -1.0))) * INV_ASPECT_VEC;
+  let gold = liquidInk(false).rgb;
+  let silver = liquidInk(true).rgb;
+  var kept = vec3f(0.0);
+  var d = 0.006;
+  for (var k = 0; k < 48; k++) {
+    let long = 0.006 + 0.0007 * f32(k);
+    let q = uv + toward * (d + 0.5 * long);
+    if (any(q < vec2f(0.0)) || any(q > vec2f(1.0))) { break; }
+    let s = textureSampleLevel(shareTex, linSampler, q, 0.0).rg;
+    // The last step ends at the edge of the tank, not after it.
+    let left = clamp(min((1.0 - abs(2.0 * q.x - 1.0)) * 0.8, 0.5 - abs(q.y - 0.5)) / long + 0.5, 0.0, 1.0);
+    kept += (gold * (s.r - s.g) + silver * s.g + 0.25 * s.r) * long * left;
+    d += long;
+  }
+  let wide = textureLoad(shareTex, id.xy, 0);
+  textureStore(surfaceDstTex, id.xy, vec4f(exp(-kept * 1.1), 0.45 * dome(fullness(wide.rg)) + 0.55 * dome(fullness(wide.ba))));
+}
+
+// Smooth reading of that map, as surfaceAt does.
+fn lightAt(uv: vec2f) -> vec4f {
+  let size = vec2f(textureDimensions(shareTex));
+  let p = clamp(uv, vec2f(0.0), vec2f(1.0)) * size - 0.5;
+  let base = floor(p);
+  let f = p - base;
+  let g = 1.0 - f;
+  let w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+  let w3 = f * f * f / 6.0;
+  let a = g * g * g / 6.0 + w1;
+  let b = 1.0 - a;
+  let lo = (base - 0.5 + w1 / a) / size;
+  let hi = (base + 1.5 + w3 / b) / size;
+  return a.y * (a.x * textureSampleLevel(shareTex, linSampler, lo, 0.0) + b.x * textureSampleLevel(shareTex, linSampler, vec2f(hi.x, lo.y), 0.0))
+       + b.y * (a.x * textureSampleLevel(shareTex, linSampler, vec2f(lo.x, hi.y), 0.0) + b.x * textureSampleLevel(shareTex, linSampler, hi, 0.0));
+}
+
 // "Continu": the two liquids as one surface with a clean border between them.
 // Map: r = density, then silver share, speed and swirl, all three weighted by the density.
 @fragment
@@ -2603,31 +2686,66 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
     place = inside + glass.ba * max(0.9 * cfg.gridCfg.z + 1.5 / cfg.renderCfg.y - glass.g / 3.0, 0.0) * INV_ASPECT_VEC;
   }
   let s = surfaceAt(place);
-  let cover = smoothstep(0.06, 0.24, s.r);
+  if (s.r < 0.02) {
+    return vec4f(0.0);
+  }
+  // Both liquids are round, and meet in a groove: a little of the relief follows the border, the rest is as wide as the mass.
+  let texel = 1.0 / cfg.renderCfg.xy;
+  let around = array<vec2f, 4>(place + vec2f(texel.x, 0.0), place - vec2f(texel.x, 0.0), place + vec2f(0.0, texel.y), place - vec2f(0.0, texel.y));
+  var near: array<f32, 4>;
+  var high: array<f32, 4>;
+  var dens: array<f32, 4>;
+  for (var k = 0; k < 4; k++) {
+    let m = surfaceAt(around[k]);
+    let c = liquidCover(m);
+    dens[k] = m.r;
+    near[k] = fullness(vec2f(c.r, c.r * smoothstep(0.08, 0.92, c.g / max(c.r, 0.02))));
+    high[k] = lightAt(around[k] + (around[k] - place)).a;
+  }
+  // The edge with the air is as sharp as the screen allows.
+  let steep = length(vec2f(dens[0] - dens[1], dens[2] - dens[3])) * 0.5;
+  let soft = clamp(steep * 0.8 * cfg.renderCfg.y * cfg.turnCfg.z * scale.y / cfg.viewCfg.y, 0.01, 0.09);
+  let cover = smoothstep(-soft, soft, s.r - 0.15);
   if (cover < 0.004) {
     return vec4f(0.0);
   }
-  let inv = 1.0 / max(s.r, 0.02);
-  let cue = clamp(s.a * inv, -0.20, 0.55);
-  let spd = clamp(s.b * inv * 0.42, 0.0, 1.0);
-  let silver = smoothstep(0.30, 0.70, s.g * inv);
-  var rgb = mix(bifluidTint(false, cue, spd), bifluidTint(true, cue, spd), silver);
-
-  // Relief: the silver lies a little lower than the gold, and the free surface is round.
-  let texel = 1.0 / cfg.renderCfg.xy;
-  let east = surfaceAt(place + vec2f(texel.x, 0.0));
-  let west = surfaceAt(place - vec2f(texel.x, 0.0));
-  let south = surfaceAt(place + vec2f(0.0, texel.y));
-  let north = surfaceAt(place - vec2f(0.0, texel.y));
-  let border = vec2f(west.g / max(west.r, 0.02) - east.g / max(east.r, 0.02), north.g / max(north.r, 0.02) - south.g / max(south.r, 0.02));
-  let edge = smoothstep(vec2f(0.0), vec2f(0.6), vec2f(east.r, south.r)) - smoothstep(vec2f(0.0), vec2f(0.6), vec2f(west.r, north.r));
-  let slope = -(border * 0.55 + edge * 0.8);
-  let surfN = normalize(vec3f(toPicture(slope), 1.0));
+  let here = lightAt(place);
+  let thick = here.a;
+  let slope = (vec2f(near[0] - near[1], near[2] - near[3]) * 0.010 + vec2f(high[0] - high[1], high[2] - high[3]) * 0.5 * 0.045) * 0.5 * cfg.renderCfg.y;
+  let n = normalize(vec3f(-toPicture(slope), 1.0));
   let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
-  let lightDir = normalize(vec3f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y, 0.8));
-  let halfVec = normalize(lightDir + vec3f(0.0, 0.0, 1.0));
-  rgb *= 1.0 + 1.1 * (dot(surfN, lightDir) - lightDir.z);
-  rgb += vec3f(1.0, 0.98, 0.94) * 0.35 * pow(max(dot(surfN, halfVec), 0.0), 40.0) * smoothstep(0.02, 0.2, 1.0 - surfN.z);
+  let lightDir = normalize(vec3f((sunUv.x - uv.x) * 1.6, min(sunUv.y - uv.y, 0.0) - 0.35, 0.65));
+  let lit = max(dot(n, lightDir), 0.0);
+  let away = clamp(-dot(n.xy, lightDir.xy) * 1.4, 0.0, 1.0);
+  let sun = here.rgb;
+  let shade = 1.0 - dot(sun, vec3f(0.333));
+
+  // Clear liquids: the thicker they are, the deeper their colour. The light gathers on the side away from the sun.
+  let share = smoothstep(0.40, 0.60, s.g / max(s.r, 0.02));
+  let inkA = liquidInk(false);
+  let inkB = liquidInk(true);
+  let ink = mix(inkA, inkB, share);
+  let through = exp(-ink.rgb * (0.35 + 0.65 * thick + 0.6 * shade));
+  var rgb = ink.a * (through * (0.16 + 0.95 * lit) * mix(vec3f(dot(sun, vec3f(0.333))), sun, 0.5)
+    + through * 0.18
+    + exp(-ink.rgb * 0.45) * sun * away * 0.75);
+
+  // They are a little cloudy: this part shows their plain colour.
+  let plain = mix(bifluidTint(false, 0.1, 0.0), bifluidTint(true, 0.1, 0.0), share);
+  rgb = mix(rgb, plain * (0.35 + 0.65 * lit) * (0.45 + 0.55 * (1.0 - shade)), mix(0.5, 0.28, smoothstep(0.25, 0.6, ink.a)));
+
+  // Light shafts that lean with the sun and fade with the depth.
+  let ray = (uv.x * 1.6 + (sunUv.x - uv.x) * 0.9 * uv.y) * 24.0;
+  let shafts = sin(ray + 1.7 * sin(ray * 0.37 + cfg.simCfg.y * 0.45)) * sin(ray * 0.61 - cfg.simCfg.y * 0.34 + 2.0);
+  rgb *= 1.0 + 0.16 * shafts * smoothstep(0.02, 0.25, shade) * smoothstep(1.0, 0.35, shade);
+
+  // Reflections: a window near the sun, and the sky on the edges that look up.
+  let r = reflect(vec3f(0.0, 0.0, -1.0), n);
+  let side = normalize(cross(lightDir, vec3f(0.0, 1.0, 0.0)));
+  let window = abs(vec2f(dot(r, side), dot(r, cross(side, lightDir))));
+  let pane = smoothstep(0.24, 0.16, window.x) * smoothstep(0.18, 0.10, window.y) * step(0.0, dot(r, lightDir));
+  let fresnel = 0.04 + 0.96 * pow(1.0 - n.z, 3.0);
+  rgb += vec3f(1.0, 0.98, 0.95) * pane * 0.55 + vec3f(0.80, 0.88, 1.0) * fresnel * 0.5 * max(-n.y, 0.0);
 
   let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
   rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
@@ -2795,7 +2913,10 @@ export async function makeMpm(device, format) {
     p2gTiledPipe,
     tendWallPipe,
     raiseDustPipe,
-    gatherDustPipe
+    gatherDustPipe,
+    spreadLiquidsHPipe,
+    spreadLiquidsVPipe,
+    lightLiquidsPipe
   ] = await Promise.all([
     device.createComputePipelineAsync({ label: "mpmSeed", layout: "auto", compute: { module: shader, entryPoint: "seedParticles" } }),
     device.createComputePipelineAsync({ label: "mpmDrop", layout: "auto", compute: { module: shader, entryPoint: "dropParticles" } }),
@@ -2850,7 +2971,7 @@ export async function makeMpm(device, format) {
       vertex: { module: shader, entryPoint: "vertWater" },
       fragment: { module: shader, entryPoint: "fragGlass", targets: [{ format, blend }] }
     }),
-    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "layerSand", "smoothBorder", "restoreBorder", "widenH", "widenV", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled", "tendWall", "raiseDust", "gatherDust"].map(entryPoint =>
+    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "layerSand", "smoothBorder", "restoreBorder", "widenH", "widenV", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled", "tendWall", "raiseDust", "gatherDust", "spreadLiquidsH", "spreadLiquidsV", "lightLiquids"].map(entryPoint =>
       device.createComputePipelineAsync({ label: "mpm:" + entryPoint, layout: "auto", compute: { module: shader, entryPoint } }))
   ]);
 
@@ -2906,6 +3027,7 @@ export async function makeMpm(device, format) {
   let wallGroup = null;
   let glassGroup = null;
   let border = null;
+  let liquidLight = null; // light and thickness of the two liquids
   let borderFresh = false; // the smoothed border goes with the map
   let turning = false;
   let hourglass = false;
@@ -2956,6 +3078,8 @@ export async function makeMpm(device, format) {
       tension = null;
       for (const old of border?.textures ?? []) old.destroy();
       border = null;
+      for (const old of liquidLight?.textures ?? []) old.destroy();
+      liquidLight = null;
       mapFresh = false;
       splatAtomicBuf = device.createBuffer({
         label: "mpmSplatAtomic",
@@ -3124,6 +3248,26 @@ export async function makeMpm(device, format) {
     return border;
   }
 
+  // Built on first use: smoothed border -> cover of each liquid around here -> light and thickness.
+  function ensureLiquidLight() {
+    if (liquidLight) return liquidLight;
+    const size = [surfaceTexA.width / 2, surfaceTexA.height / 2];
+    const textures = ["mpmLiquidsA", "mpmLiquidsB", "mpmLiquidsLight"].map(label => device.createTexture({
+      label, size, format: "rgba16float", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+    }));
+    const [a, b, light] = textures.map(texture => texture.createView()), map = ensureBorder().drawn;
+    const step = (pipe, entries) => [pipe, device.createBindGroup({
+      layout: pipe.getBindGroupLayout(0),
+      entries: Object.entries({ ...entries, 12: linSampler }).map(([binding, resource]) => ({ binding: +binding, resource }))
+    })];
+    liquidLight = { textures, light, size: size.map(n => Math.ceil(n / 8)), passes: [
+      step(spreadLiquidsHPipe, { 7: map, 8: a }),
+      step(spreadLiquidsVPipe, { 7: a, 8: b }),
+      step(lightLiquidsPipe, { 0: { buffer: paramsBuf }, 8: light, 16: b })
+    ] };
+    return liquidLight;
+  }
+
   function ensureDust() {
     if (!dust) {
       const buffer = device.createBuffer({ label: "mpmDustSum", size: DUST_SIZE[0] * DUST_SIZE[1] * 12, usage: GPUBufferUsage.STORAGE });
@@ -3264,7 +3408,8 @@ export async function makeMpm(device, format) {
           { binding: 0, resource: { buffer: paramsBuf } },
           { binding: 7, resource: ensureBorder().drawn },
           { binding: 10, resource: solidView },
-          { binding: 12, resource: linSampler }
+          { binding: 12, resource: linSampler },
+          { binding: 16, resource: ensureLiquidLight().light }
         ]
       });
     }
@@ -3637,6 +3782,15 @@ export async function makeMpm(device, format) {
         pass.setPipeline(pipe);
         pass.setBindGroup(0, group);
         pass.dispatchWorkgroups(Math.ceil(splatW / 8), Math.ceil(splatH / 8));
+      }
+    }
+    // Every time, for the sun and the colours can change while the matter waits.
+    if (isBi && drawsMap) {
+      const { passes, size } = ensureLiquidLight();
+      for (const [pipe, group] of passes) {
+        pass.setPipeline(pipe);
+        pass.setBindGroup(0, group);
+        pass.dispatchWorkgroups(...size);
       }
     }
   }
