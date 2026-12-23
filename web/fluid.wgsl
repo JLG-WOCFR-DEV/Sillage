@@ -15,7 +15,8 @@ struct Settings {
   physics:vec4f, // example, diffusion coefficient, buoyancy, cooling
   optics:vec4f,  // velocity dissipation, pressure retention, light shafts, shading
   background:vec4f,
-  contacts:array<vec4f,8>, // 4 additional stroke segments and their impulses
+  arrangement:vec4f, // cosine and sine of the angle that turns the opening pattern and its currents
+  spare:array<vec4f,7>,
   options:vec4f, // vectors, dye transport, bloom threshold, palette cycling
   diffusionLab:vec4f, // coefficient per step, implicit scheme, film strength, film thickness
   bands:vec4f, // RGB phase offsets and velocity self-advection
@@ -168,7 +169,7 @@ fn tunnelSmoke(y: f32) -> vec3f {
     textureStore(result,id.xy,vec4f(pigment(amount,.5+.49*sin(p.x*16.0),.7),0));
     return;
   }
-  var q=(uv-0.5)*vec2f(1.6,1);
+  var q=turned((uv-0.5)*vec2f(1.6,1));
   var crossFlow=0.0;
   var span=0.28;
   if(cfg.flags.x==0){
@@ -197,11 +198,15 @@ fn tunnelSmoke(y: f32) -> vec3f {
   let ink=pigment(depth,material,0.5+0.5*cos(1.7*strata-4.2*q.y));
   textureStore(result,id.xy,vec4f(ink,select(0.0,ink.x,cfg.flags.x==2)));
 }
+// Presets on the same scene open turned by their own angle, so that they do not all draw the same picture.
+fn turned(q:vec2f)->vec2f{return vec2f(cfg.arrangement.x*q.x-cfg.arrangement.y*q.y,cfg.arrangement.y*q.x+cfg.arrangement.x*q.y);}
+fn turnedBack(q:vec2f)->vec2f{return vec2f(cfg.arrangement.x*q.x+cfg.arrangement.y*q.y,cfg.arrangement.x*q.y-cfg.arrangement.y*q.x);}
 fn vortex(d:vec2f, strength:f32, width:f32)->vec2f {
   return strength*vec2f(-d.y,d.x)*exp(-dot(d,d)/width);
 }
 // Broad currents keep coherent structures alive underneath the smaller eddies.
-fn current(q:vec2f,t:f32)->vec2f{
+fn current(place:vec2f,t:f32)->vec2f{return turnedBack(sceneCurrent(turned(place),t));}
+fn sceneCurrent(q:vec2f,t:f32)->vec2f{
   if(cfg.flags.x==1){
     return vec2f(34.0*cos(3.2*q.y+0.25*t),15.0*cos(4.6*q.x+0.24*t))
       +vortex(q-vec2f(0.25,-0.14),-230,0.081)
@@ -247,6 +252,11 @@ fn current(q:vec2f,t:f32)->vec2f{
 }
 struct Jet { origin:vec2f, axis:vec2f, width:f32, extent:f32 }
 fn emitter(k:f32)->Jet {
+  let jet=sceneEmitter(k);
+  let origin=.5+turnedBack((jet.origin-.5)*ASPECT)/ASPECT;
+  return Jet(clamp(origin,vec2f(.06),vec2f(.94)),turnedBack(jet.axis),jet.width,jet.extent);
+}
+fn sceneEmitter(k:f32)->Jet {
   let t=cfg.step.y;
   let a=t*.22+k*2.0944;
   if(cfg.flags.x==1){
@@ -888,12 +898,22 @@ fn hashLic2(p: vec2i, period: i32) -> f32 {
 
 fn ferroEval(uv: vec2f) -> vec2f {
   let clUv = clamp(uv, vec2f(0.0), vec2f(1.0));
-  let dyeVal = textureSampleLevel(dye, linearSampler, clUv, 0).x;
+  let presetId = u32(cfg.material.x + 0.5);
+  // A liquid metal has a smooth skin: it follows the masses of ink, not each of its filaments.
+  var dyeVal = 0.0;
+  var share = 0.0;
+  for (var k = 0; k < 24; k++) {
+    let r = sqrt((f32(k) + 0.5) / 24.0);
+    let a = f32(k) * 2.399963;
+    let w = exp(-2.2 * r * r);
+    dyeVal += w * textureSampleLevel(dye, linearSampler, clUv + 0.034 * r * vec2f(cos(a), sin(a)) / ASPECT, 0).x;
+    share += w;
+  }
+  dyeVal /= share;
   let vLoc = faceVelocity(clUv);
   let t = cfg.step.y;
   let magGain = max(cfg.material.y, 0.0);
   let kFreq = clamp(cfg.material.z, 15.0, 90.0);
-  let presetId = u32(cfg.material.x + 0.5);
 
   var magB = 0.0;
   let strokeCount = u32(cfg.strokeInfo.x);
@@ -932,7 +952,7 @@ fn ferroEval(uv: vec2f) -> vec2f {
   let magMask = smoothstep(bc, 3.0 * bc, magB);
 
   let q = (clUv - 0.5) * ASPECT;
-  let qWarp = q - vLoc * 0.00052;
+  let qWarp = q - vLoc * 0.00016;
   let k0 = vec2f(1.0, 0.0);
   let k1 = vec2f(0.5, 0.8660254);
   let k2 = vec2f(-0.5, 0.8660254);
@@ -942,10 +962,12 @@ fn ferroEval(uv: vec2f) -> vec2f {
     cos(dot(k1, qWarp) * kFreq + driftPhase) +
     cos(dot(k2, qWarp) * kFreq - driftPhase)
   ) * 0.33333333;
-  let hexSpike = pow(max(1e-5, hexRaw * 0.78 + 0.22), 2.2);
+  // A cone: sharp tip, hollow flanks, as seen on the real liquid.
+  let hexSpike = pow(max(1e-5, 1.0 - 1.12 * sqrt(max(0.0, (1.0 - hexRaw) / 1.5))), 1.35);
 
-  let spikeGain = select(0.28, 0.48, presetId == 0u);
-  let fluidGain = select(0.62, 0.48, presetId == 0u);
+  // Ferrofluid is its spikes: they rise in cones, highest under the poles, out of an almost flat pool.
+  let spikeGain = select(0.28, 0.40 + 0.62 * smoothstep(0.6, 3.2, magB), presetId == 0u);
+  let fluidGain = select(0.62, 0.08, presetId == 0u);
   var hVal = fluidGain * log2(1.0 + max(dyeVal, 0.0) * 1.35) + spikeGain * magMask * hexSpike;
   if (cfg.obstacleExtra.y > 0.5) {
     hVal *= smoothstep(0.0, 0.015, sampleSolid(clUv).g);
@@ -959,11 +981,13 @@ fn ferroEval(uv: vec2f) -> vec2f {
   let eps = 1.0 / vec2f(dims);
   let uv = (vec2f(id.xy) + 0.5) * eps;
   let center = ferroEval(uv);
-  let hL = ferroEval(uv - vec2f(eps.x, 0.0)).x;
-  let hR = ferroEval(uv + vec2f(eps.x, 0.0)).x;
-  let hT = ferroEval(uv - vec2f(0.0, eps.y)).x;
-  let hB = ferroEval(uv + vec2f(0.0, eps.y)).x;
-  let gradH = vec2f(hR - hL, hB - hT) * (0.5 * f32(dims.y));
+  // The spikes need their exact slope; a pool of metal reads better from the slope of its waves alone.
+  let gap = select(4.0, 1.0, u32(cfg.material.x + 0.5) == 0u);
+  let hL = ferroEval(uv - vec2f(gap * eps.x, 0.0)).x;
+  let hR = ferroEval(uv + vec2f(gap * eps.x, 0.0)).x;
+  let hT = ferroEval(uv - vec2f(0.0, gap * eps.y)).x;
+  let hB = ferroEval(uv + vec2f(0.0, gap * eps.y)).x;
+  let gradH = vec2f(hR - hL, hB - hT) * (0.5 * f32(dims.y) / gap);
   let slopeScale = select(0.032, 0.046, u32(cfg.material.x + 0.5) == 0u);
   let n3 = normalize(vec3f(-gradH * slopeScale, 1.0));
   textureStore(result, id.xy, vec4f(center.x, n3.x, n3.y, center.y));
@@ -1630,7 +1654,7 @@ fn ferroShade(uv: vec2f) -> vec3f {
   let presetKind = u32(cfg.material.x + 0.5);
 
   var albedo = vec3f(0.018, 0.021, 0.028);
-  var f0 = vec3f(0.09, 0.10, 0.12);
+  var f0 = vec3f(0.20, 0.215, 0.24);
   var metallic = 0.25;
   var effRough = clamp(rough * 0.85, 0.03, 0.48);
 

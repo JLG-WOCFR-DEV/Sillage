@@ -24,6 +24,10 @@ const QUALITY_TIERS = {
   ultra: { gridW: 320, gridH: 200, defaultCount: 131072, maxCount: maxMpmParticles, substeps: 6 }
 };
 
+// Slow rocking of the tank, per material: widest angle (radians) and speed (radians per second).
+// Water sways near its own rhythm, sand goes past its 30 degree slope.
+const SWAY = [[.10, 1.75], [.42, .9], [.72, .55], [.60, .6], [.09, 1.35], [.05, 1]];
+
 const DEFAULT_PALETTE = new Float32Array([
   0.04, 0.24, 0.42, 0.0,
   0.07, 0.48, 0.66, 0.0,
@@ -56,6 +60,8 @@ struct MpmParams {
   // exposure, windCoupling, opacity, c2Cap
   optCfg: vec4f,
   colors: array<vec4f, 8>,
+  // sideways part of the gravity (0 = level), 3 spares
+  tiltCfg: vec4f,
 }
 
 struct MpmParticle {
@@ -253,8 +259,10 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
   let dx = cfg.gridCfg.z;
   let matId = u32(cfg.physCfg.x + 0.5);
   let seed = i * 733u + u32(cfg.dropBox.z) * 193u + 17u;
-  let u1 = hashU32(seed + 11u);
-  let u2 = hashU32(seed + 29u);
+  // Water, jelly and sand start evenly spread (R2 sequence): random gaps would tear the jelly.
+  let even = matId <= 2u;
+  let u1 = select(hashU32(seed + 11u), f32(i * 3242174889u) / 4294967296.0, even);
+  let u2 = select(hashU32(seed + 29u), f32(i * 2447445414u) / 4294967296.0, even);
   let u3 = hashU32(seed + 47u);
 
   var pos = vec2f(0.8, 0.5);
@@ -278,22 +286,33 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
       hue = fract(0.45 + u3 * 0.35);
     }
   } else if (matId == 1u) {
-    // Gelée élastique: two cohesive bouncy blocks at staggered heights.
-    let halfN = total / 2u;
-    if (i < halfN) {
-      pos = vec2f(0.36 + u1 * 0.28, 0.22 + u2 * 0.28);
-      vel = vec2f(0.10, 0.05);
-      hue = fract(0.08 + u1 * 0.22 + u2 * 0.14);
+    // Gelée élastique: ball, block, ring, small ball and bar, with particles in proportion to their area.
+    let part = f32(i) / f32(total);
+    let ang = u1 * 6.2831853;
+    let disc = vec2f(cos(ang), sin(ang));
+    vel = vec2f(0.0, 0.05);
+    if (part < 0.25) {
+      pos = vec2f(0.32, 0.34) + disc * sqrt(u2) * 0.17;
+      hue = 0.10 + u2 * 0.10;
+    } else if (part < 0.49) {
+      pos = vec2f(0.68 + u1 * 0.30, 0.14 + u2 * 0.30);
+      hue = 0.30 + u2 * 0.10;
+    } else if (part < 0.75) {
+      pos = vec2f(1.26, 0.36) + disc * sqrt(mix(0.0081, 0.0361, u2));
+      hue = 0.52 + u2 * 0.12;
+    } else if (part < 0.86) {
+      pos = vec2f(1.00, 0.66) + disc * sqrt(u2) * 0.115;
+      hue = 0.72 + u2 * 0.08;
     } else {
-      pos = vec2f(0.94 + u1 * 0.28, 0.14 + u2 * 0.28);
-      vel = vec2f(-0.10, 0.08);
-      hue = fract(0.55 + u1 * 0.22 + u2 * 0.14);
+      pos = vec2f(0.24 + u1 * 0.44, 0.72 + u2 * 0.12);
+      hue = 0.86 + u1 * 0.10;
     }
   } else if (matId == 2u) {
     // Sable granulaire: elevated hourglass column ready to slump into a 30-deg cone.
-    pos = vec2f(0.52 + u1 * 0.56, 0.14 + u2 * 0.44);
+    // Coloured layers, like sand art: the slides fold them.
+    pos = vec2f(0.34 + u1 * 0.92, 0.16 + u2 * 0.50);
     vel = vec2f(0.0, 0.04);
-    hue = fract(u2 * 0.4 + u3 * 0.6);
+    hue = fract(floor(u2 * 8.0) * 0.381966 + (u3 - 0.5) * 0.05 + 0.08);
   } else if (matId == 3u) {
     // Neige / Mousse: two colliding powdery snowballs that compact and fracture.
     let halfN = total / 2u;
@@ -824,7 +843,7 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
   let uv = vec2f(f32(id.x), f32(id.y)) / vec2f(f32(gridW), f32(gridH));
 
   // Gravity (positive Y points downward in Sillage UV space).
-  vel.y += cfg.physCfg.y * dtSub;
+  vel += vec2f(cfg.tiltCfg.x, cfg.physCfg.y) * dtSub;
 
   // Interactive gestures and persistent studio elements (brush, vortex, blackhole, jet, source, eraser).
   let strokeCount = min(u32(cfg.physCfg.w), 256u);
@@ -1248,56 +1267,47 @@ fn resolveSplat(@builtin(global_invocation_id) id: vec3u) {
   textureStore(surfaceDstTex, id.xy, vec4f(normDens, avgVx, avgVy, avgAux));
 }
 
-// Separable 5-tap Gaussian/tent smoothing passes for silky 2.5D liquid normals & self-shadowing.
+// Smoothing of the splat map. Water keeps two scales (see fragWater), jelly a wide one (rounded, glassy
+// edges), sand and snow a short one.
+fn smoothSplat(p: vec2i, step: vec2i, first: bool) -> vec4f {
+  let last = vec2i(textureDimensions(surfaceSrcTex)) - 1;
+  let matId = u32(cfg.physCfg.x + 0.5);
+  let short5 = array<f32, 3>(0.375, 0.25, 0.0625);
+  var fine = 0.0;
+  var wide = vec4f(0.0);
+  var total = 0.0;
+  let reach = select(2, 7, matId <= 1u);
+  // Particles stop two grid cells before the walls: water is carried on up to the edge of the picture.
+  let margin = select(0, i32(ceil(2.05 * cfg.gridCfg.z * f32(last.y + 1))) + 1, matId == 0u);
+  for (var k = -reach; k <= reach; k++) {
+    var s = textureLoad(surfaceSrcTex, clamp(p + step * k, vec2i(margin), last - margin), 0);
+    if (matId == 0u) {
+      if (abs(k) <= 1) { fine += s.r * select(0.16, 0.68, k == 0); }
+      if (first) {
+        let m = min(s.r, 2.0);
+        s = vec4f(s.r, m, length(s.gb) * m, s.a * m);
+      }
+    }
+    if (matId == 1u && first) { s.r = min(s.r, 0.7); } // flat inside, round at the edge
+    var w = exp(-f32(k * k) / 13.0);
+    if (matId > 1u) { w = short5[abs(k)]; }
+    wide += s * w;
+    total += w;
+  }
+  wide /= total;
+  return select(wide, vec4f(fine, wide.gba), matId == 0u);
+}
+
 @compute @workgroup_size(8, 8)
 fn blurSplatH(@builtin(global_invocation_id) id: vec3u) {
-  let dims = vec2i(textureDimensions(surfaceSrcTex));
-  let p = vec2i(id.xy);
-  if (p.x >= dims.x || p.y >= dims.y) {
-    return;
-  }
-  let matId = u32(cfg.physCfg.x + 0.5);
-  var acc = vec4f(0.0);
-  if (matId == 0u) {
-    // Tight 3-tap filter for water so splashes and flying droplets stay razor-sharp (never blobby gel!).
-    let w3 = array<f32, 3>(0.16, 0.68, 0.16);
-    for (var k = -1; k <= 1; k++) {
-      let q = vec2i(clamp(p.x + k, 0, dims.x - 1), p.y);
-      acc += textureLoad(surfaceSrcTex, q, 0) * w3[k + 1];
-    }
-  } else {
-    let weights = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
-    for (var k = -2; k <= 2; k++) {
-      let q = vec2i(clamp(p.x + k, 0, dims.x - 1), p.y);
-      acc += textureLoad(surfaceSrcTex, q, 0) * weights[k + 2];
-    }
-  }
-  textureStore(surfaceDstTex, id.xy, acc);
+  if (any(id.xy >= textureDimensions(surfaceSrcTex))) { return; }
+  textureStore(surfaceDstTex, id.xy, smoothSplat(vec2i(id.xy), vec2i(1, 0), true));
 }
 
 @compute @workgroup_size(8, 8)
 fn blurSplatV(@builtin(global_invocation_id) id: vec3u) {
-  let dims = vec2i(textureDimensions(surfaceSrcTex));
-  let p = vec2i(id.xy);
-  if (p.x >= dims.x || p.y >= dims.y) {
-    return;
-  }
-  let matId = u32(cfg.physCfg.x + 0.5);
-  var acc = vec4f(0.0);
-  if (matId == 0u) {
-    let w3 = array<f32, 3>(0.16, 0.68, 0.16);
-    for (var k = -1; k <= 1; k++) {
-      let q = vec2i(p.x, clamp(p.y + k, 0, dims.y - 1));
-      acc += textureLoad(surfaceSrcTex, q, 0) * w3[k + 1];
-    }
-  } else {
-    let weights = array<f32, 5>(0.0625, 0.25, 0.375, 0.25, 0.0625);
-    for (var k = -2; k <= 2; k++) {
-      let q = vec2i(p.x, clamp(p.y + k, 0, dims.y - 1));
-      acc += textureLoad(surfaceSrcTex, q, 0) * weights[k + 2];
-    }
-  }
-  textureStore(surfaceDstTex, id.xy, acc);
+  if (any(id.xy >= textureDimensions(surfaceSrcTex))) { return; }
+  textureStore(surfaceDstTex, id.xy, smoothSplat(vec2i(id.xy), vec2i(0, 1), false));
 }
 
 // ---------------------------------------------------------------------------
@@ -1327,6 +1337,28 @@ fn ggxSpec(ndoth: f32, rough: f32) -> f32 {
   return a2 / max(3.14159265 * denom * denom, 1e-4);
 }
 
+// Smooth reading of the surface map (cubic B-spline in 4 bilinear readings): no visible cell on a large screen.
+fn surfaceAt(uv: vec2f) -> vec4f {
+  let size = cfg.renderCfg.xy;
+  let p = clamp(uv, vec2f(0.0), vec2f(1.0)) * size - 0.5;
+  let base = floor(p);
+  let f = p - base;
+  let g = 1.0 - f;
+  let w0 = g * g * g / 6.0;
+  let w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+  let w3 = f * f * f / 6.0;
+  let a = w0 + w1;
+  let b = 1.0 - a;
+  let lo = (base - 0.5 + w1 / a) / size;
+  let hi = (base + 1.5 + w3 / b) / size;
+  return a.y * (a.x * textureSampleLevel(surfaceSrcTex, linSampler, lo, 0.0)
+              + b.x * textureSampleLevel(surfaceSrcTex, linSampler, vec2f(hi.x, lo.y), 0.0))
+       + b.y * (a.x * textureSampleLevel(surfaceSrcTex, linSampler, vec2f(lo.x, hi.y), 0.0)
+              + b.x * textureSampleLevel(surfaceSrcTex, linSampler, hi, 0.0));
+}
+
+// Surface map of the water: r = fine density (drops, spray), g = wide density (the mass of water),
+// b = speed, a = foam. b and a are weighted by the wide density.
 @fragment
 fn fragWater(v: WaterVert) -> @location(0) vec4f {
   let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
@@ -1342,99 +1374,75 @@ fn fragWater(v: WaterVert) -> @location(0) vec4f {
     return vec4f(0.0);
   }
 
-  let sCenter = textureSampleLevel(surfaceSrcTex, linSampler, uv, 0.0);
-  let dens = sCenter.r;
-  if (dens < 0.022) {
+  let s = surfaceAt(uv);
+  // The mass of water has a clean edge; drops and thin sheets come from the fine density.
+  let mass = smoothstep(0.30, 0.46, s.g);
+  let spray = smoothstep(0.10, 0.42, s.r) * (1.0 - smoothstep(0.20, 0.42, s.g));
+  let cover = max(mass, spray);
+  if (cover < 0.004) {
     return vec4f(0.0);
   }
 
-  let texel = 1.05 / cfg.renderCfg.xy;
-  let dL = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
-  let dR = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
-  let dU = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
-  let dD = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
-
-  let hC = pow(clamp(dens, 0.0, 3.0), 0.58);
-  let hL = pow(clamp(dL, 0.0, 3.0), 0.58);
-  let hR = pow(clamp(dR, 0.0, 3.0), 0.58);
-  let hU = pow(clamp(dU, 0.0, 3.0), 0.58);
-  let hD = pow(clamp(dD, 0.0, 3.0), 0.58);
-
-  // Subtle velocity-advected capillary micro-ripples so water shimmers crisply instead of looking like thick plastic.
+  let speed = s.b / max(s.g, 0.05);
+  let churn = s.a / max(s.g, 0.05);
   let tW = cfg.simCfg.y;
-  let spd = length(sCenter.gb);
-  let ripP = uv * vec2f(68.0, 42.0) - sCenter.gb * 2.4 + vec2f(tW * 2.2, -tW * 1.7);
-  let ripAmp = 0.055 * smoothstep(0.08, 0.85, spd) * smoothstep(0.04, 0.25, dens);
-  let ripX = cos(ripP.x + sin(ripP.y * 0.7)) * ripAmp;
-  let ripY = sin(ripP.y - cos(ripP.x * 0.8)) * ripAmp;
 
-  let gradX = (hR - hL) * 0.5;
-  let gradY = (hD - hU) * 0.5;
-  // Smooth deep interior normals while keeping thin crests and splashes razor-sharp.
-  let gradScale = mix(3.4, 1.35, smoothstep(0.45, 1.45, dens));
-  let surfN = normalize(vec3f(-gradX * gradScale + ripX, -gradY * gradScale + ripY, 0.36));
-
-  // Sun direction mapped into domain UV space.
+  // Water crossed by the light before it reaches this point: turquoise near the surface, blue in the depths.
   let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
-  let toSun = vec2f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y);
-  let lightDir = normalize(vec3f(toSun.x, toSun.y, 0.58));
-  let viewDir = vec3f(0.0, 0.0, 1.0);
-  let halfVec = normalize(lightDir + viewDir);
+  let slant = clamp((sunUv.x - uv.x) * 0.45, -0.35, 0.35);
+  var crossed = 0.0;
+  for (var k = 0; k < 14; k++) {
+    let d = 0.012 + 0.036 * f32(k);
+    let q = uv + vec2f(slant * INV_ASPECT_VEC.x, -1.0) * d;
+    if (q.y < 0.0) { break; }
+    crossed += min(textureSampleLevel(surfaceSrcTex, linSampler, q, 0.0).g, 1.1) * 0.036;
+  }
 
-  let ndotl = max(dot(surfN, lightDir), 0.0);
-  let ndotv = max(dot(surfN, viewDir), 0.0);
-  let ndoth = max(dot(surfN, halfVec), 0.0);
-
-  // Schlick Fresnel + razor-sharp liquid GGX glint + cool sky rim.
-  let fresnel = 0.03 + 0.97 * pow(clamp(1.0 - ndotv, 0.0, 1.0), 4.5);
-  let specSun = min(ggxSpec(ndoth, 0.052) * 0.14 * (0.28 + 0.72 * ndotl), 3.0);
-  let skyDir = normalize(vec3f(-0.35, -0.55, 0.76));
-  let specSky = pow(max(dot(surfN, normalize(skyDir + viewDir)), 0.0), 28.0) * 0.42;
-
-  // Crystal-clear Beer-Lambert depth absorption: translucent aqua at thin edges, rich sapphire at depth.
   let phase = cfg.boundsCfg.w;
-  let palShallow = samplePalette(0.28 + phase);
-  let palDeep = samplePalette(0.06 + phase);
-  let shallowCol = mix(vec3f(0.24, 0.86, 0.96), palShallow * 1.15, 0.35);
-  let deepCol = mix(vec3f(0.015, 0.19, 0.38), palDeep * 0.55, 0.35);
-  let transmit = exp(-dens * 1.05);
-  var bodyCol = mix(deepCol, shallowCol, transmit);
+  let shallowCol = mix(vec3f(0.16, 0.74, 0.82), samplePalette(0.28 + phase), 0.45);
+  let deepCol = mix(vec3f(0.006, 0.07, 0.17), samplePalette(0.06 + phase) * 0.35, 0.35);
+  let light = exp(-crossed * vec3f(9.0, 4.6, 3.6));
+  var rgb = mix(deepCol, shallowCol, light);
 
-  // Bright internal caustic shimmer on curved wave crests & droplets.
-  let curv = clamp((hL + hR + hU + hD) * 0.25 - hC, -0.5, 0.5);
-  let caustic = max(-curv * 5.2, 0.0) * (0.4 + 0.6 * ndotl);
-  bodyCol = bodyCol * (0.52 + 0.68 * ndotl) + shallowCol * caustic * 0.68;
+  // Light shafts that lean with the sun and fade with the depth.
+  let ray = (uv.x + slant * INV_ASPECT_VEC.x * uv.y) * 46.0;
+  let shafts = sin(ray + 1.7 * sin(ray * 0.37 + tW * 0.55)) * sin(ray * 0.61 - tW * 0.42 + 2.0);
+  rgb *= 1.0 + 0.30 * shafts * smoothstep(0.0, 0.07, crossed) * exp(-crossed * 3.4);
 
-  // Subtle 2.5D self-shadowing from upstream density toward the sun.
-  let sunStep = normalize(toSun + vec2f(1e-5, 0.0)) * vec2f(0.625, 1.0) * 0.016;
-  let dSun = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + sunStep, vec2f(0.0), vec2f(1.0)), 0.0).r;
-  let sunOcc = 1.0 - 0.26 * smoothstep(0.05, 0.65, dSun - dens);
-  bodyCol *= sunOcc;
+  // Relief of the surface: only the edge of the mass and the drops have a slope.
+  let texel = 1.5 / cfg.renderCfg.xy;
+  let east = surfaceAt(uv + vec2f(texel.x, 0.0));
+  let west = surfaceAt(uv - vec2f(texel.x, 0.0));
+  let south = surfaceAt(uv + vec2f(0.0, texel.y));
+  let north = surfaceAt(uv - vec2f(0.0, texel.y));
+  let wide = vec2f(east.g - west.g, south.g - north.g);
+  let fine = vec2f(east.r - west.r, south.r - north.r);
+  let slope = mix(fine * 0.9, wide * 2.6 * (1.0 - smoothstep(0.55, 0.95, s.g)), smoothstep(0.25, 0.5, s.g));
+  let surfN = normalize(vec3f(-slope, 0.5));
 
-  let envTint = mix(vec3f(0.72, 0.92, 1.0), vec3f(1.0, 0.99, 0.96), 0.42);
-  var rgb = bodyCol + fresnel * envTint * 0.72 + vec3f(1.0, 0.99, 0.96) * specSun + envTint * specSky;
+  let toSun = vec2f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y);
+  let lightDir = normalize(vec3f(toSun, 0.58));
+  let halfVec = normalize(lightDir + vec3f(0.0, 0.0, 1.0));
+  let tilt = 1.0 - surfN.z;
+  let spec = min(ggxSpec(max(dot(surfN, halfVec), 0.0), 0.16) * 0.05, 1.6) * smoothstep(0.05, 0.3, tilt);
+  let rim = smoothstep(0.02, 0.55, tilt) * (0.35 + 0.65 * max(-surfN.y, 0.0));
+  let skyCol = vec3f(0.78, 0.95, 1.0);
+  rgb += skyCol * rim * 0.42 + vec3f(1.0, 0.99, 0.96) * spec;
 
-  // Crisp aerated white spray & frothy crest foam on fast water & flying droplets.
-  let foamMem = sCenter.a;
-  let thinSpray = smoothstep(0.025, 0.22, dens) * (1.0 - smoothstep(0.22, 0.78, dens));
-  let foamMask = clamp(
-    smoothstep(0.52, 1.65, spd) * 0.78 +
-    smoothstep(0.32, 1.10, foamMem) * 0.55 +
-    thinSpray * smoothstep(0.22, 0.85, spd) * 0.90,
-    0.0,
-    1.0
-  );
-  let foamCol = vec3f(0.95, 0.98, 1.0) * (0.78 + 0.34 * ndotl);
-  rgb = mix(rgb, foamCol, foamMask * 0.88);
+  // Foam: air caught by fast water. The fine density gives it its grain.
+  let grain = clamp(0.62 + 0.55 * (s.r - s.g), 0.25, 1.15);
+  let nearTop = exp(-crossed * 9.0);
+  let foam = clamp(
+    smoothstep(0.75, 2.1, speed) * (0.25 + 0.75 * nearTop) * 0.85 +
+    smoothstep(0.35, 1.2, churn) * (0.15 + 0.85 * nearTop) * 0.65 +
+    spray * smoothstep(0.35, 1.0, speed) * 0.7,
+    0.0, 1.0
+  ) * grain;
+  rgb = mix(rgb, vec3f(0.90, 0.97, 1.0) * (0.80 + 0.25 * max(-surfN.y, 0.0)), clamp(foam, 0.0, 0.94));
 
-  // Respect saturation & exposure settings gently.
   let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
   rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
-
-  // Thin water sheets stay glassy & translucent; foam & deep pools are crisply visible.
-  let depthAlpha = mix(0.56, 0.93, smoothstep(0.14, 1.15, dens));
-  let alpha = smoothstep(0.022, 0.14, dens) * max(depthAlpha, foamMask * 0.95) * clamp(cfg.optCfg.z, 0.0, 1.0);
-  return vec4f(max(rgb, vec3f(0.0)), clamp(alpha, 0.0, 0.96));
+  return vec4f(max(rgb, vec3f(0.0)), cover * clamp(cfg.optCfg.z, 0.0, 1.0));
 }
 
 // ---------------------------------------------------------------------------
@@ -1486,7 +1494,8 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
   let dR = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
   let dU = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
   let dD = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
-  let macroN = normalize(vec3f(-(dR - dL) * 1.9, -(dD - dU) * 1.9, 0.45));
+  let relief = select(1.9, 5.0, matId == 1u);
+  let macroN = normalize(vec3f(-(dR - dL) * relief, -(dD - dU) * relief, 0.45));
 
   // Sun direction and 2-tap 2.5D self-shadowing toward (sunX, sunY).
   let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
@@ -1513,7 +1522,7 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
     // Sable: warm golden dune grains harmoniously tinted by active palette + compression depth.
     let dune = mix(vec3f(0.76, 0.56, 0.31), vec3f(0.95, 0.80, 0.52), p.huePhase);
     let compDark = 1.0 - 0.22 * clamp(strain, 0.0, 1.0);
-    col = mix(dune, palCol * 0.95, 0.32) * compDark * (0.86 + 0.28 * sparkle);
+    col = mix(dune, palCol * 1.05, 0.72) * compDark * (0.86 + 0.28 * sparkle);
   } else {
     // Neige / Mousse: crisp luminous snow with cool blue-violet compaction tint.
     let compact = clamp((1.0 - strain) * 2.2, 0.0, 0.55);
@@ -1549,7 +1558,7 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
   // Blend macro 2.5D relief normal with micro grain sphere normal per material.
   var microMix = 0.55;
   if (matId == 1u) {
-    microMix = 0.32; // Smooth glassy jelly surface
+    microMix = 0.10; // Smooth glassy jelly surface
   } else if (matId == 2u) {
     microMix = 0.72; // Distinct granular sand facets
   } else {
@@ -1741,8 +1750,8 @@ export async function makeMpm(device, format) {
 
   const linSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 
-  // Uniform data (17 * vec4f = 272 bytes = 68 floats). Allocated lazily on first activation.
-  const uData = new Float32Array(68);
+  // Uniform data (18 * vec4f = 288 bytes = 72 floats). Allocated lazily on first activation.
+  const uData = new Float32Array(72);
   let paramsBuf = null;
   let emptyStrokesBuf = null;
 
@@ -1797,7 +1806,7 @@ export async function makeMpm(device, format) {
     if (!paramsBuf) {
       paramsBuf = device.createBuffer({
         label: "mpmParams",
-        size: 272,
+        size: uData.byteLength,
         usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
       });
     }
@@ -2138,7 +2147,9 @@ export async function makeMpm(device, format) {
     const c2Cap = 0.44 * (dx / refDtSub) * (dx / refDtSub);
 
     const gravityScale = matId === 0 ? 3.2 : matId === 4 ? 1.45 : matId === 5 ? 0.65 : 2.1;
-    const gravityY = (config.mpmGravity ?? 1.0) * gravityScale;
+    const lean = (config.mpmSway ?? 0) * SWAY[matId][0] * Math.sin(time * SWAY[matId][1]) * (.8 + .2 * Math.sin(time * .23));
+    const gravityX = (config.mpmGravity ?? 1.0) * gravityScale * Math.sin(lean);
+    const gravityY = (config.mpmGravity ?? 1.0) * gravityScale * Math.cos(lean);
     const stiffness = config.mpmStiffness ?? 1.0;
     const safeStrokeCount = Math.min(256, Math.max(0, Math.floor(strokeCount ?? 0)));
 
@@ -2202,6 +2213,7 @@ export async function makeMpm(device, format) {
     } else {
       uData.set(DEFAULT_PALETTE, 36);
     }
+    uData[68] = gravityX;
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
     const particleWG = Math.ceil(count / 128);

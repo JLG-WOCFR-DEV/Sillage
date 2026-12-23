@@ -467,6 +467,14 @@ scenarios.fiabilite_j1 = async () => {
     const f1Del = await page.ev(`__sillage.config.elements.length`);
     t.check("F1 : suppression volontaire des sources survit au rechargement", f1Del === 0, `${f1Del}`);
 
+    // A setting that a preset uses must come back from a save: the pour recipe was once forgotten on reload.
+    const lost = await page.ev(`(async()=>{const {looks:all}=await import("./experiments.js"),c=__sillage.config,out=[];
+      for(const k of Object.keys(all)){looks.value=k;looks.dispatchEvent(new Event("change"));await new Promise(r=>setTimeout(r,60));
+        const keys=Object.keys(all[k]).filter(x=>x in c&&typeof c[x]!=="object"),before=keys.map(x=>c[x]);
+        __sillageProject.open(__sillageProject.data());keys.forEach((x,i)=>{if(c[x]!==before[i])out.push(k+"."+x+" "+before[i]+">"+c[x]);});}
+      return out;})()`);
+    t.check("préréglages : chaque réglage revient après une sauvegarde", !lost.length, lost.slice(0, 6).join(" · "));
+
     // F2: Custom Lab comparison with iterations=40 is portable and adopts cleanly across reload.
     await page.ev(`looks.value="panache";looks.dispatchEvent(new Event("change"))`); await wait(600);
     await page.ev(`mineParam.value="iterations";mineParam.dispatchEvent(new Event("change"));mineValue.value="40";mineStart.click()`); await wait(900);

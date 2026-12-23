@@ -512,8 +512,8 @@ fn fsWaves(v: FullscreenOut) -> @location(0) vec4f {
   let lightDir = normalize(vec3f(toSun.x, -toSun.y, 0.58));
   let viewDir = vec3f(0.0, 0.0, 1.0);
   let ndl = max(dot(nrm, lightDir), 0.0);
-  // Still water would mirror the sun as one flat grey disc: only moving water glints.
-  let spec = ggxSpec(nrm, viewDir, lightDir, 0.14) * smoothstep(0.01, 0.12, slope2 + envVal * envVal);
+  // Still water would mirror the sun as one flat grey disc: only strong waves glint, not the last ripples near the edges.
+  let spec = ggxSpec(nrm, viewDir, lightDir, 0.14) * smoothstep(0.15, 0.9, envVal);
   let fresnel = pow(1.0 - max(dot(nrm, viewDir), 0.0), 3.0);
 
   let crestTint = mix(palCol, vec3f(0.95, 0.99, 1.0), 0.55);

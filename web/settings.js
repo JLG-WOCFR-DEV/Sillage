@@ -94,7 +94,8 @@ const ranges={
   ],
   mpmRanges:[
     ["mpmGravity","Gravité",-2,2,.05,1," g"],
-    ["mpmStiffness","Rigidité",.3,2.5,.05,1,"×"]
+    ["mpmStiffness","Rigidité",.3,2.5,.05,1,"×"],
+    ["mpmSway","Balancement",0,1,.05,0,"×"]
   ],
   physarumRanges:[
     ["physarumSensorAngle","Angle capteurs",10,75,1,32,"deg"],
@@ -207,7 +208,7 @@ export function setupSettings(config,onChange,onPresetScene){
     lightningEnabled:false,
     volume25d:false,volumeParallax:true,
     autoVj:false,vjAutoScene:true,vjAutoPalette:true,vjAutoSymmetry:true,vjAutoBursts:true,
-    schlierenSource:0,licTint:0,licAnimate:true,causticsSource:0,ferroPreset:0,smokeVolumetric:true
+    seedAngle:0,schlierenSource:0,licTint:0,licAnimate:true,causticsSource:0,ferroPreset:0,smokeVolumetric:true
   };
   const specs=Object.values(ranges).flat();
   for(const spec of specs) defaults[spec[0]]=spec[5];
@@ -259,6 +260,8 @@ export function setupSettings(config,onChange,onPresetScene){
     for(const [key,allowed] of Object.entries(stringSelects))if(allowed.includes(saved[key]))config[key]=saved[key];
     if(tools.includes(saved.tool)) config.tool=saved.tool;
     if(/^#[0-9a-f]{6}$/i.test(saved.inkColor))config.inkColor=saved.inkColor;
+    if(Number.isFinite(saved.seedAngle))config.seedAngle=saved.seedAngle%360;
+    if(Number.isInteger(saved.pourVariant) && saved.pourVariant>=0 && saved.pourVariant<12)config.pourVariant=saved.pourVariant;
     for(const key of ["obstacleX","obstacleY"])if(Number.isFinite(saved[key]))config[key]=Math.max(0,Math.min(1,saved[key]));
     if(typeof saved.obstacleText==="string" && saved.obstacleText.trim()) config.obstacleText=saved.obstacleText.slice(0,18);
     if(typeof saved.swarmText==="string" && saved.swarmText.trim()) config.swarmText=saved.swarmText.slice(0,20);
