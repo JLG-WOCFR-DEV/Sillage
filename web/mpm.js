@@ -1,7 +1,7 @@
 // 2D Free-Surface MLS-MPM Physics Engine (Hu et al. 2018) in pure WGSL WebGPU.
 // Supports 6 unified constitutive & multiphase models:
 //   0 = Eau libre (Tait EOS + shear viscosity + 2.5D free-surface liquid shading & foam)
-//   1 = Gelée élastique (Corotated / Neo-Hookean elasticity via exact 2x2 analytic SVD)
+//   1 = Gelée élastique (Corotated / Neo-Hookean elasticity via exact 2x2 analytic SVD; each body has its own grid and map)
 //   2 = Sable granulaire (Drucker-Prager plasticity, Klar et al. 2016; friction and wetness are settings)
 //   3 = Neige / Mousse (Stomakhin et al. 2013 singular-value clamping + exp hardening)
 //   4 = Barrage bicolore (Two-phase Dam Break, up to 500k)
@@ -29,8 +29,17 @@ const BIFLUID_FILL = [.41, .82]; // share of the tank filled at the start
 const seededFill = (matId, dx, visibleTop) =>
   (matId === 4 ? .86 - 2.3 * dx : 1.6 - 4.6 * dx) * ((1 - visibleTop) * (matId === 4 ? .76 : .82) - 2.3 * dx) / 1.6;
 
-// Area that seedParticles gives to the water and to the sand.
-const seededArea = (matId, visibleTop, castle) =>
+// The jelly: ball, block, ring, small ball and bar. Each one moves on its own grid, or they would stick together.
+const JELLY_AREAS = [Math.PI * .17 ** 2, .30 * .30, Math.PI * (.0361 - .0081), Math.PI * .115 ** 2, .44 * .12];
+const JELLY_BODIES = JELLY_AREAS.length, JELLY_AREA = JELLY_AREAS.reduce((a, b) => a + b);
+// Share of the particles up to and including each body.
+const jellyShares = JELLY_AREAS.map((_, i) => JELLY_AREAS.slice(0, i + 1).reduce((a, b) => a + b) / JELLY_AREA);
+const JELLY_STIFFNESS = 2.3; // softer, the ring falls flat and its hole closes for good
+const JELLY_HARDENING = "4.0";
+const JELLY_GRIP = .3; // friction between two bodies
+
+// Area that seedParticles gives to the water, the jelly and the sand.
+const seededArea = (matId, visibleTop, castle) => matId === 1 ? JELLY_AREA * (visibleTop > .01 ? .92 - visibleTop : 1) ** 2 :
   (matId === 0 ? .58 * .64 + Math.PI * .14 * .14 * 1.15 * .85 : castle ? CASTLE_AREA : .92 * .5) * (visibleTop > .01 ? 1 - visibleTop - (castle ? 0 : .08) : 1);
 const KEEP_VOLUME_RATE = 5; // per second
 
@@ -97,7 +106,7 @@ function glassArea([wide, neck, height], [top, bottom]) {
 
 // Square of the speed of sound for a stiffness of 1, with the safety margin of each material. A stiffer matter takes
 // more substeps.
-const STIFFNESS_SPEED = [.72 * 4.2, 1.15 / .68, 1.45 / .72, SNOW_STIFFNESS / .72, .467 * 7, .467 * 7];
+const STIFFNESS_SPEED = [.72 * 4.2, 2 * JELLY_STIFFNESS / .68, 1.45 / .72, SNOW_STIFFNESS / .72, .467 * 7, .467 * 7];
 const BORDER_ROUNDS = 3; // smoothing of the border between the two liquids
 
 const QUALITY_TIERS = {
@@ -171,7 +180,7 @@ struct MpmParams {
   wallCfg: vec4f,
   // where the ball goes (0..1.6, 0..1), and whether it does; dust
   aimCfg: vec4f,
-  // shadows between the grains: strength (0 = none); grip of the rock on the snow
+  // shadows between the grains: strength (0 = none); grip of the rock on the snow; number of grids and maps, one per body
   shadeCfg: vec4f,
 }
 
@@ -261,7 +270,17 @@ fn sampleSolidUv(uv: vec2f) -> vec4f {
 fn liquidBulk() -> f32 { return max(min(0.467 * clamp(cfg.physCfg.z, 0.25, 3.0), cfg.optCfg.w / 7.0), 0.1); }
 
 fn isWall() -> bool { return cfg.fillCfg.x > 1.5 && cfg.fillCfg.x < 2.5; }
+fn isJelly() -> bool { return cfg.shadeCfg.z > 1.5; }
 fn isSnow() -> bool { return cfg.fillCfg.x > 2.5; }
+// Body of a particle of jelly. The grids and the maps of the bodies are stacked, one under the other.
+fn bodyOf(i: u32) -> i32 {
+  if (cfg.shadeCfg.z < 1.5) { return 0; }
+  let ends = array<f32, ${JELLY_BODIES}>(${jellyShares.map(share => share.toFixed(6)).join(", ")});
+  let part = f32(i) / cfg.simCfg.z;
+  var body = 0;
+  while (body < ${JELLY_BODIES - 1} && part >= ends[body]) { body++; }
+  return body;
+}
 fn isBall(i: u32) -> bool { return isWall() && f32(i) < cfg.wallCfg.x * cfg.simCfg.z; }
 
 // Where a grain of the ball lies from its middle.
@@ -545,20 +564,20 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
     }
   } else if (matId == 1u) {
     // Gelée élastique: ball, block, ring, small ball and bar, with particles in proportion to their area.
-    let part = f32(i) / f32(total);
+    let body = bodyOf(i);
     let ang = u1 * 6.2831853;
     let disc = vec2f(cos(ang), sin(ang));
     vel = vec2f(0.0, 0.05);
-    if (part < 0.25) {
+    if (body == 0) {
       pos = vec2f(0.32, 0.34) + disc * sqrt(u2) * 0.17;
       hue = 0.10 + u2 * 0.10;
-    } else if (part < 0.49) {
+    } else if (body == 1) {
       pos = vec2f(0.68 + u1 * 0.30, 0.14 + u2 * 0.30);
       hue = 0.30 + u2 * 0.10;
-    } else if (part < 0.75) {
+    } else if (body == 2) {
       pos = vec2f(1.26, 0.36) + disc * sqrt(mix(0.0081, 0.0361, u2));
       hue = 0.52 + u2 * 0.12;
-    } else if (part < 0.86) {
+    } else if (body == 3) {
       pos = vec2f(1.00, 0.66) + disc * sqrt(u2) * 0.115;
       hue = 0.72 + u2 * 0.08;
     } else {
@@ -665,7 +684,8 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
 
   // Keep initial spawn cleanly inside the visible vertical band on ultrawide monitors.
   if (matId < 3u && visTop > 0.01 && !isWall()) {
-    if (cfg.fillCfg.x > 0.5) { pos.y = 1.0 - (1.0 - pos.y) * (1.0 - visTop); } // the castle stays on the floor
+    if (matId == 1u) { pos = vec2f(0.8, visTop + 0.05) + (pos - vec2f(0.8, 0.0)) * (0.92 - visTop); } // the discs stay round
+    else if (cfg.fillCfg.x > 0.5) { pos.y = 1.0 - (1.0 - pos.y) * (1.0 - visTop); } // the castle stays on the floor
     else { pos.y = visTop + 0.05 + pos.y * (1.0 - visTop - 0.08); }
   }
   if (isHourglass()) {
@@ -724,8 +744,9 @@ fn dropParticles(@builtin(global_invocation_id) id: vec3u) {
   let center = cfg.dropBox.xy;
   var pos = center;
   if (matId == 1u) {
-    // Cohesive square block for Jelly.
-    pos = center + (vec2f(u1, u2) - 0.5) * vec2f(0.24, 0.22);
+    // Jelly: a whole body goes away and comes back as a block of the same area.
+    let even = vec2f(f32(localIdx * 3242174889u), f32(localIdx * 2447445414u)) / 4294967296.0;
+    pos = center + (even - 0.5) * sqrt(f32(batchCount) * dx * dx / cfg.layerCfg.z);
   } else {
     // Rounded droplet / wave block for Water, Sand, Snow.
     let ang = u1 * 6.2831853;
@@ -738,7 +759,7 @@ fn dropParticles(@builtin(global_invocation_id) id: vec3u) {
 
   let gSign = select(-1.0, 1.0, cfg.physCfg.y >= 0.0);
   let spreadX = (u1 - 0.5) * select(0.18, 0.36, matId == 0u);
-  let dropVel = vec2f(spreadX, 0.32 * gSign);
+  let dropVel = vec2f(select(spreadX, 0.0, matId == 1u), 0.32 * gSign);
 
   let isAltDrop = (u32(cfg.dropBox.z) & 1u) == 1u;
   var p: MpmParticle;
@@ -751,6 +772,7 @@ fn dropParticles(@builtin(global_invocation_id) id: vec3u) {
   p.jp = select(1.0, select(0.0, 0.35, matId == 0u), matId == 0u || matId >= 4u);
   p.dust = 0.0;
   p.huePhase = select(fract(u3 * 0.7 + cfg.boundsCfg.w), select(0.15, 0.85, isAltDrop), matId >= 4u);
+  if (matId == 1u) { p.huePhase = fract(cfg.dropBox.z * 0.381966) * 0.9 + 0.08 * f32(localIdx) / f32(batchCount); }
   p.mass = select(1.0, select(1.0, 1.48, isAltDrop), matId == 5u);
   particlesRW[idx] = p;
 }
@@ -759,7 +781,7 @@ fn dropParticles(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(256)
 fn clearMpmGrid(@builtin(global_invocation_id) id: vec3u) {
   let idx = id.x;
-  let totalInts = u32(cfg.gridCfg.x) * u32(cfg.gridCfg.y) * 3u;
+  let totalInts = u32(cfg.gridCfg.x) * u32(cfg.gridCfg.y * cfg.shadeCfg.z) * 3u;
   if (idx >= totalInts) {
     return;
   }
@@ -782,7 +804,8 @@ fn particlePos(raw: vec2f) -> vec2f {
 }
 
 // 4 unified constitutive models + affine MLS-MPM transfer matrix.
-fn particleTransfer(p: MpmParticle) -> Transfer {
+fn particleTransfer(i: u32) -> Transfer {
+  let p = particlesRO[i];
   let dtSub = cfg.simCfg.x;
   let dx = cfg.gridCfg.z;
   let invDx = cfg.gridCfg.w;
@@ -830,9 +853,11 @@ fn particleTransfer(p: MpmParticle) -> Transfer {
     let r0 = sv.u0 * sv.v0.x + sv.u1 * sv.v1.x;
     let r1 = sv.u0 * sv.v0.y + sv.u1 * sv.v1.y;
 
-    let youngE = min(1.15 * stiffness, 0.68 * c2Cap);
+    let youngE = min(${JELLY_STIFFNESS} * stiffness, 0.34 * c2Cap);
     let nu = 0.32;
-    let mu = youngE / (2.0 * (1.0 + nu));
+    // The more it is stretched, the more it resists: threads do not get thinner until they break.
+    let far = sClamped - vec2f(1.0);
+    let mu = youngE / (2.0 * (1.0 + nu)) * min(1.0 + ${JELLY_HARDENING} * dot(far, far), 3.0);
     let lam = (youngE * nu) / ((1.0 + nu) * (1.0 - 2.0 * nu));
 
     // Exact cofactor J * invTranspose(F) avoids any 1/J division singularity.
@@ -878,7 +903,7 @@ fn particleTransfer(p: MpmParticle) -> Transfer {
 
   let xGrid = pos * invDx;
   let baseNode = vec2i(floor(xGrid - 0.5));
-  return Transfer(baseNode, xGrid - vec2f(baseNode), mass * vel, aff0, aff1, mass);
+  return Transfer(baseNode + vec2i(0, bodyOf(i) * i32(cfg.gridCfg.y)), xGrid - vec2f(baseNode), mass * vel, aff0, aff1, mass);
 }
 
 // Quadratic B-spline weights on the 3 nodes of one axis.
@@ -907,7 +932,7 @@ fn addToGrid(node: vec2i, share: vec3i) {
 }
 
 fn insideGrid(node: vec2i) -> bool {
-  return all(node >= vec2i(0)) && all(node < vec2i(cfg.gridCfg.xy));
+  return all(node >= vec2i(0)) && all(node < vec2i(cfg.gridCfg.xy * vec2f(1.0, cfg.shadeCfg.z)));
 }
 
 // Particle-to-Grid (P2G), direct: every particle adds to the shared grid.
@@ -917,7 +942,7 @@ fn p2g(@builtin(global_invocation_id) id: vec3u) {
   if (idx >= u32(cfg.simCfg.z)) {
     return;
   }
-  let t = particleTransfer(particlesRO[idx]);
+  let t = particleTransfer(idx);
   let wx = splineWeights(t.fx.x);
   let wy = splineWeights(t.fx.y);
   for (var oy = 0; oy < 3; oy++) {
@@ -939,14 +964,15 @@ fn p2g(@builtin(global_invocation_id) id: vec3u) {
 // bit whatever the order: a poor sort costs time, never accuracy.
 // ---------------------------------------------------------------------------
 const TILE: i32 = 4;
-const TILE_ROWS: u32 = 128u; // tiles per row and rows of tiles stay below this (512-cell grids)
+const TILE_ROWS: u32 = 256u; // tiles per row and rows of tiles stay below this
 
 fn tileDims() -> vec2u {
-  return (vec2u(cfg.gridCfg.xy) + vec2u(3u)) / 4u;
+  return (vec2u(cfg.gridCfg.xy * vec2f(1.0, cfg.shadeCfg.z)) + vec2u(3u)) / 4u;
 }
 
-fn tileOf(raw: vec2f) -> vec2u {
-  return vec2u(max(vec2i(particlePos(raw) * cfg.gridCfg.w) / TILE, vec2i(0)));
+fn tileOf(i: u32) -> vec2u {
+  let node = vec2i(particlePos(particlesRO[i].pos) * cfg.gridCfg.w) + vec2i(0, bodyOf(i) * i32(cfg.gridCfg.y));
+  return vec2u(max(node / TILE, vec2i(0)));
 }
 
 // tileAtomic: one counter per tile (row-major), then one total per row of tiles.
@@ -962,18 +988,18 @@ fn clearTiles(@builtin(global_invocation_id) id: vec3u) {
 fn countTiles(@builtin(global_invocation_id) id: vec3u) {
   if (id.x < u32(cfg.simCfg.z)) {
     let dims = tileDims();
-    let tile = tileOf(particlesRO[id.x].pos);
+    let tile = tileOf(id.x);
     atomicAdd(&tileAtomic[tile.y * dims.x + tile.x], 1u);
   }
 }
 
-var<workgroup> scan: array<u32, 128>;
+var<workgroup> scan: array<u32, TILE_ROWS>;
 
 // Exclusive prefix sum of scan[]; returns what stands before this lane.
 fn prefixSum(lane: u32, own: u32) -> u32 {
   scan[lane] = own;
   workgroupBarrier();
-  for (var step = 1u; step < 128u; step *= 2u) {
+  for (var step = 1u; step < TILE_ROWS; step *= 2u) {
     var before = 0u;
     if (lane >= step) {
       before = scan[lane - step];
@@ -986,7 +1012,7 @@ fn prefixSum(lane: u32, own: u32) -> u32 {
 }
 
 // One workgroup per row: counts become offsets within the row, the total goes to the end.
-@compute @workgroup_size(128)
+@compute @workgroup_size(TILE_ROWS)
 fn scanTileRow(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) row: vec3u) {
   let dims = tileDims();
   let cell = row.x * dims.x + lane;
@@ -998,13 +1024,13 @@ fn scanTileRow(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id
   if (lane < dims.x) {
     atomicStore(&tileAtomic[cell], before);
   }
-  if (lane == 127u) {
+  if (lane == TILE_ROWS - 1u) {
     atomicStore(&tileAtomic[dims.x * dims.y + row.x], before + own);
   }
 }
 
 // One workgroup: row totals become row offsets.
-@compute @workgroup_size(128)
+@compute @workgroup_size(TILE_ROWS)
 fn scanTileRows(@builtin(local_invocation_index) lane: u32) {
   let dims = tileDims();
   let slot = dims.x * dims.y + lane;
@@ -1016,7 +1042,7 @@ fn scanTileRows(@builtin(local_invocation_index) lane: u32) {
 fn orderByTile(@builtin(global_invocation_id) id: vec3u) {
   if (id.x < u32(cfg.simCfg.z)) {
     let dims = tileDims();
-    let tile = tileOf(particlesRO[id.x].pos);
+    let tile = tileOf(id.x);
     let rowStart = atomicLoad(&tileAtomic[dims.x * dims.y + tile.y]);
     orderRW[rowStart + atomicAdd(&tileAtomic[tile.y * dims.x + tile.x], 1u)] = id.x;
   }
@@ -1034,7 +1060,7 @@ fn p2gTiled(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_
   let live = id.x < u32(cfg.simCfg.z);
   var t: Transfer;
   if (live) {
-    t = particleTransfer(particlesRO[orderRO[id.x]]);
+    t = particleTransfer(orderRO[id.x]);
     // Offset by 65536 because workgroup memory starts at zero and this keeps a minimum.
     atomicMin(&localMinX, t.baseNode.x - 65536);
     atomicMin(&localMinY, t.baseNode.y - 65536);
@@ -1074,12 +1100,46 @@ fn p2gTiled(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_
   }
 }
 
+// Mass and momentum of all the bodies of jelly on one node.
+fn allBodies(node: vec2i) -> vec3f {
+  let size = vec2i(cfg.gridCfg.xy);
+  let at = clamp(node, vec2i(0), size - 1);
+  var sum = vec3f(0.0);
+  for (var body = 0; body < ${JELLY_BODIES}; body++) {
+    let cell = u32(((at.y + body * size.y) * size.x + at.x) * 3);
+    sum += vec3f(f32(atomicLoad(&gridAtomic[cell])), f32(atomicLoad(&gridAtomic[cell + 1u])), f32(atomicLoad(&gridAtomic[cell + 2u]))) * INV_FP_SCALE;
+  }
+  return sum;
+}
+
+// Two bodies of jelly on the same node: they cannot go through each other, but they slide and come apart (Bardenhagen 2000).
+fn touchBodies(vel: vec2f, mass: f32, node: vec2i, body: i32) -> vec2f {
+  let all = allBodies(node);
+  // While the node is not full, there is still a gap between them.
+  if (all.x - mass < 0.01 * all.x || all.x < 0.85 * cfg.layerCfg.z) { return vel; }
+  let size = vec2i(cfg.gridCfg.xy);
+  var toOther = vec2f(0.0);
+  for (var k = 0; k < 4; k++) {
+    let step = array<vec2i, 4>(vec2i(1, 0), vec2i(-1, 0), vec2i(0, 1), vec2i(0, -1))[k];
+    let at = clamp(node + step, vec2i(0), size - 1);
+    let own = f32(atomicLoad(&gridAtomic[u32(((at.y + body * size.y) * size.x + at.x) * 3)])) * INV_FP_SCALE;
+    toOther += vec2f(step) * (allBodies(at).x - 2.0 * own);
+  }
+  if (length(toOther) < 1e-4) { return vel; }
+  let n = normalize(toOther);
+  let mean = all.yz / all.x;
+  let toward = dot(vel - mean, n);
+  if (toward <= 0.0) { return vel; }
+  let slide = vel - mean - toward * n;
+  return mean + slide * max(1.0 - ${JELLY_GRIP} * toward / max(length(slide), 1e-6), 0.0);
+}
+
 // Grid update: unpack fixed-point momentum, apply gravity, strokes, wind, exact SDF solid collisions & bounds.
 @compute @workgroup_size(8, 8)
 fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
   let gridW = u32(cfg.gridCfg.x);
   let gridH = u32(cfg.gridCfg.y);
-  if (id.x >= gridW || id.y >= gridH) {
+  if (id.x >= gridW || id.y >= gridH * u32(cfg.shadeCfg.z)) {
     return;
   }
 
@@ -1100,7 +1160,9 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
   let dtSub = cfg.simCfg.x;
   let dx = cfg.gridCfg.z;
   let matId = u32(cfg.physCfg.x + 0.5);
-  let uv = vec2f(f32(id.x), f32(id.y)) / vec2f(f32(gridW), f32(gridH));
+  let uv = vec2f(f32(id.x), f32(id.y % gridH)) / vec2f(f32(gridW), f32(gridH));
+
+  if (cfg.shadeCfg.z > 1.5) { vel = touchBodies(vel, mass, vec2i(id.xy) % vec2i(cfg.gridCfg.xy), i32(id.y / gridH)); }
 
   // Gravity (positive Y points downward in Sillage UV space).
   vel += vec2f(cfg.tiltCfg.x, cfg.physCfg.y) * dtSub;
@@ -1220,7 +1282,7 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
 
   // Domain boundary conditions (2-cell margin) with material-appropriate friction.
   let ix = i32(id.x);
-  let iy = i32(id.y);
+  let iy = i32(id.y % gridH);
   let iW = i32(gridW);
   let iH = i32(gridH);
 
@@ -1302,10 +1364,11 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
   var newC0 = vec2f(0.0);
   var newC1 = vec2f(0.0);
   let cFactor = 4.0 * invDx * invDx;
+  let body = bodyOf(idx);
 
   for (var oy = 0; oy < 3; oy++) {
     let ny = clamp(baseNode.y + oy, 0, gridH - 1);
-    let rowOffset = ny * gridW;
+    let rowOffset = (ny + body * gridH) * gridW;
     for (var ox = 0; ox < 3; ox++) {
       let nx = clamp(baseNode.x + ox, 0, gridW - 1);
       let weight = wx[ox] * wy[oy];
@@ -1494,7 +1557,7 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(256)
 fn clearSplat(@builtin(global_invocation_id) id: vec3u) {
   let idx = id.x;
-  let totalInts = u32(cfg.renderCfg.x) * u32(cfg.renderCfg.y) * 4u;
+  let totalInts = u32(cfg.renderCfg.x) * u32(cfg.renderCfg.y * cfg.shadeCfg.z) * 4u;
   if (idx >= totalInts) {
     return;
   }
@@ -1502,7 +1565,7 @@ fn clearSplat(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // Splat particles onto the density/velocity/foam map with 3x3 B-spline weights.
-// The two-phase models put (silver share, speed, swirl) in the place of (velocity, foam).
+// The two-phase models put (silver share, speed, swirl) in the place of (velocity, foam), the jelly (colour, stretch, -).
 @compute @workgroup_size(128)
 fn splatMpm(@builtin(global_invocation_id) id: vec3u) {
   let idx = id.x;
@@ -1521,6 +1584,8 @@ fn splatMpm(@builtin(global_invocation_id) id: vec3u) {
   var vel = clamp(finiteVec2(p.vel, vec2f(0.0)), vec2f(-4.5), vec2f(4.5));
   let auxVal = clamp(finiteF32(p.jp, 0.0), select(0.0, -0.2, isBi), 2.0);
   if (isBi) { vel = vec2f(select(0.0, 1.0, p.huePhase > 0.5), length(vel)); }
+  // Difference between the longest and the shortest direction of the stretch.
+  if (isJelly()) { vel = vec2f(p.huePhase, sqrt(max(dot(p.f0, p.f0) + dot(p.f1, p.f1) - 2.0 * (p.f0.x * p.f1.y - p.f0.y * p.f1.x), 0.0))); }
 
   let xSplat = pos * invSplatDx - 0.5; // node i is drawn at the middle of texel i
   let baseNode = vec2i(floor(xSplat - 0.5));
@@ -1542,7 +1607,7 @@ fn splatMpm(@builtin(global_invocation_id) id: vec3u) {
     if (ny < 0 || ny >= sh) {
       continue;
     }
-    let rowBase = ny * sw;
+    let rowBase = (ny + bodyOf(idx) * sh) * sw;
     for (var ox = 0; ox < 3; ox++) {
       let nx = baseNode.x + ox;
       if (nx < 0 || nx >= sw) {
@@ -1565,7 +1630,7 @@ fn splatMpm(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(8, 8)
 fn resolveSplat(@builtin(global_invocation_id) id: vec3u) {
   let sw = u32(cfg.renderCfg.x);
-  let sh = u32(cfg.renderCfg.y);
+  let sh = u32(cfg.renderCfg.y * cfg.shadeCfg.z);
   if (id.x >= sw || id.y >= sh) {
     return;
   }
@@ -1587,6 +1652,12 @@ fn resolveSplat(@builtin(global_invocation_id) id: vec3u) {
     textureStore(surfaceDstTex, id.xy, sums / cfg.tiltCfg.z);
     return;
   }
+  if (isJelly()) {
+    // Full even where it is stretched; the sums follow the cover.
+    let full = min(rawMass / (0.6 * cfg.layerCfg.z * pow(cfg.gridCfg.y / cfg.renderCfg.y, 2.0)), 1.0);
+    textureStore(surfaceDstTex, id.xy, vec4f(full, vec2f(f32(vxFp), f32(vyFp)) / f32(mFp) * full, full));
+    return;
+  }
   var baseDens = max(0.85, cfg.simCfg.z / 16000.0);
   if (isHourglass()) { baseDens = 1.15 * cfg.layerCfg.z * pow(cfg.gridCfg.y / cfg.renderCfg.y, 2.0); }
   let normDens = clamp(rawMass / baseDens, 0.0, 4.0);
@@ -1598,8 +1669,29 @@ fn resolveSplat(@builtin(global_invocation_id) id: vec3u) {
   textureStore(surfaceDstTex, id.xy, vec4f(normDens, avgVx, avgVy, avgAux));
 }
 
-// Smoothing of the splat map. Water keeps two scales (see fragWater), jelly a wide one (rounded, glassy
+// Smoothing of the splat map. Water keeps two scales (see fragWater), jelly a wide one (rounded
 // edges), sand, snow and the two-phase models a short one.
+fn ownMap(p: vec2i) -> vec2i { return vec2i(0, p.y / i32(cfg.renderCfg.y) * i32(cfg.renderCfg.y)); } // where the map of this body starts
+
+// Jelly: the alpha channel becomes a much wider average, the thickness of the body.
+fn widen(p: vec2i, step: vec2i) {
+  if (any(vec2u(p) >= textureDimensions(surfaceSrcTex))) { return; }
+  let least = ownMap(p);
+  let most = least + vec2i(cfg.renderCfg.xy) - 1;
+  var sum = 0.0;
+  var total = 0.0;
+  for (var k = -7; k <= 7; k++) {
+    let w = exp(-f32(k * k) / 13.0);
+    sum += textureLoad(surfaceSrcTex, clamp(p + step * k, least, most), 0).a * w;
+    total += w;
+  }
+  textureStore(surfaceDstTex, p, vec4f(textureLoad(surfaceSrcTex, p, 0).rgb, sum / total));
+}
+@compute @workgroup_size(8, 8)
+fn widenH(@builtin(global_invocation_id) id: vec3u) { widen(vec2i(id.xy), vec2i(3, 0)); }
+@compute @workgroup_size(8, 8)
+fn widenV(@builtin(global_invocation_id) id: vec3u) { widen(vec2i(id.xy), vec2i(0, 3)); }
+
 fn smoothSplat(p: vec2i, step: vec2i, first: bool) -> vec4f {
   let last = vec2i(textureDimensions(surfaceSrcTex)) - 1;
   let matId = u32(cfg.physCfg.x + 0.5);
@@ -1610,8 +1702,10 @@ fn smoothSplat(p: vec2i, step: vec2i, first: bool) -> vec4f {
   let reach = select(2, 7, matId <= 1u);
   // Particles stop two grid cells before the walls: liquids are carried on up to the edge of the picture.
   let margin = select(0, i32(ceil(2.05 * cfg.gridCfg.z * f32(last.y + 1))) + 1, matId == 0u || matId >= 4u);
+  let least = max(vec2i(margin), ownMap(p));
+  let most = min(last - margin, ownMap(p) + vec2i(cfg.renderCfg.xy) - 1);
   for (var k = -reach; k <= reach; k++) {
-    var s = textureLoad(surfaceSrcTex, clamp(p + step * k, vec2i(margin), last - margin), 0);
+    var s = textureLoad(surfaceSrcTex, clamp(p + step * k, least, most), 0);
     if (matId == 0u) {
       // Only the mass is carried on up to the walls: drops would leave streaks.
       if (abs(k) <= 1) { fine += textureLoad(surfaceSrcTex, clamp(p + step * k, vec2i(0), last), 0).r * select(0.16, 0.68, k == 0); }
@@ -1620,7 +1714,6 @@ fn smoothSplat(p: vec2i, step: vec2i, first: bool) -> vec4f {
         s = vec4f(s.r, m, length(s.gb) * m, s.a * m);
       }
     }
-    if (matId == 1u && first) { s.r = min(s.r, 0.7); } // flat inside, round at the edge
     var w = exp(-f32(k * k) / 13.0);
     if (matId > 1u) { w = short5[abs(k)]; }
     wide += s * w;
@@ -1938,9 +2031,10 @@ fn ggxSpec(ndoth: f32, rough: f32) -> f32 {
 }
 
 // Smooth reading of the surface map (cubic B-spline in 4 bilinear readings): no visible cell on a large screen.
-fn surfaceAt(uv: vec2f) -> vec4f {
-  let size = cfg.renderCfg.xy;
-  let p = clamp(uv, vec2f(0.0), vec2f(1.0)) * size - 0.5;
+fn surfaceAt(uv: vec2f) -> vec4f { return bodyAt(uv, 0); }
+fn bodyAt(uv: vec2f, body: i32) -> vec4f {
+  let size = cfg.renderCfg.xy * vec2f(1.0, cfg.shadeCfg.z);
+  let p = clamp(uv, vec2f(0.0), vec2f(1.0)) * cfg.renderCfg.xy - 0.5 + vec2f(0.0, f32(body) * cfg.renderCfg.y);
   let base = floor(p);
   let f = p - base;
   let g = 1.0 - f;
@@ -2061,7 +2155,133 @@ fn fragWater(v: WaterVert) -> @location(0) vec4f {
 }
 
 // ---------------------------------------------------------------------------
-// Instanced 2.5D Shaded Grain Renderer (Materials 1=Gelée, 2=Sable, 3=Neige)
+// Jelly (material 1): clear bodies that the light goes through. One map per body: r = cover (edge at 0.5),
+// g = colour and b = stretch (both weighted by r), a = thickness.
+// ---------------------------------------------------------------------------
+
+// Height of the surface above the middle of the body.
+fn jellyHeight(s: vec4f) -> f32 {
+  let t = clamp((s.r - 0.45) / 0.5, 0.0, 1.0);
+  return 0.022 * sqrt(1.0 - (1.0 - t) * (1.0 - t)) + 0.10 * smoothstep(0.35, 1.05, s.a);
+}
+
+// What a thickness of 1 takes from the light. The strongest part of the colour goes through nearly freely, so a dark
+// colour gives a deep jelly and never a black one.
+fn jellyInk(s: vec4f) -> vec3f {
+  let hue = samplePalette(s.g / max(s.r, 0.02) + cfg.boundsCfg.w);
+  let clear = (hue + 0.004) / (max(hue.r, max(hue.g, hue.b)) + 0.004);
+  let ink = -log(clamp(clear, vec3f(0.03), vec3f(0.97)));
+  // A pale colour is made stronger, and the jelly is paler where it is stretched.
+  return ink * clamp(1.6 / max(ink.r, max(ink.g, ink.b)), 1.0, 2.5) / (1.0 + 0.8 * s.b / max(s.r, 0.02));
+}
+
+fn bodyFast(uv: vec2f, body: i32) -> vec4f {
+  let at = vec2f(uv.x, (clamp(uv.y, 0.003, 0.997) + f32(body)) / cfg.shadeCfg.z);
+  return textureSampleLevel(surfaceSrcTex, linSampler, at, 0.0);
+}
+
+@fragment
+fn fragJelly(v: WaterVert) -> @location(0) vec4f {
+  let scale = pictureScale();
+  let shift = vec2f(0.0, (1.0 - scale.y) * 0.5);
+  let uv = (v.screenUv - 0.5) * scale + 0.5 + shift;
+  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) || (cfg.boundsCfg.y > 0.5 && sampleSolidUv(uv).g <= 0.0)) {
+    return vec4f(0.0);
+  }
+  let inside = intoTank(uv);
+  if (cfg.turnCfg.z > 1.0) {
+    let glass = tankGlass(inside);
+    if (glass.x < 0.0) { return vec4f(GLASS, glass.y); }
+  }
+  // Particles stop short of the walls: the thin band in front of them is stretched up to the glass.
+  let gap = 2.05 * cfg.gridCfg.z * INV_ASPECT_VEC + 1.5 / cfg.renderCfg.xy;
+  let place = inside + max(gap - inside / 3.0, vec2f(0.0)) - max(gap - (1.0 - inside) / 3.0, vec2f(0.0));
+
+  var maps: array<vec4f, ${JELLY_BODIES}>;
+  for (var b = 0; b < ${JELLY_BODIES}; b++) {
+    if (bodyFast(place, b).r > 0.2) { maps[b] = bodyAt(place, b); }
+  }
+  let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
+  let toSun = vec2f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y);
+  let lightDir = normalize(vec3f(toSun, 0.55));
+  let toward = toTank(toSun / max(length(toSun), 1e-4)) * INV_ASPECT_VEC;
+  let texel = 1.0 / cfg.renderCfg.xy;
+  var sum = vec4f(0.0);
+  for (var b = 0; b < ${JELLY_BODIES}; b++) {
+    let s = maps[b];
+    if (s.r < 0.3) { continue; }
+    let east = bodyAt(place + vec2f(texel.x, 0.0), b);
+    let west = bodyAt(place - vec2f(texel.x, 0.0), b);
+    let south = bodyAt(place + vec2f(0.0, texel.y), b);
+    let north = bodyAt(place - vec2f(0.0, texel.y), b);
+    // As sharp as the screen allows. Where two bodies overlap, the fuller one is in front.
+    var edge = s.r - 0.5;
+    for (var o = 0; o < ${JELLY_BODIES}; o++) { if (o != b) { edge = min(edge, 0.5 * (s.r - maps[o].r)); } }
+    let steep = length(vec2f(east.r - west.r, south.r - north.r)) * 0.5;
+    let soft = clamp(steep * 0.8 * cfg.renderCfg.y * cfg.turnCfg.z * scale.y / cfg.viewCfg.y, 0.004, 0.2);
+    let cover = smoothstep(-soft, soft, edge);
+    if (cover < 0.004) { continue; }
+
+    let height = jellyHeight(s);
+    let slope = vec2f(jellyHeight(east) - jellyHeight(west), jellyHeight(south) - jellyHeight(north)) * 0.5 * cfg.renderCfg.y;
+    let n = normalize(vec3f(-toPicture(slope), 1.0));
+    let ink = jellyInk(s);
+
+    // Light from the sun: each body on its way keeps a part of it.
+    var kept = vec3f(0.0);
+    for (var k = 0; k < 12; k++) {
+      let q = place + toward * (0.010 + 0.028 * f32(k));
+      if (any(q < vec2f(0.0)) || any(q > vec2f(1.0))) { break; }
+      for (var o = 0; o < ${JELLY_BODIES}; o++) {
+        let m = bodyFast(q, o);
+        if (m.a > 0.1) { kept += select(jellyInk(m) * 0.4, ink, o == b) * smoothstep(0.1, 0.9, m.a) * 0.028; }
+      }
+    }
+    let sun = exp(-kept * 3.2);
+
+    // The light bends when it goes in, and gathers on the side away from the sun.
+    let away = clamp(-dot(n.xy, lightDir.xy) * 1.5, 0.0, 1.0);
+    let lit = max(dot(n, lightDir), 0.0);
+    // In the shade, a jelly gets deeper in colour before it gets dark.
+    let shade = 1.0 - lit * dot(sun, vec3f(0.333));
+    let through = exp(-ink * (0.08 + 3.4 * height + 0.45 * shade));
+    var rgb = through * (0.34 + 0.80 * lit) * mix(vec3f(1.0), sun, 0.5) + sun * exp(-ink * 0.35) * away * away * 0.9;
+
+    // Reflections: a window near the sun, the sky from above, more at grazing angles.
+    let r = reflect(vec3f(0.0, 0.0, -1.0), n);
+    let side = normalize(cross(lightDir, vec3f(0.0, 1.0, 0.0)));
+    let up = cross(side, lightDir);
+    let window = abs(vec2f(dot(r, side), dot(r, up)));
+    let pane = smoothstep(0.21, 0.15, window.x) * smoothstep(0.16, 0.10, window.y) * step(0.0, dot(r, lightDir));
+    let fresnel = 0.04 + 0.96 * pow(1.0 - n.z, 4.0);
+    rgb += vec3f(1.0, 0.98, 0.95) * pane * 0.75 + mix(vec3f(0.80, 0.88, 1.0), through, 0.5) * fresnel * 0.3 * max(-n.y, 0.0);
+    let clearness = 0.25 * dot(through, vec3f(0.333)) * (1.0 - pane);
+    let solid = cover * (1.0 - clearness);
+    sum += vec4f(rgb * solid, solid);
+  }
+  if (sum.a < 0.99) {
+    // Behind the bodies: the light that went through them falls there, on the side away from the sun.
+    var glow = vec3f(0.0);
+    for (var k = 0; k < 9; k++) {
+      let d = 0.012 + 0.022 * f32(k);
+      for (var o = 0; o < ${JELLY_BODIES}; o++) {
+        let m = bodyFast(clamp(place + toward * d, vec2f(0.0), vec2f(1.0)), o);
+        if (m.a > 0.02) { glow += exp(-jellyInk(m) * 0.5) * m.a * exp(-d * 11.0); }
+      }
+    }
+    let bright = max(glow.r, max(glow.g, glow.b));
+    let veil = (1.0 - exp(-bright * 0.07)) * (1.0 - min(sum.a, 1.0));
+    sum += vec4f(glow / max(bright, 1e-4) * veil, veil);
+  }
+  if (sum.a <= 0.0) { return vec4f(0.0); }
+  var rgb = sum.rgb / sum.a;
+  let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+  rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
+  return vec4f(max(rgb, vec3f(0.0)), min(sum.a, 1.0) * clamp(cfg.optCfg.z, 0.0, 1.0));
+}
+
+// ---------------------------------------------------------------------------
+// Instanced 2.5D Shaded Grain Renderer (Materials 2=Sable, 3=Neige)
 // ---------------------------------------------------------------------------
 
 struct GrainVert {
@@ -2091,9 +2311,7 @@ fn grainRadius(i: u32) -> f32 {
   let matId = u32(cfg.physCfg.x + 0.5);
   let jitterSize = 0.78 + 0.44 * hashU32(i * 53u + 19u);
   var matRadiusScale = 1.0;
-  if (matId == 1u) {
-    matRadiusScale = 1.18; // Plump cohesive jelly droplets
-  } else if (matId == 2u) {
+  if (matId == 2u) {
     matRadiusScale = 0.88; // Crisp sand grains
   } else if (matId == 3u) {
     matRadiusScale = 1.08; // Fluffy snow flakes
@@ -2190,8 +2408,7 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
   let dR = textureSampleLevel(surfaceSrcTex, linSampler, clamp(place + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
   let dU = textureSampleLevel(surfaceSrcTex, linSampler, clamp(place - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
   let dD = textureSampleLevel(surfaceSrcTex, linSampler, clamp(place + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
-  let relief = select(1.9, 5.0, matId == 1u);
-  var macroN = normalize(vec3f(toPicture(vec2f(dL - dR, dU - dD)) * relief, 0.45));
+  var macroN = normalize(vec3f(toPicture(vec2f(dL - dR, dU - dD)) * 1.9, 0.45));
   var look = f32(matId);
 
   // Sun direction and 2-tap 2.5D self-shadowing toward (sunX, sunY).
@@ -2211,11 +2428,7 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
   let strain = clamp(finiteF32(p.jp, 1.0), 0.0, 3.0);
 
   var col = palCol;
-  if (matId == 1u) {
-    // Gelée: rich translucent jewel tone brightened subtly by elastic stretch/compression.
-    let stretchBoost = clamp(abs(strain - 1.0) * 1.4, 0.0, 0.45);
-    col = mix(palCol, vec3f(1.0, 0.94, 0.88), stretchBoost * 0.45) * (0.95 + 0.35 * stretchBoost);
-  } else if (matId == 2u) {
+  if (matId == 2u) {
     // Sable: warm golden dune grains harmoniously tinted by active palette + compression depth.
     let dune = mix(vec3f(0.76, 0.56, 0.31), vec3f(0.95, 0.80, 0.52), p.huePhase);
     let compDark = 1.0 - 0.22 * clamp(strain, 0.0, 1.0);
@@ -2283,9 +2496,7 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
 
   // Blend macro 2.5D relief normal with micro grain sphere normal per material.
   var microMix = 0.55;
-  if (matId == 1u) {
-    microMix = 0.10; // Smooth glassy jelly surface
-  } else if (matId == 2u) {
+  if (matId == 2u) {
     microMix = 0.72; // Distinct granular sand facets
   } else if (matId == 6u) {
     microMix = 0.0; // polished ball
@@ -2298,13 +2509,7 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
   let ndotv = max(dot(n, viewDir), 0.0);
 
   var rgb = g.baseColor.rgb;
-  if (matId == 1u) {
-    // Gelée: glossy Fresnel + crisp GGX highlight + subsurface bounce.
-    let sss = 0.32 + 0.68 * (ndotl * sunShadow);
-    let fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), 3.0);
-    let spec = min(ggxSpec(ndoth, 0.14) * 0.20 * sunShadow, 2.0);
-    rgb = rgb * sss + rgb * fresnel * 0.42 + vec3f(1.0, 0.98, 0.95) * spec;
-  } else if (matId == 2u) {
+  if (matId == 2u) {
     // Sable: matte granular diffuse + subtle quartz micro-glint.
     let diff = 0.28 + 0.80 * (ndotl * sunShadow);
     let glintMask = step(0.86, g.shadeInfo.z);
@@ -2332,7 +2537,7 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
   rgb = mix(rgb, select(vec3f(0.52, 0.47, 0.40), vec3f(0.60, 0.66, 0.76), isSnow()), g.veil);
 
   // A grain that hides others must be opaque up to its edge.
-  let edgeSoft = select(select(0.58, 0.42, matId == 1u), 0.84, cfg.shadeCfg.x > 0.0);
+  let edgeSoft = select(0.58, 0.84, cfg.shadeCfg.x > 0.0);
   let alpha = smoothstep(1.0, edgeSoft, sqrt(r2)) * g.baseColor.a;
   return vec4f(max(rgb, vec3f(0.0)), alpha);
 }
@@ -2571,6 +2776,7 @@ export async function makeMpm(device, format) {
     heightPipe,
     bifluidPipe,
     bifluidSurfacePipe,
+    jellyPipe,
     glassPipe,
     gatherSharePipe,
     borderPullPipe,
@@ -2579,6 +2785,8 @@ export async function makeMpm(device, format) {
     layerSandPipe,
     smoothBorderPipe,
     restoreBorderPipe,
+    widenHPipe,
+    widenVPipe,
     clearTilesPipe,
     countTilesPipe,
     scanTileRowPipe,
@@ -2631,12 +2839,18 @@ export async function makeMpm(device, format) {
       fragment: { module: shader, entryPoint: "fragBifluidSurface", targets: [{ format, blend }] }
     }),
     device.createRenderPipelineAsync({
+      label: "mpmDrawJelly",
+      layout: "auto",
+      vertex: { module: shader, entryPoint: "vertWater" },
+      fragment: { module: shader, entryPoint: "fragJelly", targets: [{ format, blend }] }
+    }),
+    device.createRenderPipelineAsync({
       label: "mpmDrawGlass",
       layout: "auto",
       vertex: { module: shader, entryPoint: "vertWater" },
       fragment: { module: shader, entryPoint: "fragGlass", targets: [{ format, blend }] }
     }),
-    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "layerSand", "smoothBorder", "restoreBorder", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled", "tendWall", "raiseDust", "gatherDust"].map(entryPoint =>
+    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "layerSand", "smoothBorder", "restoreBorder", "widenH", "widenV", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled", "tendWall", "raiseDust", "gatherDust"].map(entryPoint =>
       device.createComputePipelineAsync({ label: "mpm:" + entryPoint, layout: "auto", compute: { module: shader, entryPoint } }))
   ]);
 
@@ -2654,6 +2868,7 @@ export async function makeMpm(device, format) {
   let gridVelBuf = null;
   let gridW = 0;
   let gridH = 0;
+  let gridRows = 0; // of all the bodies
 
   let splatAtomicBuf = null;
   let surfaceTexA = null;
@@ -2699,6 +2914,8 @@ export async function makeMpm(device, format) {
   let dropGroup = null;
   let g2pGroup = null;
   let waterGroup = null;
+  let jellyGroup = null;
+  let widenGroups = null;
   let updateGridGroups = new WeakMap();
 
   let lastSolidView = null;
@@ -2732,9 +2949,9 @@ export async function makeMpm(device, format) {
   }
 
   function ensureSurfaceResources(splatW, splatH) {
-    if (surfaceTexA?.width !== splatW) {
+    if (surfaceTexA?.width !== splatW || surfaceTexA.height !== splatH) {
       for (const old of [splatAtomicBuf, surfaceTexA, surfaceTexB]) old?.destroy();
-      splatGroup = waterGroup = grainsGroup = bifluidSurfaceGroup = null;
+      splatGroup = waterGroup = jellyGroup = widenGroups = grainsGroup = bifluidSurfaceGroup = null;
       for (const old of tension?.textures ?? []) old.destroy();
       tension = null;
       for (const old of border?.textures ?? []) old.destroy();
@@ -2825,13 +3042,14 @@ export async function makeMpm(device, format) {
     return true;
   }
 
-  function ensureGridBuffers(nextW, nextH) {
-    if (gridAtomicBuf && gridW === nextW && gridH === nextH) {
+  function ensureGridBuffers(nextW, nextH, bodies) {
+    if (gridAtomicBuf && gridW === nextW && gridH === nextH && gridRows === nextH * bodies) {
       return false;
     }
     gridW = nextW;
     gridH = nextH;
-    const nodeCount = gridW * gridH;
+    gridRows = nextH * bodies;
+    const nodeCount = gridW * gridRows;
     gridAtomicBuf = device.createBuffer({
       label: "mpmGridAtomic",
       size: nodeCount * 3 * 4,
@@ -2858,7 +3076,7 @@ export async function makeMpm(device, format) {
   }
 
   function ensureTileResources() {
-    const tileCount = Math.ceil(gridW / 4) * Math.ceil(gridH / 4) + 128;
+    const tileCount = Math.ceil(gridW / 4) * Math.ceil(gridRows / 4) + 256;
     if (!tileBuf || tileBuf.size < tileCount * 4) {
       tileBuf?.destroy();
       tileBuf = device.createBuffer({ label: "mpmTiles", size: tileCount * 4, usage: GPUBufferUsage.STORAGE });
@@ -2954,7 +3172,7 @@ export async function makeMpm(device, format) {
       seedGroup = null;
       dropGroup = null;
       g2pGroup = null;
-      waterGroup = null;
+      waterGroup = jellyGroup = null;
       bifluidSurfaceGroup = null;
       updateGridGroups = new WeakMap();
     }
@@ -3028,6 +3246,17 @@ export async function makeMpm(device, format) {
         ]
       });
     }
+    if (!jellyGroup && surfaceViewA) {
+      jellyGroup = device.createBindGroup({
+        layout: jellyPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 7, resource: surfaceViewA },
+          { binding: 10, resource: solidView },
+          { binding: 12, resource: linSampler }
+        ]
+      });
+    }
     if (!bifluidSurfaceGroup && surfaceViewA) {
       bifluidSurfaceGroup = device.createBindGroup({
         layout: bifluidSurfacePipe.getBindGroupLayout(0),
@@ -3086,7 +3315,7 @@ export async function makeMpm(device, format) {
     const count = Math.min(tier.maxCount, maxMpmParticles, Math.max(1024, requested));
     const wall = config.mpmMaterial === 6;
     const matId = wall ? 2 : Math.max(0, Math.min(5, Math.floor(config.mpmMaterial ?? 0)));
-    const isBi = matId >= 4, snow = matId === 3;
+    const isBi = matId >= 4, snow = matId === 3, bodies = matId === 1 ? JELLY_BODIES : 1;
 
     const glass = config.mpmTank === 1 && [0, 2, 5].includes(matId) && !wall;
 
@@ -3112,21 +3341,21 @@ export async function makeMpm(device, format) {
     drawsMap = !isBi || bifluidStyle === 0;
 
     ensureBaseResources();
-    ensureSurfaceResources(splatW, splatH);
+    ensureSurfaceResources(splatW, splatH * bodies);
     ensureParticleBuffer(count);
-    ensureGridBuffers(targetW, targetH);
+    ensureGridBuffers(targetW, targetH, bodies);
 
     const strokeBuf = strokesBuffer?.buffer ?? strokesBuffer ?? emptyStrokesBuf;
     const updateGridGroup = ensureBindGroups(velocityView, solidView, strokeBuf);
 
     const matChanged = (matId !== currentMatId || glass !== hourglass || wall !== (build === 2)) && initializedCount > 0;
     hourglass = glass;
-    const countChangedBi = isBi && count !== activeCount && initializedCount > 0;
+    const countChanged = (isBi || bodies > 1) && count !== activeCount && initializedCount > 0;
     currentMatId = matId;
     activeCount = count;
     enabled = true;
 
-    const needsFullSeed = !!reset || initializedCount === 0 || matChanged || countChangedBi;
+    const needsFullSeed = !!reset || initializedCount === 0 || matChanged || countChanged;
     const wetness = matId === 2 && !wall ? config.mpmWetness ?? 0 : 0;
     if (needsFullSeed) build = wall ? 2 : snow ? 3 : wetness > 0 && !glass ? 1 : 0;
     const initFrom = needsFullSeed ? 0 : initializedCount;
@@ -3197,6 +3426,11 @@ export async function makeMpm(device, format) {
       runDrop = true;
       dropCount = Math.max(1024, Math.min(count, Math.floor(count * 0.22)));
       dropStart = dropCursor % count;
+      if (bodies > 1) {
+        const body = dropCounter % bodies;
+        dropStart = body ? Math.ceil(jellyShares[body - 1] * count) : 0;
+        dropCount = Math.ceil(jellyShares[body] * count) - dropStart;
+      }
       dropCursor = (dropStart + dropCount) % count;
       dropX = pendingDrop.x;
       dropY = pendingDrop.y;
@@ -3253,14 +3487,14 @@ export async function makeMpm(device, format) {
       ...fill, Math.sqrt(2 / 3) * 2 * slope / (3 - slope), (wall ? WALL_HOLD * (config.mpmSolid ?? 1) : snow ? SNOW_HOLD * (config.mpmSolid ?? 1) : wetness * WET_HOLD) / stiffness,
       wall ? BALL_AREA / area : 0, wallAction, ...gathering,
       aim[0] * 1.6, aim[1], aiming ? 1 : 0, dusty ? config.mpmDust : 0,
-      shaded ? config.mpmShadow : 0, grip, 0, 0
+      shaded ? config.mpmShadow : 0, grip, bodies, 0
     ], 72);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
     const particleWG = Math.ceil(count / 128);
-    const clearGridWG = Math.ceil((gridW * gridH * 3) / 256);
+    const clearGridWG = Math.ceil((gridW * gridRows * 3) / 256);
     const gridWGX = Math.ceil(gridW / 8);
-    const gridWGY = Math.ceil(gridH / 8);
+    const gridWGY = Math.ceil(gridRows / 8);
 
     if (needsSeedDispatch) {
       pass.setPipeline(seedPipe);
@@ -3321,9 +3555,9 @@ export async function makeMpm(device, format) {
       if (tiled) {
         ensureTileResources();
         const sort = (pipe, group, n) => { pass.setPipeline(pipe); pass.setBindGroup(0, group); pass.dispatchWorkgroups(n); };
-        sort(clearTilesPipe, tileGroups.clear, Math.ceil((Math.ceil(gridW / 4) * Math.ceil(gridH / 4) + 128) / 256));
+        sort(clearTilesPipe, tileGroups.clear, Math.ceil((Math.ceil(gridW / 4) * Math.ceil(gridRows / 4) + 256) / 256));
         sort(countTilesPipe, tileGroups.count, particleWG);
-        sort(scanTileRowPipe, tileGroups.row, Math.ceil(gridH / 4));
+        sort(scanTileRowPipe, tileGroups.row, Math.ceil(gridRows / 4));
         sort(scanTileRowsPipe, tileGroups.rows, 1);
         sort(orderByTilePipe, tileGroups.order, particleWG);
       }
@@ -3361,9 +3595,9 @@ export async function makeMpm(device, format) {
     if (!mapFresh) {
       mapFresh = true;
       borderFresh = false;
-      const clearSplatWG = Math.ceil((splatW * splatH * 4) / 256);
+      const clearSplatWG = Math.ceil((splatW * splatH * bodies * 4) / 256);
       const splatWGX = Math.ceil(splatW / 8);
-      const splatWGY = Math.ceil(splatH / 8);
+      const splatWGY = Math.ceil(splatH * bodies / 8);
 
       pass.setPipeline(clearSplatPipe);
       pass.setBindGroup(0, clearSplatGroup);
@@ -3384,6 +3618,18 @@ export async function makeMpm(device, format) {
       pass.setPipeline(blurVPipe);
       pass.setBindGroup(0, blurVGroup);
       pass.dispatchWorkgroups(splatWGX, splatWGY);
+
+      if (bodies > 1) {
+        widenGroups ??= [[widenHPipe, surfaceViewA, surfaceViewB], [widenVPipe, surfaceViewB, surfaceViewA]].map(([pipe, from, to]) => [pipe, device.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: paramsBuf } }, { binding: 7, resource: from }, { binding: 8, resource: to }]
+        })]);
+        for (const [pipe, group] of widenGroups) {
+          pass.setPipeline(pipe);
+          pass.setBindGroup(0, group);
+          pass.dispatchWorkgroups(splatWGX, splatWGY);
+        }
+      }
     }
     if ((isBi && drawsMap || matId === 0) && !borderFresh) {
       borderFresh = true;
@@ -3435,11 +3681,16 @@ export async function makeMpm(device, format) {
       return;
     }
     if (currentMatId === 3) drawGlass(pass);
-    if (turning && !hourglass && !(currentMatId === 0 || currentMatId >= 4 && drawsMap)) drawGlass(pass);
+    if (turning && !hourglass && !(currentMatId <= 1 || currentMatId >= 4 && drawsMap)) drawGlass(pass);
     if (currentMatId === 0) {
       if (!waterGroup) return;
       pass.setPipeline(waterPipe);
       pass.setBindGroup(0, waterGroup);
+      pass.draw(3);
+    } else if (currentMatId === 1) {
+      if (!jellyGroup) return;
+      pass.setPipeline(jellyPipe);
+      pass.setBindGroup(0, jellyGroup);
       pass.draw(3);
     } else if (currentMatId >= 4 && drawsMap) {
       if (!bifluidSurfaceGroup) return;

@@ -162,6 +162,29 @@ try {
   check("Q1 Avalanche : la neige attend, descend sans s'écraser, puis revient", snow[0][0] > .25 && snow[1][0] < .05 && snow[1][1] > .7 * snow[0][1] && Math.abs(snow[2][0] - snow[0][0]) < .08,
     snow.map(([high, area]) => `${(100 * high).toFixed(0)} % en haut, surface ${area}`).join(" ; "));
 
+  // Jelly: after the fall each body is still in one piece, the ring keeps its hole, and no body went into another.
+  await page.ev(`looks.value="mpmjelly";looks.dispatchEvent(new Event("change"))`);
+  const jelly = await page.ev(`(async () => {
+    const s = __sillage.solver, W = 64, H = 40, ends = [.2, .4, .64, .8, 1], maps = ends.map(() => new Uint16Array(W * H));
+    s.frame(__sillage.config, 0, true);
+    for (let i = 0; i < 360; i++) { s.frame(__sillage.config, 1 / 60, false, { render: false }); if (i % 6 === 0) await s.ready(); }
+    const d = await s.readMpm(), full = d.length / 16 / .363 / 1600;
+    for (let i = 0; i < d.length; i += 16) maps[ends.findIndex(e => d[i + 14] <= e + .001)][(d[i + 1] * 40 | 0) * W + (d[i] * 40 | 0)]++;
+    const pieces = inside => { // groups of cells that touch
+      const seen = new Uint8Array(W * H); let count = 0;
+      for (let c = 0; c < W * H; c++) if (inside(c) && !seen[c]) {
+        count++;
+        for (const todo = [c]; todo.length;) { const q = todo.pop(); if (seen[q] || !inside(q)) continue; seen[q] = 1;
+          if (q % W) todo.push(q - 1); if (q % W < W - 1) todo.push(q + 1); if (q >= W) todo.push(q - W); if (q < W * (H - 1)) todo.push(q + W); }
+      }
+      return count;
+    };
+    let mixed = 0;
+    for (let c = 0; c < W * H; c++) if (maps.filter(m => m[c] > .7 * full).length > 1) mixed++;
+    return { pieces: maps.map(m => pieces(c => m[c] > .3 * full)), around: pieces(c => maps[2][c] <= .3 * full), mixed };
+  })()`);
+  check("Q1 Gelée : cinq corps entiers, l'anneau garde son trou, aucun corps dans un autre", jelly.pieces.every(n => n === 1) && jelly.around === 2 && jelly.mixed === 0, JSON.stringify(jelly));
+
   // Hourglass: the neck never jams, and no grain goes through the glass (chambers are .30 wide at most, plates at .445).
   await page.ev(`looks.value="mpmhourglass";looks.dispatchEvent(new Event("change"))`);
   const sand = await page.ev(`(async () => {
