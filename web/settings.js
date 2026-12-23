@@ -95,11 +95,11 @@ const ranges={
   mpmRanges:[
     ["mpmGravity","Gravité",-2,2,.05,1," g"],
     ["mpmStiffness","Rigidité",.3,2.5,.05,1,"×"],
-    ["mpmSway","Balancement",0,1,.05,0,"×"]
+    ["mpmSway","Balancement",0,1,.05,0,"×"],
+    ["mpmTurn","Retournement de la cuve",0,120,5,0," s"]
   ],
   mpmBifluidRanges:[
-    ["mpmTension","Tension de surface",0,2,.05,0,"×"],
-    ["mpmTurn","Retournement de la cuve",0,120,5,0," s"]
+    ["mpmTension","Tension de surface",0,2,.05,0,"×"]
   ],
   physarumRanges:[
     ["physarumSensorAngle","Angle capteurs",10,75,1,32,"deg"],

@@ -29,6 +29,11 @@ const BIFLUID_FILL = [.41, .82]; // share of the tank filled at the start
 const seededFill = (matId, dx, visibleTop) =>
   (matId === 4 ? .86 - 2.3 * dx : 1.6 - 4.6 * dx) * ((1 - visibleTop) * (matId === 4 ? .76 : .82) - 2.3 * dx) / 1.6;
 
+// Area that seedParticles gives to the water and to the sand.
+const seededArea = (matId, visibleTop) =>
+  (matId === 0 ? .58 * .64 + Math.PI * .14 * .14 * 1.15 * .85 : .92 * .5) * (visibleTop > .01 ? 1 - visibleTop - .08 : 1);
+const KEEP_VOLUME_RATE = 5; // per second
+
 const QUALITY_TIERS = {
   eco: { gridW: 160, gridH: 100, defaultCount: 32768, maxCount: 32768, substeps: 4 },
   standard: { gridW: 256, gridH: 160, defaultCount: 65536, maxCount: maxMpmParticles, substeps: 6 },
@@ -39,9 +44,10 @@ const QUALITY_TIERS = {
 // Water sways near its own rhythm, sand goes past its 30 degree slope.
 const SWAY = [[.10, 1.75], [.42, .9], [.72, .55], [.60, .6], [.09, 1.35], [.05, 1]];
 
-// The two-phase tank turns over like an hourglass every "every" seconds (0 = never). Angle of the picture, and
+// The tank turns over like an hourglass every "every" seconds (0 = never). Angle of the picture, and
 // number of turns done. Both depend on the time alone, so exports and kept instants repeat them.
 const TURN_SECONDS = 2.6;
+const LAYER_SECONDS = .6; // before the slope is steep enough for the sand to slide
 function turnOver(time, every) {
   if (!(every > 0)) return { angle: 0, done: 0 };
   const done = Math.max(0, Math.floor((time - TURN_SECONDS) / every));
@@ -86,6 +92,9 @@ struct MpmParams {
   tiltCfg: vec4f,
   // picture of the turning tank: cosine, sine, distance (1 = fills the picture), middle height
   turnCfg: vec4f,
+  // new layers of the sand (share of the grains that have theirs, number of the turn), then for water and sand:
+  // particles per cell at the start, and how fast packed matter pushes back (share per substep)
+  layerCfg: vec4f,
 }
 
 struct MpmParticle {
@@ -875,12 +884,16 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
   let brushR = max(cfg.viewCfg.z, 0.008);
   let forceGain = cfg.viewCfg.w;
 
+  // Gestures are made on the picture: while the tank turns, they are applied there.
+  let turning = cfg.turnCfg.z > 1.0;
+  let seen = select(uv, outOfTank(uv), turning);
+  vel = toPicture(vel);
   for (var si = 0u; si < strokeCount; si++) {
     let s = strokesBuf[si];
     let kind = u32(s.style.x + 0.5);
     if (kind == 0u) {
       let path = (s.seg.zw - s.seg.xy) * ASPECT_VEC;
-      let offs = (uv - s.seg.xy) * ASPECT_VEC;
+      let offs = (seen - s.seg.xy) * ASPECT_VEC;
       let segLen2 = max(dot(path, path), 1e-6);
       let tSeg = clamp(dot(offs, path) / segLen2, 0.0, 1.0);
       let rad = max(brushR * s.force.w, 0.008);
@@ -895,14 +908,14 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
     } else if (kind == 5u) {
       // Eraser tip calms and damps material smoothly.
       let path = (s.seg.zw - s.seg.xy) * ASPECT_VEC;
-      let offs = (uv - s.seg.xy) * ASPECT_VEC;
+      let offs = (seen - s.seg.xy) * ASPECT_VEC;
       let tSeg = clamp(dot(offs, path) / max(dot(path, path), 1e-6), 0.0, 1.0);
       let rad = max(brushR * s.force.w, 0.01);
       let q = (offs - path * tSeg) / rad;
       let falloff = exp(-dot(q, q) * 1.1);
       vel *= exp(-dtSub * s.style.w * 20.0 * falloff);
     } else {
-      let d = (uv - s.seg.xy) * ASPECT_VEC;
+      let d = (seen - s.seg.xy) * ASPECT_VEC;
       let r = max(brushR * s.force.w * 1.4, 0.015);
       let r2 = dot(d, d);
       if (kind == 1u) {
@@ -933,6 +946,7 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
       }
     }
   }
+  vel = toTank(vel);
 
   // Optional subtle wind-tunnel velocity coupling when tunnel mode is active.
   if (cfg.boundsCfg.x > 0.5 && cfg.optCfg.y > 0.001) {
@@ -1054,6 +1068,7 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
     0.5 * (fx.y - 0.5) * (fx.y - 0.5)
   );
 
+  var density = 0.0;
   var newVel = vec2f(0.0);
   var newC0 = vec2f(0.0);
   var newC1 = vec2f(0.0);
@@ -1065,7 +1080,9 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
     for (var ox = 0; ox < 3; ox++) {
       let nx = clamp(baseNode.x + ox, 0, gridW - 1);
       let weight = wx[ox] * wy[oy];
-      let gVel = gridVelRO[u32(rowOffset + nx)].xy;
+      let node = gridVelRO[u32(rowOffset + nx)];
+      let gVel = node.xy;
+      density += weight * node.z;
       let dpos = (vec2f(f32(ox), f32(oy)) - fx) * dx;
       newVel += weight * gVel;
       let wFactor = cFactor * weight;
@@ -1082,12 +1099,16 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
   newC0 = clamp(finiteVec2(newC0, vec2f(0.0)), vec2f(-90.0), vec2f(90.0));
   newC1 = clamp(finiteVec2(newC1, vec2f(0.0)), vec2f(-90.0), vec2f(90.0));
 
+  // A particle forgets little by little that it is packed, and the matter would shrink: the grid reminds it.
+  let packed = clamp(density / max(cfg.layerCfg.z, 0.01), 1.0, 2.0);
+
   // Update deformation gradient F & plasticity projection.
   if (isFluid) {
     let trC = newC0.x + newC1.y;
     let jMin = select(0.55, 0.58, matId >= 4u);
     let jMax = select(1.50, 1.45, matId >= 4u);
-    let jNext = clamp(finiteF32(p.f0.x, 1.0) * (1.0 + dtSub * trC), jMin, jMax);
+    var jNext = clamp(finiteF32(p.f0.x, 1.0) * (1.0 + dtSub * trC), jMin, jMax);
+    if (matId == 0u) { jNext = mix(jNext, min(jNext, 1.0 / packed), cfg.layerCfg.w); }
     p.f0 = vec2f(jNext, 0.0);
     p.f1 = vec2f(0.0, 1.0);
     if (matId == 0u) {
@@ -1136,6 +1157,7 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
           epsProj = eps - (deltaGamma / max(devNorm, 1e-6)) * dev;
         }
       }
+      epsProj -= vec2f(0.5 * cfg.layerCfg.w * max(0.0, epsProj.x + epsProj.y + log(packed)));
       let sNew = clamp(vec2f(exp(epsProj.x), exp(epsProj.y)), vec2f(0.25), vec2f(2.5));
       p.f0 = sv.u0 * (sNew.x * sv.v0.x) + sv.u1 * (sNew.y * sv.v1.x);
       p.f1 = sv.u0 * (sNew.x * sv.v0.y) + sv.u1 * (sNew.y * sv.v1.y);
@@ -1415,6 +1437,15 @@ fn turnParticles(@builtin(global_invocation_id) id: vec3u) {
   particlesRW[id.x].vel = -particlesRW[id.x].vel;
 }
 
+// Many turns would blend the coloured layers into one colour: at the start of each turn the sand takes new ones.
+@compute @workgroup_size(128)
+fn layerSand(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= u32(cfg.simCfg.z) || hashU32(id.x * 61u + 7u) > cfg.layerCfg.x) { return; }
+  let layer = floor((1.0 - particlesRW[id.x].pos.y) / LAYER_HEIGHT) + 5.0 * cfg.layerCfg.y;
+  particlesRW[id.x].huePhase = fract(layer * 0.381966 + (hashU32(id.x * 733u + 47u) - 0.5) * 0.05 + 0.08);
+}
+
+const LAYER_HEIGHT: f32 = 0.06;
 const KEEP_VOLUME: f32 = 0.4;
 const BORDER_DRIFT: f32 = 0.0016;
 const BORDER_TENSION: f32 = 0.0002;
@@ -1424,16 +1455,31 @@ const BORDER_TENSION: f32 = 0.0002;
 // ---------------------------------------------------------------------------
 
 // The turning tank: from the picture to the tank and back.
-fn intoTank(uv: vec2f) -> vec2f {
-  let q = (uv - vec2f(0.5, cfg.turnCfg.w)) * ASPECT_VEC * cfg.turnCfg.z;
+fn toTank(v: vec2f) -> vec2f {
   let c = cfg.turnCfg.xy;
-  return vec2f(c.x * q.x + c.y * q.y, c.x * q.y - c.y * q.x) * INV_ASPECT_VEC + vec2f(0.5, cfg.turnCfg.w);
+  return vec2f(c.x * v.x + c.y * v.y, c.x * v.y - c.y * v.x);
+}
+fn toPicture(v: vec2f) -> vec2f {
+  let c = cfg.turnCfg.xy;
+  return vec2f(c.x * v.x - c.y * v.y, c.x * v.y + c.y * v.x);
+}
+fn intoTank(uv: vec2f) -> vec2f {
+  let middle = vec2f(0.5, cfg.turnCfg.w);
+  return toTank((uv - middle) * ASPECT_VEC * cfg.turnCfg.z) * INV_ASPECT_VEC + middle;
 }
 fn outOfTank(uv: vec2f) -> vec2f {
-  let q = (uv - vec2f(0.5, cfg.turnCfg.w)) * ASPECT_VEC / cfg.turnCfg.z;
-  let c = cfg.turnCfg.xy;
-  return vec2f(c.x * q.x - c.y * q.y, c.x * q.y + c.y * q.x) * INV_ASPECT_VEC + vec2f(0.5, cfg.turnCfg.w);
+  let middle = vec2f(0.5, cfg.turnCfg.w);
+  return toPicture((uv - middle) * ASPECT_VEC / cfg.turnCfg.z) * INV_ASPECT_VEC + middle;
 }
+
+// Glass of the tank, seen only while it turns: x = distance to the wall (negative outside the tank), y = how visible.
+fn tankGlass(inside: vec2f) -> vec2f {
+  let wall = (0.5 - abs(inside - vec2f(0.5, cfg.turnCfg.w)) - vec2f(0.0, cfg.turnCfg.w - 0.5)) * ASPECT_VEC;
+  let off = min(wall.x, wall.y);
+  let line = 0.0022 * cfg.turnCfg.z;
+  return vec2f(off, smoothstep(-2.0 * line, -line, off) * smoothstep(1.0, 1.3, cfg.turnCfg.z));
+}
+const GLASS: vec3f = vec3f(0.30, 0.33, 0.38);
 
 struct WaterVert {
   @builtin(position) clipPos: vec4f,
@@ -1495,7 +1541,12 @@ fn fragWater(v: WaterVert) -> @location(0) vec4f {
     return vec4f(0.0);
   }
 
-  let s = surfaceAt(uv);
+  let inside = intoTank(uv);
+  if (cfg.turnCfg.z > 1.0) {
+    let glass = tankGlass(inside);
+    if (glass.x < 0.0) { return vec4f(GLASS, glass.y); }
+  }
+  let s = surfaceAt(inside);
   // The mass of water has a clean edge; drops and thin sheets come from the fine density.
   let mass = smoothstep(0.30, 0.46, s.g);
   let spray = smoothstep(0.10, 0.42, s.r) * (1.0 - smoothstep(0.20, 0.42, s.g));
@@ -1514,7 +1565,7 @@ fn fragWater(v: WaterVert) -> @location(0) vec4f {
   var crossed = 0.0;
   for (var k = 0; k < 14; k++) {
     let d = 0.012 + 0.036 * f32(k);
-    let q = uv + vec2f(slant * INV_ASPECT_VEC.x, -1.0) * d;
+    let q = inside + toTank(vec2f(slant, -1.0)) * INV_ASPECT_VEC * d;
     if (q.y < 0.0) { break; }
     crossed += min(textureSampleLevel(surfaceSrcTex, linSampler, q, 0.0).g, 1.1) * 0.036;
   }
@@ -1532,14 +1583,14 @@ fn fragWater(v: WaterVert) -> @location(0) vec4f {
 
   // Relief of the surface: only the edge of the mass and the drops have a slope.
   let texel = 1.5 / cfg.renderCfg.xy;
-  let east = surfaceAt(uv + vec2f(texel.x, 0.0));
-  let west = surfaceAt(uv - vec2f(texel.x, 0.0));
-  let south = surfaceAt(uv + vec2f(0.0, texel.y));
-  let north = surfaceAt(uv - vec2f(0.0, texel.y));
+  let east = surfaceAt(inside + vec2f(texel.x, 0.0));
+  let west = surfaceAt(inside - vec2f(texel.x, 0.0));
+  let south = surfaceAt(inside + vec2f(0.0, texel.y));
+  let north = surfaceAt(inside - vec2f(0.0, texel.y));
   let wide = vec2f(east.g - west.g, south.g - north.g);
   let fine = vec2f(east.r - west.r, south.r - north.r);
   let slope = mix(fine * 0.9, wide * 2.6 * (1.0 - smoothstep(0.55, 0.95, s.g)), smoothstep(0.25, 0.5, s.g));
-  let surfN = normalize(vec3f(-slope, 0.5));
+  let surfN = normalize(vec3f(-toPicture(slope), 0.5));
 
   let toSun = vec2f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y);
   let lightDir = normalize(vec3f(toSun, 0.58));
@@ -1588,7 +1639,8 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
   );
   let corner = corners[vIdx % 6u];
 
-  let uv = clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(1.0));
+  let place = clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(1.0));
+  let uv = outOfTank(place);
   let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
   let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
   let shift = vec2f(0.0, (1.0 - scale.y) * 0.5);
@@ -1603,28 +1655,28 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
   } else if (matId == 3u) {
     matRadiusScale = 1.08; // Fluffy snow flakes
   }
-  let radPx = max(cfg.renderCfg.z * matRadiusScale * jitterSize, 1.6);
+  let radPx = max(cfg.renderCfg.z * matRadiusScale * jitterSize / cfg.turnCfg.z, 1.6);
 
   let px = uv + (corner * radPx) * scale / max(cfg.viewCfg.xy, vec2f(1.0));
   let ndc = (px - 0.5 - shift) * vec2f(2.0, -2.0) / scale;
 
   // Read smoothed 320x200 density/height grid for macro 2.5D normals & self-shadowing.
   let texel = 1.4 / cfg.renderCfg.xy;
-  let dC = textureSampleLevel(surfaceSrcTex, linSampler, uv, 0.0).r;
-  let dL = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
-  let dR = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
-  let dU = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
-  let dD = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dC = textureSampleLevel(surfaceSrcTex, linSampler, place, 0.0).r;
+  let dL = textureSampleLevel(surfaceSrcTex, linSampler, clamp(place - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dR = textureSampleLevel(surfaceSrcTex, linSampler, clamp(place + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dU = textureSampleLevel(surfaceSrcTex, linSampler, clamp(place - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dD = textureSampleLevel(surfaceSrcTex, linSampler, clamp(place + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).r;
   let relief = select(1.9, 5.0, matId == 1u);
-  let macroN = normalize(vec3f(-(dR - dL) * relief, -(dD - dU) * relief, 0.45));
+  let macroN = normalize(vec3f(toPicture(vec2f(dL - dR, dU - dD)) * relief, 0.45));
 
   // Sun direction and 2-tap 2.5D self-shadowing toward (sunX, sunY).
   let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
   let toSun = vec2f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y);
   let sunLen = max(length(toSun), 1e-4);
-  let sunStepUv = (toSun / sunLen) * INV_ASPECT_VEC;
-  let dSun1 = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + sunStepUv * 0.014, vec2f(0.0), vec2f(1.0)), 0.0).r;
-  let dSun2 = textureSampleLevel(surfaceSrcTex, linSampler, clamp(uv + sunStepUv * 0.032, vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let sunStepUv = toTank(toSun / sunLen) * INV_ASPECT_VEC;
+  let dSun1 = textureSampleLevel(surfaceSrcTex, linSampler, clamp(place + sunStepUv * 0.014, vec2f(0.0), vec2f(1.0)), 0.0).r;
+  let dSun2 = textureSampleLevel(surfaceSrcTex, linSampler, clamp(place + sunStepUv * 0.032, vec2f(0.0), vec2f(1.0)), 0.0).r;
   let occ = clamp((dSun1 - dC) * 0.55 + (dSun2 - dC) * 0.45, 0.0, 1.5);
   let sunShadow = clamp(1.0 - 0.52 * smoothstep(0.02, 0.75, occ) - 0.16 * smoothstep(0.6, 2.2, dC), 0.34, 1.0);
 
@@ -1767,15 +1819,9 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
     return vec4f(0.0);
   }
   let inside = intoTank(uv);
-  let turning = cfg.turnCfg.z > 1.0;
-  if (turning) {
-    // Glass of the tank, seen only while it turns.
-    let wall = (0.5 - abs(inside - vec2f(0.5, cfg.turnCfg.w)) - vec2f(0.0, cfg.turnCfg.w - 0.5)) * ASPECT_VEC;
-    let off = min(wall.x, wall.y);
-    let line = 0.0022 * cfg.turnCfg.z;
-    if (off < 0.0) {
-      return vec4f(vec3f(0.30, 0.33, 0.38), smoothstep(-2.0 * line, -line, off) * smoothstep(1.0, 1.3, cfg.turnCfg.z));
-    }
+  if (cfg.turnCfg.z > 1.0) {
+    let glass = tankGlass(inside);
+    if (glass.x < 0.0) { return vec4f(GLASS, glass.y); }
   }
   // Particles stop short of the walls: a thin band is stretched up to the edge, two colours would leave streaks.
   let gap = 2.05 * cfg.gridCfg.z * INV_ASPECT_VEC + 1.5 / cfg.renderCfg.xy;
@@ -1800,7 +1846,7 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
   let border = vec2f(west.g / max(west.r, 0.02) - east.g / max(east.r, 0.02), north.g / max(north.r, 0.02) - south.g / max(south.r, 0.02));
   let edge = smoothstep(vec2f(0.0), vec2f(0.6), vec2f(east.r, south.r)) - smoothstep(vec2f(0.0), vec2f(0.6), vec2f(west.r, north.r));
   let slope = -(border * 0.55 + edge * 0.8);
-  let surfN = normalize(vec3f(cfg.turnCfg.x * slope.x - cfg.turnCfg.y * slope.y, cfg.turnCfg.x * slope.y + cfg.turnCfg.y * slope.x, 1.0));
+  let surfN = normalize(vec3f(toPicture(slope), 1.0));
   let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
   let lightDir = normalize(vec3f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y, 0.8));
   let halfVec = normalize(lightDir + vec3f(0.0, 0.0, 1.0));
@@ -1810,6 +1856,15 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
   let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
   rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
   return vec4f(max(rgb, vec3f(0.0)), cover * clamp(cfg.optCfg.z, 0.0, 1.0));
+}
+
+// The glass alone, for the matter drawn grain by grain.
+@fragment
+fn fragGlass(v: WaterVert) -> @location(0) vec4f {
+  let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
+  let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
+  let glass = tankGlass(intoTank((v.screenUv - 0.5) * scale + 0.5 + vec2f(0.0, (1.0 - scale.y) * 0.5)));
+  return vec4f(GLASS, select(0.0, glass.y, glass.x < 0.0));
 }
 
 // "Grains": every particle as a small disc, without any texture reading.
@@ -1894,10 +1949,12 @@ export async function makeMpm(device, format) {
     grainsPipe,
     bifluidPipe,
     bifluidSurfacePipe,
+    glassPipe,
     gatherSharePipe,
     borderPullPipe,
     pullParticlesPipe,
     turnParticlesPipe,
+    layerSandPipe,
     clearTilesPipe,
     countTilesPipe,
     scanTileRowPipe,
@@ -1940,14 +1997,20 @@ export async function makeMpm(device, format) {
       vertex: { module: shader, entryPoint: "vertWater" },
       fragment: { module: shader, entryPoint: "fragBifluidSurface", targets: [{ format, blend }] }
     }),
-    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled"].map(entryPoint =>
+    device.createRenderPipelineAsync({
+      label: "mpmDrawGlass",
+      layout: "auto",
+      vertex: { module: shader, entryPoint: "vertWater" },
+      fragment: { module: shader, entryPoint: "fragGlass", targets: [{ format, blend }] }
+    }),
+    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "layerSand", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled"].map(entryPoint =>
       device.createComputePipelineAsync({ label: "mpm:" + entryPoint, layout: "auto", compute: { module: shader, entryPoint } }))
   ]);
 
   const linSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 
-  // Uniform data (19 * vec4f = 304 bytes = 76 floats). Allocated lazily on first activation.
-  const uData = new Float32Array(76);
+  // Uniform data (20 * vec4f = 320 bytes = 80 floats). Allocated lazily on first activation.
+  const uData = new Float32Array(80);
   let paramsBuf = null;
   let emptyStrokesBuf = null;
 
@@ -1984,6 +2047,9 @@ export async function makeMpm(device, format) {
   let bifluidSurfaceGroup = null;
   let tension = null; // textures and bind groups of the surface tension
   let turnGroup = null;
+  let layerGroup = null;
+  let glassGroup = null;
+  let turning = false;
 
   let seedGroup = null;
   let dropGroup = null;
@@ -2108,7 +2174,7 @@ export async function makeMpm(device, format) {
     grainsGroup = null;
     bifluidGroup = null;
     if (tension) tension.particles = null;
-    turnGroup = null;
+    turnGroup = layerGroup = null;
     return true;
   }
 
@@ -2397,13 +2463,15 @@ export async function makeMpm(device, format) {
 
     const gravityScale = matId === 0 ? 3.2 : matId === 4 ? 1.45 : matId === 5 ? 0.65 : 2.1;
     const lean = (config.mpmSway ?? 0) * SWAY[matId][0] * Math.sin(time * SWAY[matId][1]) * (.8 + .2 * Math.sin(time * .23));
-    const every = isBi && !solidActive ? config.mpmTurn ?? 0 : 0; // an obstacle cannot turn with the tank
+    const every = !solidActive ? config.mpmTurn ?? 0 : 0; // an obstacle cannot turn with the tank
     const { angle, done } = turnOver(time, every);
+    turning = angle > 0;
+    const layers = matId === 2 && turning ? Math.min(1, (time - (done + 1) * every) / LAYER_SECONDS) : 0;
     if (needsFullSeed || turned.every !== every) turned = { every, done };
     const runTurn = done !== turned.done;
     turned = { every, done };
-    // The matter turns with its tank: gravity is weak meanwhile and comes back at the end.
-    const fall = (config.mpmGravity ?? 1.0) * gravityScale * (1 - .9 * Math.sin(angle));
+    // The two liquids stay in their tank while it turns: gravity is weak meanwhile. The others slide and splash.
+    const fall = (config.mpmGravity ?? 1.0) * gravityScale * (isBi ? 1 - .9 * Math.sin(angle) : 1);
     const gravityX = fall * Math.sin(lean + angle);
     const gravityY = fall * Math.cos(lean + angle);
     const stiffness = config.mpmStiffness ?? 1.0;
@@ -2471,7 +2539,7 @@ export async function makeMpm(device, format) {
     // Far enough for the corners to stay in the picture.
     const halfW = .8 * Math.min(1, canvas.width / canvas.height / 1.6), halfH = .5 * (1 - visibleTop), c = Math.abs(Math.cos(angle)), s = Math.sin(angle);
     const distance = angle ? Math.max((halfW * c + halfH * s) / halfW, (halfW * s + halfH * c) / halfH) : 1;
-    uData.set([Math.cos(angle), s, distance, (1 + visibleTop) / 2], 72);
+    uData.set([Math.cos(angle), s, distance, (1 + visibleTop) / 2, layers, done, count * dx * dx / seededArea(matId, visibleTop), 1 - Math.exp(-KEEP_VOLUME_RATE * dtSub)], 72);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
     const particleWG = Math.ceil(count / 128);
@@ -2490,6 +2558,16 @@ export async function makeMpm(device, format) {
       pass.setPipeline(dropPipe);
       pass.setBindGroup(0, dropGroup);
       pass.dispatchWorkgroups(Math.ceil(dropCount / 128));
+    }
+
+    if (layers > 0 && time - (done + 1) * every < LAYER_SECONDS + .1) {
+      layerGroup ??= device.createBindGroup({
+        layout: layerSandPipe.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer: paramsBuf } }, { binding: 1, resource: { buffer: particlesBuf } }]
+      });
+      pass.setPipeline(layerSandPipe);
+      pass.setBindGroup(0, layerGroup);
+      pass.dispatchWorkgroups(particleWG);
     }
 
     if (runTurn) {
@@ -2576,6 +2654,12 @@ export async function makeMpm(device, format) {
   function draw(pass) {
     if (!enabled || !activeCount || !particlesBuf) {
       return;
+    }
+    if (turning && !(currentMatId === 0 || currentMatId >= 4 && drawsMap)) {
+      glassGroup ??= device.createBindGroup({ layout: glassPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: paramsBuf } }] });
+      pass.setPipeline(glassPipe);
+      pass.setBindGroup(0, glassGroup);
+      pass.draw(3);
     }
     if (currentMatId === 0) {
       if (!waterGroup) return;

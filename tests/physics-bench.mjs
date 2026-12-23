@@ -90,20 +90,23 @@ try {
     page.errors.length === 0 && [biRes.mpmdambreak, biRes.mpmrayleigh].every(g => !g.supported || (g.frame.count >= 30 && g.frame.p50 > 0)),
     [["dam", biRes.mpmdambreak], ["rt", biRes.mpmrayleigh]].map(([k, g]) => `${k}_p50=${g.frame?.p50 ?? "n/a"}ms (${g.frame?.count ?? 0} mesures)`).join(" ") + ` errs=${page.errors.length}`);
 
-  // The two liquids must keep their volume: without its correction the tank lost a quarter of it in 20 s.
-  const [before, after] = await page.ev(`(async () => {
-    const s = __sillage.solver, W = 160, H = 100;
-    const area = async () => {
-      const d = await s.readMpm(), cells = new Uint16Array(W * H), n = d.length / 16;
-      for (let i = 0; i < d.length; i += 16) cells[Math.min(H - 1, d[i + 1] * 100 | 0) * W + Math.min(W - 1, d[i] * 100 | 0)]++;
-      return cells.filter(c => c > .5 * n / (.8 * W * H)).length;
-    };
-    s.frame(__sillage.config, 0, true);
-    const start = await area();
-    for (let i = 0; i < 1200; i++) { s.frame(__sillage.config, 1 / 60, false, { render: false }); if (i % 6 === 0) await s.ready(); }
-    return [start, await area()];
-  })()`);
-  check("Q1 Rayleigh-Taylor : volume gardé à 15 % près après 20 s", before > 0 && after > .85 * before, `${(100 * after / before).toFixed(1)} %`);
+  // The matter must keep its volume. Without the correction: two liquids 74 % after 20 s, water 34 % and sand 69 % after 40 s.
+  for (const [key, name, share, seconds] of [["mpmrayleigh", "Rayleigh-Taylor", .8, 20], ["mpmwater", "Eau", .27, 40], ["mpmsand", "Sable", .29, 40]]) {
+    await page.ev(`looks.value="${key}";looks.dispatchEvent(new Event("change"))`);
+    const [before, after] = await page.ev(`(async () => {
+      const s = __sillage.solver, W = 160, H = 100;
+      const area = async () => {
+        const d = await s.readMpm(), cells = new Uint16Array(W * H), n = d.length / 16;
+        for (let i = 0; i < d.length; i += 16) cells[Math.min(H - 1, d[i + 1] * 100 | 0) * W + Math.min(W - 1, d[i] * 100 | 0)]++;
+        return cells.filter(c => c > .5 * n / (${share} * W * H)).length;
+      };
+      s.frame(__sillage.config, 0, true);
+      const start = await area();
+      for (let i = 0; i < ${seconds * 60}; i++) { s.frame(__sillage.config, 1 / 60, false, { render: false }); if (i % 6 === 0) await s.ready(); }
+      return [start, await area()];
+    })()`);
+    check(`Q1 ${name} : volume gardé à 15 % près après ${seconds} s`, before > 0 && after > .85 * before, `${(100 * after / before).toFixed(1)} %`);
+  }
 
   // P2: the tiled transfer must land on the very same bits as the direct one, gesture included,
   // and the fluid may only be skipped while it is exactly at rest.
