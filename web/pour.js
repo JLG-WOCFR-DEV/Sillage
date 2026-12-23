@@ -1109,7 +1109,7 @@ export async function makePour(device, format = "rgba16float") {
       label,
       size,
       format: texFormat,
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
     });
   }
 
@@ -1393,9 +1393,19 @@ export async function makePour(device, format = "rgba16float") {
     pass.draw(3);
   }
 
+  // What a kept instant needs from this engine (see keepState in solver.js).
+  // Turing ink (mode 2) has no state of its own: it reads the reaction-diffusion field.
+  const keep = () => active && allocated && !needSeed ? {
+    gpu: lastMode === 0 ? [phaseTex[idx], baseTex[idx], veilTex[idx], forceTex] : lastMode === 1 ? [psiTex[psiIdx]] : [],
+    memo: { owedSteps, lastMode, lastVariant }
+  } : null;
+  function recall(memo) { ({ owedSteps, lastMode, lastVariant } = memo); }
+
   return {
     update,
     draw,
+    keep,
+    recall,
     resetPour,
     getForceView: () => (active && allocated ? forceView : null),
     isActive: () => active

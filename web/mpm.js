@@ -1821,13 +1821,13 @@ export async function makeMpm(device, format) {
         label: "mpmSurfaceA",
         size: [SPLAT_W, SPLAT_H],
         format: "rgba16float",
-        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
       });
       surfaceTexB = device.createTexture({
         label: "mpmSurfaceB",
         size: [SPLAT_W, SPLAT_H],
         format: "rgba16float",
-        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
       });
       surfaceViewA = surfaceTexA.createView();
       surfaceViewB = surfaceTexB.createView();
@@ -2320,5 +2320,13 @@ export async function makeMpm(device, format) {
     return data;
   }
 
-  return { update, draw, dropWave, isActive, readParticles };
+  // What a kept instant needs from this engine (see keepState in solver.js).
+  // The surface is only drawn again when the matter moves, so a paused scene needs it too.
+  const keep = () => isActive() ? {
+    gpu: [[particlesBuf, initializedCount * 64], ...(currentMatId < 4 ? [surfaceTexA] : [])],
+    memo: { initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop }
+  } : null;
+  function recall(memo) { ({ initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop } = memo); }
+
+  return { update, draw, dropWave, isActive, readParticles, keep, recall };
 }

@@ -622,14 +622,14 @@ export async function makeLightning(device, format = "rgba16float") {
     boltsBuffer = device.createBuffer({
       label: "lightningBoltSegs",
       size: TOTAL_SEGS * 32,
-      usage: GPUBufferUsage.STORAGE
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
     });
 
     forceTex = device.createTexture({
       label: "lightningForceTex",
       size: [FORCE_W, FORCE_H],
       format: "rgba16float",
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
     });
     forceView = forceTex.createView();
 
@@ -815,5 +815,9 @@ export async function makeLightning(device, format = "rgba16float") {
     return enabled && !!boltsBuffer;
   }
 
-  return { update, draw, getForceView, isActive };
+  // What a kept instant needs from this engine (see keepState in solver.js).
+  const keep = () => isActive() ? { gpu: [boltsBuffer, forceTex], memo: {} } : null;
+  function recall() {}
+
+  return { update, draw, getForceView, isActive, keep, recall };
 }

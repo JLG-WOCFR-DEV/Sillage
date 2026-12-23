@@ -1,5 +1,5 @@
 // C3 · The partition: keyframes for light, density and phase over 4, 6 or 8 s,
-// plus the bookmark that brings the fluid back to a chosen instant.
+// plus the bookmark that brings the scene back to a chosen instant.
 // app.js owns the simulation; this module owns the keys, the play head and the drawer.
 import { createEmptyTimeline, evaluateTimeline, upsertKeyframe, removeKeyframe, buildLighthouseTimeline } from "./contracts.js";
 import { paintRange } from "./settings.js";
@@ -31,8 +31,10 @@ export function makeTimeline({config,refreshColors,composition,openLook,play,onC
   function syncBookmark(){
     const saveBtn=el("tlBookmarkSave"),blocker=bookmark.blocker();
     saveBtn.disabled=!!blocker || !bookmark.ready();
-    saveBtn.title=blocker?`Garder l’instant · ${blocker}`:"Mémoriser l’état exact du fluide à cet instant";
-    el("tlBookmarkLoad").disabled=!!blocker || !bookmark.has();
+    saveBtn.title=blocker?`Garder l’instant · ${blocker}`:"Mémoriser l’état exact de la scène à cet instant";
+    const loadBtn=el("tlBookmarkLoad"),other=bookmark.saved()&&!bookmark.has();
+    loadBtn.disabled=!!blocker || !bookmark.has();
+    loadBtn.title=blocker?`Retrouver l’instant · ${blocker}`:other?"Retrouver l’instant · gardé avec d’autres réglages (moteur, quantité ou qualité)":"Retrouver l’instant mémorisé";
   }
   function showTime(){
     el("tlScrub").value=time.toFixed(2);paintRange(el("tlScrub"));

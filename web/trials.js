@@ -2,9 +2,10 @@
 // Each one starts from the scene on screen, which keeps going untouched (see solver.aside).
 const settle=2.5;   // seconds a scene plays before its first picture: a new one starts almost empty
 const ahead=2;      // seconds simulated before the picture of another motion
-const perImage=8;   // steps of that simulation done on each displayed image
+// Steps of that simulation done on each displayed image: what fits in about 6 ms of graphics card.
+const perImage=timing=>timing.samples?Math.min(8,Math.max(1,Math.floor(6/timing.totalMs))):4;
 
-// picture() returns the image just drawn; blocker() says why the fluid cannot be put back, or null.
+// picture() returns the image just drawn; blocker() says why the scene cannot be put back, or null.
 export function makeTrials({picture,blocker}){
   let queue=[],step=0,borrowed=null;
   function free(){borrowed?.clearBookmark("trial");borrowed?.clearBookmark("scene");borrowed=null;step=0;}
@@ -26,8 +27,9 @@ export function makeTrials({picture,blocker}){
       solver.aside(()=>{
         if(trial.moves){
           if(step)solver.restoreBookmark("trial");
-          for(let i=0;i<perImage;i++)solver.frame(wanted,1/60,false,{render:false});
-          step+=perImage;done=step>=ahead*60;
+          const steps=Math.min(perImage(solver.getGpuTiming()),ahead*60-step);
+          for(let i=0;i<steps;i++)solver.frame(wanted,1/60,false,{render:false});
+          step+=steps;done=step>=ahead*60;
           if(!done){solver.saveBookmark({},"trial");return;}
         }
         solver.frame(wanted,0,false);

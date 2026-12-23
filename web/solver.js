@@ -299,9 +299,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   // has touched the fluid since. Solving it would write the same zeros again, so frame() skips the work.
   let fluidStill = false;
 
-  // Step back: GPU copies of the transported state (ink, colour, velocity and
-  // pressure) taken before simulated steps, as many as fit in the budget. The
-  // grains and the swarm are not part of it: they keep their positions.
+  // Step back: GPU copies of the whole state (ink, colour, velocity, pressure and what each engine in use
+  // hands over) taken before simulated steps, as many as fit in the budget.
   const history=[], historyPool=[];
   // MiB of copies per profile, halved on phones and small-memory machines
   // where the same GPU memory is shared with the system.
@@ -313,45 +312,58 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     if(combReady)fields.comb="comb"+combIdx;
     return fields;
   }
-  function historyKey(fields){return Object.keys(fields).map(k=>k+textures[fields[k]].width+"x"+textures[fields[k]].height).join("|");}
+  // An engine in use answers keep() with {gpu, memo}: its buffers ([buffer, bytes] for the part in use) and
+  // textures, then the numbers that recall(memo) puts back. An idle or absent one answers null.
+  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning})
+    .map(([name,engine])=>({name,engine,kept:engine.keep()})).filter(({kept})=>kept);
+  // Everything to copy, as {name, source, bytes}: a missing texture means that there is nothing to keep yet.
+  const keepState=(running=enginesKept())=>[
+    ...Object.entries(historyFields()).map(([name,field])=>[name,textures[field]]),
+    ...running.flatMap(({name,kept})=>kept.gpu.map((part,i)=>[name+i,...[part].flat()]))
+  ].map(([name,source,bytes])=>({name,source,bytes:bytes??source?.size??(source?source.width*source.height*8:0)}));
+  const keyOf=state=>state.map(({name,source,bytes})=>name+(source.width?source.width+"x"+source.height:bytes)).join("|");
   const canKeep=()=>!!profile&&!!grid&&Object.values(historyFields()).every(name=>textures[name]);
-  const entryBytes=()=>Object.values(historyFields()).reduce((sum,name)=>sum+textures[name].width*textures[name].height*8,pressureSolver.guess()?.size??0);
-  function dropEntry(entry){for(const t of Object.values(entry.textures))t.destroy();entry.guess?.destroy();}
+  const presentKey=()=>canKeep()?keyOf(keepState()):null;
+  const entryBytes=state=>state.reduce((sum,{bytes})=>sum+bytes,pressureSolver.guess()?.size??0);
+  function dropEntry(entry){for(const copy of Object.values(entry.copies))copy.destroy();entry.guess?.destroy();}
+  const transfer=(encoder,source,target,bytes)=>source.width
+    ?encoder.copyTextureToTexture({texture:source},{texture:target},[source.width,source.height])
+    :encoder.copyBufferToBuffer(source,0,target,0,bytes);
+  const spareBuffer=(label,size)=>device.createBuffer({label,size,usage:GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
   // Copies the present state into entry. The pressure solver starts from its last answer: that belongs to the state too.
   function fill(entry,meta){
-    const encoder=device.createCommandEncoder(),guess=pressureSolver.guess();
-    for(const [field,name] of Object.entries(historyFields())){
-      const {width,height}=textures[name];
-      entry.textures[field]??=device.createTexture({label:"copie "+field,size:[width,height],format:"rgba16float",usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
-      encoder.copyTextureToTexture({texture:textures[name]},{texture:entry.textures[field]},[width,height]);
+    const encoder=device.createCommandEncoder(),guess=pressureSolver.guess(),running=enginesKept(),state=keepState(running);
+    for(const {name,source,bytes} of state){
+      entry.copies[name]??=source.width
+        ?device.createTexture({label:"copie "+name,size:[source.width,source.height],format:source.format,usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST})
+        :spareBuffer("copie "+name,bytes);
+      transfer(encoder,source,entry.copies[name],bytes);
     }
-    if(guess){
-      entry.guess??=device.createBuffer({label:"copie pression",size:guess.size,usage:GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
-      encoder.copyBufferToBuffer(guess,0,entry.guess,0,guess.size);
-    }
+    if(guess)transfer(encoder,guess,entry.guess??=spareBuffer("copie pression",guess.size),guess.size);
     device.queue.submit([encoder.finish()]);
-    Object.assign(entry,{time,diffusionClock,flow:flowClock.left(),meta,bytes:entryBytes()});
+    Object.assign(entry,{time,diffusionClock,flow:flowClock.left(),memos:running.map(({kept})=>kept.memo),meta,bytes:entryBytes(state)});
   }
   function putBack(entry){
-    const encoder=device.createCommandEncoder();
-    for(const [field,name] of Object.entries(historyFields()))encoder.copyTextureToTexture({texture:entry.textures[field]},{texture:textures[name]},[textures[name].width,textures[name].height]);
-    if(entry.guess)encoder.copyBufferToBuffer(entry.guess,0,pressureSolver.guess(),0,entry.guess.size);
+    const encoder=device.createCommandEncoder(),running=enginesKept();
+    for(const {name,source,bytes} of keepState(running))transfer(encoder,entry.copies[name],source,bytes);
+    if(entry.guess)transfer(encoder,entry.guess,pressureSolver.guess(),entry.guess.size);
     device.queue.submit([encoder.finish()]);
+    running.forEach(({engine},i)=>engine.recall(entry.memos[i]));
     time=entry.time;diffusionClock=entry.diffusionClock;fluidStill=false;flowClock.reset(entry.flow);
     return entry.meta;
   }
   function clearHistory(){for(const entry of [...history,...historyPool])dropEntry(entry);history.length=0;historyPool.length=0;}
   function snapshot(meta={}){
     if(!canKeep())return false;
-    const key=historyKey(historyFields());
+    const state=keepState(),key=keyOf(state);
     if(history.length && history.at(-1).key!==key)clearHistory();
     // History and its spare entries share one budget; a frame too large for it is not kept at all.
-    const capacity=Math.min(90,Math.floor(historyBudget()/entryBytes()));
+    const capacity=Math.min(90,Math.floor(historyBudget()/entryBytes(state)));
     if(capacity<1){clearHistory();return false;}
     while(history.length+historyPool.length>capacity){const spare=historyPool.pop()??history.shift();dropEntry(spare);}
     let entry=history.length>=capacity?history.shift():historyPool.pop();
     if(entry && entry.key!==key){dropEntry(entry);entry=null;}
-    fill(entry??={key,textures:{}},meta);
+    fill(entry??={key,copies:{}},meta);
     history.push(entry);
     return true;
   }
@@ -359,7 +371,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   function stepBack(){
     const entry=history.pop();
     if(!entry)return null;
-    if(historyKey(historyFields())!==entry.key){clearHistory();dropEntry(entry);return null;}
+    if(presentKey()!==entry.key){clearHistory();dropEntry(entry);return null;}
     historyPool.push(entry);
     return putBack(entry);
   }
@@ -367,18 +379,17 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   // Named copies of the same state: "bookmark" for the timeline, "trial" and "scene" for aside().
   const copies={};
   function clearBookmark(slot="bookmark"){if(copies[slot]){dropEntry(copies[slot]);delete copies[slot];}}
+  // A copy only fits the engines and sizes it was taken with. It waits for them to come back.
+  const fits=entry=>!!entry&&entry.key===presentKey();
   function saveBookmark(meta={},slot="bookmark"){
     if(!canKeep())return false;
-    const key=historyKey(historyFields());
+    const key=presentKey();
     if(copies[slot]?.key!==key)clearBookmark(slot);
-    fill(copies[slot]??={key,textures:{}},meta);
+    fill(copies[slot]??={key,copies:{}},meta);
     return true;
   }
   function restoreBookmark(slot="bookmark"){
-    const entry=copies[slot];
-    if(!entry)return null;
-    if(historyKey(historyFields())!==entry.key){clearBookmark(slot);return null;}
-    return putBack(entry);
+    return fits(copies[slot])?putBack(copies[slot]):null;
   }
   // Runs work(), which may draw and, with moves, simulate other settings: the scene is then as it was.
   // The caller draws the scene again before the browser shows the image, and clears the "scene" copy when done.
@@ -1181,14 +1192,16 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     snapshot,
     stepBack,
     clearHistory,
-    historySize: () => history.length,
+    historySize: () => fits(history.at(-1)) ? history.length : 0,
     // Oldest simulated time still restorable, and the GPU memory history holds (copies and spares).
     historyOldest: () => history[0]?.meta?.simClock ?? null,
     historyBytes: () => [...history, ...historyPool, ...Object.values(copies)].reduce((sum, e) => sum + (e.bytes ?? 0), 0),
     saveBookmark,
     restoreBookmark,
     clearBookmark,
-    hasBookmark: () => !!copies.bookmark,
+    // Kept at all, and usable with the engines and sizes on screen.
+    bookmarkSaved: () => !!copies.bookmark,
+    hasBookmark: () => fits(copies.bookmark),
     aside,
     // Optional engines and renderings compile on demand: isReady(config) tells whether a scene can be shown,
     // prepare(config) compiles what it misses, warmUp() everything else.

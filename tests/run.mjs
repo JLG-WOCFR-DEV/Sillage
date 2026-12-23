@@ -265,9 +265,27 @@ scenarios.retour = async () => {
     t.check("retour : l’état restauré égale l’état d’avant le pas", back === ref && moved !== ref, `${ref} → ${moved} → ${back}`);
     await page.ev(`play.click()`); await wait(800);
     t.check("retour : la lecture reprend", await page.ev(`pause.getAttribute("aria-pressed")==="false"`));
-    await look("mpmjelly");
-    const jelly = await page.ev(`({disabled:stepBack.disabled,title:stepBack.title,n:__sillage.solver.historySize()})`);
-    t.check("retour : grisé avec la gelée, raison affichée", jelly.disabled && /MPM/.test(jelly.title) && jelly.n === 0, jelly.title);
+    // One scene per engine: its grains, matter or waves come back with the fluid, to the pixel.
+    const engines = { mpmwater: "MPM", swarmtorus: "Essaim", dust: "grains", physarum: "Physarum", youngwaves: "ondes", coral: "réaction", goldcobalt: "Coulée", petals: "pétales", turbine: "corps rigides", silkflag: "rubans", plasmaarcs: "arcs" };
+    const off = [];
+    for (const [key, name] of Object.entries(engines)) {
+      await look(key);
+      await page.ev("pause.click()"); await wait(100);
+      const gap = await page.ev(`(async()=>{
+        const s=__sillage.solver,c={...__sillage.config,drawing:false,contacts:[],brush:[.5,.5,0,0]},small=document.createElement("canvas");small.width=240;small.height=150;
+        const g=small.getContext("2d",{willReadFrequently:true}),see=()=>{g.drawImage(primary,0,0,240,150);return g.getImageData(0,0,240,150).data;};
+        const steps=n=>{for(let i=0;i<n;i++)s.frame(c,1/60,false);},far=(a,b)=>a.reduce((most,v,i)=>Math.max(most,Math.abs(v-b[i])),0);
+        s.saveBookmark();s.frame(c,0,false);const then=see();steps(20);const later=see();
+        if(!s.restoreBookmark())return null;s.frame(c,0,false);const back=see();steps(20);const again=see();s.clearBookmark();
+        return {n:s.historySize(),disabled:stepBack.disabled,moved:far(then,later),back:far(then,back),again:far(later,again)};})()`);
+      if (!gap || gap.disabled || !gap.n || !gap.moved || gap.back || gap.again) off.push(name + " " + JSON.stringify(gap));
+      await page.ev("play.click()");
+    }
+    t.check("retour : chaque moteur revient au pixel près, et la suite est la même", !off.length, off.join(" · ") || Object.keys(engines).length + " moteurs");
+    await page.ev("labToggle.click()"); await wait(1500);
+    const lab = await page.ev(`({disabled:stepBack.disabled,title:stepBack.title,n:__sillage.solver.historySize()})`);
+    t.check("retour : grisé dans le Laboratoire, raison affichée", lab.disabled && /Laboratoire/.test(lab.title) && lab.n === 0, lab.title);
+    await page.ev("labToggle.click()"); await wait(500);
     await look("silk");
     await page.ev(`document.querySelector('[data-quality="ultra"]').click()`); await wait(4000);
     const mem = await page.ev(`({bytes:__sillage.solver.historyBytes(),n:__sillage.solver.historySize()})`);
@@ -781,7 +799,10 @@ scenarios.variations = async () => {
     t.check("variations : regarder un essai ne change pas la scène", gap.trial === 0 && gap.moving > 0, JSON.stringify(gap));
     await page.ev("play.click()"); await chooseLook(page, "mpmjelly");
     const jelly = await drawn();
-    t.check("variations : sans retour possible, l’aperçu du mouvement dit pourquoi", !jelly[2].image && /MPM/.test(jelly[2].note) && !!jelly[0].image, jelly[2].note);
+    t.check("variations : la matière MPM a aussi son image du mouvement", jelly.every(s => s.image.length > 1500), jelly[2].note);
+    await page.ev("labToggle.click()"); await wait(1500);
+    const lab = await drawn();
+    t.check("variations : sans retour possible, l’aperçu dit pourquoi", lab.every(s => !s.image && /Laboratoire/.test(s.note)), lab[2].note);
     t.check("variations : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
   } finally { await page.close(); }
 };
@@ -984,7 +1005,7 @@ scenarios.niveaux = async () => {
     };
     const show = m => `brûlé ${m.burnt.toFixed(1)} %, éclairé ${m.lit.toFixed(0)} %`;
     const flag = await levels("silkflag"), net = await levels("physarum"), waves = await levels("youngwaves");
-    t.check("niveaux : la soie du drapeau n’est pas brûlée", flag.burnt < 3, show(flag));
+    t.check("niveaux : la soie du drapeau n’est pas brûlée", flag.burnt < 3 && flag.lit > 8, show(flag));
     t.check("niveaux : le réseau Physarum n’est pas brûlé", net.burnt < 5 && net.lit > 8, show(net));
     t.check("niveaux : les ondes remplissent l’image", waves.lit > 40 && waves.burnt < 3, show(waves));
   } finally { await page.close(); }

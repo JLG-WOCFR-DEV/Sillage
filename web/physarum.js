@@ -794,7 +794,7 @@ export async function makePhysarum(device, format) {
       agentsBuffer = device.createBuffer({
         label: "physarumAgents",
         size: capacity * 16,
-        usage: GPUBufferUsage.STORAGE
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
       });
       stepGroups = new WeakMap();
     }
@@ -811,7 +811,7 @@ export async function makePhysarum(device, format) {
           label: `physarumTrail${i}`,
           size: [trailW, trailH],
           format: "rgba16float",
-          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
         })
       );
       trailViews = trailTextures.map(t => t.createView());
@@ -833,7 +833,7 @@ export async function makePhysarum(device, format) {
         label: "physarumForceTex",
         size: [FORCE_W, FORCE_H],
         format: "rgba16float",
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
       });
       forceView = forceTexture.createView();
       clearGroup = null;
@@ -1089,5 +1089,10 @@ export async function makePhysarum(device, format) {
     return enabled;
   }
 
-  return { update, draw, getForceView, isActive };
+  // What a kept instant needs from this engine (see keepState in solver.js).
+  const keep = () => enabled && initializedCount
+    ? { gpu: [[agentsBuffer, initializedCount * 16], trailTextures[trailIdx], forceTexture], memo: { initializedCount } } : null;
+  function recall(memo) { ({ initializedCount } = memo); }
+
+  return { update, draw, getForceView, isActive, keep, recall };
 }

@@ -975,7 +975,7 @@ export async function makeRibbons(device, format = "rgba16float") {
     nodeBuf = device.createBuffer({
       label: "ribbonsNodes",
       size: MAX_NODES * 48,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
     });
     dummyStrokeBuf = device.createBuffer({
       label: "ribbonsDummyStrokes",
@@ -1135,5 +1135,9 @@ export async function makeRibbons(device, format = "rgba16float") {
   // What can be picked on the canvas: [x, y, radius], radius in heights of the domain.
   const readBodies = async () => (await readNodes())?.map(([x, y]) => [x, y, .03]) ?? null;
 
-  return { update, draw, isActive, readNodes, readBodies };
+  // What a kept instant needs from this engine (see keepState in solver.js).
+  const keep = () => isActive() ? { gpu: [nodeBuf], memo: { lastMode, lastPoleX } } : null;
+  function recall(memo) { ({ lastMode, lastPoleX } = memo); }
+
+  return { update, draw, isActive, readNodes, readBodies, keep, recall };
 }

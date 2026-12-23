@@ -176,7 +176,7 @@ export async function makeTracers(device,format) {
       // The old buffer may still be referenced by this frame's encoder: let GC reclaim it.
       previous=0;renderGroups=new Map();groups=new WeakMap();
       capacity=count>baseCapacity?maxParticles:baseCapacity;
-      buffer=device.createBuffer({label:"positions et historique des traceurs",size:capacity*56,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+      buffer=device.createBuffer({label:"positions et historique des traceurs",size:capacity*56,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
       for(const pipeline of [render,embers]){
         renderGroups.set(pipeline,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
           {binding:0,resource:{buffer:params}},{binding:4,resource:{buffer}}]}));
@@ -203,5 +203,8 @@ export async function makeTracers(device,format) {
     if(!count)return;
     pass.setPipeline(activePipeline);pass.setBindGroup(0,renderGroups.get(activePipeline));pass.draw(vertices,count);
   }
-  return {update,draw,getBuffer:()=>buffer,getCount:()=>count};
+  // What a kept instant needs from this engine (see keepState in solver.js).
+  const keep=()=>count?{gpu:[[buffer,count*56]],memo:{count,lastFoam}}:null;
+  function recall(memo){({count,lastFoam}=memo);}
+  return {update,draw,keep,recall,getBuffer:()=>buffer,getCount:()=>count};
 }

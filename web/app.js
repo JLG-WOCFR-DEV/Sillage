@@ -150,14 +150,8 @@ el("step").onclick=()=>{if(!paused)toggle();stepOnce=true;dirty=true;};
 // Step back: puts back the state the solver kept before the last simulated
 // step (see solver.snapshot), as far as its memory budget goes.
 let lastSnapshot=-1;
-// Step back restores the fluid fields only. Engines with their own GPU state (grains, jelly,
-// rigid bodies, waves…) would come back half-rewound, so the button says why it is off instead.
-const unrestorable=[["swarm","l’Essaim"],["particles","les grains"],["mpmEnabled","la matière MPM"],["rigidsEnabled","les corps rigides"],["ribbonsEnabled","les rubans"],["wavesEnabled","les ondes"],["lightningEnabled","les arcs"],["petalsEnabled","les pétales"],["physarum","le Physarum"],["rdEnabled","la réaction-diffusion"],["pourEnabled","la Coulée"]];
-function historyBlocker(){
-  if(experiment)return "indisponible dans le Laboratoire";
-  const active=unrestorable.filter(([key])=>config[key]).map(([,label])=>label);
-  return active.length?"indisponible avec "+active.join(", "):null;
-}
+// The Lab runs two solvers side by side: neither keeps its past.
+const historyBlocker=()=>experiment?"indisponible dans le Laboratoire":null;
 function syncStepBack(){
   const button=el("stepBack"),blocker=historyBlocker();
   if(blocker && solver?.historySize?.())solver.clearHistory();
@@ -2295,6 +2289,7 @@ timeline=makeTimeline({
   bookmark:{
     blocker:()=>historyBlocker(),
     ready:()=>!!solver,
+    saved:()=>!!solver?.bookmarkSaved?.(),
     has:()=>!!solver?.hasBookmark?.(),
     save:timelineTime=>solver.saveBookmark({simClock,waveClock,timelineTime})?simClock:null,
     restore:()=>{

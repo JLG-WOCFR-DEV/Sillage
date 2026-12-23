@@ -454,7 +454,7 @@ export async function makePetals(device, format) {
       bodyBuffer = device.createBuffer({
         label: "petalsBodies",
         size: maxPetals * 48,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
       });
       renderGroup = device.createBindGroup({
         layout: renderPipeline.getBindGroupLayout(0),
@@ -549,5 +549,9 @@ export async function makePetals(device, format) {
     return Array.from({ length: count }, (_, i) => [raw[i * 12], raw[i * 12 + 1], Math.max(.018, raw[i * 12 + 8] / height)]);
   }
 
-  return { update, draw, isActive, readBodies };
+  // What a kept instant needs from this engine (see keepState in solver.js).
+  const keep = () => activeCount ? { gpu: [[bodyBuffer, activeCount * 48]], memo: { activeCount } } : null;
+  function recall(memo) { ({ activeCount } = memo); }
+
+  return { update, draw, isActive, readBodies, keep, recall };
 }

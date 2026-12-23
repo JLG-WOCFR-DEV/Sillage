@@ -997,7 +997,7 @@ export async function makeRigids(device, format = "rgba16float") {
     bodyBuf = device.createBuffer({
       label: "rigidsBodies",
       size: MAX_BODIES * 48,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
     });
     dummyStrokeBuf = device.createBuffer({
       label: "rigidsDummyStrokes",
@@ -1008,7 +1008,7 @@ export async function makeRigids(device, format = "rgba16float") {
       label: "rigidsForceTex",
       size: [FORCE_W, FORCE_H],
       format: "rgba16float",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
     });
     forceView = forceTex.createView();
     sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
@@ -1146,5 +1146,9 @@ export async function makeRigids(device, format = "rgba16float") {
     return Array.from({ length: MAX_BODIES }, (_, i) => [raw[i * 12], raw[i * 12 + 1], raw[i * 12 + 6]]).filter(b => b[2] > 0);
   }
 
-  return { update, draw, getForceView, isActive, readBodies };
+  // What a kept instant needs from this engine (see keepState in solver.js).
+  const keep = () => isActive() ? { gpu: [bodyBuf, forceTex], memo: { lastMode, lastTunnel } } : null;
+  function recall(memo) { ({ lastMode, lastTunnel } = memo); }
+
+  return { update, draw, getForceView, isActive, readBodies, keep, recall };
 }

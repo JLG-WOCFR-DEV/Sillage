@@ -750,7 +750,7 @@ export async function makeWaves(device, format = "rgba16float") {
         label: "waveField" + i,
         size: [WAVE_W, WAVE_H],
         format: "rgba16float",
-        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
       });
       waveViews[i] = waveTex[i].createView();
     }
@@ -758,7 +758,7 @@ export async function makeWaves(device, format = "rgba16float") {
     grainsBuffer = device.createBuffer({
       label: "chladniGrains",
       size: GRAIN_COUNT * 32,
-      usage: GPUBufferUsage.STORAGE
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
     });
 
     ping = 0;
@@ -1027,5 +1027,10 @@ export async function makeWaves(device, format = "rgba16float") {
     return enabled && !!waveTex[0];
   }
 
-  return { update, draw, isActive };
+  // What a kept instant needs from this engine (see keepState in solver.js).
+  const keep = () => isActive()
+    ? { gpu: [waveTex[ping], ...(activeMode === 1 ? [grainsBuffer] : [])], memo: { owedSteps, doneSteps } } : null;
+  function recall(memo) { ({ owedSteps, doneSteps } = memo); }
+
+  return { update, draw, isActive, keep, recall };
 }

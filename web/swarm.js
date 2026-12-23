@@ -1801,7 +1801,7 @@ export async function makeSwarm(device, format) {
     grainBuf = device.createBuffer({
       label: "swarmGrains",
       size: capacity * 32,
-      usage: GPUBufferUsage.STORAGE
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
     });
     goalBuf = device.createBuffer({
       label: "swarmGoals",
@@ -2264,5 +2264,10 @@ export async function makeSwarm(device, format) {
     pass.draw(6, activeCount);
   }
 
-  return { update, draw, isActive: () => activeCount > 0, setLogo, setObj };
+  // What a kept instant needs from this engine (see keepState in solver.js).
+  // The targets are left out: another shape chosen since then makes the grains set off for it again.
+  const keep = () => activeCount ? { gpu: [[grainBuf, activeCount * 32]], memo: { activeCount, currentShapeId, morphProgress } } : null;
+  function recall(memo) { ({ activeCount, currentShapeId, morphProgress } = memo); }
+
+  return { update, draw, isActive: () => activeCount > 0, setLogo, setObj, keep, recall };
 }

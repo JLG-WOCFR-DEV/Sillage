@@ -812,5 +812,9 @@ export async function makeReactionDiffusion(device, format = "rgba16float") {
     return enabled && rdViews[ping] ? rdViews[ping] : null;
   }
 
-  return { update, draw, isActive, getOutputView };
+  // What a kept instant needs from this engine (see keepState in solver.js).
+  const keep = () => isActive() ? { gpu: [rdTex[ping]], memo: { owedSteps } } : null;
+  function recall(memo) { ({ owedSteps } = memo); }
+
+  return { update, draw, isActive, getOutputView, keep, recall };
 }
