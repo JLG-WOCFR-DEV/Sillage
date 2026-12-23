@@ -806,9 +806,10 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     const fluidShown = (!swarm.isActive() && !pour.isActive() && !waves.isActive()) || overlays || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive() || rigids.isActive() || ribbons.isActive() || lightning.isActive();
     // These renderings draw a still fluid as plain black: clearing does the same.
     const blackFluid = fluidStill && !overlays && !solidActive && !config.volume25d && [0,1,2,5,6].includes(config.mode);
+    const prepared = mpm.prepareDraw(encoder, [canvas.width, canvas.height], recordTs ? { querySet, beginningOfPassWriteIndex: 6 } : undefined);
     const pass=encoder.beginRenderPass({colorAttachments:[{view:resources.sceneHDR,
       clearValue:[0,0,0,fluidShown && blackFluid && !config.transparent ? 1 : 0],loadOp:"clear",storeOp:"store"}],
-      ...(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 6, endOfPassWriteIndex: 7 } } : {})});
+      ...(recordTs ? { timestampWrites: { querySet, ...(prepared ? {} : { beginningOfPassWriteIndex: 6 }), endOfPassWriteIndex: 7 } } : {})});
     if(fluidShown && !blackFluid && display){
       let displayAux = colourReady ? "c" + colourIdx : "empty";
       let displayExtra = "empty";

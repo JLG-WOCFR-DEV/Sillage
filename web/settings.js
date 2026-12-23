@@ -97,6 +97,9 @@ const ranges={
     ["mpmStiffness","Rigidité",.3,2.5,.05,1,"×"],
     ["mpmSway","Balancement",0,1,.05,0,"×"]
   ],
+  mpmShadeRanges:[
+    ["mpmShadow","Ombres entre les grains",0,1.2,.05,1,"×"]
+  ],
   mpmTurnRanges:[
     ["mpmTurn","Retournement de la cuve",0,120,5,0," s"]
   ],
@@ -351,6 +354,7 @@ export function setupSettings(config,onChange,onPresetScene){
     el("mpmTankGroup").hidden=![0,2,5].includes(Number(config.mpmMaterial??0));
     el("mpmSandRanges").hidden=Number(config.mpmMaterial??0)!==2;
     el("mpmWallRanges").hidden=Number(config.mpmMaterial??0)!==6;
+    el("mpmShadeRanges").hidden=![2,3,6].includes(Number(config.mpmMaterial??0));
     el("mpmTurnRanges").hidden=Number(config.mpmMaterial??0)===6;
     el("mpmBifluidGroup").hidden=!config.mpmEnabled || ![4,5].includes(Number(config.mpmMaterial??0));
     el("physarumControls").hidden=!config.physarum;

@@ -155,6 +155,8 @@ struct MpmParams {
   wallCfg: vec4f,
   // where the ball goes (0..1.6, 0..1), and whether it does; dust
   aimCfg: vec4f,
+  // shadows between the grains: strength (0 = none)
+  shadeCfg: vec4f,
 }
 
 struct MpmParticle {
@@ -210,6 +212,7 @@ const INV_SPLAT_SCALE: f32 = 1.0 / 1024.0;
 @group(0) @binding(14) var<storage, read_write> orderRW: array<u32>;
 @group(0) @binding(15) var<storage, read> orderRO: array<u32>;
 @group(0) @binding(16) var shareTex: texture_2d<f32>;
+@group(0) @binding(17) var heightTex: texture_2d<f32>; // top of the grains, in pixels of the picture
 
 fn hashU32(seedIn: u32) -> f32 {
   var x = seedIn;
@@ -1955,25 +1958,24 @@ struct GrainVert {
   @location(3) lightVec: vec3f,
   @location(4) shadeInfo: vec4f, // sunShadow, material (6 = the ball), sparkleSeed, strain
   @location(5) veil: f32,
+  @location(6) @interpolate(flat) rise: vec2f, // height of the centre and radius, in pixels
 }
 
-@vertex
-fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u32) -> GrainVert {
-  let p = particlesRO[iIdx];
-  let corners = array<vec2f, 6>(
-    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
-    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0)
-  );
-  let corner = corners[vIdx % 6u];
+struct HeightVert {
+  @builtin(position) clipPos: vec4f,
+  @location(0) localUv: vec2f,
+  @location(1) @interpolate(flat) rise: vec2f,
+}
 
-  let place = clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(1.0));
-  let uv = outOfTank(place);
+// Size of the tank's picture (1 = the whole canvas).
+fn pictureScale() -> vec2f {
   let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
-  let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
-  let shift = vec2f(0.0, (1.0 - scale.y) * 0.5);
+  return min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
+}
 
+fn grainRadius(i: u32) -> f32 {
   let matId = u32(cfg.physCfg.x + 0.5);
-  let jitterSize = 0.78 + 0.44 * hashU32(iIdx * 53u + 19u);
+  let jitterSize = 0.78 + 0.44 * hashU32(i * 53u + 19u);
   var matRadiusScale = 1.0;
   if (matId == 1u) {
     matRadiusScale = 1.18; // Plump cohesive jelly droplets
@@ -1982,10 +1984,88 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
   } else if (matId == 3u) {
     matRadiusScale = 1.08; // Fluffy snow flakes
   }
-  let radPx = max(cfg.renderCfg.z * matRadiusScale * jitterSize / cfg.turnCfg.z, 1.6);
+  return max(cfg.renderCfg.z * matRadiusScale * jitterSize / cfg.turnCfg.z, 1.6);
+}
 
-  let px = uv + (corner * radPx) * scale / max(cfg.viewCfg.xy, vec2f(1.0));
-  let ndc = (px - 0.5 - shift) * vec2f(2.0, -2.0) / scale;
+// The tank is flat, its grains are not all at the same depth: height of the centre of a grain, in pixels.
+fn grainHeight(i: u32, tone: f32) -> f32 {
+  let r = cfg.renderCfg.z / cfg.turnCfg.z;
+  if (isBall(i)) {
+    let off = ballOffset(i);
+    return 9.0 * r + sqrt(max(${(BALL.radius ** 2).toFixed(6)} - dot(off, off), 0.0)) * cfg.viewCfg.y / pictureScale().y;
+  }
+  let own = hashU32(i * 31u + 7u) * r;
+  // The bricks stand out from the mortar, each one a little more or less.
+  if (isWall()) { return own * 1.2 + select(0.0, (2.0 + 5.0 * fract(tone * 7.31)) * r, tone >= 0.0); }
+  return own * 3.0;
+}
+
+fn grainCorner(vIdx: u32) -> vec2f {
+  let corners = array<vec2f, 6>(
+    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
+    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0)
+  );
+  return corners[vIdx % 6u];
+}
+
+fn grainClip(uv: vec2f, offsetPx: vec2f) -> vec4f {
+  let scale = pictureScale();
+  let px = uv + offsetPx * scale / max(cfg.viewCfg.xy, vec2f(1.0));
+  return vec4f((px - 0.5 - vec2f(0.0, (1.0 - scale.y) * 0.5)) * vec2f(2.0, -2.0) / scale, 0.0, 1.0);
+}
+
+@vertex
+fn vertHeight(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u32) -> HeightVert {
+  let p = particlesRO[iIdx];
+  let corner = grainCorner(vIdx);
+  let rise = vec2f(grainHeight(iIdx, p.huePhase), grainRadius(iIdx));
+  return HeightVert(grainClip(outOfTank(clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(1.0))), corner * rise.y), corner, rise);
+}
+
+// The soft edge of a grain does not count: what is behind it must stay visible.
+@fragment
+fn fragHeight(g: HeightVert) -> @location(0) vec4f {
+  let r2 = dot(g.localUv, g.localUv);
+  if (r2 > 0.72) { discard; }
+  return vec4f(g.rise.x + g.rise.y * sqrt(1.0 - r2), 0.0, 0.0, 0.0);
+}
+
+fn heightAt(px: vec2f) -> f32 {
+  return textureLoad(heightTex, clamp(vec2i(px), vec2i(0), vec2i(textureDimensions(heightTex)) - 1), 0).r;
+}
+
+// Share of the light that reaches this point (x), and how open its surroundings are (y).
+fn grainLight(at: vec2f, height: f32, r: f32, lightDir: vec3f) -> vec2f {
+  let flatLen = max(length(lightDir.xy), 1e-3);
+  let dir = lightDir.xy / flatLen;
+  let slope = max(lightDir.z / flatLen, 0.3);
+  let jitter = fract(52.9829189 * fract(dot(at, vec2f(0.06711056, 0.00583715))));
+  var hidden = 0.0;
+  var t = r * (0.5 + 0.35 * jitter);
+  for (var k = 0; k < 14; k++) {
+    let over = heightAt(at + dir * t) - (height + 0.3 * r + slope * t);
+    hidden = max(hidden, clamp(over / (0.5 * r + 0.12 * t), 0.0, 1.0));
+    t *= 1.34;
+  }
+  var closed = 0.0;
+  for (var k = 0; k < 6; k++) {
+    let a = (f32(k) + jitter) * 1.0471976;
+    closed += clamp((heightAt(at + vec2f(cos(a), sin(a)) * r * 1.7) - height) / (2.5 * r), 0.0, 1.0);
+  }
+  return vec2f(1.0 - hidden, 1.0 - closed / 6.0);
+}
+
+@vertex
+fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u32) -> GrainVert {
+  let p = particlesRO[iIdx];
+  let corner = grainCorner(vIdx);
+
+  let place = clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(1.0));
+  let uv = outOfTank(place);
+  let scale = pictureScale();
+  let shift = vec2f(0.0, (1.0 - scale.y) * 0.5);
+  let matId = u32(cfg.physCfg.x + 0.5);
+  let radPx = grainRadius(iIdx);
 
   // Read smoothed 320x200 density/height grid for macro 2.5D normals & self-shadowing.
   let texel = 1.4 / cfg.renderCfg.xy;
@@ -2046,14 +2126,15 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
   }
 
   return GrainVert(
-    vec4f(ndc, 0.0, 1.0),
+    grainClip(uv, corner * radPx),
     corner,
     vec4f(col, clamp(cfg.optCfg.z, 0.0, 1.0)),
     macroN,
     lightDir,
     vec4f(sunShadow, look, sparkle, strain),
     // The ink of the fluid is the dust.
-    select(0.0, 0.8 - 0.8 * exp(-0.55 * textureSampleLevel(velocityTex, linSampler, uv, 0.0).x), cfg.aimCfg.w > 0.0)
+    select(0.0, 0.8 - 0.8 * exp(-0.55 * textureSampleLevel(velocityTex, linSampler, uv, 0.0).x), cfg.aimCfg.w > 0.0),
+    vec2f(grainHeight(iIdx, p.huePhase), radPx)
   );
 }
 
@@ -2070,7 +2151,17 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
   let lightDir = normalize(g.lightVec);
   let viewDir = vec3f(0.0, 0.0, 1.0);
   let halfVec = normalize(lightDir + viewDir);
-  let sunShadow = g.shadeInfo.x;
+  var sunShadow = g.shadeInfo.x;
+  var open = 1.0;
+  if (cfg.shadeCfg.x > 0.0 && matId != 6u) { // nothing is in front of the ball
+    let height = g.rise.x + g.rise.y * grainN.z;
+    // Another grain is in front.
+    if (heightAt(g.clipPos.xy) > height + max(0.1 * g.rise.y, 0.2)) { discard; }
+    let light = grainLight(g.clipPos.xy, height, g.rise.y, lightDir);
+    sunShadow *= max(1.0 - cfg.shadeCfg.x * 0.75 * (1.0 - light.x), 0.0);
+    // The second factor gives back the light that the shadows take on average.
+    open = max(1.0 - cfg.shadeCfg.x * 0.55 * (1.0 - light.y), 0.0) * (1.0 + 0.3 * cfg.shadeCfg.x);
+  }
 
   // Blend macro 2.5D relief normal with micro grain sphere normal per material.
   var microMix = 0.55;
@@ -2119,9 +2210,11 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
   rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
 
   // Dust in front of the grains.
+  rgb *= open;
   rgb = mix(rgb, vec3f(0.52, 0.47, 0.40), g.veil);
 
-  let edgeSoft = select(0.58, 0.42, matId == 1u);
+  // A grain that hides others must be opaque up to its edge.
+  let edgeSoft = select(select(0.58, 0.42, matId == 1u), 0.84, cfg.shadeCfg.x > 0.0);
   let alpha = smoothstep(1.0, edgeSoft, sqrt(r2)) * g.baseColor.a;
   return vec4f(max(rgb, vec3f(0.0)), alpha);
 }
@@ -2319,6 +2412,7 @@ export async function makeMpm(device, format) {
     throw Error("mpm.wgsl: " + errs.map(e => `${e.lineNum}:${e.linePos} ${e.message}`).join("\n"));
   }
 
+  const highest = { srcFactor: "one", dstFactor: "one", operation: "max" };
   const blend = {
     color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
     alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }
@@ -2338,6 +2432,7 @@ export async function makeMpm(device, format) {
     blurVPipe,
     waterPipe,
     grainsPipe,
+    heightPipe,
     bifluidPipe,
     bifluidSurfacePipe,
     glassPipe,
@@ -2382,6 +2477,12 @@ export async function makeMpm(device, format) {
       fragment: { module: shader, entryPoint: "fragGrain", targets: [{ format, blend }] }
     }),
     device.createRenderPipelineAsync({
+      label: "mpmHeights",
+      layout: "auto",
+      vertex: { module: shader, entryPoint: "vertHeight" },
+      fragment: { module: shader, entryPoint: "fragHeight", targets: [{ format: "r16float", blend: { color: highest, alpha: highest } }] }
+    }),
+    device.createRenderPipelineAsync({
       label: "mpmDrawBifluid",
       layout: "auto",
       vertex: { module: shader, entryPoint: "vertBifluid" },
@@ -2406,7 +2507,7 @@ export async function makeMpm(device, format) {
   const linSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 
   // Uniform data (24 * vec4f). Allocated lazily on first activation.
-  const uData = new Float32Array(96);
+  const uData = new Float32Array(100);
   let paramsBuf = null;
   let emptyStrokesBuf = null;
 
@@ -2427,6 +2528,8 @@ export async function makeMpm(device, format) {
   let wallClock = null; // { start, round, thrown }
   let dust = null; // map for the fluid, only for the scenes that raise dust
   let dusty = false;
+  let shaded = false; // the grains throw shadows on each other
+  let heights = null; // { texture, view, group }, as large as the picture
   let drawsMap = false; // the picture reads the surface map (two-phase "Grains" does not)
   let mapFresh = false; // the map shows the matter where it is now
 
@@ -2946,6 +3049,7 @@ export async function makeMpm(device, format) {
       wallClock = { ...wallClock, round, thrown };
     }
     dusty = wall && (config.mpmDust ?? 0) > 0;
+    shaded = (matId === 2 || matId === 3) && (config.mpmShadow ?? 0) > 0;
 
     let runDrop = false;
     let dropStart = 0;
@@ -3011,7 +3115,8 @@ export async function makeMpm(device, format) {
       ...shape, wetness,
       ...fill, Math.sqrt(2 / 3) * 2 * slope / (3 - slope), (wall ? WALL_HOLD * (config.mpmSolid ?? 1) : wetness * WET_HOLD) / stiffness,
       wall ? BALL_AREA / area : 0, wallAction, ...gathering,
-      aim[0] * 1.6, aim[1], aiming ? 1 : 0, dusty ? config.mpmDust : 0
+      aim[0] * 1.6, aim[1], aiming ? 1 : 0, dusty ? config.mpmDust : 0,
+      shaded ? config.mpmShadow : 0, 0, 0, 0
     ], 72);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
@@ -3160,6 +3265,33 @@ export async function makeMpm(device, format) {
     pass.draw(3);
   }
 
+  // The height map of the grains, before the picture itself. True if a pass was added.
+  function prepareDraw(encoder, size, timestampWrites) {
+    if (!isActive() || !shaded) {
+      if (heights) { heights.texture.destroy(); heights = null; grainsGroup = null; }
+      return false;
+    }
+    if (heights?.texture.width !== size[0] || heights.texture.height !== size[1]) {
+      heights?.texture.destroy();
+      const texture = device.createTexture({ label: "mpmHeights", size, format: "r16float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      heights = { texture, view: texture.createView(), group: null };
+      grainsGroup = null;
+    }
+    if (!grainsGroup || !heights.group) heights.group = device.createBindGroup({
+      layout: heightPipe.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: paramsBuf } }, { binding: 2, resource: { buffer: particlesBuf } }]
+    });
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: heights.view, clearValue: [-1000, 0, 0, 0], loadOp: "clear", storeOp: "store" }],
+      ...(timestampWrites ? { timestampWrites } : {})
+    });
+    pass.setPipeline(heightPipe);
+    pass.setBindGroup(0, heights.group);
+    pass.draw(6, activeCount);
+    pass.end();
+    return true;
+  }
+
   // ink = the fluid's ink, for the dust in front of the grains.
   function draw(pass, ink) {
     if (!enabled || !activeCount || !particlesBuf) {
@@ -3192,7 +3324,8 @@ export async function makeMpm(device, format) {
             { binding: 2, resource: { buffer: particlesBuf } },
             { binding: 7, resource: surfaceViewA },
             { binding: 9, resource: veil },
-            { binding: 12, resource: linSampler }
+            { binding: 12, resource: linSampler },
+            { binding: 17, resource: heights?.view ?? surfaceViewA } // not read without shadows
           ]
         });
       }
@@ -3232,5 +3365,5 @@ export async function makeMpm(device, format) {
   } : null;
   function recall(memo) { ({ initializedCount, activeCount, currentMatId, hourglass, build, wallClock, dropCursor, dropCounter, pendingDrop, mapFresh, turned } = memo); borderFresh = false; }
 
-  return { update, draw, dropWave, isActive, getDustView, readParticles, keep, recall };
+  return { update, prepareDraw, draw, dropWave, isActive, getDustView, readParticles, keep, recall };
 }
