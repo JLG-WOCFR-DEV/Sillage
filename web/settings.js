@@ -108,9 +108,9 @@ const ranges={
     ["mpmFriction","Frottement des grains",10,45,1,30,"°"]
   ],
   mpmWallRanges:[
-    ["mpmSolid","Solidité du mur",.2,3,.1,1,"×"],
+    ["mpmSolid","Solidité",.2,3,.1,1,"×"],
     ["mpmDust","Poussière",0,2,.05,1,"×"],
-    ["mpmRebuild","Reconstruction du mur",0,60,1,12," s"]
+    ["mpmRebuild","Remise en place",0,60,1,12," s"]
   ],
   mpmBifluidRanges:[
     ["mpmTension","Tension de surface",0,2,.05,0,"×"]
@@ -353,9 +353,9 @@ export function setupSettings(config,onChange,onPresetScene){
     el("mpmControls").hidden=!config.mpmEnabled;
     el("mpmTankGroup").hidden=![0,2,5].includes(Number(config.mpmMaterial??0));
     el("mpmSandRanges").hidden=Number(config.mpmMaterial??0)!==2;
-    el("mpmWallRanges").hidden=Number(config.mpmMaterial??0)!==6;
+    el("mpmWallRanges").hidden=![3,6].includes(Number(config.mpmMaterial??0));
     el("mpmShadeRanges").hidden=![2,3,6].includes(Number(config.mpmMaterial??0));
-    el("mpmTurnRanges").hidden=Number(config.mpmMaterial??0)===6;
+    el("mpmTurnRanges").hidden=[3,6].includes(Number(config.mpmMaterial??0));
     el("mpmBifluidGroup").hidden=!config.mpmEnabled || ![4,5].includes(Number(config.mpmMaterial??0));
     el("physarumControls").hidden=!config.physarum;
     el("petalsControls").hidden=!config.petalsEnabled;

@@ -144,6 +144,24 @@ try {
   })()`);
   check("Q1 Mur de briques : debout avant le choc, écroulé après, reconstruit ensuite", wall[0] < .01 && wall[1] > .2 && wall[2] < .01, wall.map(v => (100 * v).toFixed(1) + " %").join(", ") + " hors du mur");
 
+  // Avalanche: the slope waits, lets the snow go without crushing it flat, and gets it back for the next round.
+  await page.ev(`looks.value="mpmsnow";looks.dispatchEvent(new Event("change"))`);
+  const snow = await page.ev(`(async () => {
+    const s = __sillage.solver, W = 160, H = 100, seen = [];
+    let step = 0;
+    s.frame(__sillage.config, 0, true);
+    for (const until of [60, 480, 744]) {
+      for (; step < until; step++) { s.frame(__sillage.config, 1 / 60, false, { render: false }); if (step % 6 === 0) await s.ready(); }
+      const d = await s.readMpm(), cells = new Uint16Array(W * H);
+      let high = 0;
+      for (let i = 0; i < d.length; i += 16) { cells[Math.min(H - 1, d[i + 1] * 100 | 0) * W + Math.min(W - 1, d[i] * 100 | 0)]++; if (d[i + 1] < .6) high++; }
+      seen.push([high / (d.length / 16), cells.filter(c => c > 20).length]);
+    }
+    return seen;
+  })()`);
+  check("Q1 Avalanche : la neige attend, descend sans s'écraser, puis revient", snow[0][0] > .25 && snow[1][0] < .05 && snow[1][1] > .7 * snow[0][1] && Math.abs(snow[2][0] - snow[0][0]) < .08,
+    snow.map(([high, area]) => `${(100 * high).toFixed(0)} % en haut, surface ${area}`).join(" ; "));
+
   // Hourglass: the neck never jams, and no grain goes through the glass (chambers are .30 wide at most, plates at .445).
   await page.ev(`looks.value="mpmhourglass";looks.dispatchEvent(new Event("change"))`);
   const sand = await page.ev(`(async () => {

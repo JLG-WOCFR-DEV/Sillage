@@ -43,6 +43,22 @@ const WALL_GATHER = 2.2;  // seconds the bricks take to fly back
 const DUST_SIZE = [256, 160];
 const BALL_AREA = Math.PI * BALL.radius ** 2, wallArea = visibleTop => WALL.wide * WALL.high * (1 - visibleTop) + BALL_AREA;
 
+// The avalanche: snow on a rock slope, a blanket on the floor and a snowman.
+const SNOWMAN = [[.070, .068], [.052, .166], [.036, .236]]; // radius and height of each ball
+const SNOWMAN_X = 1.26;
+const SNOW_STIFFNESS = 2.4; // sand has 1.45
+const SNOW_HOLD = .16;      // stretch that tears fresh snow, for a stiffness of 1
+const SNOW_WAIT = 1.4;      // seconds before the slope lets the snow go
+const manArea = SNOWMAN.reduce((sum, [radius]) => sum + Math.PI * radius * radius, 0);
+// Thickness of the snow at x (snowDepth in the shader repeats it), from SNOW_LEFT to SNOW_RIGHT.
+const SNOW_LEFT = .02, SNOW_RIGHT = 1.585;
+const snowDepth = x => {
+  const step = (a, b) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  return .19 * (.25 + .75 * step(.02, .16)) * (1 - step(.52, .84)) + .045 * step(.70, .86);
+};
+const blanketArea = Array.from({ length: 64 }, (_, i) => snowDepth(SNOW_LEFT + (i + .5) / 64 * (SNOW_RIGHT - SNOW_LEFT))).reduce((a, b) => a + b) * (SNOW_RIGHT - SNOW_LEFT) / 64;
+const snowArea = visibleTop => blanketArea * (1 - visibleTop) + manArea;
+
 const WET_HOLD = .3; // stretch that tears the wettest sand apart, for a stiffness of 1
 
 // Wet sand starts as a castle. Left half, as columns: left edge, width, bottom and top above the floor.
@@ -80,8 +96,8 @@ function glassArea([wide, neck, height], [top, bottom]) {
 }
 
 // Square of the speed of sound for a stiffness of 1, with the safety margin of each material. A stiffer matter takes
-// more substeps. Snow hardens far beyond any affordable step: the shader limits it.
-const STIFFNESS_SPEED = [.72 * 4.2, 1.15 / .68, 1.45 / .72, 0, .467 * 7, .467 * 7];
+// more substeps.
+const STIFFNESS_SPEED = [.72 * 4.2, 1.15 / .68, 1.45 / .72, SNOW_STIFFNESS / .72, .467 * 7, .467 * 7];
 const BORDER_ROUNDS = 3; // smoothing of the border between the two liquids
 
 const QUALITY_TIERS = {
@@ -147,7 +163,7 @@ struct MpmParams {
   layerCfg: vec4f,
   // hourglass: half width of a chamber, half width of the neck, half height (0 = plain tank); wetness of the sand
   glassCfg: vec4f,
-  // part of it that is filled at the start, from -1 (top) to 1 (bottom); without glass: 1 = sand castle, 2 = brick wall; sand: friction (Drucker-Prager cone),
+  // part of it that is filled at the start, from -1 (top) to 1 (bottom); without glass: 1 = sand castle, 2 = brick wall, 3 = snow slope; sand: friction (Drucker-Prager cone),
   // stretch that tears it apart
   fillCfg: vec4f,
   // brick wall: share of the grains in the ball, action (1 hold the ball, 2 throw it, 3 gather the bricks, 4 build),
@@ -155,7 +171,7 @@ struct MpmParams {
   wallCfg: vec4f,
   // where the ball goes (0..1.6, 0..1), and whether it does; dust
   aimCfg: vec4f,
-  // shadows between the grains: strength (0 = none)
+  // shadows between the grains: strength (0 = none); grip of the rock on the snow
   shadeCfg: vec4f,
 }
 
@@ -244,7 +260,8 @@ fn sampleSolidUv(uv: vec2f) -> vec4f {
 // How hard the two liquids resist being pressed.
 fn liquidBulk() -> f32 { return max(min(0.467 * clamp(cfg.physCfg.z, 0.25, 3.0), cfg.optCfg.w / 7.0), 0.1); }
 
-fn isWall() -> bool { return cfg.fillCfg.x > 1.5; }
+fn isWall() -> bool { return cfg.fillCfg.x > 1.5 && cfg.fillCfg.x < 2.5; }
+fn isSnow() -> bool { return cfg.fillCfg.x > 2.5; }
 fn isBall(i: u32) -> bool { return isWall() && f32(i) < cfg.wallCfg.x * cfg.simCfg.z; }
 
 // Where a grain of the ball lies from its middle.
@@ -268,9 +285,69 @@ fn wallHome(i: u32) -> vec4f {
   return vec4f(${WALL.left} + q.x, floorY - q.y, select(tone, -1.0, mortar), select(1.0, 0.22, mortar));
 }
 
+// The rock under the snow: height of its surface, below the floor on the right.
+fn rockHeight(x: f32) -> f32 {
+  let t = max(1.0 - x, 0.0);
+  let bumps = (0.012 * sin(x * 23.0) + 0.007 * sin(x * 51.0 + 1.0)) * smoothstep(0.0, 0.3, t);
+  return (0.69 * pow(t, 1.5) + bumps) * (1.0 - clamp(cfg.dropBox.w, 0.0, 0.55)) - 0.03;
+}
+fn rockSlope(x: f32) -> f32 { return (rockHeight(x + 0.004) - rockHeight(x - 0.004)) / 0.008; }
+fn rockDistance(p: vec2f) -> f32 {
+  let slope = rockSlope(p.x);
+  return (1.0 - rockHeight(p.x) - p.y) / sqrt(1.0 + slope * slope);
+}
+
+fn snowDepth(x: f32) -> f32 {
+  return 0.19 * (0.25 + 0.75 * smoothstep(0.02, 0.16, x)) * (1.0 - smoothstep(0.52, 0.84, x)) + 0.045 * smoothstep(0.70, 0.86, x);
+}
+
+// Place of a grain on the snowy slope, then its colour (0..1 snow, -1 carrot, -2 coal, -3 scarf) and its strength.
+fn snowHome(i: u32) -> vec4f {
+  let floorY = 1.0 - 2.05 * cfg.gridCfg.z;
+  let tall = 1.0 - clamp(cfg.dropBox.w, 0.0, 0.55);
+  let u = vec2f(f32(i * 3242174889u), f32(i * 2447445414u)) / 4294967296.0;
+  let blanket = ${blanketArea.toFixed(6)} * tall;
+  var at = (f32(i) + 0.5) / cfg.simCfg.z * (blanket + ${manArea.toFixed(6)});
+  let tone = 0.25 + 0.5 * hashU32(i * 91u + 3u);
+  if (at < blanket) {
+    let wide = ${(SNOW_RIGHT - SNOW_LEFT).toFixed(4)} / 64.0;
+    var left = u.x * ${blanketArea.toFixed(6)};
+    var x = ${SNOW_LEFT};
+    for (var k = 0; k < 64; k++) {
+      let column = snowDepth(x + 0.5 * wide) * wide;
+      if (left <= column || k == 63) { x += min(left / column, 1.0) * wide; break; }
+      left -= column;
+      x += wide;
+    }
+    let slope = rockSlope(x);
+    let ground = max(1.0 - floorY, rockHeight(x) + 0.0095 * sqrt(1.0 + slope * slope));
+    let up = u.y * snowDepth(x) * tall;
+    // Weak lines cut the slope into blocks, across it and halfway up.
+    let row = step(0.085, up + 0.012 * sin(x * 31.0));
+    let along = (x + up * 0.7) / 0.095 + 0.5 * row;
+    let cell = floor(along);
+    let cut = min(abs(fract(along) - 0.25 - 0.5 * hashU32(u32(cell + 50.0) * 7u + u32(row))) * 0.095, abs(up + 0.012 * sin(x * 31.0) - 0.085));
+    return vec4f(x, 1.0 - ground - up, tone, select(0.5, select(1.15, 0.2, cut < 0.0045), x < 0.8));
+  }
+  at -= blanket;
+  let balls = array<vec2f, 3>(${SNOWMAN.map(([radius, up]) => "vec2f(" + radius + ", " + up + ")")});
+  var b = 0u;
+  while (b < 2u && at > 3.14159265 * balls[b].x * balls[b].x) { at -= 3.14159265 * balls[b].x * balls[b].x; b++; }
+  let q = balls[b].x * sqrt(u.y) * vec2f(cos(u.x * 6.2831853), sin(u.x * 6.2831853));
+  var colour = tone;
+  if (b == 2u) {
+    if (length(vec2f(abs(q.x + 0.004) - 0.013, q.y + 0.011)) < 0.0055) { colour = -2.0; }
+    if (q.x < 0.0 && q.x > -0.032 && abs(q.y - 0.003) < 0.0065 * (1.0 + q.x / 0.032)) { colour = -1.0; }
+    if (q.y > 0.021) { colour = -3.0; }
+  }
+  if (b == 1u && (abs(q.x) < 0.005 && abs(abs(q.y - 0.004) - 0.014) < 0.005)) { colour = -2.0; }
+  if (b == 1u && q.y < -0.040) { colour = -3.0; }
+  return vec4f(${SNOWMAN_X} + q.x, floorY - balls[b].y + q.y, colour, 1.8);
+}
+
 // The hourglass. t = 0 at the neck, 1 at the end of a chamber.
 fn isHourglass() -> bool { return cfg.glassCfg.z > 0.0; }
-fn hasWalls() -> bool { return cfg.boundsCfg.y > 0.5 || isHourglass(); }
+fn hasWalls() -> bool { return cfg.boundsCfg.y > 0.5 || isHourglass() || isSnow(); }
 
 fn glassWidth(t: f32) -> f32 {
   let shoulder = max(t - 0.75, 0.0) / 0.33;
@@ -289,6 +366,11 @@ fn glassDistance(q: vec2f) -> f32 {
 fn wallAt(uv: vec2f) -> vec4f {
   var wall = vec4f(0.0, 1000.0, 0.0, 0.0);
   if (cfg.boundsCfg.y > 0.5) { wall = sampleSolidUv(uv); }
+  if (isSnow()) {
+    let p = uv * ASPECT_VEC;
+    let near = rockDistance(p);
+    if (near < wall.g) { wall = vec4f(0.0, near, normalize(vec2f(-rockSlope(p.x), -1.0))); }
+  }
   if (isHourglass()) {
     let q = (uv - vec2f(0.5, cfg.turnCfg.w)) * ASPECT_VEC;
     let near = glassDistance(q);
@@ -507,19 +589,10 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
       hue = sandHue(floor(pos.y / LAYER_HEIGHT), i);
     }
   } else if (matId == 3u) {
-    // Neige / Mousse: two colliding powdery snowballs that compact and fracture.
-    let halfN = total / 2u;
-    let ang = u1 * 6.2831853;
-    let rad = sqrt(u2) * 0.175;
-    if (i < halfN) {
-      pos = vec2f(0.54 + cos(ang) * rad, 0.36 + sin(ang) * rad);
-      vel = vec2f(0.42, 0.04);
-      hue = fract(0.12 + u3 * 0.25);
-    } else {
-      pos = vec2f(1.06 + cos(ang) * rad, 0.32 + sin(ang) * rad);
-      vel = vec2f(-0.42, 0.06);
-      hue = fract(0.60 + u3 * 0.25);
-    }
+    // Neige: a slope ready to slide.
+    let home = snowHome(i);
+    pos = home.xy;
+    hue = home.z;
   } else if (matId == 4u) {
     // Barrage bicolore (Dam Break): stratified lattice of two adjacent columns (gold + silver).
     // Even/odd interleaving ensures unbiased draw order along thin filaments.
@@ -591,7 +664,7 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
   }
 
   // Keep initial spawn cleanly inside the visible vertical band on ultrawide monitors.
-  if (matId < 4u && visTop > 0.01 && !isWall()) {
+  if (matId < 3u && visTop > 0.01 && !isWall()) {
     if (cfg.fillCfg.x > 0.5) { pos.y = 1.0 - (1.0 - pos.y) * (1.0 - visTop); } // the castle stays on the floor
     else { pos.y = visTop + 0.05 + pos.y * (1.0 - visTop - 0.08); }
   }
@@ -622,6 +695,7 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
   p.f1 = vec2f(0.0, 1.0);
   p.jp = select(1.0, 0.0, matId == 0u || matId >= 4u);
   if (isWall()) { p.jp = wallHome(i).w; }
+  if (isSnow()) { p.jp = snowHome(i).w; }
   p.dust = 0.0;
   p.huePhase = hue;
   p.mass = mVal;
@@ -772,8 +846,8 @@ fn particleTransfer(p: MpmParticle) -> Transfer {
     // Kirchhoff stress tau = P * transpose(F) = J * sigma
     tau0 = p0 * f0.x + p1 * f1.x;
     tau1 = p0 * f0.y + p1 * f1.y;
-  } else if (matId == 2u) {
-    // 2: Sable granulaire — Hencky elasticity in log singular values (Klar et al. 2016).
+  } else {
+    // 2 / 3: Sable granulaire, neige — Hencky elasticity in log singular values (Klar et al. 2016).
     let f0 = finiteVec2(p.f0, vec2f(1.0, 0.0));
     let f1 = finiteVec2(p.f1, vec2f(0.0, 1.0));
     let sv = svd2d(f0, f1);
@@ -781,7 +855,7 @@ fn particleTransfer(p: MpmParticle) -> Transfer {
     let eps = vec2f(log(sSafe.x), log(sSafe.y));
     let trEps = eps.x + eps.y;
 
-    let youngE = min(select(1.45, ${WALL_STIFFNESS.toFixed(1)}, isWall()) * stiffness, 0.72 * c2Cap);
+    let youngE = min(select(select(1.45, ${SNOW_STIFFNESS}, matId == 3u), ${WALL_STIFFNESS.toFixed(1)}, isWall()) * stiffness, 0.72 * c2Cap);
     let nu = 0.25;
     let mu = youngE / (2.0 * (1.0 + nu));
     let lam = (youngE * nu) / ((1.0 + nu) * (1.0 - 2.0 * nu));
@@ -792,32 +866,6 @@ fn particleTransfer(p: MpmParticle) -> Transfer {
     // tau = U * diag(t0, t1) * transpose(U)
     tau0 = sv.u0 * (t0 * sv.u0.x) + sv.u1 * (t1 * sv.u1.x);
     tau1 = sv.u0 * (t0 * sv.u0.y) + sv.u1 * (t1 * sv.u1.y);
-  } else {
-    // 3: Neige / Mousse — Stomakhin et al. 2013 corotated elasticity with exponential hardening.
-    let f0 = finiteVec2(p.f0, vec2f(1.0, 0.0));
-    let f1 = finiteVec2(p.f1, vec2f(0.0, 1.0));
-    let sv = svd2d(f0, f1);
-    let sClamped = clamp(sv.s, vec2f(0.50), vec2f(1.80));
-    let jVal = clamp(sClamped.x * sClamped.y, 0.35, 2.5);
-
-    let r0 = sv.u0 * sv.v0.x + sv.u1 * sv.v1.x;
-    let r1 = sv.u0 * sv.v0.y + sv.u1 * sv.v1.y;
-
-    let jpVal = clamp(finiteF32(p.jp, 1.0), 0.35, 2.8);
-    let hardening = exp(clamp(10.0 * (1.0 - jpVal), -2.0, 4.0));
-    let youngE = min(0.36 * stiffness * hardening, 0.72 * c2Cap);
-    let nu = 0.20;
-    let mu = youngE / (2.0 * (1.0 + nu));
-    let lam = (youngE * nu) / ((1.0 + nu) * (1.0 - 2.0 * nu));
-
-    let cof0 = vec2f(f1.y, -f1.x);
-    let cof1 = vec2f(-f0.y, f0.x);
-
-    let p0 = 2.0 * mu * (f0 - r0) + lam * (jVal - 1.0) * cof0;
-    let p1 = 2.0 * mu * (f1 - r1) + lam * (jVal - 1.0) * cof1;
-
-    tau0 = p0 * f0.x + p1 * f1.x;
-    tau1 = p0 * f0.y + p1 * f1.y;
   }
 
   tau0 = clamp(finiteVec2(tau0, vec2f(0.0)), vec2f(-6.0), vec2f(6.0));
@@ -1141,12 +1189,13 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
   } else if (matId == 2u) {
     muWall = 0.58 + 0.6 * cfg.glassCfg.w; // wet sand sticks to the floor
   } else if (matId == 3u) {
-    muWall = 0.65;
+    muWall = 0.9;
   }
 
   // Exact SDF obstacle & painted-wall collisions with Coulomb tangential friction.
   if (hasWalls()) {
     let sVal = wallAt(uv);
+    if (isSnow()) { muWall = cfg.shadeCfg.y; }
     if (isHourglass()) { muWall *= mix(0.15, 1.0, smoothstep(0.85, 1.0, abs(sVal.a))); } // glass slides, its floor holds
     let gridMargin = 1.25 * dx;
     if (sVal.g <= gridMargin) {
@@ -1368,15 +1417,37 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
         p.dust += loose * max(shock - 8.0 * dtSub, 0.0) * 0.5 + select(0.0, 1.0, strength > 0.0 && p.jp == 0.0);
       }
     } else {
-      // Neige: Stomakhin et al. 2013 singular-value clamping [1 - 0.025, 1 + 0.0075].
-      let sRaw = max(sv.s, vec2f(0.05));
-      let sNew = clamp(sRaw, vec2f(0.975), vec2f(1.0075));
-      let jOld = sRaw.x * sRaw.y;
-      let jClamped = sNew.x * sNew.y;
-      let prevJp = clamp(finiteF32(p.jp, 1.0), 0.35, 2.8);
-      p.jp = clamp(prevJp * (jOld / max(jClamped, 1e-4)), 0.35, 2.8);
+      // Neige: holds together, tears into blocks, and gets smaller and stronger when it is pressed.
+      let sSafe = clamp(sv.s, vec2f(0.05), vec2f(4.0));
+      var eps = vec2f(log(sSafe.x), log(sSafe.y));
+      let strength = clamp(finiteF32(p.jp, 0.0), 0.0, 1.8);
+      let hold = cfg.fillCfg.w * strength;
+      let ratio = density / max(cfg.layerCfg.z, 0.01);
+      let trEps = eps.x + eps.y;
+      var torn = trEps - hold;
+      var pressed = 0.0;
+      if (torn > 0.0) {
+        eps = vec2f(0.5 * hold);
+      } else {
+        // The denser it is, the harder it is to press.
+        pressed = max(-trEps - 0.12 * exp(2.5 * max(ratio - 1.0, 0.0)), 0.0);
+        eps += vec2f(0.5 * pressed);
+        let tr = eps.x + eps.y;
+        let dev = eps - vec2f(0.5 * tr);
+        let devNorm = length(dev);
+        torn = max(devNorm + 2.0 * (tr - hold) * cfg.fillCfg.z, 0.0);
+        eps -= (torn / max(devNorm, 1e-6)) * dev;
+      }
+      eps -= vec2f(0.5 * cfg.layerCfg.w * max(0.0, eps.x + eps.y - hold + log(max(ratio, 0.01) / 1.8)));
+      let sNew = clamp(exp(eps), vec2f(0.25), vec2f(2.5));
       p.f0 = sv.u0 * (sNew.x * sv.v0.x) + sv.u1 * (sNew.y * sv.v1.x);
       p.f1 = sv.u0 * (sNew.x * sv.v0.y) + sv.u1 * (sNew.y * sv.v1.y);
+      p.jp = min(strength - torn * (20.0) + pressed * 3.0, 1.8);
+      if (p.jp < 0.05) { p.jp = 0.0; }
+      if (cfg.aimCfg.w > 0.0) {
+        let shock = length(newVel - p.vel - vec2f(cfg.tiltCfg.x, cfg.physCfg.y) * dtSub);
+        p.dust += select(0.0, 1.0, p.jp < 0.3) * max(shock - 8.0 * dtSub, 0.0) * 0.5 + select(0.0, 1.0, strength > 0.0 && p.jp == 0.0);
+      }
     }
   }
 
@@ -1717,7 +1788,7 @@ fn tendWall(@builtin(global_invocation_id) id: vec3u) {
   let ball = isBall(i);
   let action = u32(cfg.wallCfg.y + 0.5);
   if (action <= 2u && !ball) { return; }
-  let home = wallHome(i);
+  let home = select(wallHome(i), snowHome(i), isSnow());
   var p = particlesRW[i];
   var left = 0.0; // share of the way back that is still ahead
   if (action == 3u) {
@@ -1988,7 +2059,7 @@ fn grainRadius(i: u32) -> f32 {
 }
 
 // The tank is flat, its grains are not all at the same depth: height of the centre of a grain, in pixels.
-fn grainHeight(i: u32, tone: f32) -> f32 {
+fn grainHeight(i: u32, tone: f32, strength: f32) -> f32 {
   let r = cfg.renderCfg.z / cfg.turnCfg.z;
   if (isBall(i)) {
     let off = ballOffset(i);
@@ -1997,6 +2068,8 @@ fn grainHeight(i: u32, tone: f32) -> f32 {
   let own = hashU32(i * 31u + 7u) * r;
   // The bricks stand out from the mortar, each one a little more or less.
   if (isWall()) { return own * 1.2 + select(0.0, (2.0 + 5.0 * fract(tone * 7.31)) * r, tone >= 0.0); }
+  // Broken snow lies deeper than the blocks: the cracks show.
+  if (isSnow()) { return own * 1.5 + 5.0 * r * smoothstep(0.02, 0.18, strength) + select(0.0, 3.0 * r, tone < -0.5); }
   return own * 3.0;
 }
 
@@ -2018,7 +2091,7 @@ fn grainClip(uv: vec2f, offsetPx: vec2f) -> vec4f {
 fn vertHeight(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u32) -> HeightVert {
   let p = particlesRO[iIdx];
   let corner = grainCorner(vIdx);
-  let rise = vec2f(grainHeight(iIdx, p.huePhase), grainRadius(iIdx));
+  let rise = vec2f(grainHeight(iIdx, p.huePhase, p.jp), grainRadius(iIdx));
   return HeightVert(grainClip(outOfTank(clamp(p.pos * INV_ASPECT_VEC, vec2f(0.0), vec2f(1.0))), corner * rise.y), corner, rise);
 }
 
@@ -2119,10 +2192,12 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
       }
     }
   } else {
-    // Neige / Mousse: crisp luminous snow with cool blue-violet compaction tint.
-    let compact = clamp((1.0 - strain) * 2.2, 0.0, 0.55);
+    // Neige: white powder, bluer where it is pressed.
+    let compact = clamp((strain - 1.0) * 0.9, 0.0, 0.55);
     let snowBase = mix(vec3f(0.95, 0.97, 1.0), vec3f(0.76, 0.86, 0.98), compact);
     col = mix(snowBase, mix(vec3f(0.92, 0.95, 1.0), palCol, 0.22), 0.30);
+    col *= mix(vec3f(0.74, 0.81, 0.93), vec3f(1.0), smoothstep(0.02, 0.18, strain));
+    if (p.huePhase < -0.5) { col = select(select(vec3f(0.62, 0.05, 0.06), vec3f(0.03, 0.03, 0.04), p.huePhase > -2.5), vec3f(0.95, 0.36, 0.05), p.huePhase > -1.5); }
   }
 
   return GrainVert(
@@ -2134,7 +2209,7 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
     vec4f(sunShadow, look, sparkle, strain),
     // The ink of the fluid is the dust.
     select(0.0, 0.8 - 0.8 * exp(-0.55 * textureSampleLevel(velocityTex, linSampler, uv, 0.0).x), cfg.aimCfg.w > 0.0),
-    vec2f(grainHeight(iIdx, p.huePhase), radPx)
+    vec2f(grainHeight(iIdx, p.huePhase, p.jp), radPx)
   );
 }
 
@@ -2211,7 +2286,7 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
 
   // Dust in front of the grains.
   rgb *= open;
-  rgb = mix(rgb, vec3f(0.52, 0.47, 0.40), g.veil);
+  rgb = mix(rgb, select(vec3f(0.52, 0.47, 0.40), vec3f(0.60, 0.66, 0.76), isSnow()), g.veil);
 
   // A grain that hides others must be opaque up to its edge.
   let edgeSoft = select(select(0.58, 0.42, matId == 1u), 0.84, cfg.shadeCfg.x > 0.0);
@@ -2339,13 +2414,31 @@ fn hourglass(q: vec2f) -> vec4f {
   return mix(vec4f(0.80, 0.90, 1.0, shine), vec4f(brass, 1.0), metal);
 }
 
-// The glass alone, for the matter drawn grain by grain.
+fn valueNoise(p: vec2f) -> f32 {
+  let c = vec2i(floor(p));
+  let f = fract(p) * fract(p) * (3.0 - 2.0 * fract(p));
+  let at = vec4u(bitcast<vec2u>(c), bitcast<vec2u>(c + 1));
+  let h = vec4f(hashU32(at.x * 73u + at.y * 1319u), hashU32(at.z * 73u + at.y * 1319u), hashU32(at.x * 73u + at.w * 1319u), hashU32(at.z * 73u + at.w * 1319u));
+  return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
+}
+
+// The slope: dark layered rock.
+fn rock(p: vec2f) -> vec4f {
+  let d = -(rockDistance(p) - 0.9 * cfg.gridCfg.z);
+  let q = vec2f(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6);
+  let layers = valueNoise(q * vec2f(9.0, 60.0)) * 0.55 + valueNoise(q * vec2f(28.0, 150.0)) * 0.3 + valueNoise(p * 300.0) * 0.15;
+  let lit = 0.35 + 0.65 * exp(-max(d, 0.0) / 0.10);
+  return vec4f(mix(vec3f(0.05, 0.055, 0.065), vec3f(0.42, 0.44, 0.48), layers * layers * 1.6) * lit, smoothstep(0.0, 1.5 / cfg.viewCfg.y, d));
+}
+
+// The glass alone, for the matter drawn grain by grain, or the rock behind the snow.
 @fragment
 fn fragGlass(v: WaterVert) -> @location(0) vec4f {
   let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
   let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
   let uv = (v.screenUv - 0.5) * scale + 0.5 + vec2f(0.0, (1.0 - scale.y) * 0.5);
   let inside = intoTank(uv);
+  if (isSnow()) { return rock(uv * ASPECT_VEC); }
   if (isHourglass()) { return hourglass((inside - vec2f(0.5, cfg.turnCfg.w)) * ASPECT_VEC); }
   let glass = tankGlass(inside);
   return vec4f(GLASS, select(0.0, glass.y, glass.x < 0.0));
@@ -2950,13 +3043,13 @@ export async function makeMpm(device, format) {
     const count = Math.min(tier.maxCount, maxMpmParticles, Math.max(1024, requested));
     const wall = config.mpmMaterial === 6;
     const matId = wall ? 2 : Math.max(0, Math.min(5, Math.floor(config.mpmMaterial ?? 0)));
-    const isBi = matId >= 4;
+    const isBi = matId >= 4, snow = matId === 3;
 
     const glass = config.mpmTank === 1 && [0, 2, 5].includes(matId) && !wall;
 
     let targetW = tier.gridW;
     let targetH = tier.gridH;
-    if (glass || wall) { // the neck and the mortar need a fine grid
+    if (glass || wall || snow) { // the neck, the mortar and the snowman need a fine grid
       [targetW, targetH] = config.quality === "eco" ? [256, 160] : config.quality === "ultra" ? [384, 240] : [352, 220];
     } else if (isBi) {
       if (config.quality === "eco") {
@@ -2992,13 +3085,13 @@ export async function makeMpm(device, format) {
 
     const needsFullSeed = !!reset || initializedCount === 0 || matChanged || countChangedBi;
     const wetness = matId === 2 && !wall ? config.mpmWetness ?? 0 : 0;
-    if (needsFullSeed) build = wall ? 2 : wetness > 0 && !glass ? 1 : 0;
+    if (needsFullSeed) build = wall ? 2 : snow ? 3 : wetness > 0 && !glass ? 1 : 0;
     const initFrom = needsFullSeed ? 0 : initializedCount;
     const needsSeedDispatch = needsFullSeed || count > initializedCount;
 
     const dtClamped = Math.min(Math.max(dt || 0, 0), 1 / 60);
     // Water runs 2 extra substeps; high-resolution bifluid uses 8..12 substeps for crisp CFL stability.
-    const leastSteps = isBi || glass || wall
+    const leastSteps = isBi || glass || wall || snow
       ? (config.quality === "eco" ? 8 : config.quality === "ultra" ? 12 : 10)
       : (matId === 0 ? tier.substeps + 2 : tier.substeps);
     const stiffness = Math.min(3, Math.max(.25, config.mpmStiffness ?? 1.0));
@@ -3012,7 +3105,7 @@ export async function makeMpm(device, format) {
 
     const gravityScale = matId === 0 ? 3.2 : matId === 4 ? 1.45 : matId === 5 ? 0.65 : 2.1;
     const lean = (config.mpmSway ?? 0) * SWAY[matId][0] * Math.sin(time * SWAY[matId][1]) * (.8 + .2 * Math.sin(time * .23));
-    const every = !solidActive && !wall ? config.mpmTurn ?? 0 : 0; // an obstacle cannot turn with the tank; the wall is rebuilt instead
+    const every = !solidActive && !wall && !snow ? config.mpmTurn ?? 0 : 0; // an obstacle cannot turn with the tank; the wall is rebuilt instead
     const { angle, done } = turnOver(time, every);
     turning = angle > 0;
     const layers = matId === 2 && turning ? Math.min(1, (time - (done + 1) * every) / LAYER_SECONDS) : 0;
@@ -3035,20 +3128,21 @@ export async function makeMpm(device, format) {
 
     // The wall lives in rounds: the ball waits, flies, then everything goes back to its place.
     const aiming = wall && !!config.drawing, aim = config.brush ?? [0, 0];
-    let wallAction = 0, gathering = [0, 0];
-    if (wall && needsFullSeed) wallClock = { start: time, round: 0, thrown: false };
-    if (wall && dtSub > 0) {
+    let wallAction = 0, gathering = [0, 0], grip = 3;
+    if ((wall || snow) && needsFullSeed) wallClock = { start: time, round: 0, thrown: false };
+    if ((wall || snow) && dtSub > 0) {
       const every = config.mpmRebuild ?? 0, since = time - wallClock.start, round = every ? Math.floor(since / every) : 0;
       const at = since - round * every, progress = t => Math.max(0, (t - every) / WALL_GATHER + 1);
       let thrown = wallClock.thrown;
       if (round !== wallClock.round) { wallAction = 4; thrown = false; }
       else if (every && progress(at) > 0) { wallAction = 3; gathering = [progress(at - dtClamped), progress(at)]; }
+      else if (snow) grip = at < SNOW_WAIT ? 3 : .1;
       else if (aiming) thrown = true;
       else if (at < WALL_WAIT) wallAction = thrown ? 0 : 1;
       else if (!thrown) { wallAction = 2; thrown = true; }
       wallClock = { ...wallClock, round, thrown };
     }
-    dusty = wall && (config.mpmDust ?? 0) > 0;
+    dusty = (wall || snow) && (config.mpmDust ?? 0) > 0;
     shaded = (matId === 2 || matId === 3) && (config.mpmShadow ?? 0) > 0;
 
     let runDrop = false;
@@ -3102,7 +3196,7 @@ export async function makeMpm(device, format) {
       uData.set(DEFAULT_PALETTE, 36);
     }
     const aspect = canvas.width / canvas.height, shape = hourglass ? glassShape(aspect, visibleTop, dx, isBi) : [0, 0, 0], fill = hourglass ? glassFill(isBi) : [build, 0];
-    const area = hourglass ? glassArea(shape, fill) : isBi ? 1.6 * seededFill(matId, dx, visibleTop) : build === 2 ? wallArea(visibleTop) : seededArea(matId, visibleTop, build === 1);
+    const area = hourglass ? glassArea(shape, fill) : isBi ? 1.6 * seededFill(matId, dx, visibleTop) : build === 2 ? wallArea(visibleTop) : snow ? snowArea(visibleTop) : seededArea(matId, visibleTop, build === 1);
     uData.set([gravityX, bifluidTheme, isBi ? 1.6 * count / (splatW * splatH * area * (hourglass ? GLASS_PRESS : 1)) : 0, (config.mpmTension ?? 0) * dtClamped], 68);
     // Far enough for the corners to stay in the picture.
     const halfW = .8 * Math.min(1, aspect / 1.6), halfH = .5 * (1 - visibleTop), c = Math.abs(Math.cos(angle)), s = Math.sin(angle);
@@ -3113,10 +3207,10 @@ export async function makeMpm(device, format) {
       Math.cos(angle), s, distance, (1 + visibleTop) / 2,
       layers, done, count * dx * dx / area, 1 - Math.exp(-KEEP_VOLUME_RATE * dtSub),
       ...shape, wetness,
-      ...fill, Math.sqrt(2 / 3) * 2 * slope / (3 - slope), (wall ? WALL_HOLD * (config.mpmSolid ?? 1) : wetness * WET_HOLD) / stiffness,
+      ...fill, Math.sqrt(2 / 3) * 2 * slope / (3 - slope), (wall ? WALL_HOLD * (config.mpmSolid ?? 1) : snow ? SNOW_HOLD * (config.mpmSolid ?? 1) : wetness * WET_HOLD) / stiffness,
       wall ? BALL_AREA / area : 0, wallAction, ...gathering,
       aim[0] * 1.6, aim[1], aiming ? 1 : 0, dusty ? config.mpmDust : 0,
-      shaded ? config.mpmShadow : 0, 0, 0, 0
+      shaded ? config.mpmShadow : 0, grip, 0, 0
     ], 72);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
@@ -3297,6 +3391,7 @@ export async function makeMpm(device, format) {
     if (!enabled || !activeCount || !particlesBuf) {
       return;
     }
+    if (currentMatId === 3) drawGlass(pass);
     if (turning && !hourglass && !(currentMatId === 0 || currentMatId >= 4 && drawsMap)) drawGlass(pass);
     if (currentMatId === 0) {
       if (!waterGroup) return;
