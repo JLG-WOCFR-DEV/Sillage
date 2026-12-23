@@ -98,6 +98,10 @@ const ranges={
     ["mpmSway","Balancement",0,1,.05,0,"×"],
     ["mpmTurn","Retournement de la cuve",0,120,5,0," s"]
   ],
+  mpmSandRanges:[
+    ["mpmWetness","Humidité",0,1,.05,0,"%"],
+    ["mpmFriction","Frottement des grains",10,45,1,30,"°"]
+  ],
   mpmBifluidRanges:[
     ["mpmTension","Tension de surface",0,2,.05,0,"×"]
   ],
@@ -338,6 +342,7 @@ export function setupSettings(config,onChange,onPresetScene){
     el("rdControls").hidden=!config.rdEnabled;
     el("mpmControls").hidden=!config.mpmEnabled;
     el("mpmTankGroup").hidden=![0,2,5].includes(Number(config.mpmMaterial??0));
+    el("mpmSandRanges").hidden=Number(config.mpmMaterial??0)!==2;
     el("mpmBifluidGroup").hidden=!config.mpmEnabled || Number(config.mpmMaterial??0)<4;
     el("physarumControls").hidden=!config.physarum;
     el("petalsControls").hidden=!config.petalsEnabled;

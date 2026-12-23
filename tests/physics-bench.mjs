@@ -108,6 +108,21 @@ try {
     check(`Q1 ${name} : volume gardé à 20 % près après ${seconds} s`, before > 0 && after > .8 * before, `${(100 * after / before).toFixed(1)} %`);
   }
 
+  // Wet sand holds: the keep still stands after 15 s (it is .60 high at the start), the same castle falls down when dry.
+  await page.ev(`looks.value="mpmwetsand";looks.dispatchEvent(new Event("change"))`);
+  const castle = await page.ev(`(async () => {
+    const s = __sillage.solver, wet = { ...__sillage.config, mpmTurn: 0 };
+    const height = async config => {
+      for (let i = 0; i < 900; i++) { s.frame(config, 1 / 60, false, { render: false }); if (i % 6 === 0) await s.ready(); }
+      const d = await s.readMpm(), tops = [];
+      for (let i = 0; i < d.length; i += 16) if (Math.abs(d[i] - .8) < .1) tops.push(1 - d[i + 1]);
+      return tops.sort((a, b) => b - a)[Math.floor(tops.length * .02)];
+    };
+    s.frame(wet, 0, true);
+    return { wet: await height(wet), dry: await height({ ...wet, mpmWetness: 0 }) };
+  })()`);
+  check("Q1 Château de sable : debout mouillé, écroulé sec", castle.wet > .48 && castle.dry < .45, `hauteur ${castle.wet.toFixed(2)} mouillé, ${castle.dry.toFixed(2)} sec`);
+
   // Hourglass: the neck never jams, and no grain goes through the glass (chambers are .30 wide at most, plates at .445).
   await page.ev(`looks.value="mpmhourglass";looks.dispatchEvent(new Event("change"))`);
   const sand = await page.ev(`(async () => {

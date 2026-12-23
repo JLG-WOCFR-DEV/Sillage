@@ -2,7 +2,7 @@
 // Supports 6 unified constitutive & multiphase models:
 //   0 = Eau libre (Tait EOS + shear viscosity + 2.5D free-surface liquid shading & foam)
 //   1 = Gelée élastique (Corotated / Neo-Hookean elasticity via exact 2x2 analytic SVD)
-//   2 = Sable granulaire (Drucker-Prager plasticity, Klar et al. 2016, phi = 30 deg)
+//   2 = Sable granulaire (Drucker-Prager plasticity, Klar et al. 2016; friction and wetness are settings)
 //   3 = Neige / Mousse (Stomakhin et al. 2013 singular-value clamping + exp hardening)
 //   4 = Barrage bicolore (Two-phase Dam Break, up to 500k)
 //   5 = Rayleigh-Taylor (Multi-density two-fluid instability, up to 500k)
@@ -30,9 +30,25 @@ const seededFill = (matId, dx, visibleTop) =>
   (matId === 4 ? .86 - 2.3 * dx : 1.6 - 4.6 * dx) * ((1 - visibleTop) * (matId === 4 ? .76 : .82) - 2.3 * dx) / 1.6;
 
 // Area that seedParticles gives to the water and to the sand.
-const seededArea = (matId, visibleTop) =>
-  (matId === 0 ? .58 * .64 + Math.PI * .14 * .14 * 1.15 * .85 : .92 * .5) * (visibleTop > .01 ? 1 - visibleTop - .08 : 1);
+const seededArea = (matId, visibleTop, castle) =>
+  (matId === 0 ? .58 * .64 + Math.PI * .14 * .14 * 1.15 * .85 : castle ? CASTLE_AREA : .92 * .5) * (visibleTop > .01 ? 1 - visibleTop - (castle ? 0 : .08) : 1);
 const KEEP_VOLUME_RATE = 5; // per second
+
+const WET_HOLD = .3; // stretch that tears the wettest sand apart, for a stiffness of 1
+
+// Wet sand starts as a castle. Left half, as columns: left edge, width, bottom and top above the floor.
+const CASTLE_HALF = [
+  [.24, .04, 0, .44], [.28, .04, 0, .40], [.32, .04, 0, .44], [.36, .04, 0, .40], [.40, .04, 0, .44],
+  [.44, .05, 0, .21], [.49, .04, 0, .25], [.53, .05, 0, .21], [.58, .04, 0, .25], [.62, .03, 0, .21],
+  [.65, .04, 0, .60], [.69, .04, 0, .56], [.73, .03, .12, .60], [.76, .02, .155, .60], [.78, .02, .17, .56]
+];
+const CASTLE = [...CASTLE_HALF, ...CASTLE_HALF.map(([x, w, low, high]) => [1.6 - x - w, w, low, high])];
+const CASTLE_AREA = CASTLE.reduce((sum, [, w, low, high]) => sum + w * (high - low), 0);
+// What seedParticles reads: the same, with the share of the grains up to and including each column.
+const castleColumns = CASTLE.map((_, i) => {
+  const [x, w, low, high] = CASTLE[i], share = CASTLE.slice(0, i + 1).reduce((sum, [, w, low, high]) => sum + w * (high - low), 0) / CASTLE_AREA;
+  return `vec4f(${x.toFixed(4)}, ${low.toFixed(4)}, ${high.toFixed(4)}, ${share.toFixed(6)})`;
+}).join(", ");
 
 // The hourglass, for the window it is seen through: half width of a chamber, of the neck, half height.
 // glassWidth and the filled area repeat the shader's.
@@ -54,6 +70,9 @@ function glassArea([wide, neck, height], [top, bottom]) {
   return 2 * height * (bottom - top) * sum / 128;
 }
 
+// Square of the speed of sound for a stiffness of 1, with the safety margin of each material. A stiffer matter takes
+// more substeps. Snow hardens far beyond any affordable step: the shader limits it.
+const STIFFNESS_SPEED = [.72 * 4.2, 1.15 / .68, 1.45 / .72, 0, .467 * 7, .467 * 7];
 const BORDER_ROUNDS = 3; // smoothing of the border between the two liquids
 
 const QUALITY_TIERS = {
@@ -117,9 +136,10 @@ struct MpmParams {
   // new layers of the sand (share of the grains that have theirs, number of the turn), then for water and sand:
   // particles per cell at the start, and how fast packed matter pushes back (share per substep)
   layerCfg: vec4f,
-  // hourglass: half width of a chamber, half width of the neck, half height (0 = plain tank)
+  // hourglass: half width of a chamber, half width of the neck, half height (0 = plain tank); wetness of the sand
   glassCfg: vec4f,
-  // part of it that is filled at the start, from -1 (top) to 1 (bottom)
+  // part of it that is filled at the start, from -1 (top) to 1 (bottom); without glass: 1 = sand castle; sand: friction (Drucker-Prager cone),
+  // stretch that tears it apart
   fillCfg: vec4f,
 }
 
@@ -157,8 +177,6 @@ const FP_SCALE: f32 = 65536.0;
 const INV_FP_SCALE: f32 = 1.0 / 65536.0;
 const SPLAT_SCALE: f32 = 1024.0;
 const INV_SPLAT_SCALE: f32 = 1.0 / 1024.0;
-// Drucker-Prager cone constant for friction angle phi = 30 deg: sqrt(2/3) * 2*sin(30)/(3 - sin(30))
-const DP_ALPHA: f32 = 0.326598632;
 
 @group(0) @binding(0) var<uniform> cfg: MpmParams;
 @group(0) @binding(1) var<storage, read_write> particlesRW: array<MpmParticle>;
@@ -204,6 +222,9 @@ fn samplePalette(uRaw: f32) -> vec3f {
 fn sampleSolidUv(uv: vec2f) -> vec4f {
   return textureSampleLevel(solidTex, linSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0.0);
 }
+
+// How hard the two liquids resist being pressed.
+fn liquidBulk() -> f32 { return max(min(0.467 * clamp(cfg.physCfg.z, 0.25, 3.0), cfg.optCfg.w / 7.0), 0.1); }
 
 // The hourglass. t = 0 at the neck, 1 at the end of a chamber.
 fn isHourglass() -> bool { return cfg.glassCfg.z > 0.0; }
@@ -426,6 +447,17 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
     pos = vec2f(0.34 + u1 * 0.92, 0.16 + u2 * 0.50);
     vel = vec2f(0.0, 0.04);
     hue = fract(floor(u2 * 8.0) * 0.381966 + (u3 - 0.5) * 0.05 + 0.08);
+    if (cfg.fillCfg.x > 0.5 && !isHourglass()) {
+      let columns = array<vec4f, ${CASTLE.length}>(${castleColumns});
+      var c = 0u;
+      while (c < ${CASTLE.length - 1}u && u1 > columns[c].w) { c++; }
+      let before = select(0.0, columns[max(c, 1u) - 1u].w, c > 0u);
+      let height = mix(columns[c].y, columns[c].z, u2);
+      let width = (columns[c].w - before) * ${CASTLE_AREA.toFixed(6)} / (columns[c].z - columns[c].y);
+      pos = vec2f(columns[c].x + width * (u1 - before) / (columns[c].w - before), 1.0 - 2.05 * dx - height);
+      vel = vec2f(0.0);
+      hue = sandHue(floor(pos.y / LAYER_HEIGHT), i);
+    }
   } else if (matId == 3u) {
     // Neige / Mousse: two colliding powdery snowballs that compact and fracture.
     let halfN = total / 2u;
@@ -464,7 +496,7 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
     hue = select(0.15, 0.85, isPhaseB);
     // Hydrostatic pre-compression via inverse Tait EOS eliminates frame-0 vertical bounce.
     let depth = max(0.0, pos.y - yMin);
-    let bulkRef = max(min(1.05 * clamp(cfg.physCfg.z, 0.25, 3.0), cfg.optCfg.w / 7.0), 0.15);
+    let bulkRef = liquidBulk();
     let pHydro = abs(cfg.physCfg.y) * depth;
     jInit = clamp(pow(1.0 + pHydro / bulkRef, -1.0 / 7.0), 0.80, 1.0);
   } else {
@@ -501,7 +533,7 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
 
     // Exact two-layer hydrostatic pre-compression keeps the top surface dead flat at t=0.
     let gAbs = abs(cfg.physCfg.y);
-    let bulkRef = max(min(1.05 * clamp(cfg.physCfg.z, 0.25, 3.0), cfg.optCfg.w / 7.0), 0.15);
+    let bulkRef = liquidBulk();
     let pHydro = select(
       1.48 * gAbs * max(0.0, yInt - yMin) + 1.0 * gAbs * max(0.0, pos.y - yInt),
       1.48 * gAbs * max(0.0, pos.y - yMin),
@@ -512,7 +544,8 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
 
   // Keep initial spawn cleanly inside the visible vertical band on ultrawide monitors.
   if (matId < 4u && visTop > 0.01) {
-    pos.y = visTop + 0.05 + pos.y * (1.0 - visTop - 0.08);
+    if (cfg.fillCfg.x > 0.5) { pos.y = 1.0 - (1.0 - pos.y) * (1.0 - visTop); } // the castle stays on the floor
+    else { pos.y = visTop + 0.05 + pos.y * (1.0 - visTop - 0.08); }
   }
   if (isHourglass()) {
     pos = glassSeed(u1, u2);
@@ -526,7 +559,7 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
       hue = select(0.15, 0.85, heavy);
       mVal = select(1.0, 1.48, heavy);
       let weight = abs(cfg.physCfg.y) * (1.48 * max(min(pos.y, border) - above, 0.0) + max(pos.y - border, 0.0));
-      let bulk = max(min(1.05 * clamp(cfg.physCfg.z, 0.25, 3.0), cfg.optCfg.w / 7.0), 0.15);
+      let bulk = liquidBulk();
       jInit = clamp(pow(1.0 + weight / bulk, -1.0 / 7.0), 0.82, 1.0);
     }
   }
@@ -649,7 +682,7 @@ fn particleTransfer(p: MpmParticle) -> Transfer {
     // 0 / 4 / 5: Free-surface & multi-density Tait EOS liquid.
     let isBi = matId >= 4u;
     let jVal = clamp(finiteF32(p.f0.x, 1.0), select(0.52, 0.58, isBi), select(1.55, 1.45, isBi));
-    let bulkK = select(min(0.72 * stiffness, c2Cap / 4.2), min(1.05 * stiffness, c2Cap / 7.0), isBi);
+    let bulkK = select(min(0.72 * stiffness, c2Cap / 4.2), liquidBulk(), isBi);
     let invJ7 = pow(jVal, -7.0);
     // Zero negative cohesion so splashes and droplets separate crisply in mid-air.
     let press = clamp(bulkK * (invJ7 - 1.0), 0.0, 5.0);
@@ -1055,7 +1088,7 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
   if (matId == 1u) {
     muWall = 0.35;
   } else if (matId == 2u) {
-    muWall = 0.58;
+    muWall = 0.58 + 0.6 * cfg.glassCfg.w; // wet sand sticks to the floor
   } else if (matId == 3u) {
     muWall = 0.65;
   }
@@ -1236,24 +1269,26 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
       p.f1 = sv.u0 * (sNew.x * sv.v0.y) + sv.u1 * (sNew.y * sv.v1.y);
       p.jp = clamp(sNew.x * sNew.y, 0.25, 3.0);
     } else if (matId == 2u) {
-      // Sable: Drucker-Prager log singular-value projection onto friction cone (phi = 30 deg).
+      // Sable: Drucker-Prager log singular-value projection onto the friction cone.
       let sSafe = clamp(sv.s, vec2f(0.05), vec2f(4.0));
       let eps = vec2f(log(sSafe.x), log(sSafe.y));
       let trEps = eps.x + eps.y;
       var epsProj = eps;
-      if (trEps > 0.0) {
-        // Zero cohesion under tension: project to cone apex.
-        epsProj = vec2f(0.0);
+      // Wet grains hold together while they are packed. Once torn apart they are loose, until pressed again.
+      let hold = cfg.fillCfg.w * smoothstep(0.55, 0.9, density / max(cfg.layerCfg.z, 0.01));
+      if (trEps > hold) {
+        // Pulled too far: project to the tip of the cone.
+        epsProj = vec2f(0.5 * hold);
       } else {
         let dev = eps - vec2f(0.5 * trEps);
         let devNorm = length(dev);
         // For nu = 0.25 in 2D: (d*lambda + 2*mu) / (2*mu) = (lambda + mu)/mu = 2.0.
-        let deltaGamma = devNorm + 2.0 * trEps * DP_ALPHA;
+        let deltaGamma = devNorm + 2.0 * (trEps - hold) * cfg.fillCfg.z;
         if (deltaGamma > 0.0) {
           epsProj = eps - (deltaGamma / max(devNorm, 1e-6)) * dev;
         }
       }
-      epsProj -= vec2f(0.5 * cfg.layerCfg.w * max(0.0, epsProj.x + epsProj.y + log(packed)));
+      epsProj -= vec2f(0.5 * cfg.layerCfg.w * max(0.0, epsProj.x + epsProj.y - hold + log(packed)));
       let sNew = clamp(vec2f(exp(epsProj.x), exp(epsProj.y)), vec2f(0.25), vec2f(2.5));
       p.f0 = sv.u0 * (sNew.x * sv.v0.x) + sv.u1 * (sNew.y * sv.v1.x);
       p.f1 = sv.u0 * (sNew.x * sv.v0.y) + sv.u1 * (sNew.y * sv.v1.y);
@@ -1857,7 +1892,9 @@ fn vertGrain(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: u3
     // Sable: warm golden dune grains harmoniously tinted by active palette + compression depth.
     let dune = mix(vec3f(0.76, 0.56, 0.31), vec3f(0.95, 0.80, 0.52), p.huePhase);
     let compDark = 1.0 - 0.22 * clamp(strain, 0.0, 1.0);
-    col = mix(dune, palCol * 1.05, 0.72) * compDark * (0.86 + 0.28 * sparkle);
+    // Wet sand is darker and keeps more of its own colour.
+    let wet = cfg.glassCfg.w;
+    col = mix(dune, palCol * 1.05, 0.72 - 0.37 * wet) * compDark * (0.86 + 0.28 * sparkle) * (1.0 - 0.38 * wet);
   } else {
     // Neige / Mousse: crisp luminous snow with cool blue-violet compaction tint.
     let compact = clamp((1.0 - strain) * 2.2, 0.0, 0.55);
@@ -1916,7 +1953,9 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
     let diff = 0.28 + 0.80 * (ndotl * sunShadow);
     let glintMask = step(0.86, g.shadeInfo.z);
     let glint = pow(ndoth, 36.0) * 0.65 * glintMask * sunShadow;
-    rgb = rgb * diff + vec3f(1.0, 0.95, 0.84) * glint;
+    // A film of water shines on the edge that faces the light.
+    let film = cfg.glassCfg.w * pow(max(dot(normalize(mix(macroN, grainN, 0.35)), halfVec), 0.0), 18.0) * 0.30 * sunShadow;
+    rgb = rgb * diff + vec3f(1.0, 0.95, 0.84) * glint + vec3f(0.86, 0.93, 1.0) * film;
   } else {
     // Neige: wrapped diffuse + cool shadow tint + icy sparkle.
     let wrapDiff = clamp((dot(n, lightDir) + 0.35) / 1.35, 0.0, 1.0) * sunShadow;
@@ -2227,6 +2266,7 @@ export async function makeMpm(device, format) {
   let surfaceTexB = null;
   let surfaceViewA = null;
   let surfaceViewB = null;
+  let castle = false; // the sand of now started as a castle
   let drawsMap = false; // the picture reads the surface map (two-phase "Grains" does not)
   let mapFresh = false; // the map shows the matter where it is now
 
@@ -2675,14 +2715,18 @@ export async function makeMpm(device, format) {
     enabled = true;
 
     const needsFullSeed = !!reset || initializedCount === 0 || matChanged || countChangedBi;
+    const wetness = matId === 2 ? config.mpmWetness ?? 0 : 0;
+    if (needsFullSeed) castle = wetness > 0 && !glass;
     const initFrom = needsFullSeed ? 0 : initializedCount;
     const needsSeedDispatch = needsFullSeed || count > initializedCount;
 
     const dtClamped = Math.min(Math.max(dt || 0, 0), 1 / 60);
     // Water runs 2 extra substeps; high-resolution bifluid uses 8..12 substeps for crisp CFL stability.
-    const substeps = isBi || glass
+    const leastSteps = isBi || glass
       ? (config.quality === "eco" ? 8 : config.quality === "ultra" ? 12 : 10)
       : (matId === 0 ? tier.substeps + 2 : tier.substeps);
+    const stiffness = Math.min(3, Math.max(.25, config.mpmStiffness ?? 1.0));
+    const substeps = Math.max(leastSteps, Math.ceil(Math.sqrt(STIFFNESS_SPEED[matId] * stiffness / .44) * gridH / 60 - .01));
     const dtSub = dtClamped / substeps;
     const dx = 1.0 / gridH;
     const invDx = gridH;
@@ -2703,7 +2747,6 @@ export async function makeMpm(device, format) {
     const fall = (config.mpmGravity ?? 1.0) * gravityScale * (isBi ? 1 - .9 * Math.sin(angle) : 1);
     const gravityX = fall * Math.sin(lean + angle);
     const gravityY = fall * Math.cos(lean + angle);
-    const stiffness = config.mpmStiffness ?? 1.0;
     const safeStrokeCount = Math.min(256, Math.max(0, Math.floor(strokeCount ?? 0)));
 
     const dpr = canvas.width / (canvas.clientWidth || canvas.width || 1);
@@ -2764,18 +2807,19 @@ export async function makeMpm(device, format) {
     } else {
       uData.set(DEFAULT_PALETTE, 36);
     }
-    const aspect = canvas.width / canvas.height, shape = hourglass ? glassShape(aspect, visibleTop, dx, isBi) : [0, 0, 0], fill = glassFill(isBi);
-    const area = hourglass ? glassArea(shape, fill) : isBi ? 1.6 * seededFill(matId, dx, visibleTop) : seededArea(matId, visibleTop);
+    const aspect = canvas.width / canvas.height, shape = hourglass ? glassShape(aspect, visibleTop, dx, isBi) : [0, 0, 0], fill = hourglass ? glassFill(isBi) : [castle ? 1 : 0, 0];
+    const area = hourglass ? glassArea(shape, fill) : isBi ? 1.6 * seededFill(matId, dx, visibleTop) : seededArea(matId, visibleTop, castle);
     uData.set([gravityX, bifluidTheme, isBi ? 1.6 * count / (splatW * splatH * area * (hourglass ? GLASS_PRESS : 1)) : 0, (config.mpmTension ?? 0) * dtClamped], 68);
     // Far enough for the corners to stay in the picture.
     const halfW = .8 * Math.min(1, aspect / 1.6), halfH = .5 * (1 - visibleTop), c = Math.abs(Math.cos(angle)), s = Math.sin(angle);
+    const slope = Math.sin((config.mpmFriction ?? 30) * Math.PI / 180);
     const [w, h] = hourglass ? [shape[0] + .03, shape[2] + .04] : [halfW, halfH];
     const distance = angle ? Math.max(1, (w * c + h * s) / halfW, (w * s + h * c) / halfH) : 1;
     uData.set([
       Math.cos(angle), s, distance, (1 + visibleTop) / 2,
       layers, done, count * dx * dx / area, 1 - Math.exp(-KEEP_VOLUME_RATE * dtSub),
-      ...shape, 0,
-      ...fill, 0, 0
+      ...shape, wetness,
+      ...fill, Math.sqrt(2 / 3) * 2 * slope / (3 - slope), wetness * WET_HOLD / stiffness
     ], 72);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
@@ -2955,9 +2999,9 @@ export async function makeMpm(device, format) {
   // The surface is only drawn again when the matter moves, so a paused scene needs it too.
   const keep = () => isActive() ? {
     gpu: [[particlesBuf, initializedCount * 64], surfaceTexA],
-    memo: { initializedCount, activeCount, currentMatId, hourglass, dropCursor, dropCounter, pendingDrop, mapFresh, turned }
+    memo: { initializedCount, activeCount, currentMatId, hourglass, castle, dropCursor, dropCounter, pendingDrop, mapFresh, turned }
   } : null;
-  function recall(memo) { ({ initializedCount, activeCount, currentMatId, hourglass, dropCursor, dropCounter, pendingDrop, mapFresh, turned } = memo); borderFresh = false; }
+  function recall(memo) { ({ initializedCount, activeCount, currentMatId, hourglass, castle, dropCursor, dropCounter, pendingDrop, mapFresh, turned } = memo); borderFresh = false; }
 
   return { update, draw, dropWave, isActive, readParticles, keep, recall };
 }
