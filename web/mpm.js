@@ -4,8 +4,9 @@
 //   1 = Gelée élastique (Corotated / Neo-Hookean elasticity via exact 2x2 analytic SVD)
 //   2 = Sable granulaire (Drucker-Prager plasticity, Klar et al. 2016, phi = 30 deg)
 //   3 = Neige / Mousse (Stomakhin et al. 2013 singular-value clamping + exp hardening)
-//   4 = Barrage bicolore (Two-phase Dam Break, sharp direct particle rendering, up to 500k)
-//   5 = Rayleigh-Taylor (Multi-density two-fluid instability, sharp plumes, up to 500k)
+//   4 = Barrage bicolore (Two-phase Dam Break, up to 500k)
+//   5 = Rayleigh-Taylor (Multi-density two-fluid instability, up to 500k)
+//   Both two-phase models draw a continuous surface ("Continu") or their particles ("Grains").
 // Strictly lazy-allocated: zero GPU memory and zero dispatches when !config.mpmEnabled.
 
 import { bifluidRadiusPx } from "./contracts.js";
@@ -15,8 +16,15 @@ export const maxMpmParticles = 524288;
 // From this many particles on, the P2G sums by sorted tile (see p2gTiled).
 const TILED_MIN = 65536;
 
-const SPLAT_W = 320;
-const SPLAT_H = 200;
+// Size of the surface map. The two-phase models follow their particle count: about 2.4 particles per cell
+// where the tank is full, so that the surface has no holes.
+function splatSize(isBi, matId, count) {
+  if (!isBi) return [320, 200];
+  const w = 16 * Math.round(Math.sqrt(1.6 * count / (2.4 * BIFLUID_FILL[matId - 4])) / 16);
+  const width = Math.min(640, Math.max(160, w));
+  return [width, width / 1.6];
+}
+const BIFLUID_FILL = [.41, .82]; // share of the tank filled at the start
 
 const QUALITY_TIERS = {
   eco: { gridW: 160, gridH: 100, defaultCount: 32768, maxCount: 32768, substeps: 4 },
@@ -60,7 +68,7 @@ struct MpmParams {
   // exposure, windCoupling, opacity, c2Cap
   optCfg: vec4f,
   colors: array<vec4f, 8>,
-  // sideways part of the gravity (0 = level), 3 spares
+  // sideways part of the gravity (0 = level), two-phase colours (0..3), particles per full map cell, spare
   tiltCfg: vec4f,
 }
 
@@ -1168,7 +1176,7 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
   particlesRW[idx] = p;
 }
 
-// Clear 320x200 density/height splat buffer (4 i32 per cell: mass, vx, vy, aux).
+// Clear the density/height splat buffer (4 i32 per cell: mass, vx, vy, aux).
 @compute @workgroup_size(256)
 fn clearSplat(@builtin(global_invocation_id) id: vec3u) {
   let idx = id.x;
@@ -1179,7 +1187,8 @@ fn clearSplat(@builtin(global_invocation_id) id: vec3u) {
   atomicStore(&splatAtomic[idx], 0i);
 }
 
-// Splat particles onto 320x200 density/velocity/foam heightmap with 3x3 B-spline weights.
+// Splat particles onto the density/velocity/foam map with 3x3 B-spline weights.
+// The two-phase models put (silver share, speed, swirl) in the place of (velocity, foam).
 @compute @workgroup_size(128)
 fn splatMpm(@builtin(global_invocation_id) id: vec3u) {
   let idx = id.x;
@@ -1191,11 +1200,13 @@ fn splatMpm(@builtin(global_invocation_id) id: vec3u) {
   let p = particlesRO[idx];
   let sw = i32(cfg.renderCfg.x);
   let sh = i32(cfg.renderCfg.y);
-  let invSplatDx = f32(sh); // splat grid is 320x200 => 200 cells per unit height
+  let invSplatDx = f32(sh);
+  let isBi = cfg.physCfg.x > 3.5;
 
   let pos = clamp(finiteVec2(p.pos, vec2f(0.8, 0.5)), vec2f(0.01), vec2f(1.59, 0.99));
-  let vel = clamp(finiteVec2(p.vel, vec2f(0.0)), vec2f(-4.5), vec2f(4.5));
-  let auxVal = clamp(finiteF32(p.jp, 0.0), 0.0, 2.0);
+  var vel = clamp(finiteVec2(p.vel, vec2f(0.0)), vec2f(-4.5), vec2f(4.5));
+  let auxVal = clamp(finiteF32(p.jp, 0.0), select(0.0, -0.2, isBi), 2.0);
+  if (isBi) { vel = vec2f(select(0.0, 1.0, p.huePhase > 0.5), length(vel)); }
 
   let xSplat = pos * invSplatDx;
   let baseNode = vec2i(floor(xSplat - 0.5));
@@ -1231,7 +1242,7 @@ fn splatMpm(@builtin(global_invocation_id) id: vec3u) {
       atomicAdd(&splatAtomic[cBase], i32(round(w * SPLAT_SCALE)));
       atomicAdd(&splatAtomic[cBase + 1u], i32(round(clamp(vel.x * w, -4.0, 4.0) * SPLAT_SCALE)));
       atomicAdd(&splatAtomic[cBase + 2u], i32(round(clamp(vel.y * w, -4.0, 4.0) * SPLAT_SCALE)));
-      atomicAdd(&splatAtomic[cBase + 3u], i32(round(clamp(auxVal * w, 0.0, 2.0) * SPLAT_SCALE)));
+      atomicAdd(&splatAtomic[cBase + 3u], i32(round(clamp(auxVal * w, -2.0, 2.0) * SPLAT_SCALE)));
     }
   }
 }
@@ -1257,6 +1268,11 @@ fn resolveSplat(@builtin(global_invocation_id) id: vec3u) {
   let auxFp = atomicLoad(&splatAtomic[cBase + 3u]);
 
   let rawMass = f32(mFp) * INV_SPLAT_SCALE;
+  if (cfg.physCfg.x > 3.5) {
+    let sums = vec4f(rawMass, vec3f(f32(vxFp), f32(vyFp), f32(auxFp)) * INV_SPLAT_SCALE);
+    textureStore(surfaceDstTex, id.xy, sums / cfg.tiltCfg.z);
+    return;
+  }
   let baseDens = max(0.85, cfg.simCfg.z / 16000.0);
   let normDens = clamp(rawMass / baseDens, 0.0, 4.0);
   let invM = 1.0 / max(rawMass, 1e-5);
@@ -1268,7 +1284,7 @@ fn resolveSplat(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // Smoothing of the splat map. Water keeps two scales (see fragWater), jelly a wide one (rounded, glassy
-// edges), sand and snow a short one.
+// edges), sand, snow and the two-phase models a short one.
 fn smoothSplat(p: vec2i, step: vec2i, first: bool) -> vec4f {
   let last = vec2i(textureDimensions(surfaceSrcTex)) - 1;
   let matId = u32(cfg.physCfg.x + 0.5);
@@ -1277,8 +1293,8 @@ fn smoothSplat(p: vec2i, step: vec2i, first: bool) -> vec4f {
   var wide = vec4f(0.0);
   var total = 0.0;
   let reach = select(2, 7, matId <= 1u);
-  // Particles stop two grid cells before the walls: water is carried on up to the edge of the picture.
-  let margin = select(0, i32(ceil(2.05 * cfg.gridCfg.z * f32(last.y + 1))) + 1, matId == 0u);
+  // Particles stop two grid cells before the walls: liquids are carried on up to the edge of the picture.
+  let margin = select(0, i32(ceil(2.05 * cfg.gridCfg.z * f32(last.y + 1))) + 1, matId == 0u || matId >= 4u);
   for (var k = -reach; k <= reach; k++) {
     var s = textureLoad(surfaceSrcTex, clamp(p + step * k, vec2i(margin), last - margin), 0);
     if (matId == 0u) {
@@ -1598,8 +1614,88 @@ fn fragGrain(g: GrainVert) -> @location(0) vec4f {
   return vec4f(max(rgb, vec3f(0.0)), alpha);
 }
 
-// Ultra-fast direct particle pipeline for two-phase Dam Break (4) & Rayleigh-Taylor (5).
-// Zero texture fetches: keeps 500k particles crisp, sharp and fast.
+// Colour of one phase of Dam Break (4) and Rayleigh-Taylor (5).
+fn bifluidTint(isPhaseB: bool, cue: f32, spd: f32) -> vec3f {
+  let matId = u32(cfg.physCfg.x + 0.5);
+  let themeId = u32(cfg.tiltCfg.y + 0.5);
+let mixK = clamp(0.28 + 0.72 * cue + 0.50 * spd, 0.0, 1.0);
+
+  let palA = samplePalette(0.68 + cfg.boundsCfg.w);
+  let palB = samplePalette(0.22 + cfg.boundsCfg.w);
+  var rgb = vec3f(0.0);
+  if (themeId == 1u) {
+    // Indigo & Ivoire (high hue + luminance contrast).
+    let ivory = vec3f(0.92, 0.86, 0.72) * (0.90 + 0.18 * cue + 0.12 * spd);
+    let indigo = mix(vec3f(0.075, 0.110, 0.24), vec3f(0.19, 0.27, 0.50), mixK);
+    rgb = select(ivory, indigo, isPhaseB);
+  } else if (themeId == 2u) {
+    // Corail & Émeraude.
+    let coral = vec3f(0.88, 0.36, 0.26) * (0.90 + 0.22 * cue + 0.14 * spd);
+    let emerald = mix(vec3f(0.025, 0.20, 0.18), vec3f(0.08, 0.48, 0.42), mixK);
+    rgb = select(coral, emerald, isPhaseB);
+  } else if (themeId == 3u) {
+    // Active studio palette drives both phases directly.
+    rgb = select(palA * (0.92 + 0.25 * cue + 0.16 * spd), palB * (0.78 + 0.35 * mixK), isPhaseB);
+  } else {
+    // 0: Iconic vibrant golden-yellow vs luminous silver-slate in linear HDR space (AgX-friendly).
+    let goldBase = vec3f(1.06, 0.62, 0.004) * (0.90 + 0.22 * cue + 0.14 * spd);
+    let slateLow = select(vec3f(0.32, 0.35, 0.42), vec3f(0.26, 0.29, 0.35), matId == 5u);
+    let slateHigh = select(vec3f(0.84, 0.87, 0.92), vec3f(0.38, 0.41, 0.48), matId == 5u);
+    let slateBase = mix(slateLow, slateHigh, mixK);
+    rgb = select(mix(goldBase, palA * 0.95, 0.14), mix(slateBase, palB * 0.85, 0.12), isPhaseB);
+  }
+  return rgb;
+}
+
+// "Continu": the two liquids as one surface with a clean border between them.
+// Map: r = density, then silver share, speed and swirl, all three weighted by the density.
+@fragment
+fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
+  let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
+  let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
+  let shift = vec2f(0.0, (1.0 - scale.y) * 0.5);
+  let uv = (v.screenUv - 0.5) * scale + 0.5 + shift;
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+    return vec4f(0.0);
+  }
+  if (cfg.boundsCfg.y > 0.5 && sampleSolidUv(uv).g <= 0.0) {
+    return vec4f(0.0);
+  }
+  // Particles stop short of the walls: a thin band is stretched up to the edge, two colours would leave streaks.
+  let gap = 2.05 * cfg.gridCfg.z * INV_ASPECT_VEC + 1.5 / cfg.renderCfg.xy;
+  let place = uv + max(gap - uv / 3.0, vec2f(0.0)) - max(gap - (1.0 - uv) / 3.0, vec2f(0.0));
+  let s = surfaceAt(place);
+  let cover = smoothstep(0.06, 0.24, s.r);
+  if (cover < 0.004) {
+    return vec4f(0.0);
+  }
+  let inv = 1.0 / max(s.r, 0.02);
+  let cue = clamp(s.a * inv, -0.20, 0.55);
+  let spd = clamp(s.b * inv * 0.42, 0.0, 1.0);
+  let silver = smoothstep(0.30, 0.70, s.g * inv);
+  var rgb = mix(bifluidTint(false, cue, spd), bifluidTint(true, cue, spd), silver);
+
+  // Relief: the silver lies a little lower than the gold, and the free surface is round.
+  let texel = 1.0 / cfg.renderCfg.xy;
+  let east = surfaceAt(place + vec2f(texel.x, 0.0));
+  let west = surfaceAt(place - vec2f(texel.x, 0.0));
+  let south = surfaceAt(place + vec2f(0.0, texel.y));
+  let north = surfaceAt(place - vec2f(0.0, texel.y));
+  let border = vec2f(west.g / max(west.r, 0.02) - east.g / max(east.r, 0.02), north.g / max(north.r, 0.02) - south.g / max(south.r, 0.02));
+  let edge = smoothstep(vec2f(0.0), vec2f(0.6), vec2f(east.r, south.r)) - smoothstep(vec2f(0.0), vec2f(0.6), vec2f(west.r, north.r));
+  let surfN = normalize(vec3f(-(border * 0.55 + edge * 0.8), 1.0));
+  let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
+  let lightDir = normalize(vec3f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y, 0.8));
+  let halfVec = normalize(lightDir + vec3f(0.0, 0.0, 1.0));
+  rgb *= 1.0 + 1.1 * (dot(surfN, lightDir) - lightDir.z);
+  rgb += vec3f(1.0, 0.98, 0.94) * 0.35 * pow(max(dot(surfN, halfVec), 0.0), 40.0) * smoothstep(0.02, 0.2, 1.0 - surfN.z);
+
+  let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
+  rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
+  return vec4f(max(rgb, vec3f(0.0)), cover * clamp(cfg.optCfg.z, 0.0, 1.0));
+}
+
+// "Grains": every particle as a small disc, without any texture reading.
 struct BifluidVert {
   @builtin(position) pos: vec4f,
   @location(0) localUv: vec2f,
@@ -1624,37 +1720,9 @@ fn vertBifluid(@builtin(vertex_index) vIdx: u32, @builtin(instance_index) iIdx: 
   let px = uv + (corner * radPx) * scale / max(cfg.viewCfg.xy, vec2f(1.0));
   let ndc = (px - 0.5 - shift) * vec2f(2.0, -2.0) / scale;
 
-  let matId = u32(cfg.physCfg.x + 0.5);
-  let themeId = u32(cfg.renderCfg.x + 0.5);
-  let isPhaseB = p.huePhase > 0.5;
   let cue = clamp(finiteF32(p.jp, 0.0), -0.20, 0.55);
   let spd = clamp(length(p.vel) * 0.42, 0.0, 1.0);
-  let mixK = clamp(0.28 + 0.72 * cue + 0.50 * spd, 0.0, 1.0);
-
-  let palA = samplePalette(0.68 + cfg.boundsCfg.w);
-  let palB = samplePalette(0.22 + cfg.boundsCfg.w);
-  var rgb = vec3f(0.0);
-  if (themeId == 1u) {
-    // Indigo & Ivoire (high hue + luminance contrast).
-    let ivory = vec3f(0.92, 0.86, 0.72) * (0.90 + 0.18 * cue + 0.12 * spd);
-    let indigo = mix(vec3f(0.045, 0.085, 0.28), vec3f(0.14, 0.24, 0.62), mixK);
-    rgb = select(ivory, indigo, isPhaseB);
-  } else if (themeId == 2u) {
-    // Corail & Émeraude.
-    let coral = vec3f(0.96, 0.22, 0.14) * (0.90 + 0.22 * cue + 0.14 * spd);
-    let emerald = mix(vec3f(0.025, 0.20, 0.18), vec3f(0.08, 0.48, 0.42), mixK);
-    rgb = select(coral, emerald, isPhaseB);
-  } else if (themeId == 3u) {
-    // Active studio palette drives both phases directly.
-    rgb = select(palA * (0.92 + 0.25 * cue + 0.16 * spd), palB * (0.78 + 0.35 * mixK), isPhaseB);
-  } else {
-    // 0: Iconic vibrant golden-yellow vs luminous silver-slate in linear HDR space (AgX-friendly).
-    let goldBase = vec3f(1.06, 0.62, 0.004) * (0.90 + 0.22 * cue + 0.14 * spd);
-    let slateLow = select(vec3f(0.32, 0.35, 0.42), vec3f(0.26, 0.29, 0.35), matId == 5u);
-    let slateHigh = select(vec3f(0.84, 0.87, 0.92), vec3f(0.38, 0.41, 0.48), matId == 5u);
-    let slateBase = mix(slateLow, slateHigh, mixK);
-    rgb = select(mix(goldBase, palA * 0.95, 0.14), mix(slateBase, palB * 0.85, 0.12), isPhaseB);
-  }
+  var rgb = bifluidTint(p.huePhase > 0.5, cue, spd);
 
   let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
   rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
@@ -1708,6 +1776,7 @@ export async function makeMpm(device, format) {
     waterPipe,
     grainsPipe,
     bifluidPipe,
+    bifluidSurfacePipe,
     clearTilesPipe,
     countTilesPipe,
     scanTileRowPipe,
@@ -1744,6 +1813,12 @@ export async function makeMpm(device, format) {
       vertex: { module: shader, entryPoint: "vertBifluid" },
       fragment: { module: shader, entryPoint: "fragBifluid", targets: [{ format, blend }] }
     }),
+    device.createRenderPipelineAsync({
+      label: "mpmDrawBifluidSurface",
+      layout: "auto",
+      vertex: { module: shader, entryPoint: "vertWater" },
+      fragment: { module: shader, entryPoint: "fragBifluidSurface", targets: [{ format, blend }] }
+    }),
     ...["clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled"].map(entryPoint =>
       device.createComputePipelineAsync({ label: "mpm:" + entryPoint, layout: "auto", compute: { module: shader, entryPoint } }))
   ]);
@@ -1768,6 +1843,8 @@ export async function makeMpm(device, format) {
   let surfaceTexB = null;
   let surfaceViewA = null;
   let surfaceViewB = null;
+  let mapUsed = false; // the surface map is part of the picture
+  let mapFresh = false; // and shows the matter where it is now
 
   // Cached bind groups.
   let clearGridGroup = null;
@@ -1783,6 +1860,7 @@ export async function makeMpm(device, format) {
   let blurVGroup = null;
   let grainsGroup = null;
   let bifluidGroup = null;
+  let bifluidSurfaceGroup = null;
 
   let seedGroup = null;
   let dropGroup = null;
@@ -1819,22 +1897,25 @@ export async function makeMpm(device, format) {
     }
   }
 
-  function ensureSurfaceResources() {
-    if (!splatAtomicBuf) {
+  function ensureSurfaceResources(splatW, splatH) {
+    if (surfaceTexA?.width !== splatW) {
+      for (const old of [splatAtomicBuf, surfaceTexA, surfaceTexB]) old?.destroy();
+      splatGroup = waterGroup = grainsGroup = bifluidSurfaceGroup = null;
+      mapFresh = false;
       splatAtomicBuf = device.createBuffer({
         label: "mpmSplatAtomic",
-        size: SPLAT_W * SPLAT_H * 4 * 4,
+        size: splatW * splatH * 4 * 4,
         usage: GPUBufferUsage.STORAGE
       });
       surfaceTexA = device.createTexture({
         label: "mpmSurfaceA",
-        size: [SPLAT_W, SPLAT_H],
+        size: [splatW, splatH],
         format: "rgba16float",
         usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
       });
       surfaceTexB = device.createTexture({
         label: "mpmSurfaceB",
-        size: [SPLAT_W, SPLAT_H],
+        size: [splatW, splatH],
         format: "rgba16float",
         usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST
       });
@@ -1971,6 +2052,7 @@ export async function makeMpm(device, format) {
       dropGroup = null;
       g2pGroup = null;
       waterGroup = null;
+      bifluidSurfaceGroup = null;
       updateGridGroups = new WeakMap();
     }
     if (strokeBuf !== lastStrokesBuf) {
@@ -2035,6 +2117,17 @@ export async function makeMpm(device, format) {
     if (!waterGroup && surfaceViewA) {
       waterGroup = device.createBindGroup({
         layout: waterPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 7, resource: surfaceViewA },
+          { binding: 10, resource: solidView },
+          { binding: 12, resource: linSampler }
+        ]
+      });
+    }
+    if (!bifluidSurfaceGroup && surfaceViewA) {
+      bifluidSurfaceGroup = device.createBindGroup({
+        layout: bifluidSurfacePipe.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: paramsBuf } },
           { binding: 7, resource: surfaceViewA },
@@ -2116,8 +2209,13 @@ export async function makeMpm(device, format) {
       }
     }
 
+    const bifluidStyle = Math.max(0, Math.min(1, Math.floor(config.mpmBifluidStyle ?? 0)));
+    const bifluidTheme = Math.max(0, Math.min(3, Math.floor(config.mpmBifluidTheme ?? 0)));
+    const [splatW, splatH] = splatSize(isBi, matId, count);
+    mapUsed = !isBi || bifluidStyle === 0;
+
     ensureBaseResources();
-    if (!isBi) ensureSurfaceResources();
+    if (mapUsed) ensureSurfaceResources(splatW, splatH);
     ensureParticleBuffer(count);
     ensureGridBuffers(targetW, targetH);
 
@@ -2157,8 +2255,6 @@ export async function makeMpm(device, format) {
     // Resolution-independent particle radius for bifluid (scales with actual projected 16:10 pixel area,
     // eliminating dark gaps at 1440p/4K while keeping isolated droplets sharp).
     const densityScale = Math.sqrt(65536 / count);
-    const bifluidStyle = Math.max(0, Math.min(1, Math.floor(config.mpmBifluidStyle ?? 0)));
-    const bifluidTheme = Math.max(0, Math.min(3, Math.floor(config.mpmBifluidTheme ?? 0)));
     const grainRadiusPx = isBi
       ? bifluidRadiusPx(canvas.width, canvas.height, count, matId, bifluidStyle)
       : (config.mpmGrainSize ?? 3.6) * dpr * Math.min(1.35, Math.max(0.75, densityScale));
@@ -2204,7 +2300,7 @@ export async function makeMpm(device, format) {
       tunnel, solidActive ? 1 : 0, inflow, phaseShift,
       sunX, sunY, dropStart, dropCount,
       dropX, dropY, dropCounter, visibleTop,
-      isBi ? bifluidTheme : SPLAT_W, isBi ? bifluidStyle : SPLAT_H, grainRadiusPx, saturation,
+      splatW, splatH, grainRadiusPx, saturation,
       exposure, windCoupling, opacity, c2Cap
     ], 0);
 
@@ -2213,7 +2309,7 @@ export async function makeMpm(device, format) {
     } else {
       uData.set(DEFAULT_PALETTE, 36);
     }
-    uData[68] = gravityX;
+    uData.set([gravityX, bifluidTheme, isBi ? count / (splatW * splatH * BIFLUID_FILL[matId - 4]) : 0], 68);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
     const particleWG = Math.ceil(count / 128);
@@ -2264,11 +2360,13 @@ export async function makeMpm(device, format) {
       }
     }
 
-    // Refresh 320x200 density/height map only for surface/grain materials (skipped for direct bifluid).
-    if (!isBi && (dtSub > 0 || needsSeedDispatch || runDrop)) {
-      const clearSplatWG = Math.ceil((SPLAT_W * SPLAT_H * 4) / 256);
-      const splatWGX = Math.ceil(SPLAT_W / 8);
-      const splatWGY = Math.ceil(SPLAT_H / 8);
+    // Refresh the surface map when the matter moved (two-phase "Grains" does not read it).
+    if (dtSub > 0 || needsSeedDispatch || runDrop) mapFresh = false;
+    if (mapUsed && !mapFresh) {
+      mapFresh = true;
+      const clearSplatWG = Math.ceil((splatW * splatH * 4) / 256);
+      const splatWGX = Math.ceil(splatW / 8);
+      const splatWGY = Math.ceil(splatH / 8);
 
       pass.setPipeline(clearSplatPipe);
       pass.setBindGroup(0, clearSplatGroup);
@@ -2300,6 +2398,11 @@ export async function makeMpm(device, format) {
       if (!waterGroup) return;
       pass.setPipeline(waterPipe);
       pass.setBindGroup(0, waterGroup);
+      pass.draw(3);
+    } else if (currentMatId >= 4 && mapUsed) {
+      if (!bifluidSurfaceGroup) return;
+      pass.setPipeline(bifluidSurfacePipe);
+      pass.setBindGroup(0, bifluidSurfaceGroup);
       pass.draw(3);
     } else if (currentMatId >= 4) {
       if (!bifluidGroup) return;
@@ -2335,7 +2438,7 @@ export async function makeMpm(device, format) {
   // What a kept instant needs from this engine (see keepState in solver.js).
   // The surface is only drawn again when the matter moves, so a paused scene needs it too.
   const keep = () => isActive() ? {
-    gpu: [[particlesBuf, initializedCount * 64], ...(currentMatId < 4 ? [surfaceTexA] : [])],
+    gpu: [[particlesBuf, initializedCount * 64], ...(mapUsed ? [surfaceTexA] : [])],
     memo: { initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop }
   } : null;
   function recall(memo) { ({ initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop } = memo); }
