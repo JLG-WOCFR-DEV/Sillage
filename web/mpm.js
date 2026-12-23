@@ -54,6 +54,8 @@ function glassArea([wide, neck, height], [top, bottom]) {
   return 2 * height * (bottom - top) * sum / 128;
 }
 
+const BORDER_ROUNDS = 3; // smoothing of the border between the two liquids
+
 const QUALITY_TIERS = {
   eco: { gridW: 160, gridH: 100, defaultCount: 32768, maxCount: 32768, substeps: 4 },
   standard: { gridW: 256, gridH: 160, defaultCount: 65536, maxCount: maxMpmParticles, substeps: 6 },
@@ -1460,6 +1462,60 @@ fn blurSplatV(@builtin(global_invocation_id) id: vec3u) {
   textureStore(surfaceDstTex, id.xy, smoothSplat(vec2i(id.xy), vec2i(0, 1), false));
 }
 
+// Border between the two liquids, for the picture only: the silver share is averaged along the border, never
+// across it, so the bumps left by the particles go away and the threads keep their width. Alone, this would
+// shrink the drops: every second pass gives back what the smooth shapes have lost (Taubin 1995).
+fn averageBorder(id: vec3u, giveBack: f32) {
+  let size = vec2i(textureDimensions(surfaceSrcTex));
+  let p = vec2i(id.xy);
+  if (any(p >= size)) { return; }
+  let here = textureLoad(surfaceSrcTex, p, 0);
+  // Silver counts +, gold counts -. Direction of the border: the one along which this changes least around here.
+  var side: array<f32, 49>;
+  var low = 1000.0;
+  var high = -1000.0;
+  for (var k = 0; k < 49; k++) {
+    let s = textureLoad(surfaceSrcTex, clamp(p + vec2i(k % 7, k / 7) - 3, vec2i(0), size - 1), 0);
+    side[k] = s.g - 0.5 * s.r;
+    low = min(low, side[k]);
+    high = max(high, side[k]);
+  }
+  if (here.r < 0.02 || low > -0.02 || high < 0.02) {
+    textureStore(surfaceDstTex, p, here);
+    return;
+  }
+  var xx = 0.0;
+  var xy = 0.0;
+  var yy = 0.0;
+  for (var y = 1; y < 6; y++) {
+    for (var x = 1; x < 6; x++) {
+      let k = y * 7 + x;
+      let d = vec2f(side[k + 1] - side[k - 1], side[k + 7] - side[k - 7]);
+      let w = exp(-f32((x - 3) * (x - 3) + (y - 3) * (y - 3)) / 4.0);
+      xx += w * d.x * d.x;
+      xy += w * d.x * d.y;
+      yy += w * d.y * d.y;
+    }
+  }
+  let gap = sqrt((xx - yy) * (xx - yy) + 4.0 * xy * xy);
+  let angle = 0.5 * atan2(2.0 * xy, xx - yy);
+  let along = vec2f(-sin(angle), cos(angle));
+  let clear = smoothstep(0.15, 0.6, gap / max(xx + yy, 1e-6)); // 0 where no direction stands out: tips, tiny drops
+  var sum = vec2f(0.0);
+  for (var k = -5; k <= 5; k++) {
+    let uv = (vec2f(p) + 0.5 + along * f32(k)) / vec2f(size);
+    sum += textureSampleLevel(surfaceSrcTex, linSampler, uv, 0.0).rg * exp(-f32(k * k) / 9.0);
+  }
+  let share = here.g / here.r;
+  let change = (sum.y / max(sum.x, 1e-4) - share) * clear;
+  textureStore(surfaceDstTex, p, vec4f(here.r, here.r * clamp(share + change * giveBack, 0.0, 1.0), here.ba));
+}
+
+@compute @workgroup_size(8, 8)
+fn smoothBorder(@builtin(global_invocation_id) id: vec3u) { averageBorder(id, 1.0); }
+@compute @workgroup_size(8, 8)
+fn restoreBorder(@builtin(global_invocation_id) id: vec3u) { averageBorder(id, -1.0); }
+
 // ---------------------------------------------------------------------------
 // Volume of the two liquids (materials 4 and 5) and surface tension between them, once per frame from the
 // surface map. Without the first, the particles slowly pack together and the tank empties by a third.
@@ -2097,6 +2153,8 @@ export async function makeMpm(device, format) {
     pullParticlesPipe,
     turnParticlesPipe,
     layerSandPipe,
+    smoothBorderPipe,
+    restoreBorderPipe,
     clearTilesPipe,
     countTilesPipe,
     scanTileRowPipe,
@@ -2145,7 +2203,7 @@ export async function makeMpm(device, format) {
       vertex: { module: shader, entryPoint: "vertWater" },
       fragment: { module: shader, entryPoint: "fragGlass", targets: [{ format, blend }] }
     }),
-    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "layerSand", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled"].map(entryPoint =>
+    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "layerSand", "smoothBorder", "restoreBorder", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled"].map(entryPoint =>
       device.createComputePipelineAsync({ label: "mpm:" + entryPoint, layout: "auto", compute: { module: shader, entryPoint } }))
   ]);
 
@@ -2191,6 +2249,8 @@ export async function makeMpm(device, format) {
   let turnGroup = null;
   let layerGroup = null;
   let glassGroup = null;
+  let border = null;
+  let borderFresh = false; // the smoothed border goes with the map
   let turning = false;
   let hourglass = false;
 
@@ -2236,6 +2296,8 @@ export async function makeMpm(device, format) {
       splatGroup = waterGroup = grainsGroup = bifluidSurfaceGroup = null;
       for (const old of tension?.textures ?? []) old.destroy();
       tension = null;
+      for (const old of border?.textures ?? []) old.destroy();
+      border = null;
       mapFresh = false;
       splatAtomicBuf = device.createBuffer({
         label: "mpmSplatAtomic",
@@ -2383,6 +2445,25 @@ export async function makeMpm(device, format) {
   }
 
   // Built on first use: surface map -> wide share -> slope and pull -> particles.
+  // Border passes: from the map to the first texture, then back and forth. The last one is drawn.
+  function ensureBorder() {
+    if (border) return border;
+    const textures = ["mpmBorderA", "mpmBorderB"].map(label => device.createTexture({
+      label, size: [surfaceTexA.width, surfaceTexA.height], format: "rgba16float",
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+    }));
+    const [a, b] = textures.map(texture => texture.createView());
+    const step = (pipe, from, to) => [pipe, device.createBindGroup({
+      layout: pipe.getBindGroupLayout(0),
+      entries: [{ binding: 7, resource: from }, { binding: 8, resource: to }, { binding: 12, resource: linSampler }]
+    })];
+    const again = [step(smoothBorderPipe, b, a), step(restoreBorderPipe, a, b)];
+    border = { textures, drawn: b, passes: [
+      step(smoothBorderPipe, surfaceViewA, a), again[1], ...Array(BORDER_ROUNDS - 1).fill(again).flat()
+    ] };
+    return border;
+  }
+
   function ensureTension() {
     const group = (pipe, entries) => device.createBindGroup({
       layout: pipe.getBindGroupLayout(0),
@@ -2490,7 +2571,7 @@ export async function makeMpm(device, format) {
         layout: bifluidSurfacePipe.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: paramsBuf } },
-          { binding: 7, resource: surfaceViewA },
+          { binding: 7, resource: ensureBorder().drawn },
           { binding: 10, resource: solidView },
           { binding: 12, resource: linSampler }
         ]
@@ -2781,6 +2862,7 @@ export async function makeMpm(device, format) {
     if (dtSub > 0 || needsSeedDispatch || runDrop) mapFresh = false;
     if (!mapFresh) {
       mapFresh = true;
+      borderFresh = false;
       const clearSplatWG = Math.ceil((splatW * splatH * 4) / 256);
       const splatWGX = Math.ceil(splatW / 8);
       const splatWGY = Math.ceil(splatH / 8);
@@ -2804,6 +2886,14 @@ export async function makeMpm(device, format) {
       pass.setPipeline(blurVPipe);
       pass.setBindGroup(0, blurVGroup);
       pass.dispatchWorkgroups(splatWGX, splatWGY);
+    }
+    if (isBi && drawsMap && !borderFresh) {
+      borderFresh = true;
+      for (const [pipe, group] of ensureBorder().passes) {
+        pass.setPipeline(pipe);
+        pass.setBindGroup(0, group);
+        pass.dispatchWorkgroups(Math.ceil(splatW / 8), Math.ceil(splatH / 8));
+      }
     }
   }
 
@@ -2867,7 +2957,7 @@ export async function makeMpm(device, format) {
     gpu: [[particlesBuf, initializedCount * 64], surfaceTexA],
     memo: { initializedCount, activeCount, currentMatId, hourglass, dropCursor, dropCounter, pendingDrop, mapFresh, turned }
   } : null;
-  function recall(memo) { ({ initializedCount, activeCount, currentMatId, hourglass, dropCursor, dropCounter, pendingDrop, mapFresh, turned } = memo); }
+  function recall(memo) { ({ initializedCount, activeCount, currentMatId, hourglass, dropCursor, dropCounter, pendingDrop, mapFresh, turned } = memo); borderFresh = false; }
 
   return { update, draw, dropWave, isActive, readParticles, keep, recall };
 }
