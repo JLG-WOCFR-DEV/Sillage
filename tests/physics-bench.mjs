@@ -125,6 +125,23 @@ try {
   })()`);
   check("Q1 Sablier : tout le sable passe le col en 29 s, aucun grain hors du verre", sand.below > .98 && sand.out === 0, `${(100 * sand.below).toFixed(1)} % en bas, ${sand.out} dehors`);
 
+  // Two liquids in the same glass: they change places through the neck.
+  await page.ev(`looks.value="mpmliquidglass";looks.dispatchEvent(new Event("change"))`);
+  const pair = await page.ev(`(async () => {
+    const s = __sillage.solver;
+    s.frame(__sillage.config, 0, true);
+    for (let i = 0; i < 3300; i++) { s.frame(__sillage.config, 1 / 60, false, { render: false }); if (i % 6 === 0) await s.ready(); }
+    const d = await s.readMpm();
+    let heavy = 0, below = 0, out = 0;
+    for (let i = 0; i < d.length; i += 16) {
+      const x = Math.abs(d[i] - .8), y = d[i + 1] - .5;
+      if (d[i + 14] > .5) { heavy++; if (y > 0) below++; }
+      if (!(x < .30 && Math.abs(y) < .45) || Math.abs(y) < .03 && x > .045) out++;
+    }
+    return { below: below / heavy, out };
+  })()`);
+  check("Q1 Sablier liquide : le liquide lourd descend en 55 s, rien hors du verre", pair.below > .4 && pair.out === 0, `${(100 * pair.below).toFixed(1)} % en bas, ${pair.out} dehors`);
+
   // P2: the tiled transfer must land on the very same bits as the direct one, gesture included,
   // and the fluid may only be skipped while it is exactly at rest.
   // Every reset draws new particles, so two solvers run the same history side by side.

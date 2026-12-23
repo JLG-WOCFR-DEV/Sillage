@@ -337,7 +337,7 @@ export function setupSettings(config,onChange,onPresetScene){
     el("swarmObjGroup").hidden=config.swarmShape!=="obj";
     el("rdControls").hidden=!config.rdEnabled;
     el("mpmControls").hidden=!config.mpmEnabled;
-    el("mpmTankGroup").hidden=![0,2].includes(Number(config.mpmMaterial??0));
+    el("mpmTankGroup").hidden=![0,2,5].includes(Number(config.mpmMaterial??0));
     el("mpmBifluidGroup").hidden=!config.mpmEnabled || Number(config.mpmMaterial??0)<4;
     el("physarumControls").hidden=!config.physarum;
     el("petalsControls").hidden=!config.petalsEnabled;

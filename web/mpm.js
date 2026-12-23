@@ -18,9 +18,9 @@ const TILED_MIN = 65536;
 
 // Size of the surface map. The two-phase models follow their particle count: about 2.4 particles per cell
 // where the tank is full, so that the surface has no holes.
-function splatSize(isBi, matId, count) {
+function splatSize(isBi, matId, count, glass) {
   if (!isBi) return [320, 200];
-  const w = 16 * Math.round(Math.sqrt(1.6 * count / (2.4 * BIFLUID_FILL[matId - 4])) / 16);
+  const w = 16 * Math.round(Math.sqrt(1.6 * count / (2.4 * (glass ? .2 : BIFLUID_FILL[matId - 4]))) / 16);
   const width = Math.min(640, Math.max(160, w));
   return [width, width / 1.6];
 }
@@ -36,18 +36,22 @@ const KEEP_VOLUME_RATE = 5; // per second
 
 // The hourglass, for the window it is seen through: half width of a chamber, of the neck, half height.
 // glassWidth and the filled area repeat the shader's.
-const GLASS_FILL = .74; // share of the height of the upper chamber
-function glassShape(aspect, visibleTop, dx) {
+// Part that is filled at the start, from the neck (0) to the end of the chambers (-1 above, 1 below): sand and water
+// wait in the upper chamber, two liquids take nearly everything.
+const GLASS_PRESS = 1.2; // two liquids are a little packed, so that no air stays in the glass
+const glassFill = isBi => isBi ? [-.98, .98] : [-.74, 0];
+function glassShape(aspect, visibleTop, dx, isBi) {
   const height = (1 - visibleTop) / 2 - .055;
-  return [Math.min(.30, height * .67, .8 * Math.min(1, aspect / 1.6) - .05), Math.max(.012, 2.6 * dx), height];
+  // Two liquids have to pass each other in the neck.
+  return [Math.min(.30, height * .67, .8 * Math.min(1, aspect / 1.6) - .05), Math.max(isBi ? .035 : .012, 2.6 * dx), height];
 }
-function glassArea([wide, neck, height]) {
+function glassArea([wide, neck, height], [top, bottom]) {
   let sum = 0;
-  for (let i = 0; i < 64; i++) {
-    const t = (i + .5) / 64 * GLASS_FILL, x = Math.min(1, t / .75);
-    sum += neck + (wide - neck) * x * x * (3 - 2 * x) - .009;
+  for (let i = 0; i < 128; i++) {
+    const t = Math.abs(top + (i + .5) / 128 * (bottom - top)), x = Math.min(1, t / .75), shoulder = Math.max(0, t - .75) / .33;
+    sum += neck + (wide - neck) * x * x * (3 - 2 * x) * Math.sqrt(1 - shoulder * shoulder) - .009;
   }
-  return 2 * height * GLASS_FILL * sum / 64;
+  return 2 * height * (bottom - top) * sum / 128;
 }
 
 const QUALITY_TIERS = {
@@ -113,6 +117,8 @@ struct MpmParams {
   layerCfg: vec4f,
   // hourglass: half width of a chamber, half width of the neck, half height (0 = plain tank)
   glassCfg: vec4f,
+  // part of it that is filled at the start, from -1 (top) to 1 (bottom)
+  fillCfg: vec4f,
 }
 
 struct MpmParticle {
@@ -231,21 +237,23 @@ fn wallAt(uv: vec2f) -> vec4f {
   return wall;
 }
 
-// Even filling of the upper chamber.
+// Even filling of the hourglass, from the top to the bottom of the part that is filled.
+fn glassRow(i: i32) -> f32 {
+  return glassWidth(abs(mix(cfg.fillCfg.x, cfg.fillCfg.y, (f32(i) + 0.5) / 128.0))) - 0.009;
+}
 fn glassSeed(u1: f32, u2: f32) -> vec2f {
   var total = 0.0;
-  for (var i = 0; i < 64; i++) { total += glassWidth((f32(i) + 0.5) / 64.0 * GLASS_FILL) - 0.009; }
+  for (var i = 0; i < 128; i++) { total += glassRow(i); }
   var left = u2 * total;
   var t = 0.0;
-  for (var i = 0; i < 64; i++) {
-    let row = glassWidth((f32(i) + 0.5) / 64.0 * GLASS_FILL) - 0.009;
-    t = (f32(i) + clamp(left / row, 0.0, 1.0)) / 64.0 * GLASS_FILL;
+  for (var i = 0; i < 128; i++) {
+    let row = glassRow(i);
+    t = mix(cfg.fillCfg.x, cfg.fillCfg.y, (f32(i) + clamp(left / row, 0.0, 1.0)) / 128.0);
     if (left <= row) { break; }
     left -= row;
   }
-  return vec2f(0.8 + (2.0 * u1 - 1.0) * (glassWidth(t) - 0.009), cfg.turnCfg.w - t * cfg.glassCfg.z);
+  return vec2f(0.8 + (2.0 * u1 - 1.0) * (glassWidth(abs(t)) - 0.009), cfg.turnCfg.w + t * cfg.glassCfg.z);
 }
-const GLASS_FILL: f32 = ${GLASS_FILL};
 
 fn sampleFluidVelPhys(uv: vec2f) -> vec2f {
   if (cfg.boundsCfg.x > 0.5 && uv.x <= 0.0) {
@@ -363,7 +371,7 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
   let matId = u32(cfg.physCfg.x + 0.5);
   let seed = i * 733u + u32(cfg.dropBox.z) * 193u + 17u;
   // Water, jelly and sand start evenly spread (R2 sequence): random gaps would tear the jelly.
-  let even = matId <= 2u;
+  let even = matId <= 2u || isHourglass();
   let u1 = select(hashU32(seed + 11u), f32(i * 3242174889u) / 4294967296.0, even);
   let u2 = select(hashU32(seed + 29u), f32(i * 2447445414u) / 4294967296.0, even);
   let u3 = hashU32(seed + 47u);
@@ -508,6 +516,17 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
     pos = glassSeed(u1, u2);
     vel = vec2f(0.0);
     hue = sandHue(floor(pos.y / LAYER_HEIGHT), i);
+    if (matId == 5u) {
+      // The heavy one above, the border a little tilted: the exchange starts on one side. Already pressed by its weight.
+      let border = cfg.turnCfg.w + 0.4 * (pos.x - 0.8);
+      let heavy = pos.y < border;
+      let above = cfg.turnCfg.w + cfg.fillCfg.x * cfg.glassCfg.z;
+      hue = select(0.15, 0.85, heavy);
+      mVal = select(1.0, 1.48, heavy);
+      let weight = abs(cfg.physCfg.y) * (1.48 * max(min(pos.y, border) - above, 0.0) + max(pos.y - border, 0.0));
+      let bulk = max(min(1.05 * clamp(cfg.physCfg.z, 0.25, 3.0), cfg.optCfg.w / 7.0), 0.15);
+      jInit = clamp(pow(1.0 + weight / bulk, -1.0 / 7.0), 0.82, 1.0);
+    }
   }
   pos = findClearSpawn(pos, seed + 911u, dx);
 
@@ -1912,7 +1931,12 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
   }
   // Particles stop short of the walls: a thin band is stretched up to the edge, two colours would leave streaks.
   let gap = 2.05 * cfg.gridCfg.z * INV_ASPECT_VEC + 1.5 / cfg.renderCfg.xy;
-  let place = inside + max(gap - inside / 3.0, vec2f(0.0)) - max(gap - (1.0 - inside) / 3.0, vec2f(0.0));
+  var place = inside + max(gap - inside / 3.0, vec2f(0.0)) - max(gap - (1.0 - inside) / 3.0, vec2f(0.0));
+  if (isHourglass()) {
+    let glass = wallAt(inside);
+    if (glass.g < -0.002) { return vec4f(0.0); }
+    place = inside + glass.ba * max(0.9 * cfg.gridCfg.z + 1.5 / cfg.renderCfg.y - glass.g / 3.0, 0.0) * INV_ASPECT_VEC;
+  }
   let s = surfaceAt(place);
   let cover = smoothstep(0.06, 0.24, s.r);
   if (cover < 0.004) {
@@ -2127,8 +2151,8 @@ export async function makeMpm(device, format) {
 
   const linSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 
-  // Uniform data (21 * vec4f = 336 bytes = 84 floats). Allocated lazily on first activation.
-  const uData = new Float32Array(84);
+  // Uniform data (22 * vec4f = 352 bytes = 88 floats). Allocated lazily on first activation.
+  const uData = new Float32Array(88);
   let paramsBuf = null;
   let emptyStrokesBuf = null;
 
@@ -2531,7 +2555,7 @@ export async function makeMpm(device, format) {
     const matId = Math.max(0, Math.min(5, Math.floor(config.mpmMaterial ?? 0)));
     const isBi = matId >= 4;
 
-    const glass = config.mpmTank === 1 && (matId === 0 || matId === 2);
+    const glass = config.mpmTank === 1 && [0, 2, 5].includes(matId);
 
     let targetW = tier.gridW;
     let targetH = tier.gridH;
@@ -2551,7 +2575,7 @@ export async function makeMpm(device, format) {
 
     const bifluidStyle = Math.max(0, Math.min(1, Math.floor(config.mpmBifluidStyle ?? 0)));
     const bifluidTheme = Math.max(0, Math.min(3, Math.floor(config.mpmBifluidTheme ?? 0)));
-    const [splatW, splatH] = splatSize(isBi, matId, count);
+    const [splatW, splatH] = splatSize(isBi, matId, count, glass);
     drawsMap = !isBi || bifluidStyle === 0;
 
     ensureBaseResources();
@@ -2659,17 +2683,18 @@ export async function makeMpm(device, format) {
     } else {
       uData.set(DEFAULT_PALETTE, 36);
     }
-    uData.set([gravityX, bifluidTheme, isBi ? count / (splatW * splatH * seededFill(matId, dx, visibleTop)) : 0, (config.mpmTension ?? 0) * dtClamped], 68);
+    const aspect = canvas.width / canvas.height, shape = hourglass ? glassShape(aspect, visibleTop, dx, isBi) : [0, 0, 0], fill = glassFill(isBi);
+    const area = hourglass ? glassArea(shape, fill) : isBi ? 1.6 * seededFill(matId, dx, visibleTop) : seededArea(matId, visibleTop);
+    uData.set([gravityX, bifluidTheme, isBi ? 1.6 * count / (splatW * splatH * area * (hourglass ? GLASS_PRESS : 1)) : 0, (config.mpmTension ?? 0) * dtClamped], 68);
     // Far enough for the corners to stay in the picture.
-    const aspect = canvas.width / canvas.height, shape = hourglass ? glassShape(aspect, visibleTop, dx) : [0, 0, 0];
     const halfW = .8 * Math.min(1, aspect / 1.6), halfH = .5 * (1 - visibleTop), c = Math.abs(Math.cos(angle)), s = Math.sin(angle);
     const [w, h] = hourglass ? [shape[0] + .03, shape[2] + .04] : [halfW, halfH];
     const distance = angle ? Math.max(1, (w * c + h * s) / halfW, (w * s + h * c) / halfH) : 1;
-    const area = hourglass ? glassArea(shape) : seededArea(matId, visibleTop);
     uData.set([
       Math.cos(angle), s, distance, (1 + visibleTop) / 2,
       layers, done, count * dx * dx / area, 1 - Math.exp(-KEEP_VOLUME_RATE * dtSub),
-      ...shape, 0
+      ...shape, 0,
+      ...fill, 0, 0
     ], 72);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
