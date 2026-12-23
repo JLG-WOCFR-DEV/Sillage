@@ -487,7 +487,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     const bg=parseInt((config.background??"#020308").slice(1),16);
     uniform.set([(bg>>16)/255,((bg>>8)&255)/255,(bg&255)/255,config.transparent?1:0],64);
     const seedAngle=(config.seedAngle??0)*Math.PI/180;
-    uniform.set([Math.cos(seedAngle),Math.sin(seedAngle),0,0],68);
+    uniform.set([Math.cos(seedAngle),Math.sin(seedAngle),config.impasto??0,0],68);
     uniform.set([(config.vectors?1:0)|(config.overlayWalls?2:0)|(config.overlayCurl?4:0)|(config.overlayHeat?8:0)|(config.overlayPressure?16:0)|(config.overlayStreams?32:0)|(config.overlayEddies?64:0)|(config.overlayError?128:0),config.transport===false?0:1,config.threshold??.50,config.colorRate??0],100);
     uniform.set([config.cellDiffusion??.4,config.implicit?1:0,config.film??0,config.filmThickness??480],104);
     uniform.set([config.phaseR??.31,config.phaseG??.52,config.phaseB??.57,config.selfAdvection===false?0:1],108);

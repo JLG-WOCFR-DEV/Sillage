@@ -15,7 +15,7 @@ struct Settings {
   physics:vec4f, // example, diffusion coefficient, buoyancy, cooling
   optics:vec4f,  // velocity dissipation, pressure retention, light shafts, shading
   background:vec4f,
-  arrangement:vec4f, // cosine and sine of the angle that turns the opening pattern and its currents
+  arrangement:vec4f, // cosine and sine of the angle that turns the opening pattern and its currents, thick paint
   spare:array<vec4f,7>,
   options:vec4f, // vectors, dye transport, bloom threshold, palette cycling
   diffusionLab:vec4f, // coefficient per step, implicit scheme, film strength, film thickness
@@ -1321,7 +1321,34 @@ fn shade(uv:vec2f)->vec3f {
 fn colourAt(uv:vec2f)->vec4f{return textureSampleLevel(aux,linearSampler,clamp(uv,vec2f(0),vec2f(1)),0);}
 // Light leaving a pigment layer on a dark ground keeps its hue whatever its load.
 fn emitted(p:vec4f)->vec3f{return exp(-p.rgb/max(p.a,.001))*min(p.a,1.0);}
+// Thick wet paint: the colour alone, with a clear edge, its own relief and reflections.
+fn thickness(uv:vec2f)->f32{let a=colourAt(uv).a;return 1.0-exp(-1.3*a);}
+fn thickPaint(uv:vec2f)->vec4f{
+  let paint=colourAt(uv);
+  if(paint.a<.02){return vec4f(0);}
+  let near=1.25/vec2f(textureDimensions(aux));
+  let far=vec2f(.0075)/ASPECT;
+  let steep=vec2f(thickness(uv+vec2f(near.x,0))-thickness(uv-vec2f(near.x,0)),thickness(uv+vec2f(0,near.y))-thickness(uv-vec2f(0,near.y)))/(2.0*near.y);
+  let wide=vec2f(thickness(uv+vec2f(far.x,0))-thickness(uv-vec2f(far.x,0)),thickness(uv+vec2f(0,far.y))-thickness(uv-vec2f(0,far.y)))/(2.0*far.y);
+  let slope=steep*.010+wide*.030;
+  let n=normalize(vec3f(-slope,1));
+  let sun=normalize(vec3f((cfg.sun.xy-uv)*ASPECT+vec2f(-.25,-.45),.8));
+  // Two paints that mix keep the hue of a real mix, but not its darkness.
+  var tint=exp(-paint.rgb/paint.a);
+  tint*=mix(1.0,.92/max(max(tint.r,max(tint.g,tint.b)),.05),.85);
+  let grey=luminance(tint);
+  tint=max(mix(vec3f(grey),tint,1.06),vec3f(0));
+  let lit=max(dot(n,sun),0.0);
+  var col=pow(tint,vec3f(1.0+.45*thickness(uv)))*(.30+.85*lit);
+  let r=reflect(vec3f(0,0,-1),n);
+  col+=vec3f(1,.98,.95)*(.75*smoothstep(.955,.985,dot(r,sun))+.16*pow(max(dot(r,sun),0.0),10.0))
+    +vec3f(.75,.86,1)*.35*pow(1.0-n.z,2.5)*max(-n.y,0.0);
+  // The edge is as sharp as its slope allows: about one pixel.
+  let soft=clamp(length(steep)*.0011,.004,.05);
+  return vec4f(col,smoothstep(-soft,soft,thickness(uv)-.10));
+}
 fn colourShade(uv:vec2f)->vec3f{
+  if(shownMode()==11 && cfg.arrangement.z>=1.0){let p=thickPaint(uv);return p.rgb*p.a;}
   let hc=1.0/vec2f(textureDimensions(aux));
   let paint=colourAt(uv);
   let water=textureSampleLevel(dye,linearSampler,uv,0).x;
@@ -1350,7 +1377,10 @@ fn colourShade(uv:vec2f)->vec3f{
   let n=normalize(vec3f(-wet*9.0,1));
   let glint=pow(max(0.0,dot(reflect(vec3f(0,0,-1),n),normalize(vec3f(-.55,-.4,.9)))),18.0);
   let under=(1.0-min(paint.a,1.0))*shade(uv);
-  return col+under+cfg.strokeInfo.z*.12*glint*vec3f(.95,.92,.86);
+  let thin=col+under+cfg.strokeInfo.z*.12*glint*vec3f(.95,.92,.86);
+  if(cfg.arrangement.z<=0){return thin;}
+  let thick=thickPaint(uv);
+  return mix(thin,thick.rgb*thick.a,cfg.arrangement.z);
 }
 fn schlierenShade(uv: vec2f) -> vec3f {
   let srcMode = u32(cfg.material.x + 0.5);

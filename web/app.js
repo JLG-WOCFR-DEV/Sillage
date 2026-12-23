@@ -33,7 +33,7 @@ const touches=new Map();
 let placing=null, selected=null, hovered=null, hoverKey="", dragging=null, marksQueued=false;
 // Wind-tunnel loads: simulated time and the running coefficients.
 let editHint=true, editWallVersion=-1;
-let simClock=0, aeroTick=0, tunnelLag=0, tunnelBehind=0, tunnelBehindShown=false, waveClock=0, waveNext=.2, waves=[], waveCount=0;
+let simClock=0, aeroTick=0, tunnelLag=0, tunnelBehind=0, tunnelBehindShown=false, waveClock=0, waveNext=.2, waves=[], waveCount=0, drops=[];
 // Undo history (see commitEdit): states before, current and undone.
 const edits={past:[],future:[],current:null,pending:null};
 const overlayKeys=["vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe"];
@@ -133,12 +133,9 @@ function showState(){
 function toggle(){paused=!paused; showState(); previous=0; output.sendState();}
 function restart(){
   reset=true;dirty=true;stepOnce=false;jets=[];stirring=null;stirCount=0;pulse=false;
-  simClock=0;lastSnapshot=-1;solver?.clearHistory?.();resetAero();waveClock=0;waveNext=.2;waves=[];waveCount=0;
+  simClock=0;lastSnapshot=-1;solver?.clearHistory?.();resetAero();waveClock=0;waveNext=.2;waves=[];waveCount=0;drops=[];
   if(solver)syncStepBack();
   output.sendState(true);
-  // Looks that start on black open with a volley of splats, like the classic WebGL demo.
-  const opening=!experiment && appearance && looks[appearance]?.burst;
-  if(opening)burst(opening,190);
   if(experiment?.initial===2){
     stirring={angle:1.55,elapsed:0};
     lastPoint=stirPoint(0,stirring.angle);config.brushStart=lastPoint;
@@ -661,7 +658,7 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
       el("experiment").value="";setExperiment(null);
       // Asking for the current look again means starting over from its recipe.
       leaveLook(appearance===select.value);
-      const {name,scene,blurb,burst:splats,wander,waves:swell,...own}=item;
+      const {name,scene,blurb,drops:falling,wander,waves:swell,...own}=item;
       const style={...sceneBase(scene),...own};
       if(Array.isArray(own.elements))style.elements=elementsInView(cloneElements(own.elements),viewSpan()).map(item=>({...item,recipe:true}));
       baseValues=Object.fromEntries(Object.keys(style).map(key=>[key,config[key]]));
@@ -679,7 +676,7 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
     syncGallery();
     rememberView();restart();forgetEdits();
     gallery.refreshVariations();
-    if(id==="looks" && item.burst && paused)toggle();
+    if(id==="looks" && item.drops && paused)toggle();
   };
 }
 try{
@@ -740,7 +737,7 @@ exporter=makeExports({
     step(values,dt,render){
       config.singleStep=false;config.contacts=[];
       config.drawing=!!stirring||wanderActive();
-      advanceJets(dt);advanceStir(dt);advanceWander(dt);advanceWaves(dt);
+      advanceJets(dt);advanceStir(dt);advanceWander(dt);advanceWaves(dt);advanceDrops(dt);
       const live=values?{...config,...values}:config;
       if(experiment){
         solver.frame(comparisonConfig(live,experiment,false),dt,false,{render});
@@ -1807,6 +1804,47 @@ function advanceWaves(dt){
   }
   waves=waves.filter(wave=>wave.age<=.3);
 }
+// "Éclaboussures": drops of paint hit the canvas one after the other, each with its own colour. A drop is a
+// round blot and a crown of thin fingers that shoot out of it, longer on one side, for it falls at an angle.
+let dropCount=0,lastDrops=[],dropHue=0;
+function dropsActive(){return !!(appearance && looks[appearance]?.drops) && !experiment && !take.playing && (!paused||offline);}
+function launchDrop(delay=0){
+  // The freest of a few places, so that the drops spread over the canvas.
+  const room=p=>Math.min(1,...lastDrops.map(q=>Math.hypot((p[0]-q[0])*1.6,p[1]-q[1])));
+  const at=Array.from({length:6},()=>[.14+.72*Math.random(),.2+.6*Math.random()]).sort((a,b)=>room(b)-room(a))[0];
+  lastDrops=[at,...lastDrops].slice(0,3);
+  if(!dropCount++)dropHue=Math.random();
+  dropHue=(dropHue+.382)%1;
+  const size=.7+.6*Math.random(),lean=2*Math.PI*Math.random(),turn=2*Math.PI*Math.random(),fingers=7+Math.floor(5*Math.random());
+  drops.push({at,force:[0,0],tint:dropHue,age:-delay,life:.13,pressure:.7+.6*size});
+  for(let k=0;k<fingers;k++){
+    const angle=turn+2*Math.PI*(k+.5*Math.random())/fingers;
+    const speed=size*(110+190*Math.random())*(1+.55*Math.cos(angle-lean)),way=[Math.cos(angle),Math.sin(angle)];
+    drops.push({at:[at[0]+.022*size*way[0]/1.6,at[1]+.022*size*way[1]],force:[speed*way[0],speed*way[1]],
+      tint:dropHue+.05*(Math.random()-.5),age:-delay-.03*Math.random(),life:.1+.08*Math.random(),pressure:.1+.35*Math.random(),barrel:k%2>0});
+  }
+  // A few droplets land farther away.
+  for(let k=0;k<4;k++){
+    const angle=lean+1.6*(Math.random()-.5)+(k>2?Math.PI:0),far=size*(.13+.13*Math.random());
+    const spot=[at[0]+far*Math.cos(angle)/1.6,at[1]+far*Math.sin(angle)];
+    drops.push({at:spot,force:[60*Math.cos(angle),60*Math.sin(angle)],tint:dropHue,age:-delay-.05-.08*Math.random(),life:.03+.05*Math.random(),pressure:.05,barrel:k%2>0});
+  }
+}
+function advanceDrops(dt){
+  if(!dropsActive()||dt<=0)return;
+  waveClock+=dt;
+  if(waveClock>=waveNext){
+    if(waveNext<=.2)for(const delay of [0,.3,.55])launchDrop(delay);else launchDrop();
+    waveNext=waveClock+1.2+1.1*Math.random();
+  }
+  for(const drop of drops){
+    drop.age+=dt;
+    if(drop.age<0||drop.age>drop.life)continue;
+    const end=drop.at.map((v,i)=>v+drop.force[i]*dt/[320,200][i]);
+    config.contacts.push({start:drop.at,end,force:drop.force,pressure:drop.pressure,barrel:drop.barrel,hue:(drop.tint-.045*(config.hueSpeed??1)*simClock)/.16});drop.at=end;
+  }
+  drops=drops.filter(drop=>drop.age<=drop.life);
+}
 // Undo and redo: settings, placed elements and painted walls. The state is
 // sampled a few times a second; a change that has held for one sample becomes
 // a step, so a slider drag or a wall stroke counts once. Display and
@@ -2508,7 +2546,7 @@ async function tick(now){
       if(now-lastInput>70){config.brush[2]=0;config.brush[3]=0;}
       config.contacts=[...touches.values()];
       for(const touch of config.contacts)if(now-touch.at>70)touch.force=[0,0];
-      advanceJets(dt);advanceStir(dt);advanceWander(dt);advanceWaves(dt);
+      advanceJets(dt);advanceStir(dt);advanceWander(dt);advanceWaves(dt);advanceDrops(dt);
       const sound=audio.sample(dt);
       if(sound.active)autoVj.feedSpectrum(audio.spectrum(40));
       const vj=autoVj.update(sound,dt,now,{

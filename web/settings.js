@@ -177,6 +177,7 @@ const ranges={
     ["edgeDarkening","Liseré de séchage",0,2,.05,.7,"%"],
     ["granulation","Granulation du papier",0,1.5,.05,.6,"%"],
     ["refraction","Réfraction de l’encre",0,3,.05,.8,"%"],
+    ["impasto","Peinture épaisse",0,1,.05,0,"%"],
     ["colourPersistence","Évanescence de la couleur",0,1,.05,.25,"%"]
   ],
   audioRanges:[["audioGain","Sensibilité au son",0,3,.05,1,"%"]],
