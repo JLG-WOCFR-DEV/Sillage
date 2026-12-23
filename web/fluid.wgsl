@@ -1016,7 +1016,7 @@ fn blackbody(kelvin: f32) -> vec3f {
   var v = cell(vel, p).xy;
   let comb = textureSampleLevel(dye, linearSampler, uv, 0);
   let lift = (comb.g - 0.15 * comb.b) * cfg.combustion.z;
-  v.y -= dt * 58.0 * clamp(lift, -1.5, 4.5);
+  v.y -= dt * 32.0 * clamp(lift, -1.5, 4.5);
   v = enforceFaceBounds(p, vec2i(dims), clamp(v, vec2f(-210.0), vec2f(210.0)));
   textureStore(result, id.xy, vec4f(v, 0.0, 1.0));
 }
@@ -1083,24 +1083,17 @@ fn blackbody(kelvin: f32) -> vec3f {
       fuel += dose * 0.9;
       temp += dose * 1.5;
     } else if (cfg.physics.x == 0 && cfg.tunnel.x < 0.5) {
-      // Three living bottom hearth burners so combustion roars immediately on entry.
-      let flicker = 0.65 + 0.55 * valueNoise(uv * vec2f(22.0, 14.0) - vec2f(0.0, t * 4.5));
-      for (var b = 0u; b < 3u; b++) {
+      // Five burners at the bottom, so that the fire roars at once. They breathe, each at its own pace.
+      let flicker = 0.35 + 1.1 * valueNoise(uv * vec2f(34.0, 20.0) - vec2f(0.0, t * 5.5));
+      for (var b = 0u; b < 5u; b++) {
         let fb = f32(b);
-        let bx = 0.28 + 0.22 * fb + 0.055 * sin(t * (0.7 + 0.23 * fb) + fb * 2.1);
-        let by = 0.84 + 0.025 * cos(t * 0.9 + fb * 1.7);
+        let bx = 0.30 + 0.10 * fb + 0.030 * sin(t * (0.7 + 0.23 * fb) + fb * 2.1);
+        let by = 0.93 + 0.012 * cos(t * 0.9 + fb * 1.7);
         let db = (uv - vec2f(bx, by)) * vec2f(1.6, 1.0);
-        let spot = exp(-dot(db / vec2f(0.085, 0.042), db / vec2f(0.085, 0.042)));
-        let bDose = cfg.dynamics.y * dt * 4.2 * spot * flicker;
-        fuel += bDose * 1.15;
-        temp += bDose * 1.75;
-      }
-      // Subtle sparks along the scene's moving emitters.
-      for (var k = 0u; k < 3u; k++) {
-        let local = jetCoordinates(uv, emitter(f32(k)));
-        let jDose = cfg.dynamics.y * dt * 1.1 * exp(-dot(local, local) * 1.6);
-        fuel += jDose * 0.85;
-        temp += jDose * 1.35;
+        let spot = exp(-dot(db / vec2f(0.055, 0.022), db / vec2f(0.055, 0.022)));
+        let bDose = cfg.dynamics.y * dt * 6.0 * spot * flicker;
+        fuel += bDose * 1.5;
+        temp += bDose * 0.6;
       }
     }
   }
@@ -1136,12 +1129,14 @@ fn blackbody(kelvin: f32) -> vec3f {
   // Bounded Arrhenius reaction kinetics + radiative T^4 cooling + soot formation.
   let tIgn = cfg.combustion.x;
   let kBurn = cfg.combustion.y;
-  let reactFrac = kBurn * smoothstep(tIgn, tIgn + 0.45, temp) * dt;
+  // The fuel burns where it meets the air: the flame is a thin sheet around a darker core.
+  let air = 1.0 - smoothstep(0.15, 1.0, fuel);
+  let reactFrac = 2.4 * kBurn * smoothstep(tIgn, tIgn + 0.30, temp) * (0.14 + air) * dt;
   let omega = min(fuel, fuel * clamp(reactFrac, 0.0, 0.95));
   fuel = max(0.0, fuel - omega) * exp(-0.18 * dt);
   let t4 = min(temp * temp * temp * temp, 80.0);
-  temp = clamp(temp + 3.4 * omega - 0.52 * temp * dt - 0.082 * t4 * dt, 0.0, 6.0);
-  soot = min((soot + 0.85 * omega) * exp(-0.22 * dt), 5.0);
+  temp = clamp(temp + 3.0 * omega - 1.5 * temp * dt - 0.16 * t4 * dt, 0.0, 6.0);
+  soot = min((soot + 1.0 * omega) * exp(-0.16 * dt), 5.0);
   let burnRate = min(omega / max(dt, 1e-4), 8.0);
   textureStore(result, id.xy, vec4f(min(fuel, 4.0), temp, soot, burnRate));
 }
@@ -1156,10 +1151,9 @@ fn blackbody(kelvin: f32) -> vec3f {
 
   // 14-step Beer-Lambert shadow raymarch toward movable sun.
   let rayStep = (cfg.sun.xy - uv) * 0.52 / 14.0;
-  let jitter = fract(52.9829189 * fract(dot(vec2f(id.xy), vec2f(0.06711056, 0.00583715))));
   var sunTrans = 1.0;
   for (var i = 0u; i < 14u; i++) {
-    let p = uv + (f32(i) + jitter) * rayStep;
+    let p = uv + (f32(i) + 0.5) * rayStep;
     if (any(p < vec2f(0.0)) || any(p > vec2f(1.0))) { break; }
     if (solidOn && sampleSolid(p).g <= 0.0) {
       sunTrans *= 0.14;
@@ -1173,10 +1167,10 @@ fn blackbody(kelvin: f32) -> vec3f {
   var flameGlow = vec3f(0.0);
   var glowWeight = 0.0;
   for (var ring = 0u; ring < 2u; ring++) {
-    let rad = select(0.062, 0.024, ring == 0u);
+    let rad = select(0.13, 0.045, ring == 0u);
     let rW = select(0.42, 1.0, ring == 0u);
     for (var k = 0u; k < 8u; k++) {
-      let ang = (f32(k) + jitter * 0.75 + f32(ring) * 0.5) * 0.78539816;
+      let ang = (f32(k) + f32(ring) * 0.5) * 0.78539816;
       let dir = vec2f(cos(ang) / 1.6, sin(ang));
       let p = clamp(uv + dir * rad, vec2f(0.0), vec2f(1.0));
       let s = textureSampleLevel(dye, linearSampler, p, 0);
@@ -1736,13 +1730,15 @@ fn combustShade(uv: vec2f) -> vec3f {
   let tempScale = cfg.combustion.z;
   let sootOp = cfg.combustion.w;
   let tEff = max(temp, 0.0) * tempScale;
-  let tk = 900.0 + tEff * 620.0;
+  let tk = 1000.0 + tEff * 620.0 + 420.0 * (1.0 - exp(-burnRate));
   let flameMask = smoothstep(0.14, 0.42, tEff);
-  let radiance = flameMask * pow(max(min(tEff, 4.5), 1e-5), 2.4) * 0.58 + burnRate * 0.14 * flameMask;
+  // The burning sheet is the brightest, the hot gas glows, the core that has no air stays dark.
+  let core = smoothstep(0.35, 1.5, fuel);
+  let radiance = flameMask * (0.30 * pow(min(tEff, 3.5), 1.7) * (1.0 - 0.7 * core) + 1.5 * (1.0 - exp(-0.8 * burnRate)));
   let flameEmit = blackbody(tk) * radiance;
 
   // Premixed blue-violet reaction zone hint at hot fuel-rich ignition fronts
-  let premix = vec3f(0.12, 0.28, 0.88) * smoothstep(0.45, 2.2, burnRate) * smoothstep(0.20, 1.1, fuel) * 0.22;
+  let premix = vec3f(0.10, 0.26, 0.95) * smoothstep(0.55, 1.6, fuel) * (1.0 - smoothstep(0.5, 1.6, tEff)) * 0.30;
 
   // Beer-Lambert soot transmittance + directional sunlit & flame-lit smoke shading
   let tau = exp(-sootOp * soot * 1.45);
@@ -1754,8 +1750,8 @@ fn combustShade(uv: vec2f) -> vec3f {
   let sunDir2 = normalize(cfg.sun.xy - clUv + vec2f(1e-4));
   let smokeRim = clamp(0.5 - 1.8 * dot(vec2f(sx, sy), sunDir2), 0.15, 1.0);
 
-  let smokeAlbedo = vec3f(0.11, 0.115, 0.128);
-  let sunLit = vec3f(0.58, 0.62, 0.72) * sunTrans * (0.45 + 0.55 * smokeRim);
+  let smokeAlbedo = vec3f(0.52, 0.49, 0.47);
+  let sunLit = vec3f(0.90, 0.93, 1.0) * sunTrans * (0.45 + 0.55 * smokeRim);
   let ambLit = vec3f(0.045, 0.052, 0.068);
   let smokeScatter = smokeAlbedo * (ambLit + sunLit) + flameBounce * (0.40 + 0.45 * min(soot, 1.5));
 

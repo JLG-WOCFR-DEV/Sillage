@@ -559,7 +559,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     if (config.mode === 15) {
       fitTexture("ferroMap", ferroSize);
     }
-    const combSize = [Math.min(inkSize[0], 640), Math.min(inkSize[1], 400)];
+    const combSize = [Math.min(inkSize[0], 960), Math.min(inkSize[1], 600)];
     let combAllocated = false;
     if (config.mode === 16) {
       combAllocated = ensureCombustion(combSize);
@@ -784,7 +784,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       run("combustLight",{d:"comb"+combIdx,out:"combShadow"},[320,200]);
     }
     const paletteSlice = uniform.subarray(24,56);
-    tracers.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive,solidChanged);
+    const fire = config.mode===16 && combReady;
+    tracers.update(compute,resources[currentVelocity],resources[fire ? "comb"+combIdx : "d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive,solidChanged,fire);
     swarm.update(compute,resources[currentVelocity],config,dt,time,reset,canvas,paletteSlice,cameraFrame ? resources["cam"+cameraIdx] : null,frameCameraFresh);
     const turingBridge = !!config.pourEnabled && (config.pourMode ?? 0) === 2;
     const rdCfg = turingBridge ? { ...config, rdEnabled: true } : config;

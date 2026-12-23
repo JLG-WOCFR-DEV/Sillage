@@ -224,7 +224,7 @@ scenarios.creations = async () => {
     t.check("créations : P ouvre la galerie", await page.ev(`scenes.matches(":popover-open")`));
     await page.ev(`document.querySelector('#lookTabs [data-cat="mine"]').click()`);
     t.check("créations : état vide expliqué", await page.ev(`!lookEmpty.hidden && /Aucune création/.test(lookEmptyText.textContent)`));
-    await page.ev(`userPresets.open=true;presetName.value="Mon essai";presetName.dispatchEvent(new Event("input"));savePreset.click()`); await wait(1200);
+    await page.ev(`userPresets.open=true;presetName.value="Mon essai";presetName.dispatchEvent(new Event("input"));savePreset.click()`); await until(page, `!!document.querySelector("[data-preset] img")?.src`);
     const card = await page.ev(`(()=>{const c=document.querySelector("[data-preset]");return c&&{name:c.textContent,thumb:(c.querySelector("img").src||"").slice(0,15),visible:!c.parentElement.hidden,empty:!lookEmpty.hidden}})()`);
     t.check("créations : la vignette apparaît avec une image", card && /Mon essai/.test(card.name) && card.thumb.startsWith("data:image/jp") && card.visible && !card.empty, JSON.stringify(card));
     await page.ev(`lookSearch.value="essai";lookSearch.dispatchEvent(new Event("input"));document.querySelector('#lookTabs [data-cat="all"]').click()`);

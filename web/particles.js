@@ -6,7 +6,7 @@ const shaderCode=`
 struct Params {
   time:vec4f, // step, sim time, active count, first index to initialize
   view:vec4f, // viewport pixels, marker radius in pixels, trail duration
-  style:vec4f, // opacity, palette phase, coloring mode (4 = foam), density masking
+  style:vec4f, // opacity, palette phase, coloring mode (4 = foam, 5 = sparks of the fire), density masking
   bounds:vec4f, // tunnel (0/1), solidActive (0/1), inflow (ref-cells/s), solidEdited (0/1)
   colors:array<vec4f,8>,
 }
@@ -66,6 +66,14 @@ fn spawnFluidPos(seed:u32, atInlet:bool)->vec2f{
      let lattice=(vec2f(f32(i%cols),f32(i/cols))+.5+.35*jitter)/vec2f(f32(cols),f32(rows));
      if(!hasSolid || sampleSolid(lattice).g>margin){t.pos=lattice;}
      t.life=1e9;
+   }
+   if(cfg.style.z==5){
+     // A spark is born in the hot gas (the ink is then the fire: g = heat) and goes out in a second or two.
+     t.life=0.0;
+     for(var k=0u;k<8u&&t.life<=0.0;k++){
+       let p=vec2f(hash(seed+k*919u),.25+.72*hash(seed+k*919u+5u));
+       if(textureSampleLevel(dye,linearSampler,p,0).g>.7){t.pos=p;t.life=.4+2.2*pow(hash(seed+813u),2.0);}
+     }
    }
    for(var k=0;k<4;k++){t.history[k]=t.pos;}
    t.clock=0;
@@ -129,13 +137,14 @@ struct Sprite { @builtin(position) pos:vec4f, @location(0) uv:vec2f,@location(1)
  var color=mix(cfg.colors[idx].rgb,cfg.colors[(idx+1u)%8u].rgb,fract(u));
  if(cfg.style.z==1){color=vec3f(1,.95,.81);}if(cfg.style.z==2){color=vec3f(.13,.16,.22);}
  if(cfg.style.z==3){let heat=smoothstep(.02,.42,t.speed);color=mix(vec3f(.55,.025,.002),vec3f(3.2,1.35,.14),heat);}
+ if(cfg.style.z==5){color=mix(vec3f(1.6,.10,.01),vec3f(3.6,1.7,.45),smoothstep(.1,1.3,t.life));}
  if(foam){
    // Soap foam: slow grains glow violet, fast ones turn azure, the fastest froth white.
    let x=smoothstep(.0,.34,t.speed);
    color=mix(vec3f(.17,.03,.21),vec3f(.06,.46,1.0),x)+vec3f(.8,.93,1.0)*x*x*x*.35;
    color*=.8+.4*hash(i+5u);
  }
- let fade=(1.0-f32(seg)*.23)*select(mix(1.0,smoothstep(.02,.84,t.ink),cfg.style.w),1.0,foam);
+ let fade=(1.0-f32(seg)*.23)*select(mix(1.0,smoothstep(.02,.84,t.ink),cfg.style.w),1.0,foam||cfg.style.z==5);
  return Sprite(vec4f(ndc,0,1),corner,vec4f(color,cfg.style.x*fade*min(t.life*4.0,1.0)));
 }
 @fragment fn paint(s:Sprite)->@location(0) vec4f{
@@ -164,13 +173,16 @@ export async function makeTracers(device,format) {
   const params=device.createBuffer({size:192,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const sampler=device.createSampler({minFilter:"linear",magFilter:"linear"});
   const data=new Float32Array(48);
-  let buffer,renderGroups=new Map(),groups=new WeakMap(),count=0,vertices=6,lastSolid=null,capacity=0,lastFoam=false;
-  function update(pass,velocity,ink,solidView,config,dt,time,reset,canvas,colors,solidActive,solidChanged){
+  let buffer,renderGroups=new Map(),groups=new WeakMap(),count=0,vertices=6,lastSolid=null,capacity=0,lastFoam=false,lastSparks=false;
+  function update(pass,velocity,ink,solidView,config,dt,time,reset,canvas,colors,solidActive,solidChanged,fire){
+    // "Braises" over a fire are its sparks. They start again when the fire comes or goes.
     let previous=count;
     count=Math.min(maxParticles,Math.max(0,Math.floor(config.particles??0)));
     if(!count)return;
     // The foam lattice depends on the count: rebuild it whenever either changes.
     const foam=config.particleColor===4;
+    const sparks=!!fire&&config.particleColor===3;
+    if(sparks!==lastSparks){previous=0;lastSparks=sparks;}
     if(foam!==lastFoam||(foam&&count!==previous)){previous=0;lastFoam=foam;}
     if(!buffer||count>capacity){
       // The old buffer may still be referenced by this frame's encoder: let GC reclaim it.
@@ -187,7 +199,7 @@ export async function makeTracers(device,format) {
     const trail=config.trail??0;
     vertices=trail>0?24:6;
     data.set([dt,time,count,reset?0:previous,canvas.width,canvas.height,(config.particleSize??1.25)*canvas.width/(canvas.clientWidth||canvas.width),
-      trail,config.particleOpacity??.7,(config.phase??0)/360,config.particleColor??0,config.particleInk??.55,
+      trail,config.particleOpacity??.7,(config.phase??0)/360,sparks?5:config.particleColor??0,config.particleInk??.55,
       config.tunnel?1:0,solidActive?1:0,config.inflow??70,solidChanged?1:0]);
     data.set(colors,16);
     device.queue.writeBuffer(params,0,data);
@@ -204,7 +216,7 @@ export async function makeTracers(device,format) {
     pass.setPipeline(activePipeline);pass.setBindGroup(0,renderGroups.get(activePipeline));pass.draw(vertices,count);
   }
   // What a kept instant needs from this engine (see keepState in solver.js).
-  const keep=()=>count?{gpu:[[buffer,count*56]],memo:{count,lastFoam}}:null;
-  function recall(memo){({count,lastFoam}=memo);}
+  const keep=()=>count?{gpu:[[buffer,count*56]],memo:{count,lastFoam,lastSparks}}:null;
+  function recall(memo){({count,lastFoam,lastSparks}=memo);}
   return {update,draw,keep,recall,getBuffer:()=>buffer,getCount:()=>count};
 }
