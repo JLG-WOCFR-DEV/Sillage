@@ -25,6 +25,9 @@ function splatSize(isBi, matId, count) {
   return [width, width / 1.6];
 }
 const BIFLUID_FILL = [.41, .82]; // share of the tank filled at the start
+// The same, exactly as seedParticles fills it: a density of 1 on the map is the density at the start.
+const seededFill = (matId, dx, visibleTop) =>
+  (matId === 4 ? .86 - 2.3 * dx : 1.6 - 4.6 * dx) * ((1 - visibleTop) * (matId === 4 ? .76 : .82) - 2.3 * dx) / 1.6;
 
 const QUALITY_TIERS = {
   eco: { gridW: 160, gridH: 100, defaultCount: 32768, maxCount: 32768, substeps: 4 },
@@ -68,7 +71,8 @@ struct MpmParams {
   // exposure, windCoupling, opacity, c2Cap
   optCfg: vec4f,
   colors: array<vec4f, 8>,
-  // sideways part of the gravity (0 = level), two-phase colours (0..3), particles per full map cell, spare
+  // sideways part of the gravity (0 = level), two-phase colours (0..3), particles per full map cell,
+  // surface tension times the duration of the frame
   tiltCfg: vec4f,
 }
 
@@ -125,6 +129,7 @@ const DP_ALPHA: f32 = 0.326598632;
 @group(0) @binding(13) var<storage, read_write> tileAtomic: array<atomic<u32>>;
 @group(0) @binding(14) var<storage, read_write> orderRW: array<u32>;
 @group(0) @binding(15) var<storage, read> orderRO: array<u32>;
+@group(0) @binding(16) var shareTex: texture_2d<f32>;
 
 fn hashU32(seedIn: u32) -> f32 {
   var x = seedIn;
@@ -1327,6 +1332,73 @@ fn blurSplatV(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // ---------------------------------------------------------------------------
+// Volume of the two liquids (materials 4 and 5) and surface tension between them, once per frame from the
+// surface map. Without the first, the particles slowly pack together and the tank empties by a third.
+// With the second, the curved border pulls itself round and each liquid slowly moves back to its own side:
+// thin threads gather into drops instead of turning into a mist of single particles.
+// ---------------------------------------------------------------------------
+
+// Silver share (minus one half) and density over a wide neighbourhood, at half the size of the map.
+@compute @workgroup_size(8, 8)
+fn gatherShare(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(surfaceDstTex);
+  if (any(id.xy >= dims)) { return; }
+  var sum = vec2f(0.0);
+  var total = 0.0;
+  for (var y = -4; y <= 4; y++) {
+    for (var x = -4; x <= 4; x++) {
+      let uv = (vec2f(id.xy) + 0.5 + vec2f(f32(x), f32(y))) / vec2f(dims);
+      let w = exp(-f32(x * x + y * y) / 8.0);
+      sum += textureSampleLevel(surfaceSrcTex, linSampler, uv, 0.0).rg * w;
+      total += w;
+    }
+  }
+  textureStore(surfaceDstTex, id.xy, vec4f(select(0.0, sum.y / max(sum.x, 1e-4) - 0.5, sum.x > 0.02), sum.x / total, 0.0, 0.0));
+}
+
+// xy = slope of the share, zw = pull of the border: curvature times slope.
+@compute @workgroup_size(8, 8)
+fn borderPull(@builtin(global_invocation_id) id: vec3u) {
+  let dims = vec2i(textureDimensions(shareTex));
+  let p = vec2i(id.xy);
+  if (any(p >= dims)) { return; }
+  var c: array<f32, 9>;
+  for (var k = 0; k < 9; k++) {
+    c[k] = textureLoad(shareTex, clamp(p + vec2i(k % 3, k / 3) - 1, vec2i(0), dims - 1), 0).r;
+  }
+  let n = f32(dims.y);
+  let slope = vec2f(c[5] - c[3], c[7] - c[1]) * 0.5 * n;
+  let xx = (c[5] - 2.0 * c[4] + c[3]) * n * n;
+  let yy = (c[7] - 2.0 * c[4] + c[1]) * n * n;
+  let xy = (c[8] - c[6] - c[2] + c[0]) * 0.25 * n * n;
+  let dir = slope / max(length(slope), 2.0);
+  let bend = xx + yy - (dir.x * dir.x * xx + 2.0 * dir.x * dir.y * xy + dir.y * dir.y * yy);
+  textureStore(surfaceDstTex, id.xy, vec4f(slope, -bend * dir));
+}
+
+@compute @workgroup_size(128)
+fn pullParticles(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= u32(cfg.simCfg.z)) { return; }
+  let pos = particlesRW[id.x].pos;
+  let uv = pos * INV_ASPECT_VEC;
+  let around = textureSampleLevel(shareTex, linSampler, uv, 0.0).rg;
+  let share = clamp(around.r + 0.5, 0.0, 1.0);
+  let pull = textureSampleLevel(surfaceSrcTex, linSampler, uv, 0.0);
+  let silver = particlesRW[id.x].huePhase > 0.5;
+  // Where the particles are packed, the volume each one remembers follows, and the pressure parts them again.
+  let volume = particlesRW[id.x].f0.x;
+  particlesRW[id.x].f0.x = mix(volume, min(volume, 1.0 / max(around.g, 0.5)), KEEP_VOLUME);
+  let drift = select(-share, 1.0 - share, silver) * pull.xy * BORDER_DRIFT * cfg.tiltCfg.w;
+  let cell = cfg.gridCfg.z;
+  particlesRW[id.x].pos = pos + clamp(drift, vec2f(-0.3 * cell), vec2f(0.3 * cell));
+  let kick = pull.zw * BORDER_TENSION * cfg.tiltCfg.w / max(particlesRW[id.x].mass, 0.1);
+  particlesRW[id.x].vel += clamp(kick, vec2f(-0.08), vec2f(0.08));
+}
+const KEEP_VOLUME: f32 = 0.4;
+const BORDER_DRIFT: f32 = 0.0016;
+const BORDER_TENSION: f32 = 0.0002;
+
+// ---------------------------------------------------------------------------
 // 2.5D Free-Surface Liquid Renderer (Material 0: Eau libre)
 // ---------------------------------------------------------------------------
 
@@ -1777,6 +1849,9 @@ export async function makeMpm(device, format) {
     grainsPipe,
     bifluidPipe,
     bifluidSurfacePipe,
+    gatherSharePipe,
+    borderPullPipe,
+    pullParticlesPipe,
     clearTilesPipe,
     countTilesPipe,
     scanTileRowPipe,
@@ -1819,7 +1894,7 @@ export async function makeMpm(device, format) {
       vertex: { module: shader, entryPoint: "vertWater" },
       fragment: { module: shader, entryPoint: "fragBifluidSurface", targets: [{ format, blend }] }
     }),
-    ...["clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled"].map(entryPoint =>
+    ...["gatherShare", "borderPull", "pullParticles", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled"].map(entryPoint =>
       device.createComputePipelineAsync({ label: "mpm:" + entryPoint, layout: "auto", compute: { module: shader, entryPoint } }))
   ]);
 
@@ -1843,8 +1918,8 @@ export async function makeMpm(device, format) {
   let surfaceTexB = null;
   let surfaceViewA = null;
   let surfaceViewB = null;
-  let mapUsed = false; // the surface map is part of the picture
-  let mapFresh = false; // and shows the matter where it is now
+  let drawsMap = false; // the picture reads the surface map (two-phase "Grains" does not)
+  let mapFresh = false; // the map shows the matter where it is now
 
   // Cached bind groups.
   let clearGridGroup = null;
@@ -1861,6 +1936,7 @@ export async function makeMpm(device, format) {
   let grainsGroup = null;
   let bifluidGroup = null;
   let bifluidSurfaceGroup = null;
+  let tension = null; // textures and bind groups of the surface tension
 
   let seedGroup = null;
   let dropGroup = null;
@@ -1901,6 +1977,8 @@ export async function makeMpm(device, format) {
     if (surfaceTexA?.width !== splatW) {
       for (const old of [splatAtomicBuf, surfaceTexA, surfaceTexB]) old?.destroy();
       splatGroup = waterGroup = grainsGroup = bifluidSurfaceGroup = null;
+      for (const old of tension?.textures ?? []) old.destroy();
+      tension = null;
       mapFresh = false;
       splatAtomicBuf = device.createBuffer({
         label: "mpmSplatAtomic",
@@ -1981,6 +2059,7 @@ export async function makeMpm(device, format) {
     splatGroup = null;
     grainsGroup = null;
     bifluidGroup = null;
+    if (tension) tension.particles = null;
     return true;
   }
 
@@ -2043,6 +2122,29 @@ export async function makeMpm(device, format) {
         p2g: group(p2gTiledPipe, 0, 2, 3, 15)
       };
     }
+  }
+
+  // Built on first use: surface map -> wide share -> slope and pull -> particles.
+  function ensureTension() {
+    const group = (pipe, entries) => device.createBindGroup({
+      layout: pipe.getBindGroupLayout(0),
+      entries: Object.entries(entries).map(([binding, resource]) => ({ binding: +binding, resource }))
+    });
+    if (!tension) {
+      const textures = ["mpmShare", "mpmBorderPull"].map(label => device.createTexture({
+        label, size: [surfaceTexA.width / 2, surfaceTexA.height / 2], format: "rgba16float",
+        usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING
+      }));
+      const [share, pull] = textures.map(texture => texture.createView());
+      tension = {
+        textures, share, pull,
+        gather: group(gatherSharePipe, { 7: surfaceViewA, 8: share, 12: linSampler }),
+        border: group(borderPullPipe, { 8: pull, 16: share }),
+        particles: null
+      };
+    }
+    tension.particles ??= group(pullParticlesPipe, { 0: { buffer: paramsBuf }, 1: { buffer: particlesBuf }, 7: tension.pull, 12: linSampler, 16: tension.share });
+    return tension;
   }
 
   function ensureBindGroups(velocityView, solidView, strokeBuf) {
@@ -2212,10 +2314,10 @@ export async function makeMpm(device, format) {
     const bifluidStyle = Math.max(0, Math.min(1, Math.floor(config.mpmBifluidStyle ?? 0)));
     const bifluidTheme = Math.max(0, Math.min(3, Math.floor(config.mpmBifluidTheme ?? 0)));
     const [splatW, splatH] = splatSize(isBi, matId, count);
-    mapUsed = !isBi || bifluidStyle === 0;
+    drawsMap = !isBi || bifluidStyle === 0;
 
     ensureBaseResources();
-    if (mapUsed) ensureSurfaceResources(splatW, splatH);
+    ensureSurfaceResources(splatW, splatH);
     ensureParticleBuffer(count);
     ensureGridBuffers(targetW, targetH);
 
@@ -2309,7 +2411,7 @@ export async function makeMpm(device, format) {
     } else {
       uData.set(DEFAULT_PALETTE, 36);
     }
-    uData.set([gravityX, bifluidTheme, isBi ? count / (splatW * splatH * BIFLUID_FILL[matId - 4]) : 0], 68);
+    uData.set([gravityX, bifluidTheme, isBi ? count / (splatW * splatH * seededFill(matId, dx, visibleTop)) : 0, (config.mpmTension ?? 0) * dtClamped], 68);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
     const particleWG = Math.ceil(count / 128);
@@ -2328,6 +2430,16 @@ export async function makeMpm(device, format) {
       pass.setPipeline(dropPipe);
       pass.setBindGroup(0, dropGroup);
       pass.dispatchWorkgroups(Math.ceil(dropCount / 128));
+    }
+
+    if (dtSub > 0 && isBi && mapFresh && !needsSeedDispatch && !runDrop) {
+      const { textures: [{ width, height }], gather, border, particles } = ensureTension();
+      for (const [pipe, group, ...size] of [[gatherSharePipe, gather, Math.ceil(width / 8), Math.ceil(height / 8)],
+        [borderPullPipe, border, Math.ceil(width / 8), Math.ceil(height / 8)], [pullParticlesPipe, particles, particleWG]]) {
+        pass.setPipeline(pipe);
+        pass.setBindGroup(0, group);
+        pass.dispatchWorkgroups(...size);
+      }
     }
 
     if (dtSub > 0) {
@@ -2360,9 +2472,9 @@ export async function makeMpm(device, format) {
       }
     }
 
-    // Refresh the surface map when the matter moved (two-phase "Grains" does not read it).
+    // Refresh the surface map when the matter moved.
     if (dtSub > 0 || needsSeedDispatch || runDrop) mapFresh = false;
-    if (mapUsed && !mapFresh) {
+    if (!mapFresh) {
       mapFresh = true;
       const clearSplatWG = Math.ceil((splatW * splatH * 4) / 256);
       const splatWGX = Math.ceil(splatW / 8);
@@ -2399,7 +2511,7 @@ export async function makeMpm(device, format) {
       pass.setPipeline(waterPipe);
       pass.setBindGroup(0, waterGroup);
       pass.draw(3);
-    } else if (currentMatId >= 4 && mapUsed) {
+    } else if (currentMatId >= 4 && drawsMap) {
       if (!bifluidSurfaceGroup) return;
       pass.setPipeline(bifluidSurfacePipe);
       pass.setBindGroup(0, bifluidSurfaceGroup);
@@ -2438,10 +2550,10 @@ export async function makeMpm(device, format) {
   // What a kept instant needs from this engine (see keepState in solver.js).
   // The surface is only drawn again when the matter moves, so a paused scene needs it too.
   const keep = () => isActive() ? {
-    gpu: [[particlesBuf, initializedCount * 64], ...(mapUsed ? [surfaceTexA] : [])],
-    memo: { initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop }
+    gpu: [[particlesBuf, initializedCount * 64], surfaceTexA],
+    memo: { initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop, mapFresh }
   } : null;
-  function recall(memo) { ({ initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop } = memo); }
+  function recall(memo) { ({ initializedCount, activeCount, currentMatId, dropCursor, dropCounter, pendingDrop, mapFresh } = memo); }
 
   return { update, draw, dropWave, isActive, readParticles, keep, recall };
 }

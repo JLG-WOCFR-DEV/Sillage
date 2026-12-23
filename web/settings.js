@@ -97,6 +97,9 @@ const ranges={
     ["mpmStiffness","Rigidité",.3,2.5,.05,1,"×"],
     ["mpmSway","Balancement",0,1,.05,0,"×"]
   ],
+  mpmBifluidRanges:[
+    ["mpmTension","Tension de surface",0,2,.05,0,"×"]
+  ],
   physarumRanges:[
     ["physarumSensorAngle","Angle capteurs",10,75,1,32,"deg"],
     ["physarumSensorDist","Portée capteurs",3,30,.5,11," px"],
