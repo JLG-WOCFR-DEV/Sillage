@@ -54,6 +54,9 @@ fn spawnFluidPos(seed:u32, atInlet:bool)->vec2f{
  let margin=0.004;
  let needsInit=i>=u32(cfg.time.w)||t.life<=0.0;
  let seed=i+u32(cfg.time.y*997.0)*7477u+13u;
+ // Trails move in steps: each grain starts its clock at its own moment, or grains born together line up in columns.
+ let period=max(.015,cfg.view.w*.10);
+ let phase=period*hash(seed+57u);
  if(needsInit){
    let atInlet=tunnel && i<u32(cfg.time.w);
    t.pos=spawnFluidPos(seed,atInlet);
@@ -76,10 +79,10 @@ fn spawnFluidPos(seed:u32, atInlet:bool)->vec2f{
      }
    }
    for(var k=0;k<4;k++){t.history[k]=t.pos;}
-   t.clock=0;
+   t.clock=phase;
  }else if(dt>0){
    t.clock+=dt;t.life-=dt;
-   if(t.clock>=max(.015,cfg.view.w*.10)){
+   if(t.clock>=period){
      t.history[3]=t.history[2];t.history[2]=t.history[1];t.history[1]=t.history[0];t.history[0]=t.pos;t.clock=0;
    }
    let mid=t.pos+0.5*dt*flow(t.pos);
@@ -87,7 +90,7 @@ fn spawnFluidPos(seed:u32, atInlet:bool)->vec2f{
    if(tunnel && nextPos.x>=0.996){
      t.pos=spawnFluidPos(seed+517u,true);
      for(var k=0;k<4;k++){t.history[k]=t.pos;}
-     t.clock=0;t.life=select(7.0+15.0*hash(seed+813u),1e9,cfg.style.z==4);
+     t.clock=phase;t.life=select(7.0+15.0*hash(seed+813u),1e9,cfg.style.z==4);
    }else{
      t.pos=clamp(nextPos,vec2f(.0005),vec2f(.9995));
    }
@@ -110,7 +113,7 @@ fn spawnFluidPos(seed:u32, atInlet:bool)->vec2f{
      }else{
        t.pos=spawnFluidPos(seed+2311u,tunnel);
        for(var k=0;k<4;k++){t.history[k]=t.pos;}
-       t.clock=0;
+       t.clock=phase;
      }
    }
  }

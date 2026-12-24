@@ -61,7 +61,7 @@ Un nouveau profil démarre sur **Soie irisée**. Le bouton **Préréglages** (P)
 | Éclaboussures | Des gouttes de peinture épaisse et brillante tombent sur un fond noir, une toutes les 1,2 à 2,3 secondes, chacune avec sa couleur. Là où deux couleurs se touchent, le mélange reste vif. **Peinture épaisse** règle le relief et les reflets, et sert aussi aux autres préréglages en vue **Couleur**. D’après la [WebGL Fluid Simulation](https://paveldogreat.github.io/WebGL-Fluid-Simulation/) de Pavel Dobryakov |
 | Choc des vagues | Deux houles partent des bords opposés, chacune avec sa couleur, et se percutent au centre. Leurs crêtes s’enroulent en tourbillons, puis l’encre s’estompe avant la vague suivante. Chaque houle est un front de cinq jets courts, légèrement décalés pour que le choc ne soit jamais symétrique |
 | Bille d’encre | Une bille brillante erre sur fond noir et laisse une encre froissée en relief, dont la teinte tourne avec le temps. Dès qu’on dessine, elle suit le pointeur. D’après les démos « bille dans l’encre » |
-| Soufflerie Kármán | Allée de tourbillons derrière un cylindre |
+| Soufflerie Kármán | Allée de tourbillons derrière un cylindre. La fumée arrive en filets fins : chaude au-dessus de la maquette, froide au-dessous, pâle plus loin. Chaque tourbillon garde la couleur du côté d’où il vient. **Forme des filets** (réglages Soufflerie) donne cette fumée à toutes les maquettes, ou revient aux rubans larges |
 
 Le bouton **Laboratoire** (L) affiche un voyant **ON**/**OFF** :
 - son menu a un interrupteur et la liste des phénomènes, groupés par thème ;
@@ -122,7 +122,7 @@ Les menus et panneaux ont un fond en verre liquide : flou et saturation de l’a
 | --- | --- |
 | Couleur | Onze visualisations, dont Aquarelle et Couleur, cinq palettes et huit couleurs éditables, phases RVB du cosinus, cycle de couleurs, saturation, luminosité, éclairage, fond et transparence |
 | Effets | Bloom multi-échelle avec seuil progressif, intensité et étendue. Sunrays avec source mobile, intensité, longueur, atténuation et ombre portée par le pigment. Courbe de tons classique ou AgX filmique, sortie HDR étendue et aberration chromatique des tourbillons |
-| Soufflerie | Maquettes, taille et incidence, position, vitesse d’entrée, viscosité, filets de fumée, vues, mesures et murs dessinés |
+| Soufflerie | Maquettes, taille et incidence, position, vitesse d’entrée, viscosité, filets de fumée et leur forme, vues, mesures et murs dessinés |
 | Studio | Outils de dessin, symétrie, éléments persistants, couleur transportée et photo, prises de gestes et préréglages personnels |
 | Son, Caméra | Source audio, sensibilité et salves. Webcam, gain et couches du HUD |
 | Fluide | Vitesse du temps, tourbillons, débit, sources animées, diffusion, dissipation du pigment, amortissement de la vitesse, poussée thermique, refroidissement et pinceau |

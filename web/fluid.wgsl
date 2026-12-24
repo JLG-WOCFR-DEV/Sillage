@@ -113,7 +113,18 @@ fn spin(q: vec2f, center: vec2f, strength:f32, width:f32) -> vec2f {
   return center+vec2f(cos(a)*d.x-sin(a)*d.y,sin(a)*d.x+cos(a)*d.y);
 }
 // Laminar smoke rake ribbons injected at the wind tunnel inlet.
+// Fine smoke: one thread every 2.4 % of the height, and a thick double sheet in front of the model that fills the
+// vortices. The second channel says which side of the model the smoke passes, the third how close it starts.
+fn fineSmoke(y: f32) -> vec3f {
+  let d = y - cfg.obstacle.z;
+  let across = (fract(d / 0.024) - 0.5) * 0.024;
+  let thread = 0.75 * exp(-across * across / (2.0 * 0.0036 * 0.0036));
+  let strands = 0.85 + 0.65 * cos(d * 6.283185 / 0.0088);
+  let sheet = strands * smoothstep(0.034, 0.026, abs(d)) * smoothstep(0.0, 0.004, abs(d));
+  return pigment(max(thread, sheet), select(0.0, 1.0, d > 0.0), exp(-d * d / 0.024));
+}
 fn tunnelSmoke(y: f32) -> vec3f {
+  if (cfg.obstacleExtra.z > 1.5) { return fineSmoke(y); }
   var depth = 0.0;
   var mineral = 0.5;
   var traceVal = 0.5;
@@ -150,7 +161,7 @@ fn tunnelSmoke(y: f32) -> vec3f {
   if (cfg.flags.y == 10 && cfg.tunnel.x < 0.5) { textureStore(result, id.xy, vec4f(0.0)); return; }
   if (cfg.tunnel.x > 0.5) {
     // Seed laminar filaments reaching partway toward the obstacle for immediate feedback.
-    let reach = smoothstep(0.24, 0.04, uv.x);
+    let reach = select(smoothstep(0.24, 0.04, uv.x), 1.0, cfg.obstacleExtra.z > 1.5);
     let ink = tunnelSmoke(uv.y) * reach;
     textureStore(result, id.xy, vec4f(ink, 0.0));
     return;
@@ -615,7 +626,7 @@ fn trace(uv:vec2f,dt:f32)->vec2f{
 }
 fn sampleDyeAt(t: texture_2d<f32>, p: vec2f) -> vec4f {
   if (cfg.tunnel.x > 0.5) {
-    if (p.x <= 0.0) { return vec4f(tunnelSmoke(p.y) * cfg.obstacleExtra.z, 0.0); }
+    if (p.x <= 0.0) { return vec4f(tunnelSmoke(p.y) * min(cfg.obstacleExtra.z, 1.0), 0.0); }
     if (p.x >= 1.0) { return vec4f(0.0); }
   }
   return textureSampleLevel(t, linearSampler, clamp(p, vec2f(0.0), vec2f(1.0)), 0);
@@ -1268,6 +1279,25 @@ fn smokeShade(uv:vec2f,depth:f32,tint:vec3f,grad:vec2f)->vec3f{
   let direct=lightCol*1.9*scatter*falloff*facing;
   return albedo*(direct+ambient)*alpha+core*(1.0-alpha);
 }
+// Fine smoke of the wind tunnel: warm above the model, cool below, pale far from it. Each vortex keeps the colour of
+// the side it comes from, and a faint glow shows the rotation of the air between the threads.
+fn windSmoke(uv:vec2f,depth:f32,tracers:vec2f,grad:vec2f)->vec3f{
+  let turn=cfg.step.y*cfg.options.w*.1+cfg.look.z;
+  let above=spectrum(.625+turn);
+  let below=spectrum(.25+turn);
+  let alpha=1.0-exp(-2.3*depth);
+  let close=smoothstep(.10,.65,tracers.y);
+  let tint=mix(vec3f(.40,.44,.52),mix(above,below,smoothstep(.2,.8,tracers.x)),close);
+  let n=normalize(vec3f(-grad*5.0,1));
+  let lit=.62+.45*max(dot(n,normalize(vec3f(-.35,-.7,.62))),0.0);
+  let gloss=.16*pow(max(dot(n,normalize(vec3f(-.2,-.42,.9))),0.0),24.0)*alpha;
+  let g=velocityGradient(uv);
+  let spin=g.z-g.y;
+  let glow=select(below,above,spin>0.0)*(1.0-exp(-max(abs(spin)-12.0,0.0)*.006));
+  // The densest strands turn almost white, so the rolled sheets show their layers.
+  let dense=smoothstep(.55,1.5,depth)*close;
+  return mix(tint,vec3f(1),.42*dense)*lit*alpha*(.94+.36*dense)+gloss+glow*.30*(1.0-.7*alpha);
+}
 fn shade(uv:vec2f)->vec3f {
   if(shownMode()==2){
     let v=faceVelocity(uv);let angle=atan2(v.y,v.x)/6.28318;
@@ -1294,6 +1324,7 @@ fn shade(uv:vec2f)->vec3f {
     let band=.5+.5*cos(6.283185*(phase+cfg.bands.xyz));
     return coverage*band*band*(.68+.46*depth);
   }
+  if(shownMode()==0 && cfg.tunnel.x>.5 && cfg.obstacleExtra.z>1.5){return windSmoke(uv,depth,tracers,grad);}
   let normal=normalize(vec3f(-grad*7.0,1));
   let relief=0.74+0.31*dot(normal,vec3f(-.48,-.64,.6));
   if(shownMode()==5){

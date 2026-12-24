@@ -465,7 +465,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     const schemeId = advectionSchemes[config.advectionScheme ?? "euler"] ?? 0;
     const place = obstaclePlacement(config);
     const obsType = place.id, obsX = place.cx, obsY = place.cy, obsSize = place.size, obsAngleRad = place.angle;
-    const smokeRake = config.smokeRake === false ? 0 : 1;
+    const smokeRake = config.smokeRake === false ? 0 : 1 + (config.smokeLines ?? 0);
     const solverMode = config.pressureSolver ?? "jacobi";
     const retention = config.retention ?? 1;
     lastTunnel = tunnel; lastInflow = inflow; lastSolidActive = solidActive;
