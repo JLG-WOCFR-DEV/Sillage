@@ -13,6 +13,7 @@ import {makeRibbons} from "./ribbons.js";
 import {makeWaves} from "./waves.js";
 import {makeLightning} from "./lightning.js";
 import {makeAurora} from "./aurora.js";
+import {makeSatin} from "./satin.js";
 import {withErrorScope, computePercentiles} from "./contracts.js";
 import {makeEngineRegistry, inertEngine} from "./engines.js";
 
@@ -43,6 +44,8 @@ export const palettes = {
   // Metallic paints: slate, bronze, copper, then turquoise and lilac for the veins.
   patina:["#0f1116","#332c30","#62564a","#99684f","#d17e5c","#f0b394","#38829b","#a08ca9"],
   plasma:["#0a0416","#3d1a9c","#8457ff","#b9a2ff","#f6eeff","#ffa6e2","#ff66c8","#4c1470"],
+  // Shot silk: blue warp, copper weft.
+  silk:["#060814","#0c1a44","#123f86","#1f74b8","#c98a4e","#f0b07a","#c4506a","#2a1036"],
   mercury:["#090b10","#222834","#525e73","#8f9db3","#cfd8e6","#eef3fa","#c2ccd9","#2e3645"],
   magma:["#060103","#2b0408","#7a0e0e","#d6320c","#ff7b14","#ffcf48","#fff3c4","#240709"],
   slime:["#030908","#092922","#12664f","#22b886","#6df2b0","#d8ff99","#f7ffe0","#0a221d"],
@@ -159,10 +162,10 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
 
   // Optional engines, compiled on demand; until then, and for good if one fails, an inert stand-in.
   let tracers = inertEngine, swarm = inertEngine, rd = inertEngine, physarum = inertEngine, mpm = inertEngine, petals = inertEngine,
-    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine;
+    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine;
   const install = {
     tracers: e => tracers = e, swarm: e => swarm = e, rd: e => rd = e, physarum: e => physarum = e, mpm: e => mpm = e, petals: e => petals = e,
-    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e
+    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e
   };
   const engines = makeEngineRegistry(device, {
     tracers: d => makeTracers(d,"rgba16float"),
@@ -176,7 +179,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     ribbons: d => makeRibbons(d,"rgba16float"),
     waves: d => makeWaves(d,"rgba16float"),
     lightning: d => makeLightning(d,"rgba16float"),
-    aurora: d => makeAurora(d,"rgba16float")
+    aurora: d => makeAurora(d,"rgba16float"),
+    satin: d => makeSatin(d,"rgba16float")
   }, {
     install: (name, engine) => install[name](engine),
     isGone: () => released || lost,
@@ -322,7 +326,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   }
   // An engine in use answers keep() with {gpu, memo}: its buffers ([buffer, bytes] for the part in use) and
   // textures, then the numbers that recall(memo) puts back. An idle or absent one answers null.
-  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning,aurora})
+  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning,aurora,satin})
     .map(([name,engine])=>({name,engine,kept:engine.keep()})).filter(({kept})=>kept);
   // Everything to copy, as {name, source, bytes}: a missing texture means that there is nothing to keep yet.
   const keepState=(running=enginesKept())=>[
@@ -796,6 +800,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     }
     const paletteSlice = uniform.subarray(24,56);
     const fire = config.mode===16 && combReady;
+    satin.update(compute,resources[currentVelocity],resources.solid,resources.p0,config,dt,time,canvas,paletteSlice,solidActive);
     aurora.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     tracers.update(compute,resources[currentVelocity],resources[fire ? "comb"+combIdx : "d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive,solidChanged,fire,aurora.getLight());
     swarm.update(compute,resources[currentVelocity],config,dt,time,reset,canvas,paletteSlice,cameraFrame ? resources["cam"+cameraIdx] : null,frameCameraFresh);
@@ -838,6 +843,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       pass.draw(3);
     }
     aurora.draw(pass);
+    satin.draw(pass);
     if (!turingBridge) rd.draw(pass);
     pour.draw(pass);
     waves.draw(pass);
