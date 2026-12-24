@@ -1684,7 +1684,7 @@ async function setCameraEnabled(on){
 el("swarmCamBtn").onclick=()=>setCameraEnabled(!camera);
 el("cameraEnabled").onchange=e=>setCameraEnabled(e.target.checked);
 
-// Bubble bath (after haxiomic's GPU Fluid Experiments) is a full look: dark smoke, foam grains.
+// "Million de grains" (after haxiomic's GPU Fluid Experiments) is a full look: dark smoke, violet and cyan grains.
 el("foamPreset").onclick=()=>{el("looks").value="foam";el("looks").dispatchEvent(new Event("change"));};
 // Camera overlay: flow vectors, pressure (divergence), moving shapes, fluid, HUD.
 const cameraHud=makeCameraHud();
@@ -2443,7 +2443,7 @@ function resizeCanvas(){
 }
 new ResizeObserver(resizeCanvas).observe(canvas);
 // Optional engines that failed to build stay inert; say so instead of showing a silent scene.
-const engineNames={swarm:["swarm","l’Essaim"],rd:["rdEnabled","la réaction-diffusion"],physarum:["physarum","le Physarum"],mpm:["mpmEnabled","la matière MPM"],petals:["petalsEnabled","les pétales"],pour:["pourEnabled","la Coulée"],rigids:["rigidsEnabled","les corps rigides"],ribbons:["ribbonsEnabled","les rubans"],waves:["wavesEnabled","les ondes"],lightning:["lightningEnabled","les arcs électriques"],aurora:["neonCurtain","les rideaux d’aurore"],satin:["licTint","la soie"]};
+const engineNames={swarm:["swarm","l’Essaim"],rd:["rdEnabled","la réaction-diffusion"],physarum:["physarum","le Physarum"],mpm:["mpmEnabled","la matière MPM"],petals:["petalsEnabled","les pétales"],pour:["pourEnabled","la Coulée"],rigids:["rigidsEnabled","les corps rigides"],ribbons:["ribbonsEnabled","les rubans"],waves:["wavesEnabled","les ondes"],lightning:["lightningEnabled","les arcs électriques"],aurora:["neonCurtain","les rideaux d’aurore"],satin:["licTint","la soie"],foam:["filmFoam","la mousse"]};
 // Shown when even three steps per image cannot keep the tunnel in real time.
 function syncTunnelBehind(){
   const on=tunnelBehindShown?tunnelBehind>.3:tunnelBehind>.6;
@@ -2604,7 +2604,7 @@ async function tick(now){
         camParCurr[0]*=0.85; camParCurr[1]*=0.85;
         live._camYaw=0; live._camPitch=0;
       }
-      live._finger=config.lightningEnabled&&probeAt?uvOf(probeAt.x,probeAt.y):null; // the plasma ball follows the mouse
+      live._finger=(config.lightningEnabled||config.filmFoam)&&probeAt?uvOf(probeAt.x,probeAt.y):null; // the plasma ball follows the mouse, bubbles make way
       lastLive=experiment?null:{...live};
       if(experiment)trials.refuse(historyBlocker());
       else if(!reset&&activePointer===null&&!touches.size)trials.run(solver,live,paused?null:simClock);

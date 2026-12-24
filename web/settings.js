@@ -13,6 +13,7 @@ const ranges={
     ["colorRate","Cycle des couleurs",0,2,.05,0,"×"]
   ],
   filmRanges:[["film","Iridescence",0,1,.01,0,"%"],["filmThickness","Épaisseur du film",120,1100,10,480," nm"]],
+  foamRanges:[["foamSize","Taille des bulles",.6,1.8,.05,1,"×"],["foamCover","Quantité de mousse",.3,1.5,.05,1,"×"]],
   schlierenRanges:[
     ["schlierenAngle","Angle du couteau",0,360,1,0,"deg"],
     ["schlierenGain","Sensibilité",.2,4,.05,1.4,"×"]
@@ -218,7 +219,7 @@ export function setupSettings(config,onChange,onPresetScene){
     bloomEnabled:true,raysEnabled:false,tunnel:false,obstacle:"none",obstacleText:"SILLAGE",tool:"fluid",
     pressureSolver:"jacobi",advectionScheme:"euler",
     symmetry:"none",toneMap:"classic",hdr:false,inkCycle:true,inkColor:"#d24a2c",audioBursts:true,
-    smokeRake:true,smokeLines:0,paperPrint:0,neonCurtain:0,aeroHud:true,obstacleX:null,obstacleY:null,obstacleShader:0,wallPhysics:0,swarm:false,swarmCount:262144,
+    smokeRake:true,smokeLines:0,paperPrint:0,neonCurtain:0,filmFoam:0,aeroHud:true,obstacleX:null,obstacleY:null,obstacleShader:0,wallPhysics:0,swarm:false,swarmCount:262144,
     swarmShape:"star",swarmText:"SILLAGE",swarmFont:"sans",swarmLogoMask:"auto",
     rdEnabled:false,rdPreset:"coral",
     mpmEnabled:false,mpmMaterial:0,mpmTank:0,mpmCount:65536,mpmBifluidStyle:0,mpmBifluidTheme:0,
@@ -240,7 +241,7 @@ export function setupSettings(config,onChange,onPresetScene){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
   const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","smokeVolumetric","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
+  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1],filmFoam:[0,1],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -340,7 +341,7 @@ export function setupSettings(config,onChange,onPresetScene){
     document.body.classList.toggle("placing-elements",["vortex","blackhole","jet","source"].includes(config.tool));
     if(el("toolHint"))el("toolHint").textContent=toolHints[config.tool]??"";
     el("inkColor").value=config.inkColor;el("inkColor").disabled=config.inkCycle;
-    el("filmGroup").hidden=config.mode!==5;
+    el("filmGroup").hidden=config.mode!==5;el("foamRanges").hidden=!config.filmFoam;
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
     el("schlierenGroup").hidden=config.mode!==12;
     el("licGroup").hidden=config.mode!==13;

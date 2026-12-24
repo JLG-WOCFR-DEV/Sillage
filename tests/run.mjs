@@ -266,7 +266,7 @@ scenarios.retour = async () => {
     await page.ev(`play.click()`); await wait(800);
     t.check("retour : la lecture reprend", await page.ev(`pause.getAttribute("aria-pressed")==="false"`));
     // One scene per engine: its grains, matter or waves come back with the fluid, to the pixel.
-    const engines = { mpmwater: "MPM", swarmtorus: "Essaim", dust: "grains", physarum: "Physarum", youngwaves: "ondes", coral: "réaction", goldcobalt: "Coulée", petals: "pétales", turbine: "corps rigides", silkflag: "rubans", freesilk: "soie", plasmaarcs: "arcs" };
+    const engines = { mpmwater: "MPM", swarmtorus: "Essaim", dust: "grains", physarum: "Physarum", youngwaves: "ondes", coral: "réaction", goldcobalt: "Coulée", petals: "pétales", turbine: "corps rigides", silkflag: "rubans", freesilk: "soie", bubblebath: "mousse", plasmaarcs: "arcs" };
     const off = [];
     for (const [key, name] of Object.entries(engines)) {
       await look(key);
@@ -448,7 +448,7 @@ scenarios.fumee = async () => {
     t.check("fumée : la lumière se place d’un clic sans allumer les rayons", Math.abs(l.x - 900 / 1280) < .03 && !l.rays, JSON.stringify(l));
     t.check("fumée : déplacer la lumière change l’éclairage", a !== b);
     await page.ev(`looks.value="foam";looks.dispatchEvent(new Event("change"))`); await wait(800);
-    t.check("fumée : Bain moussant garde son rendu d’origine", await page.ev(`__sillage.config.smokeShadow===0&&__sillage.config.smokeBillows===0`));
+    t.check("fumée : Million de grains garde son rendu d’origine", await page.ev(`__sillage.config.smokeShadow===0&&__sillage.config.smokeBillows===0`));
     t.check("fumée : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
   } finally { await page.close(); }
 };

@@ -1528,6 +1528,7 @@ fn shade(uv:vec2f)->vec3f {
   let normal=normalize(vec3f(-grad*7.0,1));
   let relief=0.74+0.31*dot(normal,vec3f(-.48,-.64,.6));
   if(shownMode()==5){
+    if(cfg.material.x>.5){return vec3f(0);} // the bubbles of foam.js are drawn over it
     let n=normalize(vec3f(-grad*18.0,1));
     let reflection=reflect(vec3f(0,0,-1),n);
     let glint=pow(max(0.0,dot(reflection,normalize(vec3f(-.55,-.4,.9)))),14.0);
