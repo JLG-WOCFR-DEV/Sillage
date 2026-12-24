@@ -2343,7 +2343,7 @@ fn cellDivergence(p:vec2i)->f32{
   }else if(shownMode()==13){
     c=licShade(uv);
   }else if(shownMode()==14){
-    if(cfg.material.x<3.5){c=causticsShade(sUv);} // from 4 on, glass.js or frost.js draws a window
+    if(cfg.material.x<3.5){c=causticsShade(sUv);} // from 4 on, glass.js, frost.js or jellies.js draws the picture
   }else if(shownMode()==15){
     c=ferroShade(sUv);
   }else if(shownMode()==16){
