@@ -2604,6 +2604,7 @@ async function tick(now){
         camParCurr[0]*=0.85; camParCurr[1]*=0.85;
         live._camYaw=0; live._camPitch=0;
       }
+      live._finger=config.lightningEnabled&&probeAt?uvOf(probeAt.x,probeAt.y):null; // the plasma ball follows the mouse
       lastLive=experiment?null:{...live};
       if(experiment)trials.refuse(historyBlocker());
       else if(!reset&&activePointer===null&&!touches.size)trials.run(solver,live,paused?null:simClock);

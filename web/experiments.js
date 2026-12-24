@@ -125,13 +125,14 @@ export const looks={
   kelp:{name:"Rubans de soie",blurb:"Rubans Verlet entraînés par les vortex",scene:0,seedAngle:110,mode:0,ribbonsEnabled:true,ribbonsMode:1,ribbonsStiffness:.95,ribbonsDrag:1.2,palette:"boreal",toneMap:"agx",auto:true,curl:14,drag:.12,decay:.055,particles:0,bloomEnabled:true,bloom:.75,raysEnabled:false},
   youngwaves:{name:"Ondes & Interférences",blurb:"Équation d’onde 2D & réflexions",scene:0,initial:2,mode:0,wavesEnabled:true,wavesMode:0,wavesFreq:5.2,wavesDamping:.010,palette:"tide",toneMap:"agx",auto:false,deposit:0,curl:4,drag:.18,particles:0,bloomEnabled:true,bloom:.55,raysEnabled:false},
   chladni:{name:"Cymatique Chladni",blurb:"Plaque vibrante & 32k grains nodaux",scene:0,initial:2,mode:0,wavesEnabled:true,wavesMode:1,wavesFreq:4.5,wavesDamping:.014,chladniM:3,chladniN:5,palette:"ember",toneMap:"agx",auto:false,deposit:0,curl:4,drag:.2,particles:0,bloomEnabled:true,bloom:.5,raysEnabled:false},
-  plasmaarcs:{name:"Arcs Plasma",blurb:"Décharges Lichtenberg guidées par le flux",scene:0,mode:1,lightningEnabled:true,lightningIntensity:1.45,lightningBranches:4,lightningRate:1.35,palette:"boreal",toneMap:"agx",auto:true,curl:12,drag:.14,decay:.06,particles:0,bloomEnabled:true,bloom:1.25,threshold:.55,raysEnabled:false}
+  plasmaarcs:{name:"Arcs Plasma",blurb:"Décharges Lichtenberg guidées par le flux",scene:0,mode:1,lightningEnabled:true,lightningIntensity:1.45,lightningBranches:4,lightningRate:1.35,palette:"boreal",toneMap:"agx",auto:true,curl:12,drag:.14,decay:.06,particles:0,bloomEnabled:true,bloom:1.25,threshold:.55,raysEnabled:false},
+  plasmaball:{name:"Boule plasma",blurb:"Des filaments sous le verre, attirés par la souris",scene:0,initial:2,mode:0,lightningEnabled:true,lightningMode:1,lightningIntensity:1.2,lightningBranches:4,lightningRate:1,palette:"plasma",toneMap:"agx",background:"#000000",auto:false,deposit:0,curl:4,drag:.6,decay:.1,particles:0,bloomEnabled:true,bloom:.8,threshold:.6,raysEnabled:false}
 };
 
 export const lookCategories=[
   {id:"fluids",label:"Fluides & Encres",keys:["silk","dust","paper","cyanotype","foam","bathbomb","splash","plasma","lava","panache","smokestage","smokeaurora","waves","orb","aurora","petals","silkflag","kelp"]},
   {id:"pour",label:"Coulées & Ebru",keys:["lacquer","patina","neonribbon","opalcells","pearlfoam","solarcobalt","geoderaku","lacingneon","swipeglitter","goldcobalt","emeraldfingers","blacklava","gelchrome","crackedclay","ebrustrata","turingink"]},
   {id:"swarm",label:"Essaim 2,5D",keys:["swarm","swarmknot","swarmtorus","swarmgalaxy","swarmtext"]},
-  {id:"optics",label:"Optique & Matières",keys:["schlieren","lic","caustics","mercury","ferrofluid","combustion","plasmaarcs"]},
+  {id:"optics",label:"Optique & Matières",keys:["schlieren","lic","caustics","mercury","ferrofluid","combustion","plasmaarcs","plasmaball"]},
   {id:"physics",label:"Physique & Bio",keys:["karman","turbine","buoys","youngwaves","chladni","coral","physarum","mpmwater","mpmdambreak","mpmrayleigh","mpmsand","mpmwetsand","mpmwall","mpmsnow","mpmhourglass","mpmliquidglass","mpmjelly"]}
 ];

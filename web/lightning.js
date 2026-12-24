@@ -26,8 +26,9 @@ struct LightningParams {
   boltCfg: vec4f,  // branches (1..5), solidActive (0|1), strokeCount, totalSegs (2048)
   gridCfg: vec4f,  // forceW (320), forceH (200), canvasW, canvasH
   viewCfg: vec4f,  // canvasAspect, tunnelShift, exposure, saturation
-  lookCfg: vec4f,  // phaseShift, opacity, resetFlag, spare
+  lookCfg: vec4f,  // phaseShift, opacity, resetFlag, shape (0 = free arcs, 1 = plasma ball)
   colors: array<vec4f, 8>,
+  fingers: array<vec4f, 4>, // plasma ball: place on the glass (domain), strength of the touch
 }
 
 // Exact 64-byte Stroke layout matching web/strokes.js & web/fluid.wgsl.
@@ -235,6 +236,129 @@ fn evalForkPos(s: f32, rootPos: vec2f, dirPhys: vec2f, forkLen: f32, seed: u32) 
 }
 
 // ---------------------------------------------------------------------------
+// Plasma ball (shape 1). Unit ball, y down like the canvas, z towards the viewer. 16 filaments of 128 segments:
+// 47 for the trunk, 1 for its foot on the glass, then 5 forks of 15 segments and their feet.
+// ---------------------------------------------------------------------------
+const FILAMENTS: u32 = 16u;
+const HEART: f32 = 0.15; // radius of the electrode
+
+fn ballFrame() -> vec3f { // centre and radius: the ball stays whole in a narrow or a very wide window
+  let seen = min(1.0, 1.6 / max(cfg.viewCfg.x, 0.1)); // part of the height that shows
+  return vec3f(0.8, 0.5 - 0.045 * seen, min(0.385 * seen, 0.46 * cfg.viewCfg.x));
+}
+fn wave(x: f32, seed: u32) -> f32 {
+  let i = i32(floor(x));
+  let f = fract(x);
+  let a = hashSigned(seed + bitcast<u32>(i) * 131u);
+  let b = hashSigned(seed + bitcast<u32>(i + 1) * 131u);
+  return mix(a, b, f * f * f * (f * (f * 6.0 - 15.0) + 10.0));
+}
+struct Filament { dir: vec3f, power: f32, held: f32 }
+// A filament is born low, climbs with the hot gas, dies near the top and starts again. A finger on the glass pulls it.
+fn filamentOf(id: u32) -> Filament {
+  let t = cfg.simCfg.y;
+  let life = t * 0.040 * cfg.simCfg.w * (0.8 + 0.4 * hash1u(id * 71u + 5u)) + hash1u(id * 97u + 13u);
+  let turn = u32(floor(life));
+  let age = fract(life);
+  let seed = id * 7919u + turn * 4099u + 31u;
+  let height = mix(-0.92 + 1.15 * hash1u(seed), 0.97, age * age * (3.0 - 2.0 * age));
+  let around = TAU * (f32(id) * 0.618034 + 0.25 * hash1u(seed + 3u)) + 0.7 * wave(t * 0.16, seed + 9u);
+  let side = sqrt(max(1.0 - height * height, 0.0));
+  var out: Filament;
+  // Flattened towards the sides: seen end on, a filament is only a knot in front of the electrode.
+  out.dir = normalize(vec3f(cos(around) * side, -height, sin(around) * side * 0.6));
+  out.power = smoothstep(0.0, 0.04, age) * (1.0 - smoothstep(0.93, 1.0, age)) * (0.72 + 0.28 * wave(t * 1.7, seed + 21u));
+  out.held = 0.0;
+  let ball = ballFrame();
+  var taken = 0.0;
+  for (var k = 0u; k < 4u; k++) {
+    let finger = cfg.fingers[k];
+    if (finger.z <= 0.001) { continue; }
+    var spot = (finger.xy * ASPECT - ball.xy) / ball.z;
+    let far = length(spot);
+    let near = finger.z * (1.0 - smoothstep(1.15, 1.7, far));
+    spot *= min(1.0, 0.97 / max(far, 1e-4));
+    let goal = vec3f(spot, sqrt(max(1.0 - dot(spot, spot), 0.0)));
+    let chosen = id % 8u == k;
+    let pull = select(near * 0.72 * smoothstep(-0.1, 0.95, dot(out.dir, goal)), smoothstep(0.0, 0.6, near), chosen);
+    let apart = vec3f(hashSigned(id * 31u + 1u), hashSigned(id * 31u + 2u), 0.0) * select(0.30, 0.035, chosen);
+    out.dir = normalize(mix(out.dir, goal + apart, pull) + vec3f(1e-4, 0.0, 0.0));
+    if (chosen) { out.power = max(out.power, near); out.held = near; }
+    taken = max(taken, near);
+  }
+  // The current runs to the finger: the others weaken.
+  out.power *= mix(1.0, select(0.55, 1.5, out.held > 0.0), taken);
+  return out;
+}
+// Point of a filament at u (0 = electrode, 1 = glass), for a trunk or for a fork that turns towards its own foot.
+fn filamentAt(u: f32, f: Filament, seed: u32, lean: vec3f, split: f32, forkSeed: u32) -> vec3f {
+  let t = cfg.simCfg.y * (0.6 + 0.4 * cfg.simCfg.w);
+  let dir = normalize(f.dir + lean * split);
+  // It leaves the electrode a little lower than it lands: the hot gas lifts it on the way.
+  let ray = normalize(mix(normalize(f.dir + vec3f(0.0, 0.40 * (1.0 - 0.7 * f.held), 0.0)), dir, smoothstep(0.0, 0.9, u)));
+  let e1 = normalize(cross(f.dir, vec3f(0.23, 0.31, 0.92)));
+  let e2 = cross(f.dir, e1);
+  let free = smoothstep(0.0, 0.40, u) * (1.0 - 0.80 * smoothstep(0.65, 1.0, u)) * (1.0 - 0.60 * f.held);
+  var bend = vec2f(wave(u * 2.7 - t * 0.55, seed), wave(u * 2.7 - t * 0.55 + 0.5, seed + 501u)) * 0.17
+    + vec2f(wave(u * 6.9 - t * 1.2, seed + 77u), wave(u * 6.9 - t * 1.2 + 0.5, seed + 578u)) * 0.075
+    + vec2f(wave(u * 13.0 - t * 2.2, seed + 151u), wave(u * 13.0 - t * 2.2 + 0.5, seed + 652u)) * 0.022;
+  let own = vec2f(wave(u * 9.0 - t * 1.0, forkSeed), wave(u * 9.0 - t * 1.0 + 0.5, forkSeed + 333u)) * 0.10
+    + vec2f(wave(u * 15.0 - t * 1.7, forkSeed + 41u), wave(u * 15.0 - t * 1.7 + 0.5, forkSeed + 374u)) * 0.018;
+  let push = bend * free + own * min(split, 1.0) * (1.0 - 0.6 * smoothstep(0.8, 1.0, u));
+  let p = ray * mix(HEART, 0.985, u) + e1 * push.x + e2 * push.y;
+  return p * min(1.0, 0.985 / max(length(p), 1e-4));
+}
+fn ballToDomain(p: vec3f) -> vec2f {
+  let ball = ballFrame();
+  let uv = (ball.xy + p.xy * ball.z) / ASPECT;
+  return uv + sampleVelocity(uv) * 0.10 * (1.0 - dot(p, p)); // the stirred gas carries the filaments
+}
+fn ballSegment(index: u32) -> BoltSeg {
+  let none = BoltSeg(vec2f(0.0), vec2f(0.0), 0.0, 0.0, 0.0, 0.0);
+  let id = index / 128u;
+  let local = index % 128u;
+  let f = filamentOf(id);
+  if (id >= FILAMENTS || f.power < 0.01) { return none; }
+  let seed = id * 12289u + 71u;
+  let size = ballFrame().z / 0.385;
+  let power = f.power * cfg.simCfg.z;
+  if (local < 48u) {
+    let foot = local == 47u;
+    let u0 = select(f32(local) / 47.0, 1.0, foot);
+    let u1 = select(f32(local + 1u) / 47.0, 1.0, foot);
+    let a = filamentAt(u0, f, seed, vec3f(0.0), 0.0, 0u);
+    let b = filamentAt(u1, f, seed, vec3f(0.0), 0.0, 0u);
+    let depth = 0.66 + 0.34 * a.z; // the ones behind are dimmer
+    if (foot) { return BoltSeg(ballToDomain(a), ballToDomain(a) + vec2f(1e-3, 0.0), size * (0.030 + 0.022 * f.held), power * depth, 1.0, -1.0); }
+    return BoltSeg(ballToDomain(a), ballToDomain(b), size * (0.0023 + 0.0011 * f.held) * (1.0 + 0.25 * a.z), power * depth, u0, u1);
+  }
+  let fork = (local - 48u) / 16u;
+  let piece = (local - 48u) % 16u;
+  if (fork > 4u || f32(fork) >= round(cfg.boltCfg.x)) { return none; }
+  // A fork comes and goes, and slides along its trunk.
+  let clock = cfg.simCfg.y * 0.32 * cfg.simCfg.w + hash1u(seed + fork * 17u);
+  let birth = u32(floor(clock));
+  let age = fract(clock);
+  let forkSeed = seed + fork * 2053u + birth * 389u;
+  let alive = smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.80, 1.0, age));
+  if (alive < 0.02) { return none; }
+  let start = 0.30 + 0.52 * hash1u(forkSeed + 5u) + 0.08 * age;
+  let angle = TAU * hash1u(forkSeed + 7u);
+  let e1 = normalize(cross(f.dir, vec3f(0.23, 0.31, 0.92)));
+  let lean = (e1 * cos(angle) + cross(f.dir, e1) * sin(angle)) * (0.16 + 0.34 * hash1u(forkSeed + 11u)) * (1.0 - 0.6 * f.held);
+  let foot = piece == 15u;
+  let s0 = select(f32(piece) / 15.0, 1.0, foot);
+  let s1 = select(f32(piece + 1u) / 15.0, 1.0, foot);
+  let u0 = mix(start, 1.0, s0);
+  let u1 = mix(start, 1.0, s1);
+  let a = filamentAt(u0, f, seed, lean, s0 * (1.6 - 0.6 * s0), forkSeed);
+  let b = filamentAt(u1, f, seed, lean, s1 * (1.6 - 0.6 * s1), forkSeed);
+  let depth = 0.66 + 0.34 * a.z;
+  if (foot) { return BoltSeg(ballToDomain(a), ballToDomain(a) + vec2f(1e-3, 0.0), size * 0.019, power * depth * alive * 0.6, 1.0, -1.0); }
+  return BoltSeg(ballToDomain(a), ballToDomain(b), size * 0.0016, power * depth * alive * 0.62, u0, u1);
+}
+
+// ---------------------------------------------------------------------------
 // Kernel 1: Build 2048 branching plasma bolt segments (bindings: 0, 1, 2, 3, 4, 5, 6)
 // ---------------------------------------------------------------------------
 @compute @workgroup_size(64)
@@ -242,6 +366,11 @@ fn buildArcs(@builtin(global_invocation_id) id: vec3u) {
   let segIdx = id.x;
   let totalSegs = u32(cfg.boltCfg.w + 0.5);
   if (segIdx >= totalSegs) {
+    return;
+  }
+
+  if (cfg.lookCfg.w > 0.5) {
+    boltsRW[segIdx] = ballSegment(segIdx);
     return;
   }
 
@@ -436,7 +565,7 @@ fn arcImpulse(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
-  impulse *= intensityScale;
+  impulse *= intensityScale * select(1.0, 0.10, cfg.lookCfg.w > 0.5); // the filaments of the ball never stop pushing
   let mag = length(impulse);
   let maxForce = 82.0 * min(intensityScale, 1.8);
   if (mag > maxForce) {
@@ -481,7 +610,8 @@ fn vsBolt(@builtin(vertex_index) vid: u32, @builtin(instance_index) inst: u32) -
   let perp = vec2f(-axis.y, axis.x);
 
   // Generous corona envelope around the white-hot core.
-  let halfCorona = max(seg.width * 5.8, 0.0075);
+  let onBall = cfg.lookCfg.w > 0.5;
+  let halfCorona = select(max(seg.width * 5.8, 0.0075), select(seg.width * 22.0, seg.width, seg.branchLvl < 0.0), onBall);
   let along = mix(-halfCorona, segLen + halfCorona, c.x);
   let across = c.y * halfCorona;
   let worldPhys = p0Phys + axis * along + perp * across;
@@ -545,6 +675,102 @@ fn fsBolt(v: BoltVertOut) -> @location(0) vec4f {
   let alpha = clamp((core + innerGlow * 0.7 + outerCorona * 0.45 + spark * 0.5) * power * cfg.lookCfg.y, 0.0, 1.0);
   return vec4f(col, alpha);
 }
+
+// ---------------------------------------------------------------------------
+// Plasma ball: filaments (the brightest one wins, so joints and crossings stay smooth), then the globe itself.
+// ---------------------------------------------------------------------------
+fn finish(c: vec3f) -> vec3f {
+  let luma = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+  return max(mix(vec3f(luma), c, cfg.viewCfg.w) * cfg.viewCfg.z, vec3f(0.0));
+}
+@fragment
+fn fsFilament(v: BoltVertOut) -> @location(0) vec4f {
+  let along = clamp(v.localCoord.x, 0.0, v.segMeta.x);
+  let gap = length(vec2f(v.localCoord.x - along, v.localCoord.y));
+  if (gap > 1.0) { discard; }
+  let shift = cfg.lookCfg.x;
+  let body = samplePalette(0.25 + shift);
+  let tip = samplePalette(0.75 + shift);
+  let fade = (1.0 - gap) * (1.0 - gap);
+  if (v.segMeta.w < 0.0) {
+    // The foot spreads on the glass.
+    return vec4f(finish((tip * exp(-gap * gap * 5.0) * 1.1 + vec3f(1.0, 0.86, 0.90) * exp(-gap * gap * 60.0)) * fade * v.segMeta.y), 0.0);
+  }
+  let u = mix(v.segMeta.z, v.segMeta.w, along / max(v.segMeta.x, 1e-4));
+  let hue = mix(body, tip, smoothstep(0.45, 1.0, u));
+  let core = exp(-gap * gap * 700.0);
+  let sheath = exp(-gap * 19.0);
+  let haze = exp(-gap * 4.2) * fade;
+  let shine = 1.0 + 0.5 * smoothstep(0.25, 0.0, u);
+  return vec4f(finish((mix(hue, vec3f(1.0, 0.95, 1.0), 0.78) * core * 1.5 + hue * (sheath * 0.9 + haze * 0.55)) * v.segMeta.y * shine), 0.0);
+}
+
+struct GlobeOut { @builtin(position) clipPos: vec4f, @location(0) at: vec2f }
+@vertex
+fn vsGlobe(@builtin(vertex_index) vid: u32) -> GlobeOut {
+  let ndc = vec2f(f32((vid << 1u) & 2u), f32(vid & 2u)) * 2.0 - 1.0;
+  let aspect = max(cfg.viewCfg.x, 0.1);
+  let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
+  let uv = ndc * vec2f(0.5, -0.5) * scale + 0.5 + vec2f(0.0, cfg.viewCfg.y);
+  let ball = ballFrame();
+  return GlobeOut(vec4f(ndc, 0.0, 1.0), (uv * ASPECT - ball.xy) / ball.z);
+}
+fn softBox(p: vec2f, half: vec2f, soft: f32) -> f32 {
+  let d = abs(p) - half;
+  return (1.0 - smoothstep(-soft, soft, d.x)) * (1.0 - smoothstep(-soft, soft, d.y));
+}
+@fragment
+fn fsGlobe(v: GlobeOut) -> @location(0) vec4f {
+  let q = v.at;
+  let r = length(q);
+  let shift = cfg.lookCfg.x;
+  let t = cfg.simCfg.y;
+  let gas = samplePalette(0.125 + shift);
+  let body = samplePalette(0.25 + shift);
+  let tip = samplePalette(0.75 + shift);
+  let beat = min(cfg.simCfg.z, 1.6) * (0.94 + 0.06 * wave(t * 7.0, 5u));
+  let edge = fwidth(r) * 1.2;
+  let inBall = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, r);
+  // The base: a black cone, seen by the light it catches.
+  let down = q.y - 0.90;
+  let wide = 0.44 + 0.50 * smoothstep(0.0, 0.42, down) - 0.05 * down;
+  let base = smoothstep(-0.004, 0.004, down + 0.045 * (q.x * q.x) / 0.19 - 0.0) * (1.0 - smoothstep(-0.006, 0.006, abs(q.x) - wide));
+  // Light of the ball on the wall behind.
+  var col = (gas * 0.16 + body * 0.035 + tip * 0.012) * beat * exp(-max(r - 1.0, 0.0) * 1.7) * (1.0 - inBall) * (1.0 - base);
+  if (r < 1.0 + edge) {
+    let z = sqrt(max(1.0 - r * r, 0.0));
+    let glow = (gas * (0.10 + 0.34 * exp(-r * r * 4.0)) + body * 0.02 + tip * 0.018) * beat;
+    let rim = pow(1.0 - z, 3.2);
+    var inside = glow + mix(body, tip, 0.35) * rim * 0.42 * beat;
+    // Two windows of the room on the glass.
+    let n = q / (0.55 + 0.45 * z);
+    let window = softBox(vec2f(n.x + 0.62 + 0.25 * n.y, n.y + 0.66), vec2f(0.13, 0.17), 0.02)
+      * (1.0 - 0.8 * smoothstep(0.012, 0.004, abs(n.x + 0.62 + 0.25 * n.y)));
+    inside += vec3f(0.62, 0.70, 0.90) * window * 0.20 + vec3f(0.7, 0.75, 1.0) * softBox(vec2f(n.x - 0.80, n.y - 0.62), vec2f(0.05, 0.12), 0.05) * 0.10;
+    // Stem and electrode.
+    let stem = (1.0 - smoothstep(0.036, 0.042, abs(q.x))) * smoothstep(0.10, 0.16, q.y);
+    inside = mix(inside, body * (0.10 + 0.55 * pow(abs(q.x) / 0.042, 4.0)) * beat, stem * 0.8);
+    let e = r / HEART;
+    inside += mix(body, vec3f(1.0), 0.25) * exp(-max(e - 1.0, 0.0) * 1.7) * 0.75 * beat;
+    let metal = 1.0 - smoothstep(1.0 - edge / HEART, 1.0 + edge / HEART, e);
+    if (metal > 0.0) {
+      let m = vec3f(q / HEART, sqrt(max(1.0 - e * e, 0.0)));
+      let lit = 0.5 - 0.5 * m.y;
+      inside = mix(inside, body * (0.16 + 0.30 * lit) * beat + mix(body, vec3f(1.0), 0.55) * pow(1.0 - m.z, 2.2) * 1.0 * beat
+        + vec3f(0.9, 0.9, 1.0) * pow(max(dot(m, normalize(vec3f(-0.5, -0.6, 0.65))), 0.0), 40.0) * 0.5, metal);
+    }
+    col = mix(col, inside, inBall * (1.0 - base));
+    col += mix(body, vec3f(1.0), 0.4) * exp(-pow((r - 0.994) / 0.007, 2.0)) * 0.34 * beat * (1.0 - base);
+  }
+  if (base > 0.0) {
+    let side = q.x / wide;
+    let top = exp(-pow((down + 0.045 * q.x * q.x / 0.19 - 0.012) / 0.012, 2.0));
+    let sheen = exp(-pow((side + 0.45) / 0.16, 2.0)) * 0.7 + exp(-pow((side - 0.62) / 0.10, 2.0)) * 0.45;
+    let near = 0.12 + exp(-max(down, 0.0) * 5.0);
+    col = mix(col, vec3f(0.030, 0.030, 0.042) + (body * 0.50 + tip * 0.12) * (sheen * near + top * 0.9) * beat, base);
+  }
+  return vec4f(finish(col), 0.0);
+}
 `;
 
 export async function makeLightning(device, format = "rgba16float") {
@@ -563,7 +789,20 @@ export async function makeLightning(device, format = "rgba16float") {
     alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }
   };
 
-  const [buildPipeline, impulsePipeline, drawPipeline] = await Promise.all([
+  const add = { srcFactor: "one", dstFactor: "one" }, brightest = { ...add, operation: "max" };
+  const ballPipeline = (label, vertex, fragment, blend) => device.createRenderPipelineAsync({
+    label, layout: ballLayout,
+    vertex: { module: shader, entryPoint: vertex },
+    fragment: { module: shader, entryPoint: fragment, targets: [{ format, blend: { color: blend, alpha: add } }] }
+  });
+  // The globe does not read the segments, but both passes share one bind group.
+  const ballGroupLayout = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
+    { binding: 7, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }
+  ] });
+  const ballLayout = device.createPipelineLayout({ bindGroupLayouts: [ballGroupLayout] });
+
+  const [buildPipeline, impulsePipeline, drawPipeline, globePipeline, filamentPipeline] = await Promise.all([
     device.createComputePipelineAsync({
       label: "lightningBuildArcs",
       layout: "auto",
@@ -579,7 +818,9 @@ export async function makeLightning(device, format = "rgba16float") {
       layout: "auto",
       vertex: { module: shader, entryPoint: "vsBolt" },
       fragment: { module: shader, entryPoint: "fsBolt", targets: [{ format, blend: additiveBlend }] }
-    })
+    }),
+    ballPipeline("plasmaGlobe", "vsGlobe", "fsGlobe", add),
+    ballPipeline("plasmaFilaments", "vsBolt", "fsFilament", brightest)
   ]);
 
   // Strictly lazy GPU resources (allocated only on first enabled update).
@@ -592,21 +833,25 @@ export async function makeLightning(device, format = "rgba16float") {
   let fallbackView = null;
   let fallbackStrokeBuf = null;
 
-  const uniformData = new Float32Array(52); // 208 bytes
+  const uniformData = new Float32Array(68); // 272 bytes
 
   let enabled = false;
   let lastSolid = null;
   let lastStrokesBuf = null;
+  let ball = false;
+  const fingers = Array.from({ length: 4 }, () => [0.5, 0.4, 0]);
 
   // Bind group caches.
   let buildGroups = new WeakMap(); // velRes -> WeakMap(dyeRes -> GPUBindGroup)
   let impulseGroup = null;
   let drawGroup = null;
+  let ballGroup = null;
 
   function clearBindGroups() {
     buildGroups = new WeakMap();
     impulseGroup = null;
     drawGroup = null;
+    ballGroup = null;
   }
 
   function ensureResources() {
@@ -614,7 +859,7 @@ export async function makeLightning(device, format = "rgba16float") {
 
     paramsBuffer = device.createBuffer({
       label: "lightningParams",
-      size: 208,
+      size: 272,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
     sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
@@ -714,6 +959,24 @@ export async function makeLightning(device, format = "rgba16float") {
     return drawGroup;
   }
 
+  // Fingers on the plasma ball: the mouse over it, the button held down, or several touches. Each one fades in and out.
+  function followFingers(config, dt) {
+    const held = [];
+    if (config.drawing) held.push([config.brush[0], config.brush[1], 1]);
+    for (const c of config.contacts ?? []) if (!c.released) held.push([c.end[0], c.end[1], 1]);
+    if (!held.length && config._finger) held.push([...config._finger, 0.7]);
+    const ease = 1 - Math.exp(-9 * dt);
+    fingers.forEach((finger, i) => {
+      const goal = held[i];
+      if (goal) {
+        const move = finger[2] < 0.02 ? 1 : 1 - Math.exp(-14 * dt);
+        finger[0] += (goal[0] - finger[0]) * move; finger[1] += (goal[1] - finger[1]) * move;
+      }
+      finger[2] += ((goal?.[2] ?? 0) - finger[2]) * ease;
+      uniformData.set(finger, 52 + i * 4);
+    });
+  }
+
   function update(
     pass,
     velocityView,
@@ -735,6 +998,7 @@ export async function makeLightning(device, format = "rgba16float") {
     }
 
     enabled = true;
+    ball = config.lightningMode === 1;
     ensureResources();
 
     const velRes = velocityView ?? ensureFallbackTex();
@@ -774,8 +1038,9 @@ export async function makeLightning(device, format = "rgba16float") {
       branches, solidActive ? 1.0 : 0.0, activeStrokeCount, TOTAL_SEGS,
       FORCE_W, FORCE_H, cw, ch,
       canvasAspect, tunnelShift, exposure, saturation,
-      phaseShift, opacity, reset ? 1.0 : 0.0, 0.0
+      phaseShift, opacity, reset ? 1.0 : 0.0, ball ? 1.0 : 0.0
     ], 0);
+    if (ball) followFingers(config, dt);
 
     if (colors && colors.length >= 32) {
       uniformData.set(colors.subarray ? colors.subarray(0, 32) : colors.slice(0, 32), 20);
@@ -800,6 +1065,17 @@ export async function makeLightning(device, format = "rgba16float") {
 
   function draw(pass) {
     if (!enabled || !boltsBuffer || !drawGroup) {
+      return;
+    }
+    if (ball) {
+      ballGroup ??= device.createBindGroup({ layout: ballGroupLayout, entries: [
+        { binding: 0, resource: { buffer: paramsBuffer } }, { binding: 7, resource: { buffer: boltsBuffer } }
+      ] });
+      pass.setBindGroup(0, ballGroup);
+      pass.setPipeline(globePipeline);
+      pass.draw(3);
+      pass.setPipeline(filamentPipeline);
+      pass.draw(6, TOTAL_SEGS);
       return;
     }
     pass.setPipeline(drawPipeline);
