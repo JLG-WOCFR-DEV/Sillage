@@ -40,6 +40,7 @@ const ranges={
     ["smokeTint","Couleur de la palette",0,1,.05,.65,"%"]
   ],
   glassRanges:[["glassSun","Force du soleil",.2,2.5,.05,1,"×"],["glassDust","Poussière dans l’air",0,3,.05,1,"×"],["glassDrift","Course du soleil",0,4,.05,1,"×"]],
+  frostRanges:[["frostReach","Étendue du givre",.3,2.5,.05,1,"×"],["frostSpeed","Vitesse du gel",.2,3,.05,1,"×"],["frostThaw","Chaleur du doigt",.3,2.5,.05,1,"×"]],
   sumiRanges:[["sumiSpread","Diffusion dans le papier",.2,2.5,.05,1,"×"],["sumiLoad","Charge du pinceau",.3,3,.05,1,"×"]],
   saltRanges:[["paperSalt","Sel derrière le pinceau",0,3,.05,1,"×"]],
   lavaRanges:[["lavaFlow","Vitesse de la coulée",0,3,.05,1,"×"],["lavaPlates","Taille des plaques",.6,1.8,.05,1,"×"],["lavaHeat","Chaleur",.3,3,.05,1,"×"]],
@@ -246,7 +247,7 @@ export function setupSettings(config,onChange,onPresetScene){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
   const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","smokeVolumetric","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4],causticsSource:[0,1,2,3,4],glassWindow:[0,1],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1],filmFoam:[0,1,2],combLava:[0,1],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
+  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4],causticsSource:[0,1,2,3,4,5],glassWindow:[0,1],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1],filmFoam:[0,1,2],combLava:[0,1],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -350,7 +351,7 @@ export function setupSettings(config,onChange,onPresetScene){
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
     el("schlierenGroup").hidden=config.mode!==12;
     el("licGroup").hidden=config.mode!==13;
-    el("causticsGroup").hidden=config.mode!==14;el("causticsRanges").hidden=el("causticsPhoto").hidden=config.causticsSource===4;el("glassOptions").hidden=config.causticsSource!==4;
+    el("causticsGroup").hidden=config.mode!==14;el("causticsRanges").hidden=el("causticsPhoto").hidden=config.causticsSource>=4;el("glassOptions").hidden=config.causticsSource!==4;el("frostRanges").hidden=config.causticsSource!==5;
     el("ferroGroup").hidden=config.mode!==15;
     el("combustionGroup").hidden=config.mode!==16;el("combustionRanges").hidden=!!config.combLava;el("lavaRanges").hidden=!config.combLava;el("paperGroup").hidden=config.mode!==3;el("sumiRanges").hidden=!config.paperInk;el("saltRanges").hidden=config.paperInk<3;
     el("smokeGroup").hidden=config.mode!==4;el("neonGroup").hidden=config.mode!==1;el("printRanges").hidden=!config.paperPrint;el("curtainRanges").hidden=!config.neonCurtain;
