@@ -975,6 +975,8 @@ scenarios.cadence = async () => {
       const r = await measure(look, 3);
       t.check(`cadence : ${look} donne la même image à 30, 60 et 120 Hz`, r[60].light > 1 && r[30].gap < .1 && r[120].gap < .1, show(r));
     }
+    const flow = await measure("lacquer", 12); // long enough for paint to come in by the top edge
+    t.check("cadence : lacquer, la peinture entre de la même façon à 30, 60 et 120 Hz", flow[60].light > 1 && flow[30].gap < 1.5 && flow[120].gap < 1.5, show(flow));
     const pressed = await measure("coral", 1.5, true);
     t.check("cadence : coral, un appui de 0,1 s dépose la même dose", pressed[30].gap < .3 && pressed[120].gap < .3, show(pressed));
     for (const look of ["lacingneon", "swipeglitter", "gelchrome"]) {

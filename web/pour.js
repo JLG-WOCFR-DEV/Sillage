@@ -815,8 +815,10 @@ fn slideAt(uv: vec2f) -> vec2f {
   let i = clamp(vec2i(floor(at)), vec2i(0), last);
   let j = min(i + vec2i(1), last);
   let f = clamp(at - vec2f(i), vec2f(0.0), vec2f(1.0));
-  return mix(mix(textureLoad(psiSrc, i, 0).xy, textureLoad(psiSrc, vec2i(j.x, i.y), 0).xy, f.x),
-             mix(textureLoad(psiSrc, vec2i(i.x, j.y), 0).xy, textureLoad(psiSrc, j, 0).xy, f.x), f.y);
+  let slid = mix(mix(textureLoad(psiSrc, i, 0).xy, textureLoad(psiSrc, vec2i(j.x, i.y), 0).xy, f.x),
+                 mix(textureLoad(psiSrc, vec2i(i.x, j.y), 0).xy, textureLoad(psiSrc, j, 0).xy, f.x), f.y);
+  // No shift on the edge where the paint enters: without this the first row, crossed in many small steps, drifts for ever.
+  return slid * clamp(at.y * 2.0 + 1.0, 0.0, 1.0);
 }
 
 @compute @workgroup_size(8, 8)
@@ -957,6 +959,40 @@ fn nearestSpeck(uv: vec2f, q: vec2f, inverse: mat2x2f, pitch: f32, share: f32, s
   }
   return best;
 }
+// Two even random numbers for a cell, without the rows that a sine or a fraction leaves on a fine grain.
+fn cellRandom(c: vec2f) -> vec2f {
+  var h = vec2u(bitcast<u32>(i32(c.x)), bitcast<u32>(i32(c.y)));
+  h = h * 1664525u + 1013904223u;
+  h.x += h.y * 1664525u; h.y += h.x * 1664525u;
+  h = h ^ (h >> vec2u(16u));
+  h.x += h.y * 1664525u; h.y += h.x * 1664525u;
+  h = h ^ (h >> vec2u(16u));
+  return vec2f(h & vec2u(65535u)) / 65535.0;
+}
+// Skin of a metallic paint (finish 1): it wrinkles in some zones, and wherever the flow packs it. Round folds, narrow valleys (a little round too: a sharp one shows as dots).
+fn paintFolds(q: vec2f, packed: f32, footprint: f32) -> f32 {
+  let zone = smoothstep(0.47, 0.62, fbm(q * vec2f(1.35, 0.95) + 211.0) + 0.10 * packed);
+  if (zone <= 0.0) { return 0.0; }
+  let bend = vec2f(fbm(q * vec2f(2.6, 2.2) + 7.0), fbm(q * vec2f(2.6, 2.2) + 57.0)) - 0.47;
+  let w = q + bend * vec2f(0.30, 0.24);
+  let waves = sin(vec2f(w.y * 44.0 + 9.0 * bend.x + 2.4 * sin(w.x * 5.0), w.y * 33.0 + w.x * 23.0 + 7.0 * bend.y));
+  // The valleys widen, then close, as the folds get too small for the pixels.
+  let soft = 0.018 + pow(footprint * 70.0, 2.0);
+  let ridges = sqrt(waves * waves + soft) - 0.75 * sqrt(soft);
+  let height = mix(ridges.x, ridges.y, smoothstep(0.40, 0.58, valueNoise(q * vec2f(3.7, 3.1) + 19.0)));
+  return zone * height * (0.55 + 0.6 * valueNoise(q * 9.0 + 3.0));
+}
+// Copper, bronze and slate in streaks, with veins of the two last colours of the palette.
+fn metalPaint(q: vec2f, layer: f32) -> vec3f {
+  var paint = samplePalette(clamp(layer, 0.0, 1.0) * 0.64);
+  let bend = fbm(q * vec2f(3.0, 1.0) + 90.0) - 0.47;
+  let torn = fbm(q * vec2f(46.0, 9.0) + 23.0) - 0.47;
+  let vein = fbm(vec2f(q.x * 5.2 + 3.4 * bend, q.y * 0.55) + 151.0) + 0.16 * torn;
+  let cloud = fbm(vec2f(q.x * 2.7 + 2.0 * bend, q.y * 0.8) + 307.0) + 0.22 * torn;
+  let worn = 0.55 + 0.75 * valueNoise(q * vec2f(75.0, 5.0) + 8.0);
+  paint = mix(paint, cfg.colors[7].rgb * worn, 0.80 * smoothstep(0.615, 0.640, cloud));
+  return mix(paint, cfg.colors[6].rgb * worn, 0.90 * smoothstep(0.024, 0.014, abs(vein - 0.575)));
+}
 @fragment
 fn fragFlow(s: VSOut) -> @location(0) vec4f {
   let uv = clamp(mapViewUv(s.uv), vec2f(0.0), vec2f(1.0));
@@ -980,7 +1016,8 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
   let inside = 1.0 - smoothstep(1.0 - 1.5 * pixel / max(bead.w, 1e-4), 1.0, radius);
   if (inside > 0.0) { q += there * (bead.xy - away * bead.w * (0.9 + 1.4 * radius * radius)); }
 
-  let layer = paintLayers(q);
+  let metal = cfg.gridCfg.w > 0.5 && cfg.gridCfg.w < 1.5;
+  let layer = paintLayers(select(q, q * vec2f(1.5, 1.25) + 40.0, metal));
   // Flat layers with a clear edge, over a slow change of shade.
   let steps = layer * 6.0;
   let edge = clamp(fwidth(steps) * 0.8, 0.03, 0.5);
@@ -994,6 +1031,29 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
   let n = normalize(vec3f(-slope * 0.028 * cfg.optCfg.z, 1.0));
   let shine = pow(max(dot(reflect(vec3f(0.0, 0.0, -1.0), n), light), 0.0), 34.0);
   var col = paint * (0.62 + 0.52 * max(dot(n, light), 0.0)) + vec3f(1.0, 0.95, 0.92) * shine * 0.10;
+  if (metal) {
+    let crowd = fwidth(steps);
+    paint = metalPaint(q, mix(layer, flat, 0.62 * (1.0 - smoothstep(0.25, 0.8, crowd))) + 0.16 * (valueNoise(q * vec2f(130.0, 7.0)) - 0.5));
+    let folds = paintFolds(q, clamp(length(qy) - 1.0, 0.0, 2.0), pixel * max(length(qx), length(qy)));
+    // Layers and streaks lose their relief where the flow packs them below the size of a pixel.
+    let fine = vec2f(layer * 0.0045, 0.0009 * valueNoise(q * vec2f(170.0, 34.0)));
+    let packing = vec2f(crowd * 2.0, fwidth(q.x) * 170.0);
+    let height = folds * 0.0105;
+    let keep = 1.0 - smoothstep(vec2f(0.25), vec2f(1.0), packing);
+    let climb = vec2f(dpdx(height) + dot(dpdx(fine), keep), dpdy(height) + dot(dpdy(fine), keep));
+    let rise = clamp(climb / max(pixel, 1e-5) * cfg.optCfg.z, vec2f(-2.2), vec2f(2.2)) * (1.0 - inside);
+    let skin = normalize(vec3f(-rise, 1.0));
+    let between = normalize(light + vec3f(0.0, 0.0, 1.0));
+    // Mica: a grain of tiny mirrors, each a little tilted, that shimmer when the light comes over them.
+    let leaf = mat2x2f(0.8, 0.6, -0.6, 0.8) * q * 520.0;
+    let grain = mix(cellRandom(floor(leaf)), cellRandom(floor(leaf * 0.41 + 0.3)), 0.35);
+    let mirror = normalize(skin + vec3f(grain - 0.5, 0.0) * 0.85);
+    let sheen = pow(max(dot(skin, between), 0.0), 9.0);
+    let spark = pow(max(dot(mirror, between), 0.0), 42.0);
+    let valley = mix(1.0, 0.45 + 0.55 * smoothstep(0.0, 0.30, folds), smoothstep(0.02, 0.10, folds));
+    col = paint * (0.20 + 0.55 * max(dot(skin, light), 0.0) + 0.55 * sheen) * valley
+        + mix(paint, vec3f(1.0, 0.90, 0.78), 0.45) * spark * 0.62 * min(cfg.optCfg.w, 1.0);
+  }
 
   // Silver flakes, each turned its own way: they light up one after the other as the paint slides.
   let dust = nearestSpeck(uv, q, inverse, 0.0105, 0.30, 0.0005, 0.0011);
