@@ -16,6 +16,7 @@ import {makeAurora} from "./aurora.js";
 import {makeSatin} from "./satin.js";
 import {makeFoam} from "./foam.js";
 import {makeBomb} from "./bomb.js";
+import {makeLava} from "./lava.js";
 import {withErrorScope, computePercentiles} from "./contracts.js";
 import {makeEngineRegistry, inertEngine} from "./engines.js";
 
@@ -164,10 +165,10 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
 
   // Optional engines, compiled on demand; until then, and for good if one fails, an inert stand-in.
   let tracers = inertEngine, swarm = inertEngine, rd = inertEngine, physarum = inertEngine, mpm = inertEngine, petals = inertEngine,
-    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, foam = inertEngine, bomb = inertEngine;
+    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, foam = inertEngine, bomb = inertEngine, lava = inertEngine;
   const install = {
     tracers: e => tracers = e, swarm: e => swarm = e, rd: e => rd = e, physarum: e => physarum = e, mpm: e => mpm = e, petals: e => petals = e,
-    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, foam: e => foam = e, bomb: e => bomb = e
+    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, foam: e => foam = e, bomb: e => bomb = e, lava: e => lava = e
   };
   const engines = makeEngineRegistry(device, {
     tracers: d => makeTracers(d,"rgba16float"),
@@ -184,7 +185,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     aurora: d => makeAurora(d,"rgba16float"),
     satin: d => makeSatin(d,"rgba16float"),
     foam: d => makeFoam(d,"rgba16float"),
-    bomb: d => makeBomb(d)
+    bomb: d => makeBomb(d),
+    lava: d => makeLava(d,"rgba16float")
   }, {
     install: (name, engine) => install[name](engine),
     isGone: () => released || lost,
@@ -330,7 +332,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   }
   // An engine in use answers keep() with {gpu, memo}: its buffers ([buffer, bytes] for the part in use) and
   // textures, then the numbers that recall(memo) puts back. An idle or absent one answers null.
-  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning,aurora,satin,foam,bomb})
+  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning,aurora,satin,foam,bomb,lava})
     .map(([name,engine])=>({name,engine,kept:engine.keep()})).filter(({kept})=>kept);
   // Everything to copy, as {name, source, bytes}: a missing texture means that there is nothing to keep yet.
   const keepState=(running=enginesKept())=>[
@@ -528,7 +530,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     let extraFlag = 0;
     if (config.mode === 12 && (config.schlierenSource ?? 0) >= 1) extraFlag |= 1;
     if (config.mode === 14 && causticsIsCam) extraFlag |= 2;
-    if (config.mode === 16) extraFlag |= 4;
+    const burning = config.mode === 16 && config.combLava !== 1; // the lava of lava.js needs no flames
+    if (burning) extraFlag |= 4;
     if (schlierenMono) extraFlag |= 8;
     if (config.mode === 13 && config.licAnimate !== false) extraFlag |= 16;
     if (config.mode === 14 && causticsTex !== "empty") extraFlag |= 32;
@@ -556,6 +559,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       uniform.set([config.neonCurtain??0,0,0,0],148);
     }else if(config.mode===5){
       uniform.set([config.filmFoam??0,0,0,0],148);
+    }else if(config.mode===16){
+      uniform.set([config.combLava??0,0,0,0],148);
     }else if(config.mode===4){
       uniform.set([config.smokeShadow??1,config.smokeDensity??1,config.smokeBillows??.6,config.smokeTint??.65],148);
     }else{
@@ -582,14 +587,14 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     }
     const combSize = [Math.min(inkSize[0], 960), Math.min(inkSize[1], 600)];
     let combAllocated = false;
-    if (config.mode === 16) {
+    if (burning) {
       combAllocated = ensureCombustion(combSize);
     }
     const dustView = config.mpmEnabled && !reset ? mpm.getDustView?.() : null;
     // Whatever can move or colour the fluid ends the rest, until the next empty start (see fluidStill).
     // Walls keep a still fluid still, except heated ones.
     const leftAlone = config.initial === 2 && !tunnel && !config.auto && strokeCount === 0 && !(camera > 0) && !colourActive && !photoSource
-      && config.mode !== 16 && (config.wallPhysics ?? 0) !== 3
+      && !burning && (config.wallPhysics ?? 0) !== 3
       && !dustView && !physarum.isActive() && !pour.isActive() && !rigids.isActive() && !lightning.isActive() && !bomb.isActive();
     fluidStill = leftAlone && (fluidStill || !!reset);
     // The velocity takes its own steps, near 1/60 s: none on some images of a fast display, two on a slow one.
@@ -686,7 +691,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       }
       run("curlField",{flow:true,v:velAfterAdv,out:"curl"});
       run("confine",{flow:true,v:velAfterAdv,a:"curl",out:currentVelocity});
-      if (config.mode === 16 && combReady) {
+      if (burning && combReady) {
         const nextVel = currentVelocity === "v0" ? "v1" : "v0";
         run("combustBuoyancy",{flow:true,v: currentVelocity, d: "comb" + combIdx, out: nextVel});
         currentVelocity = nextVel;
@@ -777,7 +782,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
         run("advectColour",{v:currentVelocity,d:from,a:"predict",p:"d"+ink,out:to},inkSize);
         colourIdx=1-colourIdx;
       }
-      if(config.mode===16 && combReady){
+      if(burning && combReady){
         const combSrc="comb"+combIdx, combDst="comb"+(1-combIdx);
         run("advectReactCombust",{v:currentVelocity,d:combSrc,a:"d"+ink,out:combDst},combSize);
         combIdx=1-combIdx;
@@ -790,7 +795,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       const src="d"+ink, dst="d"+(1-ink);
       run("clearSolidDye",{d:src,out:dst},inkSize);
       ink=1-ink;
-      if(config.mode===16 && combReady){
+      if(burning && combReady){
         const combSrc="comb"+combIdx, combDst="comb"+(1-combIdx);
         run("clearSolidDye",{d:combSrc,out:combDst},combSize);
         combIdx=1-combIdx;
@@ -802,11 +807,12 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     if(config.mode===15){
       run("ferroHeight",{v:currentVelocity,d:"d"+ink,out:"ferroMap"},ferroSize);
     }
-    if(config.mode===16 && combReady){
+    if(burning && combReady){
       run("combustLight",{d:"comb"+combIdx,out:"combShadow"},[320,200]);
     }
     const paletteSlice = uniform.subarray(24,56);
-    const fire = config.mode===16 && combReady;
+    const fire = burning && combReady;
+    lava.update(compute,resources[currentVelocity],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     satin.update(compute,resources[currentVelocity],resources.solid,resources.p0,config,dt,time,reset,canvas,paletteSlice,solidActive);
     bomb.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     foam.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,bomb.getGuests(),config,dt,time,reset,canvas,paletteSlice,solidActive);
@@ -846,7 +852,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       if (config.mode === 13 && licReady) displayExtra = "licNoise";
       else if (config.mode === 14) displayExtra = causticsTex;
       else if (config.mode === 15 && textures.ferroMap) displayExtra = "ferroMap";
-      else if (config.mode === 16 && combReady) {
+      else if (burning && combReady) {
         displayAux = "comb" + combIdx;
         displayExtra = "combShadow";
       }
@@ -857,6 +863,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     aurora.draw(pass);
     satin.draw(pass);
     foam.draw(pass,bomb.getBath());
+    lava.draw(pass);
     if (!turingBridge) rd.draw(pass);
     pour.draw(pass);
     waves.draw(pass);
