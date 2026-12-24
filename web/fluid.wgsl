@@ -1225,59 +1225,83 @@ fn smokeBillows(uv:vec2f)->f32{
     let phase=fract(t+.5*f32(layer));
     let cycle=floor(t+.5*f32(layer));
     let q=(uv-drift*(phase-.5))*ASPECT*16.0+vec2f(cycle*17.31,cycle*-9.77)+f32(layer)*41.3;
-    let n=.62*valueNoise(q)+.38*valueNoise(q*2.13+3.7);
+    let n=.54*valueNoise(q)+.30*valueNoise(q*2.13+3.7)+.16*valueNoise(q*4.7+9.1);
     sum+=(1.0-abs(2.0*phase-1.0))*n;
   }
   return sum;
 }
+// How much of the lamp a point sees past the solids: a cone of shadow with a soft edge.
+fn lampSeen(uv:vec2f,dir:vec2f,dist:f32)->f32{
+  if(cfg.obstacleExtra.y<=.5){return 1.0;}
+  var seen=1.0;
+  var t=.006;
+  for(var i=0;i<18 && t<dist && seen>0.0;i++){
+    let gap=sampleSolid(uv+dir*t/ASPECT).g;
+    seen=min(seen,.5+gap/(.11*t+.004));
+    t+=clamp(gap,.010,.12);
+  }
+  return smoothstep(0.0,1.0,clamp(seen,0.0,1.0));
+}
+// Colour of the smoke: each source changes its shade as it blows, so the layers of a plume keep their own. The dark
+// colours of a palette would make holes in the smoke: they turn pale instead.
+fn smokeColour(tracer:f32)->vec3f{
+  let c=spectrum(.25+.27*tracer+cfg.step.y*cfg.options.w*.1+cfg.look.z);
+  let top=max(max(c.r,max(c.g,c.b)),.02);
+  return mix(vec3f(.80,.82,.88),c/top,smoothstep(.10,.55,top));
+}
 // Volumetric-looking smoke: each pixel looks towards a point light through the ink
-// (Beer-Lambert), with a multiple-scattering tail, a shadowing ambient term and
-// solids that block the light. material = self-shadow, density, billows, colour.
-fn smokeShade(uv:vec2f,depth:f32,tint:vec3f,grad:vec2f)->vec3f{
+// (Beer-Lambert), with a multiple-scattering tail, a cool light from behind that comes from
+// eight directions, and solids that block the lamp. material = self-shadow, density, billows, colour.
+fn smokeShade(uv:vec2f,depth:f32,tracer:f32)->vec3f{
   let sm=cfg.material;
   let sigma=max(sm.y,.05);
   // Smoke has no hard edge: soften the ink with a small cross blur before shading it.
   let px=2.2/vec2f(textureDimensions(dye));
   let soft=.4*depth+.15*(textureSampleLevel(dye,linearSampler,uv+vec2f(px.x,0),0).x+textureSampleLevel(dye,linearSampler,uv-vec2f(px.x,0),0).x
     +textureSampleLevel(dye,linearSampler,uv+vec2f(0,px.y),0).x+textureSampleLevel(dye,linearSampler,uv-vec2f(0,px.y),0).x);
-  let billow=mix(1.0,.35+1.3*smokeBillows(uv),clamp(sm.z,0.0,1.5)*smoothstep(.02,.5,soft));
-  let dense=soft*max(billow,0.0);
+  // Billows carve the thin smoke into wisps and only mark the thick one.
+  let puff=smokeBillows(uv);
+  let carve=clamp(sm.z,0.0,1.5)*(1.0-puff);
+  let dense=max(soft*(1.0+.9*clamp(sm.z,0.0,1.5)*(puff-.5))-.26*carve*exp(-1.1*soft),0.0);
   let alpha=1.0-exp(-.85*sigma*dense);
   let lightUv=viewUv(cfg.sun.xy);
   let toLight=(lightUv-uv)*ASPECT;
   let dist=length(toLight);
   let dir=toLight/max(dist,1e-4);
   let lightCol=vec3f(1.0,.93,.82);
-  // Glow of the light itself, drawn even where there is no smoke. In the corner (0, 0) the light is out of the picture.
-  let core=lightCol*(1.1*exp(-dist*dist/.00009)+.05*exp(-dist*dist/.012))*f32(any(cfg.sun.xy>vec2f(0)));
-  if(alpha<.001){return core;}
-  let reach=min(dist,.42);
+  // In the corner (0, 0) the lamp is out of the picture. Elsewhere the air around it glows a little.
+  let lamp=f32(any(cfg.sun.xy>vec2f(0)));
+  let core=lightCol*1.1*exp(-dist*dist/.00009)*lamp;
+  let air=lamp*min(sm.x,1.0)*(.16*exp(-dist*dist/.05)+.15/(1.0+4.0*dist*dist));
+  if(alpha<.001 && air<.001){return core;}
+  // The samples are close together near the pixel and reach as far as the lamp.
   let steps=16;
-  let ds=reach/f32(steps);
-  let jitter=.5;
   var od=0.0;
-  let solids=cfg.obstacleExtra.y>.5;
   for(var i=0;i<steps;i++){
-    let p=uv+dir*ds*(f32(i)+jitter)/ASPECT;
-    od+=textureSampleLevel(dye,linearSampler,p,0).x;
-    if(solids && sampleSolid(p).g<=0.0){od+=6.0;}
+    let k=(f32(i)+.5)/f32(steps);
+    od+=textureSampleLevel(dye,linearSampler,uv+toLight*k*k/ASPECT,0).x*k;
   }
-  let tau=sm.x*sigma*13.0*od*ds;
+  od*=2.0*dist/f32(steps);
+  let seen=lampSeen(uv,dir,dist);
+  let tau=sm.x*sigma*5.5*od;
   // Multiple scattering keeps the far side of thick smoke from going pitch black.
-  let scatter=exp(-tau)+.5*exp(-.35*tau)+.22*exp(-.12*tau);
-  let falloff=1.0/(1.0+3.5*dist*dist);
-  let gl=length(grad);
-  let facing=mix(1.0,.6+.4*dot(-grad/max(gl,1e-5),dir),smoothstep(.04,.6,gl)*min(sm.x,1.0));
-  var ring=0.0;
+  let scatter=seen*(exp(-tau)+.5*exp(-.35*tau))+(.35+.65*seen)*.26*exp(-.10*tau);
+  let falloff=1.0/(1.0+2.4*dist*dist);
+  // Light from all around, stronger from behind (above and away from the lamp): it draws the rolls and the edges.
+  let behind=normalize(vec2f(-dir.x*.8,-.75));
+  let glow=select(vec3f(.56,.50,.43),vec3f(.68,.78,1.0),lamp>.5); // a lamp out of the picture: dust in plain daylight
+  var around=vec3f(0);
   for(var k=0;k<8;k++){
     let a=f32(k)*.785398+.3;
-    ring+=textureSampleLevel(dye,linearSampler,uv+vec2f(cos(a),sin(a))*.028/ASPECT,0).x;
+    let w=vec2f(cos(a),sin(a));
+    let ring=textureSampleLevel(dye,linearSampler,uv+w*.016/ASPECT,0).x+1.6*textureSampleLevel(dye,linearSampler,uv+w*.050/ASPECT,0).x;
+    let sky=.5+.5*dot(w,behind);
+    around+=mix(vec3f(.18,.19,.22),glow,sky*sky)*exp(-(.25+.75*min(sm.x,1.0))*.75*sigma*ring);
   }
-  let ambient=vec3f(.30,.32,.38)*(.35+.65*exp(-.3*sigma*ring));
-  let peakTint=max(max(tint.r,tint.g),max(tint.b,.18));
-  let albedo=mix(vec3f(.80,.82,.88),.92*tint/peakTint,clamp(sm.w,0.0,1.0));
-  let direct=lightCol*1.9*scatter*falloff*facing;
-  return albedo*(direct+ambient)*alpha+core*(1.0-alpha);
+  let ambient=around*.34+vec3f(.075,.080,.095);
+  let albedo=mix(vec3f(.80,.82,.88),smokeColour(tracer),clamp(sm.w,0.0,1.0));
+  let direct=lightCol*1.9*scatter*falloff;
+  return albedo*(direct+ambient)*alpha+(core+lightCol*air*seen*(.25+.75*exp(-.5*tau)))*(1.0-alpha);
 }
 // Fine smoke of the wind tunnel: warm above the model, cool below, pale far from it. Each vortex keeps the colour of
 // the side it comes from, and a faint glow shows the rotation of the air between the threads.
@@ -1316,7 +1340,7 @@ fn shade(uv:vec2f)->vec3f {
   let coverage=smoothstep(.008,.20,depth);
   if(shownMode()==3){return mix(vec3f(.975,.959,.919),vec3f(.055,.058,.068),1.0-exp(-2.6*depth));}
   if(shownMode()==4){
-    if((u32(cfg.obstacleExtra.w) & 8192u) != 0u){return smokeShade(uv,depth,tint,grad);}
+    if((u32(cfg.obstacleExtra.w) & 8192u) != 0u){return smokeShade(uv,depth,tracers.x);}
     let gas=1.0-exp(-1.85*depth);
     return gas*(.15+.95*sqrt(max(tint,vec3f(0))))*(.76+.24*tracers.y);
   }
@@ -1893,7 +1917,20 @@ fn compositeSolid(base: vec3f, uv: vec2f, crisp: vec3f, aa: f32, isLightBg: bool
   let shaderKind = (u32(cfg.obstacleExtra.w) >> 7u) & 7u;
   var solidColor = vec3f(0.0);
 
-  if (isTech) {
+  if ((u32(cfg.obstacleExtra.w) & 8192u) != 0u && shaderKind == 0u && cfg.obstacle.x > 0.5 && cfg.obstacle.x < 1.5) {
+    // In the volumetric smoke the ball is a real sphere of dark satin metal, lit by the lamp and edged by the light from behind.
+    let away = (uv - cfg.obstacle.yz) * ASPECT / max(cfg.obstacle.w * 0.5, 0.01);
+    let round = normalize(vec3f(away, sqrt(max(1.0 - dot(away, away), 0.0)) + 1e-3));
+    let toLamp = (viewUv(cfg.sun.xy) - uv) * ASPECT;
+    let lamp = normalize(vec3f(toLamp, 0.22));
+    let side = normalize(toLamp + vec2f(1e-4));
+    let lit = max(dot(round, lamp), 0.0) / (1.0 + 2.4 * dot(toLamp, toLamp));
+    let gloss = pow(max(dot(round, normalize(lamp + vDir)), 0.0), 38.0);
+    let edge = pow(1.0 - round.z, 2.6);
+    let back = edge * smoothstep(-0.2, 1.0, dot(round.xy, normalize(vec2f(-side.x * 0.8, -0.75))));
+    solidColor = vec3f(0.020, 0.022, 0.028) + vec3f(1.0, 0.93, 0.82) * (0.42 * lit + 0.75 * gloss + 0.5 * edge * lit)
+      + vec3f(0.42, 0.55, 0.80) * back * 0.55;
+  } else if (isTech) {
     let body = vec3f(0.10, 0.115, 0.14) * (0.75 + 0.35 * ndl);
     solidColor = mix(body, vec3f(0.62, 0.70, 0.80), edgeLine * 0.65);
   } else if (shaderKind == 1u) {
