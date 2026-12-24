@@ -266,7 +266,7 @@ scenarios.retour = async () => {
     await page.ev(`play.click()`); await wait(800);
     t.check("retour : la lecture reprend", await page.ev(`pause.getAttribute("aria-pressed")==="false"`));
     // One scene per engine: its grains, matter or waves come back with the fluid, to the pixel.
-    const engines = { mpmwater: "MPM", swarmtorus: "Essaim", dust: "grains", physarum: "Physarum", youngwaves: "ondes", coral: "réaction", goldcobalt: "Coulée", petals: "pétales", turbine: "corps rigides", silkflag: "rubans", freesilk: "soie", bubblebath: "mousse", fizzbomb: "bombe de bain", lavalake: "lave", sumi: "encre de Chine", watercolour: "aquarelle", plasmaarcs: "arcs" };
+    const engines = { mpmwater: "MPM", swarmtorus: "Essaim", dust: "grains", physarum: "Physarum", youngwaves: "ondes", coral: "réaction", goldcobalt: "Coulée", petals: "pétales", turbine: "corps rigides", silkflag: "rubans", freesilk: "soie", bubblebath: "mousse", fizzbomb: "bombe de bain", lavalake: "lave", sumi: "encre de Chine", watercolour: "aquarelle", glass: "vitrail", plasmaarcs: "arcs" };
     const off = [];
     for (const [key, name] of Object.entries(engines)) {
       await look(key);
