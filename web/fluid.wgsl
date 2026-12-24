@@ -1542,7 +1542,7 @@ fn shade(uv:vec2f)->vec3f {
     return coverage*(surface+cfg.optics.w*(glint*vec3f(.95,.91,.85)+rim*spectrum(phase+.19)));
   }
   if(shownMode()==1){
-    if(cfg.material.x>.5){return vec3f(0);} // the curtains of aurora.js are drawn over it
+    if(cfg.material.x>.5){return vec3f(0);} // aurora.js or icefield.js draws over it
     let edge=1.0-exp(-12.0*length(grad));
     let contour=pow(.5+.5*cos(phase*6.28318*3.0),10.0);
     var lineColor=mix(vec3f(.99,.026,.29),vec3f(.12,.27,1.0),.5+.5*sin(phase*11.0));

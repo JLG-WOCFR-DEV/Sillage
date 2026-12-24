@@ -191,6 +191,7 @@ const ranges={
     ["impasto","Peinture épaisse",0,1,.05,0,"%"],
     ["colourPersistence","Évanescence de la couleur",0,1,.05,.25,"%"]
   ],
+  boreRanges:[["boreForce","Force de l’aurore",.2,2.5,.05,1,"×"],["boreDance","Vitesse de la danse",0,4,.05,1,"×"],["boreFolds","Ampleur des plis",0,2,.05,1,"×"],["iceCracks","Longueur des fissures",.2,2.5,.05,1,"×"]],
   curtainRanges:[["curtainHeight","Hauteur des rideaux",.3,2.5,.05,1,"×"],["curtainRays","Rayons",0,1,.05,1,"%"]],
   printRanges:[["printSun","Force du soleil",0,3,.05,1,"×"],["printSway","Balancement des plantes",0,3,.05,1,"×"]],
   audioRanges:[["audioGain","Sensibilité au son",0,3,.05,1,"%"]],
@@ -249,7 +250,7 @@ export function setupSettings(config,onChange,onPresetScene){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
   const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","smokeVolumetric","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],fireShell:[0,1,2,3,4,5,6,7,8,9],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4],causticsSource:[0,1,2,3,4,5,6],glassWindow:[0,1],jellyKind:[0,1,2,3,4],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1],filmFoam:[0,1,2],combLava:[0,1,2],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
+  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],fireShell:[0,1,2,3,4,5,6,7,8,9],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4],causticsSource:[0,1,2,3,4,5,6],glassWindow:[0,1],jellyKind:[0,1,2,3,4],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1,2],filmFoam:[0,1,2],combLava:[0,1,2],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -356,7 +357,7 @@ export function setupSettings(config,onChange,onPresetScene){
     el("causticsGroup").hidden=config.mode!==14;el("causticsRanges").hidden=el("causticsPhoto").hidden=config.causticsSource>=4;el("glassOptions").hidden=config.causticsSource!==4;el("jellyOptions").hidden=config.causticsSource!==6;el("frostRanges").hidden=config.causticsSource!==5;
     el("ferroGroup").hidden=config.mode!==15;
     el("combustionGroup").hidden=config.mode!==16;el("combustionRanges").hidden=!!config.combLava;el("lavaRanges").hidden=config.combLava!==1;el("fireOptions").hidden=config.combLava!==2;el("paperGroup").hidden=config.mode!==3;el("sumiRanges").hidden=!config.paperInk;el("saltRanges").hidden=config.paperInk<3;
-    el("smokeGroup").hidden=config.mode!==4;el("neonGroup").hidden=config.mode!==1;el("printRanges").hidden=!config.paperPrint;el("curtainRanges").hidden=!config.neonCurtain;
+    el("smokeGroup").hidden=config.mode!==4;el("neonGroup").hidden=config.mode!==1;el("printRanges").hidden=!config.paperPrint;el("curtainRanges").hidden=config.neonCurtain!==1;el("boreRanges").hidden=config.neonCurtain!==2;
     el("swarmControls").hidden=!config.swarm;
     el("swarmText").value=config.swarmText;
     el("swarmTextGroup").hidden=config.swarmShape!=="text";
