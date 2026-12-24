@@ -914,6 +914,23 @@ fn ggxSpec(n: vec3f, l: vec3f, v: vec3f, rough: f32) -> f32 {
   return a2 / (3.14159265 * denom * denom + 1e-5);
 }
 
+// Where the paint of this point comes from, through a cubic curve (B-spline): the map cannot be filtered by the sampler.
+fn curvePsi(uv: vec2f) -> vec2f {
+  let last = vec2i(textureDimensions(psiSrc)) - vec2i(1);
+  let at = clamp(uv, vec2f(0.0), vec2f(1.0)) * vec2f(last + vec2i(1)) - 0.5;
+  let f = fract(at);
+  let home = vec2i(floor(at));
+  let g = 1.0 - f;
+  let w = array<vec2f, 4>(g * g * g / 6.0, (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, (4.0 - 6.0 * g * g + 3.0 * g * g * g) / 6.0, f * f * f / 6.0);
+  var sum = vec2f(0.0);
+  for (var y = 0; y < 4; y++) {
+    for (var x = 0; x < 4; x++) {
+      sum += w[x].x * w[y].y * textureLoad(psiSrc, clamp(home + vec2i(x - 1, y - 1), vec2i(0), last), 0).xy;
+    }
+  }
+  return sum;
+}
+
 fn evalEbruStrata(psi: vec2f, aaBase: f32) -> vec3f {
   // Concentric high-frequency Turkish marbling rings evaluated analytically in material space!
   let nDrops = min(u32(cfg.ctrlCfg.z + 0.5), 128u);
@@ -926,7 +943,9 @@ fn evalEbruStrata(psi: vec2f, aaBase: f32) -> vec3f {
     let dr = ebruDrops[k];
     let dist = length((psi - dr.xy) * ASPECT);
     let inside = 1.0 - smoothstep(dr.z - aa, dr.z + aa, dist);
-    let ringBand = fract((dist / max(dr.z, 0.01)) * 3.0);
+    // Each ring ends on a clear edge, one pixel wide.
+    let turn = fract((dist / max(dr.z, 0.01)) * 3.0);
+    let ringBand = turn - smoothstep(1.0 - min(6.0 * aa / max(dr.z, 0.01), 0.9), 1.0, turn);
     let dropCol = samplePalette(dr.w + 0.12 * ringBand);
     col = mix(col, dropCol, inside);
   }
@@ -1115,17 +1134,8 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
 
   // --- MODE 1: DIFFUSION-FREE EBRU MARBLING (REFERENCE MAP) ---
   if (pourMode == 1u) {
-    let pDims = vec2f(textureDimensions(psiSrc));
-    let fPos = clamp(uv, vec2f(0.0), vec2f(1.0)) * pDims - 0.5;
-    let i0 = clamp(vec2i(floor(fPos)), vec2i(0), vec2i(pDims) - vec2i(1));
-    let i1 = min(i0 + vec2i(1), vec2i(pDims) - vec2i(1));
-    let fr = clamp(fPos - vec2f(i0), vec2f(0.0), vec2f(1.0));
-    let p00 = textureLoad(psiSrc, i0, 0).xy;
-    let p10 = textureLoad(psiSrc, vec2i(i1.x, i0.y), 0).xy;
-    let p01 = textureLoad(psiSrc, vec2i(i0.x, i1.y), 0).xy;
-    let p11 = textureLoad(psiSrc, i1, 0).xy;
-    let psi = mix(mix(p00, p10, fr.x), mix(p01, p11, fr.x), fr.y);
-    let aaBase = max(length((p10 - p00) * ASPECT), length((p01 - p00) * ASPECT)) * 0.65;
+    let psi = curvePsi(uv);
+    let aaBase = 0.7 * max(length(dpdx(psi) * ASPECT), length(dpdy(psi) * ASPECT));
     var col = evalEbruStrata(psi, aaBase);
     // Subtle liquid surface sheen from velocity gradient.
     let vLocal = sampleVel(uv);
@@ -1142,11 +1152,11 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
   if (pourMode == 2u) {
     let rdDims = vec2f(textureDimensions(rdTex));
     let stepUv = 1.0 / max(rdDims, vec2f(1.0));
-    let rdC = textureSampleLevel(rdTex, linSampler, uv, 0.0);
-    let vL = textureSampleLevel(rdTex, linSampler, clamp(uv - vec2f(stepUv.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).z;
-    let vR = textureSampleLevel(rdTex, linSampler, clamp(uv + vec2f(stepUv.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).z;
-    let vT = textureSampleLevel(rdTex, linSampler, clamp(uv - vec2f(0.0, stepUv.y), vec2f(0.0), vec2f(1.0)), 0.0).z;
-    let vB = textureSampleLevel(rdTex, linSampler, clamp(uv + vec2f(0.0, stepUv.y), vec2f(0.0), vec2f(1.0)), 0.0).z;
+    let rdC = sampleSmooth(rdTex, uv);
+    let vL = sampleSmooth(rdTex, clamp(uv - vec2f(stepUv.x, 0.0), vec2f(0.0), vec2f(1.0))).z;
+    let vR = sampleSmooth(rdTex, clamp(uv + vec2f(stepUv.x, 0.0), vec2f(0.0), vec2f(1.0))).z;
+    let vT = sampleSmooth(rdTex, clamp(uv - vec2f(0.0, stepUv.y), vec2f(0.0), vec2f(1.0))).z;
+    let vB = sampleSmooth(rdTex, clamp(uv + vec2f(0.0, stepUv.y), vec2f(0.0), vec2f(1.0))).z;
     let vs = rdC.z;
     let inkMask = smoothstep(0.04, 0.22, vs);
 
