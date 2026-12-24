@@ -766,6 +766,180 @@ fn paperGrain(uv:vec2f)->f32{
   let q=uv*ASPECT;
   return .52*valueNoise(q*410.0)+.31*valueNoise(q*131.0+7.3)+.17*valueNoise(q*29.0+2.1);
 }
+// ---------------------------------------------------------------------------
+// Cyanotype (material.x = 1 in the watercolour view): the sun turns the sheet blue, and the plants laid on it keep
+// it white. The load channel holds the exposure, 0 for bare paper and 1 for full blue. Plants that move leave pale ghosts.
+fn isPrint()->bool{return cfg.flags.y==10 && cfg.material.x>.5;}
+// Every plant stands on y = 0 and reaches about y = 1. Result: distance to the outline, and how much sun it stops.
+fn segmentGap(p:vec2f,a:vec2f,b:vec2f)->f32{
+  let v=b-a;
+  return length(p-a-v*clamp(dot(p-a,v)/dot(v,v),0.0,1.0));
+}
+fn fern(p:vec2f)->vec2f{
+  var gap=max(abs(p.x)-.0065*(1.15-p.y),p.y-1.0);
+  let spacing=.047;
+  let tilt=vec2f(.90,.436); // direction of the side leaves
+  let side=vec2f(abs(p.x),p.y-select(0.0,.5*spacing,p.x<0.0)-.10);
+  let foot=side.y-side.x*tilt.y/tilt.x;
+  let row=clamp(round(foot/spacing),0.0,18.0);
+  let at=row*spacing;
+  let q=side-vec2f(0,at);
+  let along=dot(q,tilt);
+  let across=dot(q,vec2f(-tilt.y,tilt.x))+.10*along*along;
+  let reach=.40*smoothstep(-.10,.16,at)*pow(max(1.0-at/.90,0.0),.85)+.006;
+  let left=1.0-along/reach;
+  if(along>0.0 && left>0.0){
+    gap=min(gap,abs(across)-.0016);
+    let step=.0150;
+    let j=(fract((along-.35*abs(across))/step)-.5)*step;
+    let height=.0205*pow(left,.55)*min(reach/.10,1.0);
+    let h=abs(across)/max(height,1e-4);
+    gap=min(gap,max(abs(j)-.0062*sqrt(max(1.0-h*h,0.0)),abs(across)-height));
+  }
+  return vec2f(gap,1.0);
+}
+fn umbel(p:vec2f)->vec2f{
+  let heart=vec2f(0,.60);
+  var gap=max(abs(p.x-.012*sin(p.y*7.0))-.0052,max(p.y-heart.y,-p.y-.3));
+  // Two narrow leaves on the stem.
+  for(var k=0;k<2;k++){
+    let turn=select(-1.0,1.0,k==0);
+    let q=p-vec2f(0,.17+.13*f32(k));
+    let u=(q.x*turn*.62+q.y*.78)/.21;
+    let v=abs(-q.x*turn*.78+q.y*.62+.035*u*u);
+    if(u>0.0 && u<1.0){gap=min(gap,v-.013*sqrt(u)*(1.0-u)*2.2);}
+  }
+  let d=p-heart;
+  let spread=.155;
+  let angle=atan2(d.x,d.y);
+  let ray=clamp(round(angle/spread),-9.0,9.0);
+  let turn=(ray+.25*(hash2(vec2f(ray,3.1))-.5))*spread;
+  let reach=.33*(1.0-.16*turn*turn)*(.90+.16*hash2(vec2f(ray,7.7)));
+  let out=vec2f(sin(turn),cos(turn));
+  gap=min(gap,segmentGap(d,vec2f(0),out*reach)-.0017);
+  let e=d-out*reach;
+  let radius=length(e);
+  if(radius<.07){
+    let small=6.2832/13.0;
+    let a=atan2(e.y,e.x);
+    let near=(round(a/small)+.0)*small;
+    let far=(floor(a/small)+.5)*small;
+    let size=.043;
+    gap=min(gap,segmentGap(e,vec2f(0),vec2f(cos(near),sin(near))*size)-.0008);
+    gap=min(gap,length(e-vec2f(cos(near),sin(near))*size)-.0068);
+    gap=min(gap,length(e-vec2f(cos(far),sin(far))*size*.60)-.0060);
+    gap=min(gap,radius-.007);
+  }
+  return vec2f(gap,1.0);
+}
+fn eucalyptus(p:vec2f)->vec2f{
+  var gap=max(abs(p.x)-.0060*(1.2-p.y),p.y-.98);
+  var stop=1.0;
+  let spacing=.098;
+  let near=floor((p.y-.02)/spacing);
+  for(var i=-2;i<=1;i++){
+    let row=near+f32(i);
+    if(row<0.0 || row>8.0){continue;}
+    let turn=select(-1.0,1.0,(u32(row)&1u)==0u);
+    let size=.27*(1.0-.055*row)*(.86+.28*hash2(vec2f(row,1.9)));
+    let lean=.62+.35*hash2(vec2f(row,5.3));
+    let q=p-vec2f(0,.06+row*spacing);
+    let along=(q.x*turn*sin(lean)+q.y*cos(lean))/size;
+    let across=-q.x*turn*cos(lean)+q.y*sin(lean)+.05*along*along;
+    if(along<=0.0 || along>=1.0){continue;}
+    let width=.150*size*pow(max(sin(3.1416*pow(along,.80)),0.0),.85);
+    let leaf=abs(across)-max(width,.0022);
+    if(leaf<gap){
+      gap=leaf;
+      // A thin leaf lets some sun through, its veins do not.
+      let rib=smoothstep(.0030,.0012,abs(across));
+      let slant=abs(fract((along*size-abs(across)*.9)/.019)-.5)*.019;
+      stop=mix(.60,.98,max(rib,.75*smoothstep(.0022,.0006,slant)));
+    }
+  }
+  return vec2f(gap,stop);
+}
+fn ginkgo(p:vec2f)->vec2f{
+  var gap=max(abs(p.x-.10*(p.y-.42)*(p.y-.42))-.010,max(p.y-.45,-p.y));
+  let d=p-vec2f(0,.40);
+  let angle=atan2(d.x,d.y);
+  let radius=length(d);
+  let rim=.60*(1.0-.12*angle*angle)-.20*exp(-abs(angle)*13.0)+.012*sin(angle*23.0)+.008*sin(angle*41.0+1.0);
+  let leaf=max(radius-rim,(abs(angle)-1.20+.30*smoothstep(.25,.0,radius))*radius);
+  var stop=1.0;
+  if(leaf<gap){
+    gap=leaf;
+    let fan=select(select(56.0,28.0,radius<.34),14.0,radius<.17);
+    let vein=abs(fract(angle*fan/2.4)-.5)*2.4/fan*radius;
+    stop=mix(.62,.98,smoothstep(.0085,.0025,vein));
+  }
+  return vec2f(gap,stop);
+}
+// Sun that reaches the sheet past the seven plants. They change pose, bend with the water, and one after the other
+// a plant lifts off and another one takes its place.
+fn sunThrough(uv:vec2f)->f32{
+  let places=array<vec4f,7>( // foot, angle from the vertical, size
+    vec4f(.30,1.10,.12,1.12),vec4f(.86,1.09,-.05,1.02),vec4f(1.42,1.10,-.20,1.08),vec4f(1.53,-.10,3.62,.62),
+    vec4f(.52,.42,-.75,.21),vec4f(1.13,.30,.55,.17),vec4f(.06,-.08,2.50,.60));
+  let kinds=array<u32,7>(0u,1u,2u,0u,3u,3u,2u);
+  let t=cfg.step.y;
+  var push=faceVelocity(uv)*cfg.options.y/vec2f(320,200)*ASPECT*.45;
+  push*=min(1.0,.10/max(length(push),1e-5));
+  let here=uv*ASPECT-push;
+  var sun=1.0;
+  for(var k=0u;k<7u;k++){
+    let place=places[k];
+    let id=f32(k);
+    let life=t/(46.0+7.0*id)+.12+.11*id;
+    let turn=floor(life);
+    let age=fract(life);
+    let laid=smoothstep(0.0,.05,age)*(1.0-smoothstep(.93,1.0,age));
+    if(laid<=0.0){continue;}
+    let luck=vec2f(hash2(vec2f(id,turn)),hash2(vec2f(turn+3.7,id)))-.5;
+    // A plant rests for about ten seconds, long enough to print, then slides to another pose.
+    let beat=t/(10.0+id)+.37*id;
+    let pose=mix(hash2(vec2f(floor(beat),id+.5)),hash2(vec2f(floor(beat)+1.0,id+.5)),smoothstep(.84,1.0,fract(beat)))-.5;
+    let sway=cfg.material.z*(2.0*pose+.05*sin(t*.9+id));
+    let angle=place.z+.22*luck.x+.05*sway;
+    let size=place.w*(1.0+.16*luck.y);
+    let d=(here-place.xy-vec2f(.10,.03)*luck)/size;
+    let up=vec2f(sin(angle),-cos(angle));
+    var p=vec2f(d.x*-up.y+d.y*up.x,dot(d,up));
+    p.x*=select(-1.0,1.0,luck.y+f32(k&1u)*.2>0.0);
+    if(p.y<-.35 || p.y>1.12 || abs(p.x)>.62){continue;}
+    p.x-=(.10+.10*luck.x+.10*sway)*p.y*p.y;
+    var plant=vec2f(1);
+    switch kinds[k]{
+      case 0u:{plant=fern(p);}
+      case 1u:{plant=umbel(p);}
+      case 2u:{plant=eucalyptus(p);}
+      default:{plant=ginkgo(p);}
+    }
+    // The tips do not quite touch the paper: their shadow is softer. A plant that lifts off blurs away.
+    let blur=.0010+.0030*max(p.y,0.0)*max(p.y,0.0)*size+.030*(1.0-laid);
+    let shade=smoothstep(blur,-blur,plant.x*size)*plant.y*laid;
+    sun*=1.0-shade;
+  }
+  return sun;
+}
+fn exposePrint(old:vec4f,uv:vec2f,dt:f32)->vec4f{
+  var c=old;
+  // A photo is a negative: its dark parts let the sun through. Elsewhere the plants make the picture.
+  let photo=clamp(c.b,0.0,1.0);
+  let sun=mix(sunThrough(uv),1.0-exp(-1.5*c.r),photo);
+  // Uncovered paper turns blue in a few seconds. Under a plant the blue washes out more slowly: this leaves the ghosts.
+  let rate=cfg.material.y*select(.38,.30,sun>c.a);
+  c.a=mix(c.a,sun,1.0-exp(-dt*rate));
+  let strokeCount=u32(cfg.strokeInfo.x);
+  for(var i=0u;i<strokeCount;i++){
+    let s=strokes[i];
+    let kind=u32(s.style.x+.5);
+    if(kind==5u){c*=eraseFactor(s,uv,dt);continue;}
+    // Clean water rinses the blue away.
+    c.a*=exp(-2.2*max(strokeDose(s,uv,dt),0.0));
+  }
+  return clamp(c,vec4f(0),vec4f(14,14,14,1.6));
+}
 @compute @workgroup_size(8,8) fn predictColour(@builtin(global_invocation_id) id:vec3u){
   let dims=textureDimensions(result);
   if(any(id.xy>=dims)){return;}
@@ -789,6 +963,7 @@ fn paperGrain(uv:vec2f)->f32{
     let corrected=cell(aux,vec2i(id.xy))+0.5*(cell(dye,vec2i(id.xy))-reversed);
     c=clamp(corrected,min(min(a,b),min(c0,d)),max(max(a,b),max(c0,d)));
   }
+  if(isPrint()){textureStore(result,id.xy,exposePrint(c,uv,dt));return;}
   // Pigment fades with the ink only while it is wet; dry washes stay put.
   c*=exp(-cfg.dynamics.x*cfg.paint.z*dt*wetness);
   let grain=paperGrain(uv);
@@ -819,6 +994,7 @@ fn paperGrain(uv:vec2f)->f32{
   let uv=(vec2f(id.xy)+0.5)/vec2f(dims);
   if (cfg.obstacleExtra.y > 0.5 && sampleSolid(uv).g <= 0.0) {textureStore(result,id.xy,vec4f(0));return;}
   let photo=textureSampleLevel(aux,linearSampler,uv,0);
+  if(isPrint()){textureStore(result,id.xy,vec4f(-log(clamp(dot(photo.rgb,vec3f(.3,.59,.11)),.02,1.0)),0,photo.a,0));return;}
   textureStore(result,id.xy,photo.a*vec4f(-log(clamp(photo.rgb,vec3f(.02),vec3f(1))),1));
 }
 // Lucas-Kanade optical flow between two mirrored camera frames, in reference cells / second.
@@ -1402,6 +1578,31 @@ fn thickPaint(uv:vec2f)->vec4f{
   let soft=clamp(length(steep)*.0011,.004,.05);
   return vec4f(col,smoothstep(-soft,soft,thickness(uv)-.10));
 }
+// The blue print. Its tones follow the palette, from the last colour (bare paper) to the first (deep blue).
+fn printShade(uv:vec2f,exposure:f32,wet:vec2f,water:f32)->vec3f{
+  let grain=paperGrain(uv);
+  let q=uv*ASPECT;
+  // The liquid was laid with a wide brush: bristles inside, a torn edge around, and bare paper outside.
+  let scale=min(vec2f(1),vec2f(cfg.look.w/1.6,1.6/cfg.look.w));
+  let half=scale*ASPECT*.5;
+  let away=half-abs(q-.5*ASPECT);
+  let bristle=valueNoise(vec2f(q.x*3.0,q.y*150.0))*.6+valueNoise(vec2f(q.x*8.0,q.y*420.0))*.4;
+  let rag=vec2f(.028+.060*bristle*valueNoise(vec2f(q.y*9.0,2.0)),.026+.018*valueNoise(vec2f(q.x*7.0,5.0))+.010*valueNoise(q*60.0));
+  let coat=smoothstep(-.003,.004,away.x-rag.x)*smoothstep(-.003,.004,away.y-rag.y);
+  // Where the brush ends, the liquid gathers and prints darker.
+  let pool=.10*coat*(1.0-smoothstep(.0,.030,min(away.x-rag.x,away.y-rag.y)));
+  var tone=exposure*(.90+.12*bristle+.10*(valueNoise(q*3.1)-.5)+pool);
+  tone=clamp(tone*(1.0+cfg.strokeInfo.w*.34*(grain-.5)),0.0,1.0)*coat;
+  let step=(1.0-pow(tone,1.25))*7.0;
+  let i=u32(min(step,6.0));
+  let ink=mix(cfg.colors[i].rgb,cfg.colors[i+1u].rgb,step-f32(i));
+  let paper=vec3f(.965,.952,.918)*(.95+.07*grain);
+  var col=mix(paper,ink*ink*mix(1.0,.75,tone)/max(ink,vec3f(.35))*(.93+.12*grain),smoothstep(0.0,.12,tone));
+  let damp=smoothstep(.02,.7,water);
+  let n=normalize(vec3f(-wet*6.0,1));
+  let gloss=pow(max(0.0,dot(reflect(vec3f(0,0,-1),n),normalize(vec3f(-.5,-.55,.9)))),24.0);
+  return col*(1.0-.12*damp)+damp*.16*gloss;
+}
 fn colourShade(uv:vec2f)->vec3f{
   if(shownMode()==11 && cfg.arrangement.z>=1.0){let p=thickPaint(uv);return p.rgb*p.a;}
   let hc=1.0/vec2f(textureDimensions(aux));
@@ -1411,6 +1612,7 @@ fn colourShade(uv:vec2f)->vec3f{
   let wet=vec2f(textureSampleLevel(dye,linearSampler,uv+vec2f(hd.x,0),0).x-textureSampleLevel(dye,linearSampler,uv-vec2f(hd.x,0),0).x,
                 textureSampleLevel(dye,linearSampler,uv+vec2f(0,hd.y),0).x-textureSampleLevel(dye,linearSampler,uv-vec2f(0,hd.y),0).x)
            *vec2f(textureDimensions(dye))/vec2f(1280,800);
+  if(isPrint()){return printShade(uv,paint.a,wet,water);}
   if(shownMode()==10){
     let grain=paperGrain(uv);
     let edgeGrad=vec2f(colourAt(uv+vec2f(hc.x,0)).a-colourAt(uv-vec2f(hc.x,0)).a,
