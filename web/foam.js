@@ -1,13 +1,16 @@
 // Soap bubbles (view "Film nacré", drawing "Mousse de bulles"). Each bubble drifts with the fluid, is pushed back by
 // the bubbles it overlaps and holds on to the ones it touches (Durian's bubble model). The picture gives each pixel
 // to the bubble with the smallest power distance: two bubbles in contact then share a straight wall, as in real foam.
+// With "Bombe de bain" the bubbles float on the bath of bomb.js, and the bath bombs give birth to them.
+import { BOMBS } from "./bomb.js";
+
 const shaderCode = `
 struct Params {
   step: vec4f, // seconds of one substep, time, bubbles, start again (0/1)
   view: vec4f, // canvas size, part of the domain seen
   look: vec4f, // exposure, saturation, iridescence, thickness of the film in nm
   more: vec4f, // palette phase, tunnel shift, size of the bubbles, solidActive
-  hover: vec4f, // where the pointer rests, its strength, -
+  hover: vec4f, // where the pointer rests, its strength, bath of the bombs (0/1)
   strokes: array<vec4f, 5>, // what the fingers swept since the last picture; a start below -5 means none
   colors: array<vec4f, 8>,
 }
@@ -36,6 +39,8 @@ struct Bubble {
 @group(0) @binding(9) var skin: texture_2d<f32>;
 @group(0) @binding(10) var borders: texture_2d<f32>;
 @group(0) @binding(11) var dye: texture_2d<f32>;
+@group(0) @binding(12) var<storage, read> bombs: array<vec4f, ${BOMBS}>; // position, radius (0: none), fizz
+@group(0) @binding(13) var bath: texture_2d<f32>; // the bath of the bombs, and in alpha what stands above the bubbles
 
 const CELLS = vec2i(32, 20);
 const CELL = 0.05;
@@ -75,7 +80,10 @@ fn born(i: u32, births: f32, grown: bool) -> Bubble {
   return b;
 }
 @compute @workgroup_size(64) fn sow(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x < u32(cfg.step.z)) { after[id.x] = born(id.x, 0.0, true); }
+  if (id.x >= u32(cfg.step.z)) { return; }
+  var b = born(id.x, 0.0, true);
+  if (cfg.hover.w > 0.5) { b.gone = 1.0; b.burst = 0.0; b.rest = 3.0 + 22.0 * hash(id.x * 3u + 9u); } // the water starts clear
+  after[id.x] = b;
 }
 @compute @workgroup_size(64) fn sweep(@builtin(global_invocation_id) id: vec3u) {
   if (id.x < 640u) { atomicStore(&heads[id.x], -1); }
@@ -99,7 +107,22 @@ fn swept(p: vec2f, stroke: vec4f) -> f32 {
   var b = bubbles[id.x];
   if (b.gone >= 0.0) {
     b.gone += h;
-    if (b.gone > b.rest) { b = born(id.x, b.births + 1.0, false); }
+    if (b.gone > b.rest) {
+      let still = b;
+      b = born(id.x, b.births + 1.0, false);
+      if (cfg.hover.w > 0.5) { // from the gas of a bomb, or not at all
+        let bomb = bombs[u32(b.at.x * 9973.0) % ${BOMBS}u];
+        if (bomb.z > 0.0) {
+          let a = b.at.y * 6.2831853;
+          b.at = bomb.xy + (bomb.z * (1.05 + 0.5 * b.seed) + 0.6 * b.goal) * vec2f(cos(a), sin(a));
+          b.life *= 0.45;
+        } else {
+          b = still;
+          b.births += 1.0; // draws another bomb next time
+          b.rest = b.gone + 0.6;
+        }
+      }
+    }
     after[id.x] = b;
     return;
   }
@@ -142,6 +165,15 @@ fn swept(p: vec2f, stroke: vec4f) -> f32 {
       let away = b.at - cfg.hover.xy * vec2f(1.6, 1.0);
       let d = max(length(away), 1e-4);
       shift += away / d * h * 0.5 * cfg.hover.z * (1.0 - smoothstep(0.0, 0.055 + b.r, d));
+    }
+    if (cfg.hover.w > 0.5) { // the upwelling pushes the bubbles off the balls
+      for (var k = 0; k < ${BOMBS}; k++) {
+        let bomb = bombs[k];
+        if (bomb.z <= 0.0) { continue; }
+        let away = b.at - bomb.xy;
+        let d = max(length(away), 1e-4);
+        shift += away / d * (h * 0.05 * bomb.w * exp(-max(d - bomb.z, 0.0) * 9.0) + max(bomb.z * 1.04 + b.r * 0.8 - d, 0.0) * min(h * 30.0, 0.5));
+      }
     }
     if (cfg.more.w > 0.5) {
       let e = 0.006;
@@ -252,7 +284,9 @@ fn soap(nm: f32, slant: f32) -> vec3f {
   let ripple = wave(p * 9.0, t * 0.35) + 0.5 * wave(p.yx * 17.0, t * 0.5);
   let net = pow(max(1.0 - abs(ripple) * 0.55, 0.0), 5.0);
   let deep = mix(tint(0.27), tint(0.47), clamp(0.45 + 0.12 * wave(p * 2.6, t * 0.12) + 0.25 * (0.5 - p.y), 0.0, 1.0));
-  let water = deep * (0.42 + 0.40 * net) + mix(tint(0.40), tint(0.52), ink) * ink * (0.38 + 0.25 * net);
+  var water = deep * (0.42 + 0.40 * net) + mix(tint(0.40), tint(0.52), ink) * ink * (0.38 + 0.25 * net);
+  let given = cfg.hover.w > 0.5;
+  if (given) { water = textureLoad(bath, px, 0).rgb; }
   // The foam floats above the bottom of the bath: its shadow falls beside it.
   var shade = 0.0;
   let spin = 6.2831853 * fract(52.9829189 * fract(dot(v.clipPos.xy, vec2f(0.06711056, 0.00583715))));
@@ -261,7 +295,8 @@ fn soap(nm: f32, slant: f32) -> vec3f {
     let o = vec2f(0.0085, 0.0115) + 0.0100 * sqrt((f32(i) + 0.5) / 12.0) * vec2f(cos(a), sin(a));
     shade += textureLoad(owner, clamp(px - vec2i(o / pixel()), vec2i(0), vec2i(cfg.view.xy) - 1), 0).a / 12.0;
   }
-  var col = water * (1.0 - 0.55 * shade);
+  let shadow = select(0.55, 0.30, given) * shade;
+  var col = water * (1.0 - shadow);
 
   if (mine.a > 0.5) {
     let q = mine.xy / r;
@@ -288,8 +323,9 @@ fn soap(nm: f32, slant: f32) -> vec3f {
     let lit = 0.5 + 0.5 * dot(q, normalize(vec2f(0.5, 0.65)));
     col = mix(col, vec3f(0.55, 0.66, 0.82) * (0.18 + 1.25 * lit * lit), line * 0.78);
     let cover = 1.0 - smoothstep(-0.75, 0.75, (d - r) / pixel());
-    col = mix(water * (1.0 - 0.55 * shade), col, cover);
+    col = mix(water * (1.0 - shadow), col, cover);
   }
+  if (given) { let bomb = textureLoad(bath, px, 0); col = mix(col, bomb.rgb, bomb.a); }
   if (cfg.more.w > 0.5) { col *= smoothstep(-0.002, 0.002, textureSampleLevel(solid, smooth_, v.uv, 0.0).g); }
   let luma = dot(col, vec3f(0.2126, 0.7152, 0.0722));
   return vec4f(max(mix(vec3f(luma), col, cfg.look.y) * cfg.look.x, vec3f(0.0)), 0.0);
@@ -340,7 +376,10 @@ export async function makeFoam(device, format = "rgba16float") {
   const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   const bind = (pipeline, entries) => device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
     entries: entries.map(([binding, resource]) => ({ binding, resource: resource instanceof GPUBuffer ? { buffer: resource } : resource })) });
-  let stores = null, heads = null, nexts = null, current = 0, count = 0, enabled = false, inputs = null, maps = null;
+  let stores = null, heads = null, nexts = null, current = 0, count = 0, enabled = false, inputs = null, maps = null, bathing = false;
+  // Stand-ins when no bath bomb is there.
+  const noBombs = device.createBuffer({ label: "no bombs", size: BOMBS * 16, usage: GPUBufferUsage.STORAGE });
+  const noBath = device.createTexture({ label: "no bath", size: [1, 1], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
 
   function strokesOf(config) {
     const none = [-9, 0, 0, 0], swept = [];
@@ -349,14 +388,14 @@ export async function makeFoam(device, format = "rgba16float") {
     return Array.from({ length: 5 }, (_, i) => swept[i] ? [swept[i][0], swept[i][1], swept[i].at(-2), swept[i].at(-1)] : none).flat();
   }
 
-  function update(pass, velocityView, dyeView, solidView, config, dt, time, reset, canvas, colors, solidActive) {
-    enabled = config.mode === 5 && config.filmFoam === 1;
+  function update(pass, velocityView, dyeView, solidView, bombs, config, dt, time, reset, canvas, colors, solidActive) {
+    enabled = config.mode === 5 && config.filmFoam >= 1;
     if (!enabled) { count = 0; return; }
     const size = config.foamSize ?? 1;
     // Smaller bubbles: more of them, for the same share of the bath.
-    const wanted = Math.min(most, Math.round((config.quality === "eco" ? 1500 : 2300) * (config.foamCover ?? 1) / (size * size)));
-    const again = reset || wanted !== count;
-    count = wanted;
+    const wanted = Math.min(most, Math.round((config.quality === "eco" ? 1500 : 2300) * (bombs ? .2 : 1) * (config.foamCover ?? 1) / (size * size)));
+    const again = reset || wanted !== count || !!bombs !== bathing;
+    count = wanted; bathing = !!bombs;
     if (!stores) {
       const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
       stores = [0, 1].map(i => device.createBuffer({ label: "foam bubbles " + i, size: most * bytes, usage }));
@@ -368,7 +407,7 @@ export async function makeFoam(device, format = "rgba16float") {
     data.set([again ? 1 / 240 : steps ? dt / steps : 0, time, count, again ? 1 : 0, canvas.width, canvas.height, ...seen,
       config.exposure ?? 1, config.saturation ?? 1, config.film ?? 1, config.filmThickness ?? 480,
       (config.phase ?? 0) / 360, config.tunnel ? (1 - seen[1]) / 2 : 0, size, solidActive ? 1 : 0,
-      ...(config._finger ?? [0, 0]), config._finger && !config.drawing ? 1 : 0, 0, ...strokesOf(config)]);
+      ...(config._finger ?? [0, 0]), config._finger && !config.drawing ? 1 : 0, bathing ? 1 : 0, ...strokesOf(config)]);
     data.set(colors, 40);
     device.queue.writeBuffer(params, 0, data);
     const run = (pipeline, entries, n) => {
@@ -380,7 +419,7 @@ export async function makeFoam(device, format = "rgba16float") {
     for (let i = 0; i < steps; i++) {
       run(sweep, [[3, heads]], 640);
       run(sort, [[0, params], [1, stores[current]], [3, heads], [4, nexts]], count);
-      run(wander, [[0, params], [1, stores[current]], [2, stores[1 - current]], [3, heads], [4, nexts], [5, velocityView], [6, solidView], [7, sampler]], count);
+      run(wander, [[0, params], [1, stores[current]], [2, stores[1 - current]], [3, heads], [4, nexts], [5, velocityView], [6, solidView], [7, sampler], [12, bombs ?? noBombs]], count);
       current = 1 - current;
     }
     inputs = { dyeView, solidView };
@@ -414,16 +453,16 @@ export async function makeFoam(device, format = "rgba16float") {
     pass.end();
     return true;
   }
-  function draw(pass) {
+  function draw(pass, bath) {
     if (!enabled) return;
     pass.setPipeline(bathPipe);
-    pass.setBindGroup(0, bind(bathPipe, [[0, params], [6, inputs.solidView], [7, sampler], [8, maps.owner.view], [9, maps.skin.view], [10, maps.borders.view], [11, inputs.dyeView]]));
+    pass.setBindGroup(0, bind(bathPipe, [[0, params], [6, inputs.solidView], [7, sampler], [8, maps.owner.view], [9, maps.skin.view], [10, maps.borders.view], [11, inputs.dyeView], [13, bath ?? noBath]]));
     pass.draw(3);
     pass.setPipeline(sprayPipe);
     pass.setBindGroup(0, bind(sprayPipe, [[0, params], [1, stores[current]]]));
     pass.draw(4, count);
   }
-  const keep = () => enabled && count ? { gpu: [[stores[current], count * bytes]], memo: { current, count } } : null;
-  function recall(memo) { ({ current, count } = memo); }
+  const keep = () => enabled && count ? { gpu: [[stores[current], count * bytes]], memo: { current, count, bathing } } : null;
+  function recall(memo) { ({ current, count, bathing } = memo); }
   return { update, prepareDraw, draw, isActive: () => enabled, keep, recall };
 }

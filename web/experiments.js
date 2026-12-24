@@ -70,7 +70,8 @@ export const looks={
   cyanotype:{name:"Cyanotype",blurb:"Des plantes au soleil sur du papier bleu",scene:2,initial:2,mode:10,paperPrint:1,palette:"cyanotype",inkCycle:false,inkColor:"#0d3b8c",auto:false,wetness:.10,granulation:.8,curl:6,drag:.5,decay:.008,particles:0,raysEnabled:false,bloomEnabled:false},
   bubblebath:{name:"Bain moussant",blurb:"Des bulles de savon qui se collent et éclatent",scene:0,initial:2,mode:5,filmFoam:1,film:1,filmThickness:400,palette:"boreal",toneMap:"agx",auto:false,curl:6,drag:.6,decay:.12,deposit:.35,particles:0,bloomEnabled:true,bloom:.35,raysEnabled:false},
   foam:{name:"Million de grains",blurb:"Un nuage de grains violets et cyan",scene:0,seedAngle:155,mode:4,smokeVolumetric:false,smokeShadow:0,smokeBillows:0,palette:"boreal",particles:1048576,particleColor:4,particleSize:.9,trail:0,particleOpacity:.55,particleInk:0,deposit:.45,bloomEnabled:true,bloom:.75,raysEnabled:false},
-  bathbomb:{name:"Bombe de bain",blurb:"Encres pastel et mousse",scene:0,seedAngle:75,mode:0,palette:"bathbomb",background:"#000000",particles:1048576,particleColor:4,particleSize:.8,trail:0,particleOpacity:.42,particleInk:0,deposit:1.25,decay:.03,curl:4,drag:.1,bloomEnabled:false,raysEnabled:false},
+  fizzbomb:{name:"Bombe de bain",blurb:"Une boule qui tombe, pétille et se dissout en rubans",scene:0,initial:2,mode:5,filmFoam:2,film:1,filmThickness:400,palette:"bathbomb",toneMap:"classic",auto:false,curl:8,drag:.12,decay:.12,deposit:.35,particles:0,bloomEnabled:false,raysEnabled:false},
+  bathbomb:{name:"Encres pastel",blurb:"Encres et grains aux couleurs des bombes de bain",scene:0,seedAngle:75,mode:0,palette:"bathbomb",background:"#000000",particles:1048576,particleColor:4,particleSize:.8,trail:0,particleOpacity:.42,particleInk:0,deposit:1.25,decay:.03,curl:4,drag:.1,bloomEnabled:false,raysEnabled:false},
   splash:{name:"Éclaboussures",blurb:"Gouttes de peinture vive et brillante",drops:true,scene:0,initial:2,mode:11,inkCycle:true,background:"#000000",palette:"spectrum",curl:6,drag:.55,decay:.085,colourPersistence:1,impasto:1,force:1.05,deposit:2.6,radius:3.2,shading:true,particles:0,bloomEnabled:true,bloom:.35,threshold:.8,raysEnabled:false},
   plasma:{name:"Plasma spectral",blurb:"Cosinus et filés",scene:0,seedAngle:230,mode:6,palette:"scene",particles:36000,particleSize:1.4,trail:2.4,particleOpacity:.68,particleInk:.95,bloomEnabled:true,raysEnabled:true,rays:.6,bloom:1.4},
   lava:{name:"Coulée de lave",blurb:"Panaches et braises",scene:2,mode:0,exposure:.78,palette:"ember",particles:12000,particleColor:3,particleSize:1.3,trail:1.4,particleOpacity:.3,particleInk:.8,bloomEnabled:true,bloom:.8,raysEnabled:true,rays:.22},
@@ -132,7 +133,7 @@ export const looks={
 };
 
 export const lookCategories=[
-  {id:"fluids",label:"Fluides & Encres",keys:["silk","freesilk","dust","paper","cyanotype","bubblebath","foam","bathbomb","splash","plasma","lava","panache","smokestage","smokeaurora","waves","orb","aurora","petals","silkflag","kelp"]},
+  {id:"fluids",label:"Fluides & Encres",keys:["silk","freesilk","dust","paper","cyanotype","bubblebath","fizzbomb","foam","bathbomb","splash","plasma","lava","panache","smokestage","smokeaurora","waves","orb","aurora","petals","silkflag","kelp"]},
   {id:"pour",label:"Coulées & Ebru",keys:["lacquer","patina","neonribbon","opalcells","pearlfoam","solarcobalt","geoderaku","lacingneon","swipeglitter","goldcobalt","emeraldfingers","blacklava","gelchrome","crackedclay","ebrustrata","turingink"]},
   {id:"swarm",label:"Essaim 2,5D",keys:["swarm","swarmknot","swarmtorus","swarmgalaxy","swarmtext"]},
   {id:"optics",label:"Optique & Matières",keys:["schlieren","lic","caustics","mercury","ferrofluid","combustion","plasmaarcs","plasmaball"]},
