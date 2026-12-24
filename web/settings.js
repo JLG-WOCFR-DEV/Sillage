@@ -142,7 +142,7 @@ const ranges={
     ["pourSilicone","Silicone (cellules)",0,1.5,.05,.7,"%"],
     ["pourTension","Tension capillaire",0,2.5,.05,1,"×"],
     ["pourRelief","Relief 2,5D",0,2.5,.05,1.2,"×"],
-    ["pourMica","Paillettes mica",0,1.5,.05,.35,"%"],
+    ["pourMica","Mica (nacre, paillettes)",0,1.5,.05,.35,"%"],
     ["pourBubbles","Bulles d’air",0,1.5,.05,.85,"%"],
     ["pourSpin","Tournette",-2,2,.05,0,"×"],
     ["pourTiltX","Inclinaison X",-1.5,1.5,.05,0,""],

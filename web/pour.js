@@ -1247,12 +1247,11 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
     pearlSparkle = beadDot * (0.65 + 0.65 * beadCell.z);
   }
 
-  // Shear-aligned directional mica sparkle following local velocity!
-  let vFlow = sampleVel(uv);
-  let flowDir = normalize(vFlow + vec2f(1e-4, 0.0));
-  let flakeCoord = vec2f(dot(uv * ASPECT, flowDir) * 140.0, dot(uv * ASPECT, vec2f(-flowDir.y, flowDir.x)) * 260.0);
-  let flakeHash = hash21(floor(flakeCoord));
-  let micaMask = smoothstep(0.76, 0.98, flakeHash) * bs.a * cfg.optCfg.w;
+  // Mica: a pearly sheen around the light and on the slopes that face it. It comes from the paint alone, so it moves with it.
+  let halfway = normalize(lightDir + viewDir);
+  let facing = pow(max(dot(nSurf, halfway), 0.0), 7.0) - pow(max(halfway.z, 0.0), 7.0);
+  let lustre = 0.26 * pow(max(dot(nSurf, halfway), 0.0), 16.0) * smoothstep(0.1, 1.1, ph.z);
+  let micaMask = (max(facing, 0.0) + lustre) * (0.35 + 0.65 * bs.a) * cfg.optCfg.w;
 
   var col = vec3f(0.0);
   if (finish == 0u) {
