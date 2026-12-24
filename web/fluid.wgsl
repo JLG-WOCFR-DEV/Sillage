@@ -1507,12 +1507,24 @@ fn shade(uv:vec2f)->vec3f {
   let depth=ink.x;
   let tracers=ink.yz/max(depth,.003);
   let h=1.0/vec2f(textureDimensions(dye));
-  let gx=textureSampleLevel(dye,linearSampler,uv+vec2f(h.x,0),0).x-textureSampleLevel(dye,linearSampler,uv-vec2f(h.x,0),0).x;
-  let gy=textureSampleLevel(dye,linearSampler,uv+vec2f(0,h.y),0).x-textureSampleLevel(dye,linearSampler,uv-vec2f(0,h.y),0).x;
+  let right=textureSampleLevel(dye,linearSampler,uv+vec2f(h.x,0),0).x;let left=textureSampleLevel(dye,linearSampler,uv-vec2f(h.x,0),0).x;
+  let below=textureSampleLevel(dye,linearSampler,uv+vec2f(0,h.y),0).x;let above=textureSampleLevel(dye,linearSampler,uv-vec2f(0,h.y),0).x;
+  let gx=right-left;
+  let gy=below-above;
   // Keep the apparent relief and neon edge widths comparable across ink grids.
   let grad=vec2f(gx,gy)*vec2f(textureDimensions(dye))/vec2f(1280,800);
   let phase=0.10+cfg.step.y*cfg.options.w*.1+cfg.look.z+0.76*log2(1.0+depth)+0.34*tracers.x+0.12*tracers.y;
-  let tint=spectrum(phase);
+  // On a steep edge the colour runs through a good part of the palette within one pixel. That pixel shows the mean
+  // of the colours it holds, and the steepest ones take the colour of the thick ink next to them.
+  let run=.76*1.4427*length(vec2f(max(abs(right-depth),abs(depth-left)),max(abs(below-depth),abs(depth-above))))/(1.0+depth);
+  var tint=spectrum(phase);
+  if(run>.12){
+    let near=textureSampleLevel(dye,linearSampler,uv+normalize(vec2f(gx,gy)+vec2f(1e-6,0))*h*3.0,0).rgb;
+    let part=min(run,.8);
+    let mean=(tint+spectrum(phase-.36*part)+spectrum(phase-.18*part)+spectrum(phase+.18*part)+spectrum(phase+.36*part))*.2;
+    let inner=0.10+cfg.step.y*cfg.options.w*.1+cfg.look.z+0.76*log2(1.0+near.x)+(0.34*near.y+0.12*near.z)/max(near.x,.003);
+    tint=mix(mix(tint,mean,smoothstep(.12,.2,run)),spectrum(inner),smoothstep(.2,.5,run));
+  }
   let coverage=smoothstep(.008,.20,depth);
   if(shownMode()==3){if(cfg.material.x>.5){return vec3f(0);} // the sheet of sumi.js is drawn over it
     return mix(vec3f(.975,.959,.919),vec3f(.055,.058,.068),1.0-exp(-2.6*depth));}
@@ -1530,12 +1542,18 @@ fn shade(uv:vec2f)->vec3f {
   let relief=0.74+0.31*dot(normal,vec3f(-.48,-.64,.6));
   if(shownMode()==5){
     if(cfg.material.x>.5){return vec3f(0);} // the bubbles of foam.js are drawn over it
+    // On the ridge of a thin fold the slope turns over within one pixel. The reflection then spreads over all the
+    // slopes that the pixel holds, instead of lighting one pixel out of two.
+    let turn=vec2f(right+left-2.0*depth,below+above-2.0*depth)*vec2f(textureDimensions(dye))/vec2f(1280,800)*18.0;
+    let spread=dot(turn,turn);
     let n=normalize(vec3f(-grad*18.0,1));
     let reflection=reflect(vec3f(0,0,-1),n);
-    let glint=pow(max(0.0,dot(reflection,normalize(vec3f(-.55,-.4,.9)))),14.0);
-    let rim=pow(1.0-n.z,1.8);
+    let sharp=14.0/(1.0+26.0*spread);
+    let glint=pow(max(0.0,dot(reflection,normalize(vec3f(-.55,-.4,.9)))),sharp)*(sharp+1.0)/15.0;
+    let facing=1.0/sqrt(1.0+dot(grad,grad)*324.0+2.0*spread);
+    let rim=pow(1.0-facing,1.8);
     // Three wavelength samples of thin-film interference at a water/air interface.
-    let cosFilm=sqrt(1.0-(1.0-n.z*n.z)/(1.33*1.33));
+    let cosFilm=sqrt(1.0-(1.0-facing*facing)/(1.33*1.33));
     let path=2.0*1.33*cfg.diffusionLab.w*(.62+.38*min(depth,2.4))*cosFilm;
     let interference=.5-.5*cos(6.283185*path/vec3f(650,530,460));
     let surface=mix(.78*tint,(.23+.98*interference)*(.52+.48*tint),cfg.diffusionLab.z);
@@ -1664,6 +1682,15 @@ fn schlierenShade(uv: vec2f) -> vec3f {
            - textureSampleLevel(pressure, linearSampler, clamp(uv - vec2f(0.0, hp.y), vec2f(0.0), vec2f(1.0)), 0).x;
     let gradPres = vec2f(px, py) * scaleP * 0.08;
     grad += select(gradPres, 0.35 * gradPres, srcMode == 2u);
+  }
+  // The cells of the ink follow an oblique wall in steps. Against the wall, the exact shape gives the slope instead:
+  // the thin layer that holds to the wall shows as one clean line, bright on one side and dark on the other.
+  if (cfg.obstacleExtra.y > 0.5) {
+    let base = sampleSolid(uv);
+    if (base.g < 0.03) {
+      let wall = evalCrispSolid(uv, base);
+      grad = mix(wall.yz * 0.22 * exp(-max(wall.x, 0.0) * 130.0), grad, smoothstep(0.007, 0.017, wall.x));
+    }
   }
   let knife = vec2f(cos(cfg.optLab.x), sin(cfg.optLab.x));
   let gain = max(cfg.optLab.y, 0.01);
@@ -1797,7 +1824,10 @@ fn licShade(uv: vec2f) -> vec3f {
 // ---------------------------------------------------------------------------
 fn causticHeight(p: vec2f) -> f32 {
   let q = clamp(p, vec2f(0.0), vec2f(1.0));
-  let dVal = textureSampleLevel(dye, linearSampler, q, 0).x;
+  // Four readings cover the cell that the height stands for: a single one skipped fine threads and drew dotted lines.
+  let r = 0.25 / vec2f(320.0, 200.0);
+  let dVal = 0.25 * (textureSampleLevel(dye, linearSampler, q + r, 0).x + textureSampleLevel(dye, linearSampler, q - r, 0).x
+    + textureSampleLevel(dye, linearSampler, q + vec2f(r.x, -r.y), 0).x + textureSampleLevel(dye, linearSampler, q + vec2f(-r.x, r.y), 0).x);
   let pVal = textureSampleLevel(pressure, linearSampler, q, 0).x;
   return 0.78 * dVal + 0.22 * clamp(pVal * 0.04, -1.0, 1.0);
 }
@@ -1829,9 +1859,15 @@ fn causticBg(p: vec2f, hasRealTex: bool) -> vec3f {
   col += (vec3f(0.28, 0.34, 0.42) + palHi * 0.22) * nodeDot * (0.4 + 0.6 * poolGlow);
   return col;
 }
+fn focusSum(x: f32) -> f32 {
+  let m = 0.14;
+  return select(sign(x) * (1.0 + log(max(abs(x), m) / m)), x / m, abs(x) < m);
+}
+// Mean light over the pixel: the focus line is often thinner than one, and a single reading lit one pixel out of three.
 fn causticFocus(hxx: f32, hyy: f32, hxy: f32, alphaK: f32) -> f32 {
-  let jRay = abs((1.0 + alphaK * hxx) * (1.0 + alphaK * hyy) - (alphaK * hxy) * (alphaK * hxy));
-  return clamp(1.0 / max(jRay, 0.14) - 1.0, 0.0, 5.0);
+  let j = (1.0 + alphaK * hxx) * (1.0 + alphaK * hyy) - (alphaK * hxy) * (alphaK * hxy);
+  let w = clamp(fwidth(j), 0.02, 8.0);
+  return clamp((focusSum(j + w) - focusSum(j - w)) / (2.0 * w) - 1.0, 0.0, 5.0);
 }
 fn causticsShade(uv: vec2f) -> vec3f {
   let hasRealTex = (u32(cfg.obstacleExtra.w) & 32u) != 0u;
@@ -2359,13 +2395,9 @@ fn cellDivergence(p:vec2i)->f32{
 
   if(shownMode()==1){
     let px=1.0/vec2f(textureDimensions(dye));
-    let row=floor(uv.y*180.0);
-    let drift=sin(row*57.13+floor(cfg.step.y*8.0)*3.71);
-    let gate=smoothstep(.86,1.0,drift);
-    let fringe=px.x*(1.15+4.0*gate);
+    let fringe=px.x*1.15;
     c.r=shade(uv+vec2f(fringe,0)).r;
     c.b=shade(uv-vec2f(fringe,0)).b;
-    c*=.93+.07*cos(uv.y*1850.0);
   }
   // Analysis overlays, one bit each: 1 arrows, 2 wall behaviour, 4 rotation, 8 heat,
   // 16 pressure, 32 streamlines, 64 closed eddies, 128 solver error.

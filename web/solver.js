@@ -555,7 +555,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     const smokeVol = config.mode === 4 && (config.smokeVolumetric ?? ((config.smokeShadow ?? 1) > 0 || (config.smokeBillows ?? .6) > 0));
     if (smokeVol) extraFlag |= 8192;
     uniform.set([obsAngleRad, solidActive?1:0, smokeRake, extraFlag], 128);
-    const strokeCount=strokeList.build(config,time);
+    const strokeCount=strokeList.build(config,time,config.pourEnabled ? uniform.subarray(24,56) : null);
     device.queue.writeBuffer(resources.strokes.buffer,0,strokeList.data,0,Math.max(1,strokeCount)*16);
     const camera=cameraFrame && config.camera ? (config.cameraGain??1) : 0;
     uniform.set([strokeCount,colourActive?1:0,config.refraction??.8,config.granulation??.6],132);

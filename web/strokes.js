@@ -26,6 +26,12 @@ export function cyclingTint(t) {
   return [r + m, g + m, b + m];
 }
 
+// The same walk through the eight colours of the palette (32 numbers, rgba), for paints that belong to the picture.
+export function paletteTint(palette, t) {
+  const u = ((t % 1) + 1) % 1 * 8, i = Math.floor(u) % 8, j = (i + 1) % 8, w = (u - i) * (u - i) * (3 - 2 * (u - i));
+  return [0, 1, 2].map(k => palette[i * 4 + k] * (1 - w) + palette[j * 4 + k] * w);
+}
+
 // Copies of a point and a vector under the chosen symmetry, in aspect space
 // around the centre. Grid cells are square, so velocities rotate unchanged.
 export function copies(symmetry) {
@@ -51,7 +57,8 @@ function mapVector(v, t) {
 export function makeStrokeList() {
   const data = new Float32Array(maxStrokes * 16);
   let lastRequested = 0, lastEmitted = 0, lastDroppedGroups = 0;
-  function build(config, time) {
+  function build(config, time, palette = null) {
+    const walk = t => palette ? paletteTint(palette, t) : cyclingTint(t);
     let count = 0;
     let requested = 0;
     let droppedGroups = 0;
@@ -74,14 +81,14 @@ export function makeStrokeList() {
       return true;
     };
     const baseTint = config.inkCycle === false ? hexToRgb(config.inkColor) : null;
-    const tintFor = hue => baseTint ?? cyclingTint(time * .045 * (config.hueSpeed ?? 1) + hue * .16);
+    const tintFor = hue => baseTint ?? walk(time * .045 * (config.hueSpeed ?? 1) + hue * .16);
 
     // Emit persistent elements first in complete symmetry groups so comb/gesture strokes never evict scene sources.
     for (const e of (config.elements ?? []).slice(0, maxElements)) {
       if (!reserveGroup()) continue;
       const kind = elementKinds[e.kind] ?? 1;
       const tint = e.autoTint
-        ? cyclingTint(time * .045 * (e.hueSpeed ?? config.hueSpeed ?? 1) + (e.hue ?? 0) * .16)
+        ? walk(time * .045 * (e.hueSpeed ?? config.hueSpeed ?? 1) + (e.hue ?? 0) * .16)
         : e.tint ?? tintFor(e.hue ?? 0);
       for (const t of transforms) {
         const p = mapPoint(e.pos, t);

@@ -130,6 +130,24 @@ fn mixKubelkaMunk(c0: vec3f, c1: vec3f, t: f32) -> vec3f {
   return ksToRgb(ks);
 }
 
+// Reads a grid through a cubic curve (B-spline, four bilinear readings). A cell of paint covers several pixels of the screen:
+// straight lines from cell to cell drew steps along every oblique edge.
+fn sampleSmooth(tex: texture_2d<f32>, uv: vec2f) -> vec4f {
+  let dims = vec2f(textureDimensions(tex));
+  let at = clamp(uv, vec2f(0.0), vec2f(1.0)) * dims - 0.5;
+  let f = fract(at);
+  let home = floor(at) + 0.5;
+  let w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+  let w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+  let w3 = f * f * f / 6.0;
+  let near = w0 + w1;
+  let a = (home - 1.0 + w1 / near) / dims;
+  let b = (home + 1.0 + w3 / (1.0 - near)) / dims;
+  return mix(
+    mix(textureSampleLevel(tex, linSampler, b, 0.0), textureSampleLevel(tex, linSampler, vec2f(a.x, b.y), 0.0), near.x),
+    mix(textureSampleLevel(tex, linSampler, vec2f(b.x, a.y), 0.0), textureSampleLevel(tex, linSampler, a, 0.0), near.x),
+    near.y);
+}
 fn sampleVel(uv: vec2f) -> vec2f {
   let dims = vec2f(textureDimensions(velTex));
   let halfCell = 0.5 / dims;
@@ -725,12 +743,14 @@ fn computePourForce(@builtin(global_invocation_id) id: vec3u) {
 // 5. 2.5D PHYSICAL HEIGHT & 8-DIR AO RECONSTRUCTION (5.2)
 // ============================================================================
 fn evalPourHeightAt(uv: vec2f, texel: vec2f) -> f32 {
-  let c = textureSampleLevel(phaseSrc, linSampler, uv, 0.0);
-  let l = textureSampleLevel(phaseSrc, linSampler, clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x;
-  let r = textureSampleLevel(phaseSrc, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x;
-  let t = textureSampleLevel(phaseSrc, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x;
-  let b = textureSampleLevel(phaseSrc, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x;
-  let gradMag = length(vec2f(r - l, b - t));
+  // Four readings between the cells: their mean and their slope do not depend on the direction of the edge.
+  let o = 0.5 * texel;
+  let a = textureSampleLevel(phaseSrc, linSampler, uv - o, 0.0);
+  let b = textureSampleLevel(phaseSrc, linSampler, uv + vec2f(o.x, -o.y), 0.0);
+  let d = textureSampleLevel(phaseSrc, linSampler, uv + vec2f(-o.x, o.y), 0.0);
+  let e = textureSampleLevel(phaseSrc, linSampler, uv + o, 0.0);
+  let c = 0.25 * (a + b + d + e);
+  let gradMag = length(vec2f(b.x + e.x - a.x - d.x, d.x + e.x - a.x - b.x));
   // Capillary ridge crest on phase walls + domed meniscus inside open cells + film thickness.
   let ridge = smoothstep(0.03, 0.35, gradMag) * 0.42;
   let wall = smoothstep(0.25, 0.78, c.x) * 0.48;
@@ -746,14 +766,14 @@ fn buildPourHeight(@builtin(global_invocation_id) id: vec3u) {
   let texel = 1.0 / vec2f(dims);
 
   let hC = evalPourHeightAt(uv, texel);
-  let hL = evalPourHeightAt(clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), texel);
-  let hR = evalPourHeightAt(clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), texel);
-  let hT = evalPourHeightAt(clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), texel);
-  let hB = evalPourHeightAt(clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), texel);
+  let hA = evalPourHeightAt(uv - texel, texel);
+  let hB = evalPourHeightAt(uv + vec2f(texel.x, -texel.y), texel);
+  let hD = evalPourHeightAt(uv + vec2f(-texel.x, texel.y), texel);
+  let hE = evalPourHeightAt(uv + texel, texel);
 
   let slope = 7.5 * max(cfg.optCfg.z, 0.05);
-  let gx = (hR - hL) * slope;
-  let gy = (hB - hT) * slope;
+  let gx = 0.5 * (hB + hE - hA - hD) * slope;
+  let gy = 0.5 * (hD + hE - hA - hB) * slope;
 
   // 8-direction radial local ambient occlusion around alveoli crests.
   var occ = 0.0;
@@ -1080,6 +1100,7 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
 }
 
 @fragment
+@diagnostic(off, derivative_uniformity) // the pixels that leave early are the empty ones outside the canvas
 fn fragPour(s: VSOut) -> @location(0) vec4f {
   let uv = mapViewUv(s.uv);
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
@@ -1205,24 +1226,30 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
     pomShadow = clamp(1.0 - shOcc * 2.2, 0.36, 1.0);
   }
 
-  let hData = textureSampleLevel(heightTex, linSampler, pUv, 0.0);
-  let ph = textureSampleLevel(phaseSrc, linSampler, pUv, 0.0);
-  let vl = textureSampleLevel(veilSrc, linSampler, pUv, 0.0);
+  let hData = sampleSmooth(heightTex, pUv);
+  let ph = sampleSmooth(phaseSrc, pUv);
+  let vl = sampleSmooth(veilSrc, pUv);
 
   // 2-layer optical parallax offset between pierced veil and deep pigment underlayer!
   let parallaxOff = -vec2f(hData.y, hData.z) * (0.0022 * (1.0 - ph.x) * cfg.optCfg.z);
-  let bs = textureSampleLevel(baseSrc, linSampler, clamp(pUv + parallaxOff, vec2f(0.0), vec2f(1.0)), 0.0);
+  let bs = sampleSmooth(baseSrc, pUv + parallaxOff);
 
   var nSurf = normalize(vec3f(-hData.y, -hData.z, 1.0));
+  // Where the surface turns within one pixel, the lamp's reflection is thinner than it: it would only light lone white dots.
+  let bendX = dpdx(nSurf);
+  let bendY = dpdy(nSurf);
+  let steady = 1.0 - smoothstep(0.0003, 0.004, dot(bendX, bendX) + dot(bendY, bendY));
   var ao = hData.a * mix(1.0, pomShadow, 0.72);
   let veilMask = smoothstep(0.38, 0.62, ph.x);
   let variant = u32(cfg.ctrlCfg.w + 0.5);
   let useDirectMix = variant == 2u || variant >= 7u;
-  var albedo = select(
-    mixKubelkaMunk(bs.rgb, vl.rgb, veilMask * clamp(vl.a, 0.0, 1.0)),
-    mix(bs.rgb, vl.rgb, veilMask * clamp(vl.a, 0.0, 1.0)),
-    useDirectMix
-  );
+  // A little dark paint darkens a light one at once: the edge is thinner than a pixel. Mean of eight points across it.
+  let across = fwidth(ph.x);
+  var albedo = vec3f(0.0);
+  for (var k = 0; k < 8; k++) {
+    let share = smoothstep(0.38, 0.62, ph.x + (f32(k) * 0.125 - 0.4375) * across) * clamp(vl.a, 0.0, 1.0);
+    if (useDirectMix) { albedo += 0.125 * mix(bs.rgb, vl.rgb, share); } else { albedo += 0.125 * mixKubelkaMunk(bs.rgb, vl.rgb, share); }
+  }
   // Variant 10 (Vortex Solaire): crisp midnight-black outline right between cobalt cells & fiery yellow web!
   if (variant == 10u) {
     let rimDark = exp(-pow((ph.x - 0.50) * 7.2, 2.0));
@@ -1262,7 +1289,7 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
     let fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
     let ndl = clamp(dot(nSurf, lightDir) * 0.62 + 0.38, 0.0, 1.0);
     let clearRough = select(0.06, 0.045, variant >= 7u && variant != 11u);
-    let clearSpec = ggxSpec(nSurf, lightDir, viewDir, clearRough);
+    let clearSpec = ggxSpec(nSurf, lightDir, viewDir, clearRough) * steady;
     let specGain = select(0.34, 0.42, variant >= 7u && variant != 11u);
     col = albedo * (0.28 + 0.84 * ndl) * ao
         + env * (fres * 0.72) * ao
@@ -1278,7 +1305,7 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
     let ndl = clamp(dot(nSurf, lightDir) * 0.65 + 0.35, 0.0, 1.0);
     let metalF0 = mix(vec3f(0.06), clamp(vl.rgb * 1.15 + vec3f(0.12), vec3f(0.45), vec3f(0.98)), veilMask);
     let fres = metalF0 + (1.0 - metalF0) * pow(1.0 - ndv, 5.0);
-    let spec = ggxSpec(nSurf, lightDir, viewDir, mix(0.18, 0.09, veilMask));
+    let spec = ggxSpec(nSurf, lightDir, viewDir, mix(0.18, 0.09, veilMask)) * steady;
     let gelCol = bs.rgb * (0.35 + 0.85 * ndl) * (0.4 + 0.6 * ao) + env * 0.25;
     let metalCol = env * fres * (0.55 + 0.45 * ao) + metalF0 * (spec * 0.42);
     col = mix(gelCol, metalCol, veilMask) + vec3f(1.0, 0.96, 0.90) * (micaMask * 1.2);
