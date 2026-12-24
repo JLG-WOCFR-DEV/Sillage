@@ -15,7 +15,8 @@ export const engineNeeds = {
   rigids: c => !!c.rigidsEnabled,
   ribbons: c => !!c.ribbonsEnabled,
   waves: c => !!c.wavesEnabled,
-  lightning: c => !!c.lightningEnabled
+  lightning: c => !!c.lightningEnabled,
+  aurora: c => c.mode === 1 && c.neonCurtain === 1
 };
 
 // Stands in for an engine that is not there: every method exists and returns null.

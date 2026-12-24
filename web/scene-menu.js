@@ -14,7 +14,7 @@ const matters=[
   ["physarum","physarumControls","Physarum","le Physarum"],["rdEnabled","rdControls","Turing","la réaction-diffusion"],
   ["volume25d","volumeControls","Volume 2,5D","le volume 2,5D"]
 ];
-const viewGroups={4:"smokeGroup",5:"filmGroup",6:"cosineGroup",12:"schlierenGroup",13:"licGroup",14:"causticsGroup",15:"ferroGroup",16:"combustionGroup"};
+const viewGroups={1:"neonGroup",4:"smokeGroup",5:"filmGroup",6:"cosineGroup",12:"schlierenGroup",13:"licGroup",14:"causticsGroup",15:"ferroGroup",16:"combustionGroup"};
 
 export function makeSceneMenu({config,refreshColors,historyBlocker,openSection,onOpen}){
   const menu=el("sceneSettings"),borrower=makeBorrower(el("sceneGroups"),"« Cette scène »");

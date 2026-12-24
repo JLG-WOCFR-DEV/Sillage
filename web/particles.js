@@ -117,8 +117,16 @@ fn spawnFluidPos(seed:u32, atInlet:bool)->vec2f{
      }
    }
  }
- t.ink=textureSampleLevel(dye,linearSampler,t.pos,0).x;
- t.speed=length(flow(t.pos));
+ if(cfg.style.z==6){
+   // Dust in the aurora: "dye" is the light of the curtains (its columns lean, see aurora.js). Green here, violet there.
+   let light=textureSampleLevel(dye,linearSampler,vec2f(.5+(t.pos.x-.5)/(1.36*mix(.76,1.0,t.pos.y)),t.pos.y),0);
+   var below=0.0;
+   for(var k=-3;k<=3;k++){below+=textureSampleLevel(dye,linearSampler,vec2f(.5+(t.pos.x-.5)/(1.36*mix(.76,1.0,t.pos.y))+f32(k)*.03,t.pos.y),0).a/7.0;}
+   t.ink=light.r+.8*below;t.speed=light.g+.4*below;
+ }else{
+   t.ink=textureSampleLevel(dye,linearSampler,t.pos,0).x;
+   t.speed=length(flow(t.pos));
+ }
  moving[i]=t;
 }
 struct Sprite { @builtin(position) pos:vec4f, @location(0) uv:vec2f,@location(1) color:vec4f }
@@ -131,8 +139,9 @@ struct Sprite { @builtin(position) pos:vec4f, @location(0) uv:vec2f,@location(1)
  if(cfg.view.w>0){b=t.history[seg];if(seg>0u){a=t.history[seg-1u];}}
  let delta=(a-b)*cfg.view.xy/scale;
  let axis=select(vec2f(1,0),delta/max(length(delta),.00001),length(delta)>.001);
- let foam=cfg.style.z==4;
- let radius=select(cfg.view.z*(.6+.8*hash(i+79u)),cfg.view.z*.55,foam)*mix(1.0,.25,f32(seg)/3.0);
+ let foam=cfg.style.z==4;let flake=cfg.style.z==6;
+ let bulk=hash(i+79u);
+ let radius=select(select(cfg.view.z*(.6+.8*bulk),cfg.view.z*(.55+1.6*pow(bulk,12.0)),flake),cfg.view.z*.55,foam)*mix(1.0,.25,f32(seg)/3.0);
  let px=(a+b)*.5+(axis*corner.x*(.5*length(delta)+radius)+vec2f(-axis.y,axis.x)*corner.y*radius)*scale/cfg.view.xy;
  let shift=vec2f(0,select(0.0,(1.0-scale.y)*.5,cfg.bounds.x>.5));
  let ndc=(px-.5-shift)*vec2f(2,-2)/scale;
@@ -147,7 +156,16 @@ struct Sprite { @builtin(position) pos:vec4f, @location(0) uv:vec2f,@location(1)
    color=mix(vec3f(.17,.03,.21),vec3f(.06,.46,1.0),x)+vec3f(.8,.93,1.0)*x*x*x*.35;
    color*=.8+.4*hash(i+5u);
  }
- let fade=(1.0-f32(seg)*.23)*select(mix(1.0,smoothstep(.02,.84,t.ink),cfg.style.w),1.0,foam||cfg.style.z==5);
+ var glow=select(mix(1.0,smoothstep(.02,.84,t.ink),cfg.style.w),1.0,foam||cfg.style.z==5);
+ if(flake){
+   // A flake turns on itself and flashes when it faces the eye.
+   let turn=cfg.time.y*(.5+2.2*hash(i+401u))+6.283*hash(i+977u);
+   let flash=pow(.5+.5*cos(turn),18.0);
+   let green=mix(cfg.colors[4].rgb,vec3f(1),.35);let violet=mix(cfg.colors[2].rgb,vec3f(1),.30);
+   color=(green*min(t.ink,2.5)+violet*min(t.speed,2.5)*.8+vec3f(.10,.16,.24)*(1.0-.6*cfg.style.w))*(.14+2.6*flash);
+   glow=.25+.75*hash(i+5u);
+ }
+ let fade=(1.0-f32(seg)*.23)*glow;
  return Sprite(vec4f(ndc,0,1),corner,vec4f(color,cfg.style.x*fade*min(t.life*4.0,1.0)));
 }
 @fragment fn paint(s:Sprite)->@location(0) vec4f{
@@ -177,7 +195,7 @@ export async function makeTracers(device,format) {
   const sampler=device.createSampler({minFilter:"linear",magFilter:"linear"});
   const data=new Float32Array(48);
   let buffer,renderGroups=new Map(),groups=new WeakMap(),count=0,vertices=6,lastSolid=null,capacity=0,lastFoam=false,lastSparks=false;
-  function update(pass,velocity,ink,solidView,config,dt,time,reset,canvas,colors,solidActive,solidChanged,fire){
+  function update(pass,velocity,ink,solidView,config,dt,time,reset,canvas,colors,solidActive,solidChanged,fire,aurora){
     // "Braises" over a fire are its sparks. They start again when the fire comes or goes.
     let previous=count;
     count=Math.min(maxParticles,Math.max(0,Math.floor(config.particles??0)));
@@ -198,11 +216,13 @@ export async function makeTracers(device,format) {
       }
     }
     if(solidView!==lastSolid){groups=new WeakMap();lastSolid=solidView;}
-    activePipeline=config.particleColor===3||foam?embers:render;
+    const flakes=!!aurora&&config.particleColor===5;
+    if(flakes)ink=aurora;
+    activePipeline=config.particleColor===3||foam||flakes?embers:render;
     const trail=config.trail??0;
     vertices=trail>0?24:6;
     data.set([dt,time,count,reset?0:previous,canvas.width,canvas.height,(config.particleSize??1.25)*canvas.width/(canvas.clientWidth||canvas.width),
-      trail,config.particleOpacity??.7,(config.phase??0)/360,sparks?5:config.particleColor??0,config.particleInk??.55,
+      trail,config.particleOpacity??.7,(config.phase??0)/360,sparks?5:flakes?6:config.particleColor===5?0:config.particleColor??0,config.particleInk??.55,
       config.tunnel?1:0,solidActive?1:0,config.inflow??70,solidChanged?1:0]);
     data.set(colors,16);
     device.queue.writeBuffer(params,0,data);

@@ -12,6 +12,7 @@ import {makeRigids} from "./rigids.js";
 import {makeRibbons} from "./ribbons.js";
 import {makeWaves} from "./waves.js";
 import {makeLightning} from "./lightning.js";
+import {makeAurora} from "./aurora.js";
 import {withErrorScope, computePercentiles} from "./contracts.js";
 import {makeEngineRegistry, inertEngine} from "./engines.js";
 
@@ -158,10 +159,10 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
 
   // Optional engines, compiled on demand; until then, and for good if one fails, an inert stand-in.
   let tracers = inertEngine, swarm = inertEngine, rd = inertEngine, physarum = inertEngine, mpm = inertEngine, petals = inertEngine,
-    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine;
+    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine;
   const install = {
     tracers: e => tracers = e, swarm: e => swarm = e, rd: e => rd = e, physarum: e => physarum = e, mpm: e => mpm = e, petals: e => petals = e,
-    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e
+    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e
   };
   const engines = makeEngineRegistry(device, {
     tracers: d => makeTracers(d,"rgba16float"),
@@ -174,7 +175,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     rigids: d => makeRigids(d,"rgba16float"),
     ribbons: d => makeRibbons(d,"rgba16float"),
     waves: d => makeWaves(d,"rgba16float"),
-    lightning: d => makeLightning(d,"rgba16float")
+    lightning: d => makeLightning(d,"rgba16float"),
+    aurora: d => makeAurora(d,"rgba16float")
   }, {
     install: (name, engine) => install[name](engine),
     isGone: () => released || lost,
@@ -320,7 +322,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   }
   // An engine in use answers keep() with {gpu, memo}: its buffers ([buffer, bytes] for the part in use) and
   // textures, then the numbers that recall(memo) puts back. An idle or absent one answers null.
-  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning})
+  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning,aurora})
     .map(([name,engine])=>({name,engine,kept:engine.keep()})).filter(({kept})=>kept);
   // Everything to copy, as {name, source, bytes}: a missing texture means that there is nothing to keep yet.
   const keepState=(running=enginesKept())=>[
@@ -542,6 +544,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       uniform.set([matVariant,config.causticIor??1.33,config.causticDispersion??.65,config.causticGain??1.2],148);
     }else if(config.mode===10){
       uniform.set([config.paperPrint??0,config.printSun??1,config.printSway??1,0],148);
+    }else if(config.mode===1){
+      uniform.set([config.neonCurtain??0,0,0,0],148);
     }else if(config.mode===4){
       uniform.set([config.smokeShadow??1,config.smokeDensity??1,config.smokeBillows??.6,config.smokeTint??.65],148);
     }else{
@@ -792,7 +796,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     }
     const paletteSlice = uniform.subarray(24,56);
     const fire = config.mode===16 && combReady;
-    tracers.update(compute,resources[currentVelocity],resources[fire ? "comb"+combIdx : "d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive,solidChanged,fire);
+    aurora.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    tracers.update(compute,resources[currentVelocity],resources[fire ? "comb"+combIdx : "d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive,solidChanged,fire,aurora.getLight());
     swarm.update(compute,resources[currentVelocity],config,dt,time,reset,canvas,paletteSlice,cameraFrame ? resources["cam"+cameraIdx] : null,frameCameraFresh);
     const turingBridge = !!config.pourEnabled && (config.pourMode ?? 0) === 2;
     const rdCfg = turingBridge ? { ...config, rdEnabled: true } : config;
@@ -832,6 +837,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       pass.setBindGroup(0,bindings(display,{v:currentVelocity,d:"d"+ink,a:displayAux,p:"p0",x:displayExtra}));
       pass.draw(3);
     }
+    aurora.draw(pass);
     if (!turingBridge) rd.draw(pass);
     pour.draw(pass);
     waves.draw(pass);

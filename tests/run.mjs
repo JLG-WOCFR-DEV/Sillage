@@ -447,8 +447,8 @@ scenarios.fumee = async () => {
     const l = await page.ev(`({x:__sillage.config.sunX,rays:__sillage.config.raysEnabled})`);
     t.check("fumée : la lumière se place d’un clic sans allumer les rayons", Math.abs(l.x - 900 / 1280) < .03 && !l.rays, JSON.stringify(l));
     t.check("fumée : déplacer la lumière change l’éclairage", a !== b);
-    await page.ev(`looks.value="dust";looks.dispatchEvent(new Event("change"))`); await wait(800);
-    t.check("fumée : Poussière boréale garde son rendu d’origine", await page.ev(`__sillage.config.smokeShadow===0&&__sillage.config.smokeBillows===0`));
+    await page.ev(`looks.value="foam";looks.dispatchEvent(new Event("change"))`); await wait(800);
+    t.check("fumée : Bain moussant garde son rendu d’origine", await page.ev(`__sillage.config.smokeShadow===0&&__sillage.config.smokeBillows===0`));
     t.check("fumée : aucune exception JavaScript", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
   } finally { await page.close(); }
 };
