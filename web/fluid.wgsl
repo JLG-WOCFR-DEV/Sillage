@@ -1514,7 +1514,8 @@ fn shade(uv:vec2f)->vec3f {
   let phase=0.10+cfg.step.y*cfg.options.w*.1+cfg.look.z+0.76*log2(1.0+depth)+0.34*tracers.x+0.12*tracers.y;
   let tint=spectrum(phase);
   let coverage=smoothstep(.008,.20,depth);
-  if(shownMode()==3){return mix(vec3f(.975,.959,.919),vec3f(.055,.058,.068),1.0-exp(-2.6*depth));}
+  if(shownMode()==3){if(cfg.material.x>.5){return vec3f(0);} // the sheet of sumi.js is drawn over it
+    return mix(vec3f(.975,.959,.919),vec3f(.055,.058,.068),1.0-exp(-2.6*depth));}
   if(shownMode()==4){
     if((u32(cfg.obstacleExtra.w) & 8192u) != 0u){return smokeShade(uv,depth,tracers.x);}
     let gas=1.0-exp(-1.85*depth);

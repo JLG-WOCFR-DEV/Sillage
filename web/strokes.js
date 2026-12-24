@@ -28,7 +28,7 @@ export function cyclingTint(t) {
 
 // Copies of a point and a vector under the chosen symmetry, in aspect space
 // around the centre. Grid cells are square, so velocities rotate unchanged.
-function copies(symmetry) {
+export function copies(symmetry) {
   const spec = symmetries[symmetry] ?? symmetries.none;
   const list = [];
   for (let k = 0; k < spec.folds; k++) {
@@ -38,7 +38,7 @@ function copies(symmetry) {
   }
   return list;
 }
-function mapPoint(p, t) {
+export function mapPoint(p, t) {
   let x = (p[0] - .5) * ASPECT, y = p[1] - .5;
   if (t.flip) x = -x;
   return [(t.cos * x - t.sin * y) / ASPECT + .5, t.sin * x + t.cos * y + .5];

@@ -14,7 +14,7 @@ const matters=[
   ["physarum","physarumControls","Physarum","le Physarum"],["rdEnabled","rdControls","Turing","la réaction-diffusion"],
   ["volume25d","volumeControls","Volume 2,5D","le volume 2,5D"]
 ];
-const viewGroups={1:"neonGroup",4:"smokeGroup",5:"filmGroup",6:"cosineGroup",12:"schlierenGroup",13:"licGroup",14:"causticsGroup",15:"ferroGroup",16:"combustionGroup"};
+const viewGroups={1:"neonGroup",3:"paperGroup",4:"smokeGroup",5:"filmGroup",6:"cosineGroup",12:"schlierenGroup",13:"licGroup",14:"causticsGroup",15:"ferroGroup",16:"combustionGroup"};
 
 export function makeSceneMenu({config,refreshColors,historyBlocker,openSection,onOpen}){
   const menu=el("sceneSettings"),borrower=makeBorrower(el("sceneGroups"),"« Cette scène »");
@@ -36,7 +36,7 @@ export function makeSceneMenu({config,refreshColors,historyBlocker,openSection,o
     const list=[];
     const covering=matters.find(([key])=>["swarm","pourEnabled","wavesEnabled"].includes(key)&&config[key]);
     if(!showsFluid(config))list.push([`La visualisation du fluide est cachée par ${covering[3]}.`,`Couper ${covering[3]}`,()=>el(covering[0]).click()]);
-    else if(config.mode!==10&&config.mode!==11)list.push(["La couleur du pinceau ne se voit qu’en Couleur ou en Aquarelle.","Passer en Couleur",()=>refreshColors({mode:11})]);
+    else if(config.mode!==10&&config.mode!==11&&!(config.mode===3&&config.paperInk))list.push(["La couleur du pinceau ne se voit qu’en Couleur ou en Aquarelle.","Passer en Couleur",()=>refreshColors({mode:11})]);
     if(!showsGlow(config))list.push(["Le halo et les rayons sont sans effet dans cette visualisation.","Passer en Pigment",()=>refreshColors({mode:0})]);
     const history=historyBlocker();
     if(history)list.push([`« Reculer d’une image » est ${history}.`]);

@@ -66,7 +66,8 @@ export const looks={
   swarm:{name:"Essaim · Étoile",blurb:"Étoile 2,5D auto-ombrée",scene:0,initial:2,mode:0,swarm:true,swarmShape:"star",palette:"crimson",toneMap:"agx",background:"#020105",auto:false,deposit:0,curl:12,drag:.42,force:2.0,radius:6.0,sunX:.74,sunY:.24,bloomEnabled:true,bloom:.52,threshold:.70,raysEnabled:false,particles:0,particleSize:1.05,particleOpacity:.62,swarmStarSize:.175,swarmElasticity:1,swarmShadow:1.15,swarmDof:.75,swarmBlur:1.5,swarmCount:262144},
   dust:{name:"Poussière boréale",blurb:"Des paillettes dans la lumière d’une aurore",scene:1,initial:2,auto:true,mode:1,neonCurtain:1,palette:"boreal",toneMap:"agx",background:"#000000",curl:6,drag:.5,decay:.12,particles:300000,particleColor:5,particleSize:.9,trail:0,particleOpacity:.8,particleInk:.9,bloomEnabled:true,bloom:.55,threshold:.55,raysEnabled:false},
   silk:{name:"Soie irisée",blurb:"Reflets et rayons",scene:0,mode:5,palette:"orchid",particles:0,bloomEnabled:true,raysEnabled:true,rays:.38,bloom:.85},
-  paper:{name:"Encre sur papier",blurb:"Encre de Chine",scene:2,seedAngle:90,mode:3,palette:"graphite",particles:0,raysEnabled:false,bloomEnabled:false},
+  sumi:{name:"Encre sur papier",blurb:"Un pinceau, de l’eau et des fibres qui boivent",scene:0,initial:2,mode:3,paperInk:1,palette:"graphite",inkCycle:false,inkColor:"#14151a",radius:4,auto:false,particles:0,raysEnabled:false,bloomEnabled:false},
+  paper:{name:"Volutes noires",blurb:"Une fumée d’encre sur fond blanc",scene:2,seedAngle:90,mode:3,palette:"graphite",particles:0,raysEnabled:false,bloomEnabled:false},
   cyanotype:{name:"Cyanotype",blurb:"Des plantes au soleil sur du papier bleu",scene:2,initial:2,mode:10,paperPrint:1,palette:"cyanotype",inkCycle:false,inkColor:"#0d3b8c",auto:false,wetness:.10,granulation:.8,curl:6,drag:.5,decay:.008,particles:0,raysEnabled:false,bloomEnabled:false},
   bubblebath:{name:"Bain moussant",blurb:"Des bulles de savon qui se collent et éclatent",scene:0,initial:2,mode:5,filmFoam:1,film:1,filmThickness:400,palette:"boreal",toneMap:"agx",auto:false,curl:6,drag:.6,decay:.12,deposit:.35,particles:0,bloomEnabled:true,bloom:.35,raysEnabled:false},
   foam:{name:"Million de grains",blurb:"Un nuage de grains violets et cyan",scene:0,seedAngle:155,mode:4,smokeVolumetric:false,smokeShadow:0,smokeBillows:0,palette:"boreal",particles:1048576,particleColor:4,particleSize:.9,trail:0,particleOpacity:.55,particleInk:0,deposit:.45,bloomEnabled:true,bloom:.75,raysEnabled:false},
@@ -134,7 +135,7 @@ export const looks={
 };
 
 export const lookCategories=[
-  {id:"fluids",label:"Fluides & Encres",keys:["silk","freesilk","dust","paper","cyanotype","bubblebath","fizzbomb","foam","bathbomb","splash","plasma","lavalake","lava","panache","smokestage","smokeaurora","waves","orb","aurora","petals","silkflag","kelp"]},
+  {id:"fluids",label:"Fluides & Encres",keys:["silk","freesilk","dust","sumi","paper","cyanotype","bubblebath","fizzbomb","foam","bathbomb","splash","plasma","lavalake","lava","panache","smokestage","smokeaurora","waves","orb","aurora","petals","silkflag","kelp"]},
   {id:"pour",label:"Coulées & Ebru",keys:["lacquer","patina","neonribbon","opalcells","pearlfoam","solarcobalt","geoderaku","lacingneon","swipeglitter","goldcobalt","emeraldfingers","blacklava","gelchrome","crackedclay","ebrustrata","turingink"]},
   {id:"swarm",label:"Essaim 2,5D",keys:["swarm","swarmknot","swarmtorus","swarmgalaxy","swarmtext"]},
   {id:"optics",label:"Optique & Matières",keys:["schlieren","lic","caustics","mercury","ferrofluid","combustion","plasmaarcs","plasmaball"]},
