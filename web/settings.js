@@ -90,7 +90,8 @@ const ranges={
     ["rdFeed","Alimentation F",.01,.08,.0005,.0545,""],
     ["rdKill","Élimination k",.04,.075,.0005,.062,""],
     ["rdAdvect","Advection fluide",0,2,.05,.85,"×"],
-    ["rdRelief","Relief 2,5D",0,2,.05,1,"×"]
+    ["rdRelief","Relief 2,5D",0,2,.05,1,"×"],
+    ["rdLife","Renouvellement",0,1.5,.05,0,"%"]
   ],
   mpmRanges:[
     ["mpmGravity","Gravité",-2,2,.05,1," g"],
@@ -133,6 +134,7 @@ const ranges={
     ["pourTension","Tension capillaire",0,2.5,.05,1,"×"],
     ["pourRelief","Relief 2,5D",0,2.5,.05,1.2,"×"],
     ["pourMica","Paillettes mica",0,1.5,.05,.35,"%"],
+    ["pourBubbles","Bulles d’air",0,1.5,.05,.85,"%"],
     ["pourSpin","Tournette",-2,2,.05,0,"×"],
     ["pourTiltX","Inclinaison X",-1.5,1.5,.05,0,""],
     ["pourTiltY","Inclinaison Y",-1.5,1.5,.05,0,""]
@@ -236,7 +238,7 @@ export function setupSettings(config,onChange,onPresetScene){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
   const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","smokeVolumetric","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],smokeLines:[0,1],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
+  const selects={grid:[64,128,320,512],smokeLines:[0,1],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2],causticsSource:[0,1,2,3],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],

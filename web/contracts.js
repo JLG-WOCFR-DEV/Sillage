@@ -170,7 +170,7 @@ const VARIATION_PALETTES = [
   ["mineral", "Minérale"], ["boreal", "Boréale"], ["ember", "Braise"],
   ["orchid", "Orchidée"], ["graphite", "Graphite"], ["aero", "Aéro"],
   ["spectrum", "Spectre"], ["tide", "Houles"], ["orb", "Bille d’encre"],
-  ["crimson", "Velours"], ["mercury", "Mercure"], ["magma", "Magma"], ["slime", "Biolum"]
+  ["crimson", "Velours"], ["lacquer", "Laque rouge"], ["mercury", "Mercure"], ["magma", "Magma"], ["slime", "Biolum"]
 ];
 const BIFLUID_THEMES = ["Or & Ardoise", "Indigo & Ivoire", "Corail & Émeraude", "Palette active"];
 const VARIATION_SYMMETRIES = [["none", "Aucune"], ["mirror", "Miroir"], ["r3", "×3"], ["r4", "×4"], ["r6", "×6"]];

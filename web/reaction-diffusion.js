@@ -40,6 +40,7 @@ struct RdParams {
   optCfg: vec4f,   // sunX, sunY, solidEnabled, strokeCount
   viewCfg: vec4f,  // canvasAspect, tunnelShift, exposure, saturation
   colors: array<vec4f, 8>,
+  lifeCfg: vec4f,  // renewal (0 = the pattern sets for good), clock of the tides
 }
 
 // Exact 64-byte Stroke layout matching web/strokes.js and web/fluid.wgsl:
@@ -107,6 +108,21 @@ fn samplePalette(phase: f32) -> vec3f {
   return mix(cfg.colors[idx].rgb, cfg.colors[(idx + 1u) % 8u].rgb, smoothstep(0.0, 1.0, fract(u)));
 }
 
+// Slow tides: a few round zones wander over the canvas. Where one passes the pattern dissolves, then grows back.
+fn tide(uv: vec2f) -> f32 {
+  let t = cfg.lifeCfg.y * 0.045;
+  var low = 0.0;
+  for (var k = 0; k < 5; k++) {
+    let f = f32(k);
+    let spot = vec2f(0.5 + 0.54 * sin(t * (1.0 + 0.23 * f) + f * 2.1), 0.5 + 0.52 * sin(t * (1.31 - 0.17 * f) + f * 3.7));
+    let d = (uv - spot) * ASPECT;
+    let ang = atan2(d.y, d.x);
+    let r = 0.115 + 0.022 * sin(3.0 * ang + f) + 0.015 * sin(5.0 * ang - 2.0 * f + t);
+    low = max(low, 1.0 - smoothstep(0.7 * r, r, length(d)));
+  }
+  return low;
+}
+
 fn readNeighbor(coord: vec2i, dims: vec2i, centerVal: vec2f) -> vec2f {
   let clamped = clamp(coord, vec2i(0), dims - vec2i(1));
   if (cfg.optCfg.z > 0.5) {
@@ -167,6 +183,20 @@ fn seedRd(@builtin(global_invocation_id) id: vec3u) {
     let satPos = vec2f(sx, sy) + vec2f(0.03 * sin(fm * 2.1), 0.03 * cos(fm * 1.7));
     let satMask = 1.0 - smoothstep(0.010, 0.024, length(q - satPos));
     seedMask = max(seedMask, satMask * 0.92);
+  }
+
+  // A living pattern starts from many small buds, so that the canvas fills in a few seconds.
+  if (cfg.lifeCfg.x > 0.0) {
+    let grid = q / 0.135;
+    for (var y = -1; y <= 1; y++) {
+      for (var x = -1; x <= 1; x++) {
+        let c = floor(grid) + vec2f(f32(x), f32(y));
+        let r = vec2f(hash21(c + 5.3), hash21(c + 41.9));
+        let d = q - (c + 0.5 + 0.8 * (r - 0.5)) * 0.135;
+        let size = 0.011 + 0.010 * hash21(c + 77.1);
+        seedMask = max(seedMask, 1.0 - smoothstep(0.45 * size, size, length(d * vec2f(1.0 + 0.6 * r.x, 1.0))));
+      }
+    }
   }
 
   // Gentle broken coral seeds clinging to solid obstacle boundaries when obstacles are active.
@@ -362,7 +392,8 @@ fn stepGrayScott(@builtin(global_invocation_id) id: vec3u) {
           - center;
 
   let feed = cfg.simCfg.z;
-  let kill = cfg.simCfg.w;
+  var kill = cfg.simCfg.w;
+  if (cfg.lifeCfg.x > 0.0) { kill += 0.010 * cfg.lifeCfg.x * tide(uv); }
   let du = cfg.diffCfg.x;
   let dv = cfg.diffCfg.y;
 
@@ -424,8 +455,23 @@ fn rdFragment(fragIn: RdVert) -> @location(0) vec4f {
   if (cfg.optCfg.z > 0.5) {
     alpha *= smoothstep(-solidAa * 0.5, solidAa * 1.2, solidSample.g);
   }
+  // A living pattern stands on a sea bed: dark, lit by the sun, under the shadow of the branches.
+  let living = cfg.lifeCfg.x > 0.0;
+  var bed = vec3f(0.0);
+  if (living) {
+    let sunWay = (mapViewUv(cfg.optCfg.xy) - uv) * ASPECT;
+    let toward = sunWay / max(length(sunWay), 0.05) / ASPECT;
+    var shadow = 0.0;
+    for (var k = 1; k <= 5; k++) {
+      shadow = max(shadow, textureSampleLevel(rdSrc, linearSampler, uv + toward * 0.0042 * f32(k), 0.0).z * (1.15 - 0.17 * f32(k)));
+    }
+    let glow = exp(-1.7 * dot(sunWay, sunWay));
+    let sand = 0.85 + 0.30 * hash21(floor(uv * vec2f(1120.0, 700.0)));
+    bed = (samplePalette(0.13) * 0.20 + samplePalette(0.30) * 0.16) * (0.30 + 0.95 * glow) * sand * (1.0 - 0.80 * smoothstep(0.05, 0.28, shadow));
+    if (cfg.optCfg.z > 0.5) { bed *= smoothstep(-solidAa * 0.5, solidAa * 1.2, solidSample.g); }
+  }
   if (alpha <= 0.002) {
-    return vec4f(0.0);
+    return vec4f(bed * cfg.viewCfg.z, select(0.0, 1.0, living));
   }
 
   // 3x3 Sobel gradient of V_smooth for smooth, staircase-free 2.5D sculptural normals.
@@ -471,7 +517,9 @@ fn rdFragment(fragIn: RdVert) -> @location(0) vec4f {
   let ridgeHeight = smoothstep(0.04, 0.42, vs);
   let creviceAo = mix(0.24, 1.0, smoothstep(-0.35, 0.35, ridgeCurv) * 0.55 + ridgeHeight * 0.45);
 
-  let palPhase = clamp(0.10 + 0.54 * ridgeHeight + 0.14 * ageVal + 0.08 * ridgeCurv, 0.0, 0.92);
+  // Living colonies: wide patches of their own shade, and young tips paler than old branches.
+  let patchShade = cfg.lifeCfg.x * (0.10 * sin(uv.x * 5.1 + 1.7 * sin(uv.y * 3.3 + 0.6)) + 0.13 * (0.5 - ageVal));
+  let palPhase = clamp(0.10 + 0.54 * ridgeHeight + 0.14 * ageVal + 0.08 * ridgeCurv + patchShade, 0.0, 0.92);
   let baseTone = samplePalette(palPhase);
   let crestTone = samplePalette(palPhase + 0.14);
   let creviceTone = baseTone * 0.22;
@@ -491,6 +539,7 @@ fn rdFragment(fragIn: RdVert) -> @location(0) vec4f {
   col = mix(vec3f(luma), col, cfg.viewCfg.w) * cfg.viewCfg.z;
   col = max(col, vec3f(0.0));
 
+  if (living) { return vec4f(mix(bed * cfg.viewCfg.z, col, alpha), 1.0); }
   return vec4f(col, alpha);
 }
 `;
@@ -556,7 +605,7 @@ export async function makeReactionDiffusion(device, format = "rgba16float") {
     })
   ]);
 
-  const uniformData = new Float32Array(48);
+  const uniformData = new Float32Array(52);
 
   // Lazily allocated GPU resources (zero VRAM while !config.rdEnabled).
   let paramsBuffer = null;
@@ -580,6 +629,7 @@ export async function makeReactionDiffusion(device, format = "rgba16float") {
   let enabled = false;
   let needsSeed = true;
   let owedSteps = 0;
+  let stepCount = 0; // since the pattern was seeded
 
   function clearBindGroups() {
     seedGroup = null;
@@ -592,7 +642,7 @@ export async function makeReactionDiffusion(device, format = "rgba16float") {
     if (!paramsBuffer) {
       paramsBuffer = device.createBuffer({
         label: "rdParams",
-        size: 192,
+        size: 208,
         usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
       });
       sampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
@@ -757,6 +807,11 @@ export async function makeReactionDiffusion(device, format = "rgba16float") {
       canvasAspect, tunnelShift, exposure, saturation
     ], 0);
     writeShiftedPalette(uniformData, colors, (config.phase ?? 0) / 360);
+    // The tides move every 1/30 s of computed steps, not with the frames: the same pattern at any frame rate.
+    if (needsSeed || reset) stepCount = 0;
+    const beat = spec.substeps * 2;
+    uniformData[48] = config.rdLife ?? 0;
+    uniformData[49] = Math.floor(stepCount / beat) / 30;
     device.queue.writeBuffer(paramsBuffer, 0, uniformData);
 
     // Ensure the render bind group is prepared for whichever ping-pong slice finishes on top.
@@ -783,6 +838,7 @@ export async function makeReactionDiffusion(device, format = "rgba16float") {
       // up to twice that for a 30 Hz frame. Below 30 Hz the pattern slows down instead of the machine.
       const due = fixedSteps(owedSteps, dt, spec.substeps * 60, spec.substeps * 2);
       owedSteps = due.owed;
+      stepCount += due.steps;
       pass.setPipeline(stepPipeline);
       for (let s = 0; s < due.steps; s++) {
         pass.setBindGroup(0, getStepGroup(solidRes, ping));
@@ -813,8 +869,8 @@ export async function makeReactionDiffusion(device, format = "rgba16float") {
   }
 
   // What a kept instant needs from this engine (see keepState in solver.js).
-  const keep = () => isActive() ? { gpu: [rdTex[ping]], memo: { owedSteps } } : null;
-  function recall(memo) { ({ owedSteps } = memo); }
+  const keep = () => isActive() ? { gpu: [rdTex[ping]], memo: { owedSteps, stepCount } } : null;
+  function recall(memo) { ({ owedSteps, stepCount = 0 } = memo); }
 
   return { update, draw, isActive, getOutputView, keep, recall };
 }
