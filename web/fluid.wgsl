@@ -1700,7 +1700,7 @@ fn licShade(uv: vec2f) -> vec3f {
   let steps = clamp(u32(cfg.optLab.z + 0.5), 8u, 24u);
   let contrast = max(cfg.optLab.w, 0.1);
   let tintKind = u32(cfg.material.x + 0.5);
-  if (tintKind == 3u) { return vec3f(0.0); } // the cloth of satin.js is drawn over it
+  if (tintKind >= 3u) { return vec3f(0.0); } // the cloth of satin.js is drawn over it
   let isAnim = (u32(cfg.obstacleExtra.w) & 16u) != 0u;
   let solidOn = cfg.obstacleExtra.y > 0.5;
   let gridDims = vec2f(textureDimensions(vel));

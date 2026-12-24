@@ -121,6 +121,7 @@ export const looks={
   geoderaku:{name:"Géode & Porcelaine",blurb:"Porcelaine craquelée & rivière turquoise",scene:0,initial:2,mode:0,pourEnabled:true,pourMode:0,pourFinish:0,pourTool:0,pourVariant:11,pourSilicone:.65,pourTension:1.0,pourRelief:1.45,pourMica:.55,pourSpin:0,palette:"mineral",toneMap:"agx",auto:false,deposit:0,curl:0,drag:.34,particles:0,bloomEnabled:false,raysEnabled:false},
   turbine:{name:"Éolienne Kármán",blurb:"Roue à aubes couplée au sillage",scene:3,mode:0,rigidsEnabled:true,rigidsMode:0,rigidsCoupling:1.25,rigidsSize:1.05,palette:"aero",tunnel:true,obstacle:"none",inflow:74,viscosity:0.00026,curl:2,drag:0,decay:0.006,pressureSolver:"multigrid",advectionScheme:"maccormack",particles:0,bloomEnabled:true,bloom:.55,raysEnabled:false},
   buoys:{name:"Billes flottantes",blurb:"16 corps rigides & collisions",scene:0,seedAngle:290,mode:0,rigidsEnabled:true,rigidsMode:1,rigidsCoupling:1.15,rigidsSize:1.0,palette:"tide",toneMap:"agx",auto:true,curl:12,drag:.14,decay:.05,particles:0,bloomEnabled:true,bloom:.5,raysEnabled:false},
+  freesilk:{name:"Soie libre",blurb:"Froissez l’étoffe, elle garde les plis",scene:0,initial:2,mode:13,licTint:4,licSteps:16,licContrast:1.5,palette:"silk",toneMap:"agx",auto:false,curl:6,drag:.9,decay:.3,particles:0,bloomEnabled:true,bloom:.3,raysEnabled:false},
   silkflag:{name:"Drapeau au vent",blurb:"Tissu Verlet derrière un cylindre",scene:3,mode:0,ribbonsEnabled:true,ribbonsMode:0,ribbonsStiffness:1.1,ribbonsDrag:1.15,palette:"orchid",tunnel:true,obstacle:"cylinder",obstacleSize:0.10,inflow:72,viscosity:0.00028,curl:0,drag:0,decay:0.006,pressureSolver:"multigrid",advectionScheme:"maccormack",particles:0,bloomEnabled:true,bloom:.45,raysEnabled:false},
   kelp:{name:"Rubans de soie",blurb:"Rubans Verlet entraînés par les vortex",scene:0,seedAngle:110,mode:0,ribbonsEnabled:true,ribbonsMode:1,ribbonsStiffness:.95,ribbonsDrag:1.2,palette:"boreal",toneMap:"agx",auto:true,curl:14,drag:.12,decay:.055,particles:0,bloomEnabled:true,bloom:.75,raysEnabled:false},
   youngwaves:{name:"Ondes & Interférences",blurb:"Équation d’onde 2D & réflexions",scene:0,initial:2,mode:0,wavesEnabled:true,wavesMode:0,wavesFreq:5.2,wavesDamping:.010,palette:"tide",toneMap:"agx",auto:false,deposit:0,curl:4,drag:.18,particles:0,bloomEnabled:true,bloom:.55,raysEnabled:false},
@@ -130,7 +131,7 @@ export const looks={
 };
 
 export const lookCategories=[
-  {id:"fluids",label:"Fluides & Encres",keys:["silk","dust","paper","cyanotype","foam","bathbomb","splash","plasma","lava","panache","smokestage","smokeaurora","waves","orb","aurora","petals","silkflag","kelp"]},
+  {id:"fluids",label:"Fluides & Encres",keys:["silk","freesilk","dust","paper","cyanotype","foam","bathbomb","splash","plasma","lava","panache","smokestage","smokeaurora","waves","orb","aurora","petals","silkflag","kelp"]},
   {id:"pour",label:"Coulées & Ebru",keys:["lacquer","patina","neonribbon","opalcells","pearlfoam","solarcobalt","geoderaku","lacingneon","swipeglitter","goldcobalt","emeraldfingers","blacklava","gelchrome","crackedclay","ebrustrata","turingink"]},
   {id:"swarm",label:"Essaim 2,5D",keys:["swarm","swarmknot","swarmtorus","swarmgalaxy","swarmtext"]},
   {id:"optics",label:"Optique & Matières",keys:["schlieren","lic","caustics","mercury","ferrofluid","combustion","plasmaarcs","plasmaball"]},

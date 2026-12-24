@@ -800,7 +800,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     }
     const paletteSlice = uniform.subarray(24,56);
     const fire = config.mode===16 && combReady;
-    satin.update(compute,resources[currentVelocity],resources.solid,resources.p0,config,dt,time,canvas,paletteSlice,solidActive);
+    satin.update(compute,resources[currentVelocity],resources.solid,resources.p0,config,dt,time,reset,canvas,paletteSlice,solidActive);
     aurora.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     tracers.update(compute,resources[currentVelocity],resources[fire ? "comb"+combIdx : "d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive,solidChanged,fire,aurora.getLight());
     swarm.update(compute,resources[currentVelocity],config,dt,time,reset,canvas,paletteSlice,cameraFrame ? resources["cam"+cameraIdx] : null,frameCameraFresh);
