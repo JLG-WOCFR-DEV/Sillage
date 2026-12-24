@@ -2008,7 +2008,7 @@ fn ferroShade(uv: vec2f) -> vec3f {
 // Mode 16 — Combustion & Self-Shadowed Blackbody
 // ---------------------------------------------------------------------------
 fn combustShade(uv: vec2f) -> vec3f {
-  if (cfg.material.x > 0.5) { return vec3f(0.0); } // lava.js or fireworks.js draws over it
+  if (cfg.material.x > 0.5) { return vec3f(0.0); } // lava.js, fireworks.js or lanterns.js draws over it
   let clUv = clamp(uv, vec2f(0.0), vec2f(1.0));
   let comb = textureSampleLevel(aux, linearSampler, clUv, 0);
   let lit = textureSampleLevel(extraTex, linearSampler, clUv, 0);

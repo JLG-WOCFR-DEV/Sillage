@@ -23,6 +23,7 @@ import {makeFrost} from "./frost.js";
 import {makeFireworks} from "./fireworks.js";
 import {makeJellies} from "./jellies.js";
 import {makeIcefield} from "./icefield.js";
+import {makeLanterns} from "./lanterns.js";
 import {withErrorScope, computePercentiles} from "./contracts.js";
 import {makeEngineRegistry, inertEngine} from "./engines.js";
 
@@ -171,10 +172,10 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
 
   // Optional engines, compiled on demand; until then, and for good if one fails, an inert stand-in.
   let tracers = inertEngine, swarm = inertEngine, rd = inertEngine, physarum = inertEngine, mpm = inertEngine, petals = inertEngine,
-    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, foam = inertEngine, bomb = inertEngine, lava = inertEngine, sumi = inertEngine, glass = inertEngine, frost = inertEngine, fireworks = inertEngine, jellies = inertEngine, icefield = inertEngine;
+    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, foam = inertEngine, bomb = inertEngine, lava = inertEngine, sumi = inertEngine, glass = inertEngine, frost = inertEngine, fireworks = inertEngine, jellies = inertEngine, icefield = inertEngine, lanterns = inertEngine;
   const install = {
     tracers: e => tracers = e, swarm: e => swarm = e, rd: e => rd = e, physarum: e => physarum = e, mpm: e => mpm = e, petals: e => petals = e,
-    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, foam: e => foam = e, bomb: e => bomb = e, lava: e => lava = e, sumi: e => sumi = e, glass: e => glass = e, frost: e => frost = e, fireworks: e => fireworks = e, jellies: e => jellies = e, icefield: e => icefield = e
+    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, foam: e => foam = e, bomb: e => bomb = e, lava: e => lava = e, sumi: e => sumi = e, glass: e => glass = e, frost: e => frost = e, fireworks: e => fireworks = e, jellies: e => jellies = e, icefield: e => icefield = e, lanterns: e => lanterns = e
   };
   const engines = makeEngineRegistry(device, {
     tracers: d => makeTracers(d,"rgba16float"),
@@ -198,7 +199,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     frost: d => makeFrost(d,"rgba16float"),
     fireworks: d => makeFireworks(d,"rgba16float"),
     jellies: d => makeJellies(d,"rgba16float"),
-    icefield: d => makeIcefield(d,"rgba16float")
+    icefield: d => makeIcefield(d,"rgba16float"),
+    lanterns: d => makeLanterns(d,"rgba16float")
   }, {
     install: (name, engine) => install[name](engine),
     isGone: () => released || lost,
@@ -344,7 +346,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   }
   // An engine in use answers keep() with {gpu, memo}: its buffers ([buffer, bytes] for the part in use) and
   // textures, then the numbers that recall(memo) puts back. An idle or absent one answers null.
-  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning,aurora,satin,foam,bomb,lava,sumi,glass,frost,fireworks,jellies,icefield})
+  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning,aurora,satin,foam,bomb,lava,sumi,glass,frost,fireworks,jellies,icefield,lanterns})
     .map(([name,engine])=>({name,engine,kept:engine.keep()})).filter(({kept})=>kept);
   // Everything to copy, as {name, source, bytes}: a missing texture means that there is nothing to keep yet.
   const keepState=(running=enginesKept())=>[
@@ -542,7 +544,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     let extraFlag = 0;
     if (config.mode === 12 && (config.schlierenSource ?? 0) >= 1) extraFlag |= 1;
     if (config.mode === 14 && causticsIsCam) extraFlag |= 2;
-    const burning = config.mode === 16 && !config.combLava; // neither lava.js nor fireworks.js needs the flames
+    const burning = config.mode === 16 && !config.combLava; // lava.js, fireworks.js and lanterns.js do not need the flames
     if (burning) extraFlag |= 4;
     if (schlierenMono) extraFlag |= 8;
     if (config.mode === 13 && config.licAnimate !== false) extraFlag |= 16;
@@ -827,6 +829,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     const paletteSlice = uniform.subarray(24,56);
     const fire = burning && combReady;
     icefield.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
+    lanterns.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
     jellies.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
     fireworks.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
     frost.update(compute,resources.solid,config,dt,reset,canvas,solidActive);
@@ -865,6 +868,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     fireworks.prepareDraw(encoder);
     jellies.prepareDraw(encoder);
     icefield.prepareDraw(encoder);
+    lanterns.prepareDraw(encoder);
     const bathed = bomb.prepareDraw(encoder, size, starts);
     const foamed = foam.prepareDraw(encoder, size, bathed ? undefined : starts) || bathed;
     const prepared = mpm.prepareDraw(encoder, size, foamed ? undefined : starts) || foamed;
@@ -895,6 +899,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     fireworks.draw(pass);
     jellies.draw(pass);
     icefield.draw(pass);
+    lanterns.draw(pass);
     if (!turingBridge) rd.draw(pass);
     pour.draw(pass);
     waves.draw(pass);

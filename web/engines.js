@@ -26,7 +26,8 @@ export const engineNeeds = {
   frost: c => c.mode === 14 && c.causticsSource === 5,
   fireworks: c => c.mode === 16 && c.combLava === 2,
   jellies: c => c.mode === 14 && c.causticsSource === 6,
-  icefield: c => c.mode === 1 && c.neonCurtain === 2
+  icefield: c => c.mode === 1 && c.neonCurtain === 2,
+  lanterns: c => c.mode === 16 && c.combLava === 3
 };
 
 // Stands in for an engine that is not there: every method exists and returns null.
