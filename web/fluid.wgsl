@@ -340,6 +340,17 @@ fn strokeForce(s:Stroke,uv:vec2f,dt:f32,v:vec2f)->vec2f{
   return (goal-v)*(1.0-exp(-rate*dt));
 }
 // Ink carried by one stroke during this step.
+// How much ink the brush can leave here. Its hairs do not all carry the same load: they draw threads along the stroke,
+// that the flow then rolls up. With the same limit everywhere, a stroke filled up into one flat colour.
+fn hairLimit(s:Stroke,uv:vec2f)->f32{
+  let q=brushCoordinates(uv,s.seg.xy,s.seg.zw)/s.force.w;
+  let path=(s.seg.zw-s.seg.xy)*ASPECT;
+  let len=length(path);
+  // A mirrored copy of the stroke turns the other way: its hairs are mirrored too.
+  let across=select(length(q),dot(q,vec2f(-path.y,path.x))/max(len,1e-6),len>1e-5)*select(1.0,-1.0,s.force.z<0.0);
+  let hair=.62*valueNoise(vec2f(across*3.6+40.0,cfg.step.y*.8))+.38*valueNoise(vec2f(across*9.5+90.0,cfg.step.y*1.6));
+  return 2.6+7.4*smoothstep(.12,.88,hair);
+}
 fn strokeDose(s:Stroke,uv:vec2f,dt:f32)->f32{
   let kind=u32(s.style.x+.5);
   if(kind==0u){
@@ -710,8 +721,9 @@ fn sampleDyeAt(t: texture_2d<f32>, p: vec2f) -> vec4f {
   let strokeCount=u32(cfg.strokeInfo.x);
   for(var i=0u;i<strokeCount;i++){
     let s=strokes[i];
-    let dose=strokeDose(s,uv,dt);
+    var dose=strokeDose(s,uv,dt);
     let kind=u32(s.style.x+.5);
+    if(kind==0u && cfg.flags.y<=6 && cfg.flags.y!=3){dose*=clamp(1.0-c.x/hairLimit(s,uv),0.0,1.0);}
     if(kind==2u){c*=exp(-dt*s.style.w*7.0*elementFalloff(s,uv));heat*=exp(-dt*s.style.w*7.0*elementFalloff(s,uv));continue;}
     if(kind==5u){let keep=eraseFactor(s,uv,dt);c*=keep;heat*=keep;continue;}
     if(dose<=0){continue;}
@@ -1498,17 +1510,39 @@ fn windSmoke(uv:vec2f,depth:f32,tracers:vec2f,grad:vec2f)->vec3f{
   let dense=smoothstep(.55,1.5,depth)*close;
   return mix(tint,vec3f(1),.42*dense)*lit*alpha*(.94+.36*dense)+gloss+glow*.30*(1.0-.7*alpha);
 }
+// How many pixels of the picture one cell of ink covers (set once per pixel by display).
+var<private> cellPixels:f32=1.0;
+// Joins the cells of a grid by a cubic curve (B-spline, four readings).
+fn curveAt(t:texture_2d<f32>,uv:vec2f)->vec4f{
+  let dims=vec2f(textureDimensions(t));
+  let at=clamp(uv,vec2f(0),vec2f(1))*dims-.5;
+  let f=fract(at);let home=floor(at)+.5;
+  let w0=(1.0-f)*(1.0-f)*(1.0-f)/6.0;
+  let near=w0+(4.0-6.0*f*f+3.0*f*f*f)/6.0;
+  let a=(home-w0/near)/dims;
+  let b=(home+1.0+f*f*f/6.0/(1.0-near))/dims;
+  return mix(mix(textureSampleLevel(t,linearSampler,b,0),textureSampleLevel(t,linearSampler,vec2f(a.x,b.y),0),near.x),
+    mix(textureSampleLevel(t,linearSampler,vec2f(b.x,a.y),0),textureSampleLevel(t,linearSampler,a,0),near.x),near.y);
+}
+// Reads the ink: by the curve when its cells are larger than the pixels. Straight lines from cell to cell drew steps
+// along the oblique edges.
+fn inkAt(uv:vec2f)->vec4f{
+  let plain=textureSampleLevel(dye,linearSampler,uv,0);
+  let share=smoothstep(1.05,1.5,cellPixels);
+  if(share<=0.0){return plain;}
+  return mix(plain,curveAt(dye,uv),share);
+}
 fn shade(uv:vec2f)->vec3f {
   if(shownMode()==2){
     let v=faceVelocity(uv);let angle=atan2(v.y,v.x)/6.28318;
     return spectrum(angle+.46+cfg.look.z)*smoothstep(0.0,60.0,length(v));
   }
-  let ink=textureSampleLevel(dye,linearSampler,uv,0).rgb;
+  let ink=inkAt(uv).rgb;
   let depth=ink.x;
   let tracers=ink.yz/max(depth,.003);
   let h=1.0/vec2f(textureDimensions(dye));
-  let right=textureSampleLevel(dye,linearSampler,uv+vec2f(h.x,0),0).x;let left=textureSampleLevel(dye,linearSampler,uv-vec2f(h.x,0),0).x;
-  let below=textureSampleLevel(dye,linearSampler,uv+vec2f(0,h.y),0).x;let above=textureSampleLevel(dye,linearSampler,uv-vec2f(0,h.y),0).x;
+  let right=inkAt(uv+vec2f(h.x,0)).x;let left=inkAt(uv-vec2f(h.x,0)).x;
+  let below=inkAt(uv+vec2f(0,h.y)).x;let above=inkAt(uv-vec2f(0,h.y)).x;
   let gx=right-left;
   let gy=below-above;
   // Keep the apparent relief and neon edge widths comparable across ink grids.
@@ -1519,7 +1553,7 @@ fn shade(uv:vec2f)->vec3f {
   let run=.76*1.4427*length(vec2f(max(abs(right-depth),abs(depth-left)),max(abs(below-depth),abs(depth-above))))/(1.0+depth);
   var tint=spectrum(phase);
   if(run>.12){
-    let near=textureSampleLevel(dye,linearSampler,uv+normalize(vec2f(gx,gy)+vec2f(1e-6,0))*h*3.0,0).rgb;
+    let near=inkAt(uv+normalize(vec2f(gx,gy)+vec2f(1e-6,0))*h*3.0).rgb;
     let part=min(run,.8);
     let mean=(tint+spectrum(phase-.36*part)+spectrum(phase-.18*part)+spectrum(phase+.18*part)+spectrum(phase+.36*part))*.2;
     let inner=0.10+cfg.step.y*cfg.options.w*.1+cfg.look.z+0.76*log2(1.0+near.x)+(0.34*near.y+0.12*near.z)/max(near.x,.003);
@@ -1974,7 +2008,7 @@ fn sampleStudioEnv(rDir: vec3f, rough: f32) -> vec3f {
   return studioBase + softbox + horizonBand + rimL + rimR + accent;
 }
 fn ferroShade(uv: vec2f) -> vec3f {
-  let fm = textureSampleLevel(extraTex, linearSampler, clamp(uv, vec2f(0.0), vec2f(1.0)), 0);
+  let fm = curveAt(extraTex, uv);
   let hVal = fm.x;
   let magMask = fm.a;
   let n = normalize(vec3f(fm.y, fm.z, sqrt(max(0.01, 1.0 - dot(fm.yz, fm.yz)))));
@@ -2023,7 +2057,8 @@ fn ferroShade(uv: vec2f) -> vec3f {
   let kG = (effRough + 1.0) * (effRough + 1.0) * 0.125;
   let ggxG = (ndotv / (ndotv * (1.0 - kG) + kG)) * (ndotl / (ndotl * (1.0 - kG) + kG));
   let fDirect = f0 + (vec3f(1.0) - f0) * pow(max(1.0 - vdoth, 1e-5), 5.0);
-  let specDirect = (ggxD * ggxG * fDirect) / max(4.0 * ndotv * ndotl, 0.001) * ndotl * 1.45;
+  // The lamp has a size: without a limit, one pixel of a sharp crest outshone the picture and left four halos around it.
+  let specDirect = min((ggxD * ggxG * fDirect) / max(4.0 * ndotv * ndotl, 0.001) * ndotl * 1.45, vec3f(2.5));
 
   let rDir = reflect(-vDir, n);
   let envCol = sampleStudioEnv(rDir, effRough);
@@ -2290,6 +2325,7 @@ fn cellDivergence(p:vec2i)->f32{
 }
 @fragment fn display(in:Vertex)->@location(0) vec4f{
   let uv=viewUv(in.uv);
+  cellPixels=1.0/max(fwidth(uv.y)*f32(textureDimensions(dye).y),1e-4);
   let solidSample = sampleSolid(uv);
   let crispSolid = select(vec3f(1.0, 0.0, -1.0), evalCrispSolid(uv, solidSample), cfg.obstacleExtra.y > 0.5);
   let aa = max(fwidth(crispSolid.x), 0.0012);
