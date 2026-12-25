@@ -1175,7 +1175,9 @@ function leaveObject(redraw=true){
   if(!selected||selected.type==="element")return;
   selected=null;if(redraw)drawMarks();
 }
+let marksCount=0;
 function drawMarks(){
+  if(marksCount!==config.elements.length){marksCount=config.elements.length;refreshColors.rows();} // a source brings ink: its settings matter again
   clearWayForSelection();
   editHint=true;
   syncDock();

@@ -140,6 +140,8 @@ Le bouton orange **Réinitialiser** (Ctrl/⌘ + Maj + Retour arrière) propose t
 
 Les menus et panneaux ont un fond en verre liquide : flou et saturation de l’arrière-plan, reflet sur le bord. C’est un seul `backdrop-filter` par surface. **Appareil → Interface** le remplace par un fond opaque. Le fond est opaque par défaut si le système demande moins de transparence.
 
+Le panneau ne montre que les réglages qui changent l’image dans la scène en cours. Les autres reviennent dès qu’ils agissent : allumer le halo rend ses curseurs, activer la soufflerie rend la vitesse d’entrée.
+
 | Onglet | Commandes |
 | --- | --- |
 | Couleur | Onze visualisations, dont Aquarelle et Couleur, cinq palettes et huit couleurs éditables, phases RVB du cosinus, cycle de couleurs, saturation, luminosité, éclairage, fond et transparence |

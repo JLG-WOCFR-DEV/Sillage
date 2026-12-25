@@ -100,7 +100,7 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 .case-label {position:absolute;top:82px;left:50%;transform:translateX(-50%);border-radius:16px;background:#14151bdb;color:white;font:12px var(--mono);padding:6px 12px;text-align:center;pointer-events:none;max-width:90%}
 #scenes {max-height:70dvh;padding:9px}
 #scenes label {display:block;margin:10px 4px 5px;font:11px var(--mono);color:#c3c4c9}
-.sections button {padding-inline:1px}.modes {display:grid;grid-template-columns:repeat(4,1fr)}
+.sections button {padding-inline:1px}.modes {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}#color .modes{gap:3px 1px;padding-inline:1px}#color .modes button{font-size:11px;padding-inline:0;letter-spacing:-.01em}
 .switch {min-height:30px}.switch input[type=color] {width:40px;height:24px}
 #quality .form-label,#tracerRanges,#solverRanges {margin-top:12px}
 #particles {width:100%;padding:7px;background:#292a30;color:inherit;border:1px solid var(--line);border-radius:6px}
@@ -273,7 +273,7 @@ dl {margin:0 0 12px}dl div {display:flex;align-items:center;justify-content:spac
 /* Keep the monitors beside the settings panel when it is open. */
 body:has(#settings:not([hidden])) #monitors{right:calc(max(var(--pad),env(safe-area-inset-right)) + min(326px,100% - var(--pad)*2) + 10px)}
 @media(max-width:820px){body:has(#settings:not([hidden])) #monitors{display:none}}
-.row-buttons{flex-wrap:wrap}.row-buttons .glass{flex:1 1 0;min-width:0;white-space:nowrap}
+.row-buttons{flex-wrap:wrap}.row-buttons .glass{flex:1 1 auto;min-width:0;white-space:nowrap}
 .panel-scroll{overflow-x:hidden}
 .dock button[aria-pressed=true] b{color:#16171b}
 
@@ -312,8 +312,8 @@ fieldset.folder.closed .folder-head .icon{rotate:-90deg}
 .folder-body{padding:2px 10px 8px}
 fieldset.folder.closed .folder-body{display:none}
 #effects legend,#studio legend{font-size:inherit}
-.range{display:grid;grid-template-columns:minmax(0,40%) 1fr 54px;align-items:center;gap:8px;min-height:28px}
-.range label{display:block;font-size:12px;color:#c3c5c9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.range{display:grid;grid-template-columns:minmax(0,43%) 1fr 54px;align-items:center;gap:8px;min-height:28px;padding-block:2px}
+.range label{display:block;font-size:12px;line-height:1.15;color:#c3c5c9;overflow:hidden;overflow-wrap:anywhere}
 .range output{text-align:right;font:10.5px var(--mono);color:#dfe1da}
 input[type=range]{-webkit-appearance:none;appearance:none;margin:0;height:18px;background:transparent;--p:50%}
 input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:3px;background:linear-gradient(90deg,#d9dccd var(--p),#ffffff1f var(--p))}

@@ -72,12 +72,15 @@ Chaque remarque a été vérifiée dans le code ou mesurée avant d’être suiv
 
 Le premier moteur de l’atelier où l’eau est un volume ([inkdrop.js](web/inkdrop.js)). Une grille de 160 × 100 × 64 cellules porte la vitesse, une pression la garde sans divergence, et un million de grains porte l’encre et son poids. L’image additionne l’ombre de chaque grain, puis laisse passer la lumière selon la loi de Beer-Lambert. L’anneau, les lobes et les voiles sortent du calcul. Le retour en arrière copie aussi les textures en trois dimensions.
 
+### 8a quater · Réglages sans effet (25 décembre 2026)
+
+Chaque curseur visible a été poussé à ses deux extrêmes dans les 77 préréglages, avec le même trait de pinceau. Une règle par réglage (`settingRules` dans [solver.js](web/solver.js)) cache sa ligne quand il ne change rien à l’image, et la ramène dès qu’il agit : allumer le halo rend ses curseurs, activer la soufflerie rend la vitesse d’entrée. Une scène montre 19 curseurs en moyenne au lieu de 43. Un réglage qui agit plus tard (cadence des tirs, remise en place du mur) reste visible. Dans le doute, le curseur reste.
+
 ### 8b · Ensuite, dans l’ordre
 
-1. **Réglages sans effet, suite.** Appliquer la règle de 8 aux autres curseurs de « Cette scène ». Fini quand une mesure sur tous les préréglages ne trouve plus de curseur visible sans effet.
-2. **Coulées : couleur choisie.** La couleur fixe du pinceau n’agit pas avec le chalumeau ni dans les modes Ebru et Turing. Décider coulée par coulée si elle doit agir.
-3. **Caustiques.** Quelques points blancs restent sur les lignes les plus fines. Fini quand ils ont disparu à 2048 × 1280 sans adoucir les lignes.
-4. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
+1. **Coulées : couleur choisie.** La couleur fixe du pinceau n’agit pas avec le chalumeau ni dans les modes Ebru et Turing. Décider coulée par coulée si elle doit agir.
+2. **Caustiques.** Quelques points blancs restent sur les lignes les plus fines. Fini quand ils ont disparu à 2048 × 1280 sans adoucir les lignes.
+3. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
 

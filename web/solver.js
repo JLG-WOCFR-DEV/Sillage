@@ -124,6 +124,64 @@ export const showsBrushColour = config => config.pourEnabled ? !config.pourMode 
   : showsFluid(config) && (config.mode===11 || (config.mode===10 && !config.paperPrint) || (config.mode===3 && !!config.paperInk) || (config.mode===5 && config.filmFoam===3));
 // Ink alone on the canvas: the Couleur view shows the same drawing in the colour of the brush, without losing the scene.
 export const canShowBrushColour = config => showsBrushHairs(config) && !config.mpmEnabled && !config.physarum && !config.filmFoam && !config.neonCurtain;
+// Is the ink of the fluid on the picture? No when an engine covers it, when the view reads the speed alone, or when nothing pours any.
+const showsInk = config => {
+  const { mode } = config;
+  // The stained glass keeps the ink: it is the dust in its light.
+  return showsFluid(config) && !config.rdEnabled && !(drawsScenery(config) && !(mode === 14 && config.causticsSource === 4)) && !(config.lightningEnabled && Number(config.lightningMode) === 1)
+    && !(mode === 3 && config.paperInk) && !(mode === 5 && config.filmFoam === 3) && !(mode === 13 && config.licTint >= 3) && !(mode === 16 && config.combLava)
+    && poursInk(config);
+};
+const poursInk = config => (config.deposit ?? 1) > 0 || config.initial !== 2 || !!config.elements?.length || config.mode === 4;
+const paintsThick = config => config.mode === 11 && config.impasto >= 1;
+const readsAsPaper = config => [3,7,8,9,10].includes(config.mode) || isSchlierenMono(config) || (config.mode === 5 && config.filmFoam === 3);
+const drawsBodies = config => !!(config.rdEnabled || config.physarum || config.mpmEnabled || config.petalsEnabled || config.ribbonsEnabled || config.lightningEnabled
+  || (config.particles > 0 && config.particleColor === 0 && config.mode !== 16));
+const stirs = config => showsOverlay(config) || !((config.mode === 3 && config.paperInk) || (config.mode === 14 && config.causticsSource === 5) || (config.mpmEnabled && !showsInk(config)));
+const heats = config => showsOverlay(config) || showsInk(config) || (poursInk(config) && (!!config.rdEnabled || config.mode === 13 || (config.mode === 5 && config.filmFoam === 3)) && showsFluid(config));
+// The jets that move by themselves belong to two openings: the currents of the scene, and the flames.
+const hasSources = config => [0,5].includes(config.initial ?? 0) && !config.tunnel && stirs(config);
+const only = (...keys) => rule => Object.fromEntries(keys.map(key => [key, rule]));
+// When does a setting change the picture? One rule per setting that has no effect somewhere; the panel hides its row there.
+// Measured on every preset, each slider pushed to both ends. When in doubt a setting stays.
+export const settingRules = {
+  phase: c => c.pourEnabled ? !(Number(c.pourMode ?? 0) === 0 && c.pourVariant >= 6 && c.pourVariant <= 10) : !showsFluid(c) || drawsBodies(c)
+    || !(drawsScenery(c) || [3,10].includes(c.mode) || (c.mode === 16 && c.combLava !== 1) || paintsThick(c) || isSchlierenMono(c) || (c.mode === 5 && c.filmFoam === 3)),
+  colorRate: c => showsInk(c) && !paintsThick(c) && ([0,6,11,14].includes(c.mode) || (c.mode === 1 && !c.neonCurtain) || (c.mode === 4 && c.smokeTint !== 0) || (c.mode === 5 && !c.filmFoam)
+    || (c.mode === 13 && c.licTint < 2) || (c.mode === 15 && c.ferroPreset === 3)) && !(c.mode === 14 && c.causticsSource >= 4),
+  shading: c => showsInk(c) && !paintsThick(c) && ((c.mode === 0 && !(c.tunnel && c.smokeLines)) || (c.mode === 5 && !c.filmFoam) || c.mode === 11),
+  ...only("toneMap", "background")(c => !readsAsPaper(c)),
+  film: c => c.filmFoam !== 3,
+  filmThickness: c => c.filmFoam !== 3 && c.film > 0,
+  ...only("bloom", "threshold", "bloomKnee", "bloomRadius")(c => !!c.bloomEnabled),
+  ...only("rays", "rayLength", "rayFalloff", "rayOcclusion")(c => !!c.raysEnabled),
+  hdrPeak: c => !!c.hdr,
+  ...only("wetness", "granulation")(c => c.mode === 10),
+  edgeDarkening: c => c.mode === 10 && !c.paperPrint,
+  refraction: c => c.mode === 11 && !paintsThick(c),
+  impasto: c => c.mode === 11,
+  colourPersistence: c => c.mode === 11 || (c.mode === 10 && !c.paperPrint),
+  ...only("curl", "drag", "viscosity")(stirs),
+  auto: hasSources,
+  flow: c => (!!c.tunnel && showsInk(c)) || (!!c.auto && hasSources(c)),
+  ...only("decay", "diffusion")(c => showsOverlay(c) || showsInk(c)),
+  buoyancy: heats,
+  cooling: c => heats(c) && (c.buoyancy !== 0 || !!c.lightningEnabled || (c.mode === 16 && !c.combLava)),
+  inflow: c => !!c.tunnel,
+  obstacleSize: c => (c.obstacle ?? "none") !== "none" || !!c.rigidsEnabled,
+  obstacleAngle: c => !["none","cylinder"].includes(c.obstacle ?? "none"),
+  ...only("particleSize", "trail", "particleOpacity")(c => c.particles > 0),
+  particleInk: c => c.particles > 0 && c.particleColor !== 4 && !(c.mode === 16 && !c.combLava),
+  swarmStarSize: c => c.swarmShape !== "text",
+  swarmShapeParam: c => ["torus","knot","galaxy","rose"].includes(c.swarmShape),
+  ...only("smokeShadow", "smokeDensity", "smokeBillows", "smokeTint")(c => c.smokeVolumetric !== false),
+  ...only("pourSilicone", "pourTension")(c => Number(c.pourMode ?? 0) === 0),
+  pourMica: c => [0,3].includes(Number(c.pourMode ?? 0)),
+  pourBubbles: c => Number(c.pourMode ?? 0) >= 2,
+  pourSpin: c => Number(c.pourMode ?? 0) <= 1,
+  ...only("pourTiltX", "pourTiltY")(c => Number(c.pourMode ?? 0) !== 2),
+  brushHairs: c => showsBrushHairs(c)
+};
 // The six scenes drawn by a view of the fluid (stained glass, frost, jellyfish, fireworks, lanterns, ice field).
 export const drawsScenery = config => (config.mode===14 && config.causticsSource>=4) || (config.mode===16 && config.combLava>=2) || (config.mode===1 && config.neonCurtain===2);
 const plainRendering = config => !showsOverlay(config) && !config.overlayWalls && !config.volume25d;

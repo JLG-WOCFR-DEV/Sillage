@@ -1,4 +1,4 @@
-import { palettes, scenePalettes, qualityProfiles, showsBrushHairs, drawsScenery } from "./solver.js";
+import { palettes, scenePalettes, qualityProfiles, settingRules, drawsScenery } from "./solver.js";
 import { obstacleShapes, obstaclePlacement } from "./obstacles.js";
 import { rdPresets } from "./reaction-diffusion.js";
 
@@ -333,7 +333,13 @@ export function setupSettings(config,onChange,onPreset){
     const re = Math.round((uPhys * lenPhys) / config.viscosity);
     out.textContent = "Re ≈ " + re.toLocaleString("fr-FR");
   }
-  function syncHairs(){el("brushHairs").parentElement.hidden=!showsBrushHairs(config);}
+  // Shows the settings that change the picture as it is, and hides the others.
+  function syncRows(){
+    for(const [key,matters] of Object.entries(settingRules)){
+      const hidden=!matters(config);el(key).closest(".range,.switch,select").hidden=hidden;
+      if(key==="toneMap")document.querySelector('label[for="toneMap"]').hidden=hidden;
+    }
+  }
   function sync(){
     refreshColors();
     for(const [key,,,,,,unit] of specs){
@@ -354,8 +360,8 @@ export function setupSettings(config,onChange,onPreset){
     document.body.classList.toggle("placing-elements",["vortex","blackhole","jet","source"].includes(config.tool));
     if(el("toolHint"))el("toolHint").textContent=toolHints[config.tool]??"";
     el("inkColor").value=config.inkColor;el("inkColor").disabled=config.inkCycle;
-    syncHairs();
-    el("filmGroup").hidden=config.mode!==5;el("foamRanges").hidden=![1,2].includes(config.filmFoam);el("inkRanges").hidden=config.filmFoam!==3;el("filmRanges").hidden=config.filmFoam===3;el("bombRanges").hidden=config.filmFoam!==2;
+    syncRows();
+    el("filmGroup").hidden=config.mode!==5;el("foamRanges").hidden=![1,2].includes(config.filmFoam);el("inkRanges").hidden=config.filmFoam!==3;el("bombRanges").hidden=config.filmFoam!==2;
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
     el("schlierenGroup").hidden=config.mode!==12;
     el("licGroup").hidden=config.mode!==13;
@@ -402,8 +408,9 @@ export function setupSettings(config,onChange,onPreset){
       const out=document.createElement("output");out.id=key+"Value";out.htmlFor=key;
       const input=document.createElement("input");
       Object.assign(input,{id:key,type:"range",min,max,step});
-      input.oninput=()=>{config[key]=input.valueAsNumber;out.value=formatted(config[key],unit);paintRange(input);updateReynolds();if(key==="deposit")syncHairs();onChange();};
-      input.onchange=save;
+      input.oninput=()=>{config[key]=input.valueAsNumber;out.value=formatted(config[key],unit);paintRange(input);updateReynolds();onChange();};
+      // On release: rows that come and go under a moving finger would shift the slider.
+      input.onchange=()=>{syncRows();save();};
       row.append(label,input,out);el(group).append(row);
     }
   }
@@ -531,6 +538,7 @@ export function setupSettings(config,onChange,onPreset){
     else refreshColors();
   };
   apply.snapshot=snapshot;
+  apply.rows=syncRows;
   apply.palette=colors=>{custom=[...colors];config.palette="custom";sync();save();};
   apply.presets={list:()=>presets,load:loadPreset,remove:removePreset};
   apply.restore=values=>{restore(values);sync();save();};
