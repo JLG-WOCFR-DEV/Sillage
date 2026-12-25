@@ -90,6 +90,7 @@ const kernels = {
   cameraFlow:[0,2,3,5,6],
   seedLicNoise:[5],
   ferroHeight:[0,1,2,5,6,7,8],
+  causticBend:[2,4,5,6],
   advectReactCombust:[0,1,2,3,5,6,7,8],
   combustBuoyancy:[0,1,2,5,6,7],
   applyExternalForce:[0,1,5,6,7,9],
@@ -675,6 +676,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     if (config.mode === 15) {
       fitTexture("ferroMap", ferroSize);
     }
+    const bendsLight = config.mode === 14 && !drawsScenery(config);
+    if (bendsLight) fitTexture("causticMap", inkSize);
     const combSize = [Math.min(inkSize[0], 960), Math.min(inkSize[1], 600)];
     let combAllocated = false;
     if (burning) {
@@ -897,6 +900,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     if(config.mode===15){
       run("ferroHeight",{v:currentVelocity,d:"d"+ink,out:"ferroMap"},ferroSize);
     }
+    if(bendsLight)run("causticBend",{d:"d"+ink,p:"p0",out:"causticMap"},inkSize);
     if(burning && combReady){
       run("combustLight",{d:"comb"+combIdx,out:"combShadow"},[320,200]);
     }
@@ -954,7 +958,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       let displayAux = colourReady ? "c" + colourIdx : "empty";
       let displayExtra = "empty";
       if (config.mode === 13 && licReady) displayExtra = "licNoise";
-      else if (config.mode === 14) displayExtra = causticsTex;
+      else if (bendsLight) { displayExtra = causticsTex; displayAux = "causticMap"; }
       else if (config.mode === 15 && textures.ferroMap) displayExtra = "ferroMap";
       else if (burning && combReady) {
         displayAux = "comb" + combIdx;

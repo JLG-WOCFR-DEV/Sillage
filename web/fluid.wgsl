@@ -1898,11 +1898,27 @@ fn focusSum(x: f32) -> f32 {
   let m = 0.14;
   return select(sign(x) * (1.0 + log(max(abs(x), m) / m)), x / m, abs(x) < m);
 }
-// Mean light over the pixel: the focus line is often thinner than one, and a single reading lit one pixel out of three.
-fn causticFocus(hxx: f32, hyy: f32, hxy: f32, alphaK: f32) -> f32 {
-  let j = (1.0 + alphaK * hxx) * (1.0 + alphaK * hyy) - (alphaK * hxy) * (alphaK * hxy);
-  let w = clamp(fwidth(j), 0.02, 8.0);
-  return clamp((focusSum(j + w) - focusSum(j - w)) / (2.0 * w) - 1.0, 0.0, 5.0);
+// How the glass curves at each texel of the ink: across, down, and twisted, then its height. Kept in a texture, so that the picture
+// can read it many times in each pixel.
+@compute @workgroup_size(8, 8) fn causticBend(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(result);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let e = 1.0 / vec2f(320.0, 200.0);
+  let h = causticHeight(uv);
+  textureStore(result, id.xy, vec4f(
+    causticHeight(uv - vec2f(e.x, 0.0)) - 2.0 * h + causticHeight(uv + vec2f(e.x, 0.0)),
+    causticHeight(uv - vec2f(0.0, e.y)) - 2.0 * h + causticHeight(uv + vec2f(0.0, e.y)),
+    0.25 * (causticHeight(uv + e) - causticHeight(uv + vec2f(-e.x, e.y)) - causticHeight(uv + vec2f(e.x, -e.y)) + causticHeight(uv - e)),
+    h));
+}
+fn glassHeight(p: vec2f) -> f32 { return textureSampleLevel(aux, linearSampler, clamp(p, vec2f(0.0), vec2f(1.0)), 0).w; }
+// Light gathered by a surface curved this way, for the three colours. Mean over the part of the pixel that it stands for.
+fn causticFocus(bend: vec3f, alphaK: vec3f) -> vec3f {
+  let j = (1.0 + alphaK * bend.x) * (1.0 + alphaK * bend.y) - (alphaK * bend.z) * (alphaK * bend.z);
+  let w = clamp(fwidth(j) * 0.25, vec3f(0.02), vec3f(8.0));
+  let sum = vec3f(focusSum(j.x + w.x) - focusSum(j.x - w.x), focusSum(j.y + w.y) - focusSum(j.y - w.y), focusSum(j.z + w.z) - focusSum(j.z - w.z));
+  return clamp(sum / (2.0 * w) - 1.0, vec3f(0.0), vec3f(5.0));
 }
 fn causticsShade(uv: vec2f) -> vec3f {
   let hasRealTex = (u32(cfg.obstacleExtra.w) & 32u) != 0u;
@@ -1911,15 +1927,14 @@ fn causticsShade(uv: vec2f) -> vec3f {
   let cGain = max(cfg.material.w, 0.0);
 
   let eps = 1.0 / vec2f(320.0, 200.0);
-  let h00 = causticHeight(uv);
-  let hL = causticHeight(uv - vec2f(eps.x, 0.0));
-  let hR = causticHeight(uv + vec2f(eps.x, 0.0));
-  let hT = causticHeight(uv - vec2f(0.0, eps.y));
-  let hB = causticHeight(uv + vec2f(0.0, eps.y));
-  let hTL = causticHeight(uv + vec2f(-eps.x, -eps.y));
-  let hTR = causticHeight(uv + vec2f(eps.x, -eps.y));
-  let hBL = causticHeight(uv + vec2f(-eps.x, eps.y));
-  let hBR = causticHeight(uv + vec2f(eps.x, eps.y));
+  let hL = glassHeight(uv - vec2f(eps.x, 0.0));
+  let hR = glassHeight(uv + vec2f(eps.x, 0.0));
+  let hT = glassHeight(uv - vec2f(0.0, eps.y));
+  let hB = glassHeight(uv + vec2f(0.0, eps.y));
+  let hTL = glassHeight(uv + vec2f(-eps.x, -eps.y));
+  let hTR = glassHeight(uv + vec2f(eps.x, -eps.y));
+  let hBL = glassHeight(uv + vec2f(-eps.x, eps.y));
+  let hBR = glassHeight(uv + vec2f(eps.x, eps.y));
 
   let gx = ((hTR + 2.0 * hR + hBR) - (hTL + 2.0 * hL + hBL)) * 0.125;
   let gy = ((hBL + 2.0 * hB + hBR) - (hTL + 2.0 * hT + hTR)) * 0.125;
@@ -1938,14 +1953,19 @@ fn causticsShade(uv: vec2f) -> vec3f {
   );
 
   // Analytical 2D Hessian caustics with RGB spectral offset
-  let hxx = hL - 2.0 * h00 + hR;
-  let hyy = hT - 2.0 * h00 + hB;
-  let hxy = 0.25 * (hBR - hBL - hTR + hTL);
-  let alphaK = 22.0 * (ior - 1.0);
-  let cR = causticFocus(hxx, hyy, hxy, alphaK * (1.0 - 0.11 * disp));
-  let cG = causticFocus(hxx, hyy, hxy, alphaK);
-  let cB = causticFocus(hxx, hyy, hxy, alphaK * (1.0 + 0.13 * disp));
-  let causticEnergy = vec3f(cR, cG, cB) * cGain * 0.40;
+  // The lines are often thinner than a pixel: sixteen readings in each, or they break into dots. Their mean is the one of
+  // the light on the screen, which saturates: otherwise a pixel half lit is as white as a full one.
+  let alphaK = 22.0 * (ior - 1.0) * vec3f(1.0 - 0.11 * disp, 1.0, 1.0 + 0.13 * disp);
+  let across = dpdx(uv);
+  let down = dpdy(uv);
+  var lit = vec3f(0.0);
+  for (var k = 0; k < 16; k++) {
+    let at = (vec2f(f32(k % 4), f32(k / 4)) - 1.5) * 0.25;
+    let bend = textureSampleLevel(aux, linearSampler, uv + at.x * across + at.y * down, 0).xyz;
+    let energy = causticFocus(bend, alphaK) * cGain * 0.40;
+    lit += energy / (1.0 + energy * 2.0) / 16.0;
+  }
+  let causticEnergy = lit / (1.0 - lit * 2.0);
 
   let dyeDepth = textureSampleLevel(dye, linearSampler, uv, 0).x;
   let glassTint = mix(

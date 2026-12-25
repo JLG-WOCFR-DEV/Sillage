@@ -1047,7 +1047,7 @@ const until = async (page, expression, limit = 12000) => {
 };
 const choose = (page, look) => page.ev(`looks.value=${JSON.stringify(look)};looks.dispatchEvent(new Event("change"))`);
 scenarios.moteurs = async () => {
-  const page = await launch({ rewrite: { "mpm.js": slowEngine("makeMpm", 2500), "waves.js": slowEngine("makeWaves", 700), "particles.js": slowEngine("makeTracers", 700) } });
+  const page = await launch({ rewrite: { "mpm.js": slowEngine("makeMpm", 4500), "waves.js": slowEngine("makeWaves", 700), "particles.js": slowEngine("makeTracers", 700) } });
   const look = () => page.ev(`({states:__sillage.solver.engineStates(),ready:__sillage.solver.isReady(__sillage.config),failed:!failure.hidden,notice:engineNotice.hidden?null:engineNotice.textContent,clock:__sillage.simClock,title:sceneTitle.textContent})`);
   try {
     await page.open("", 100, 30000, { warm: false });

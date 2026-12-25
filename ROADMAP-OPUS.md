@@ -89,10 +89,13 @@ La couleur fixe du pinceau agit dans les seize coulées. En couleur auto, rien n
 
 La couleur posée vit dans une texture transportée (`carryColour` dans [pour.js](web/pour.js)), calculée seulement après le premier trait. La gomme l’efface, et reculer d’une image la rend au pixel près.
 
+### 8a sexies · Caustiques sans pointillés (25 décembre 2026)
+
+Les lignes de lumière sont souvent plus fines qu’un pixel. Une seule lecture par pixel les coupait en points et laissait des bords en escalier. La courbure du verre est maintenant calculée une fois par image dans une texture (`causticBend` dans [fluid.wgsl](web/fluid.wgsl)), et chaque pixel la lit seize fois. À 2048 × 1280, comparé à une image de référence à 36 lectures par pixel, il reste 44 pixels faux au lieu de 47 233. Coût mesuré : environ 0,4 ms par image en qualité Équilibrée.
+
 ### 8b · Ensuite, dans l’ordre
 
-1. **Caustiques.** Quelques points blancs restent sur les lignes les plus fines. Fini quand ils ont disparu à 2048 × 1280 sans adoucir les lignes.
-2. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
+1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
 
