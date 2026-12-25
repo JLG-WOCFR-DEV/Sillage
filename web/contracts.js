@@ -192,6 +192,7 @@ const SCENE_TRIALS = [
   { on: c => c.mode === 3 && c.paperInk, motion: [["sumiSpread", .3, 2.4, .05, "Diffusion"], ["sumiLoad", .4, 2.8, .05, "Charge"]] },
   { on: c => c.mode === 5 && c.filmFoam === 1, motion: [["foamSize", .6, 1.8, .05, "Bulles"], ["foamCover", .4, 1.5, .05, "Mousse"]] },
   { on: c => c.mode === 5 && c.filmFoam === 2, motion: [["bombFizz", .3, 2, .05, "Pétillement"], ["bombCount", 1, 4, 1, "Bombes"]] },
+  { on: c => c.mode === 5 && c.filmFoam === 3, motion: [["dropWeight", .4, 2.2, .05, "Poids"], ["dropSize", .6, 1.7, .05, "Gouttes"]] },
   { on: c => c.mode === 10 && c.paperPrint, light: [["printSun", .4, 2.4, .05, "Soleil"]], motion: [["printSway", .1, 2.8, .05, "Balancement"]] },
   { on: c => c.mode === 13 && c.licTint === 4, motion: [["licSteps", 8, 24, 1, "Fils"], ["licContrast", .7, 2.8, .05, "Relief"]] },
   { on: c => c.mode === 14 && c.causticsSource === 4, light: [["glassSun", .4, 2.2, .05, "Soleil"], ["glassDust", .2, 2.8, .05, "Poussière"]], motion: [["glassDrift", 0, 3.8, .05, "Course du soleil"]] },

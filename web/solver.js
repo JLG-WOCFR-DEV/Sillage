@@ -16,6 +16,7 @@ import {makeAurora} from "./aurora.js";
 import {makeSatin} from "./satin.js";
 import {makeFoam} from "./foam.js";
 import {makeBomb} from "./bomb.js";
+import {makeInkdrop} from "./inkdrop.js";
 import {makeLava} from "./lava.js";
 import {makeSumi} from "./sumi.js";
 import {makeGlass} from "./glass.js";
@@ -42,6 +43,8 @@ export const palettes = {
   aero:["#040a18","#0b3b75","#00a3e8","#6cf5ff","#ffde73","#ff6b2b","#d11d53","#160a2e"],
   // The bath bomb colours (Twilight, Sex Bomb, Big Blue, Think Pink, Avobath, Buttercup).
   bathbomb:["#05040b","#3b1f5e","#d84778","#fb8d9b","#e8a5cf","#fdd967","#8cb766","#24afbe"],
+  // Bottled inks, for a drop in clear water: night blue, crimson, petrol, violet, vermilion, emerald, magenta, ultramarine.
+  inkwell:["#142a63","#b0123c","#07636e","#53249a","#d9481c","#0b7a4b","#b81a7c","#1d4fc4"],
   // Full-saturation hues on black, for the splat look.
   spectrum:["#000000","#3a00ff","#00b3ff","#00ffa8","#d4ff00","#ff9500","#ff0055","#c800ff"],
   // Ink drop: jade, lagoon, ultramarine, violet, magenta, copper and gold.
@@ -118,7 +121,7 @@ export const showsFluid = config => (!config.swarm && !config.pourEnabled && !co
 export const showsBrushHairs = config => config.mode<=6 && config.mode!==3 && (config.deposit??1)>0 && showsFluid(config)
   && !config.pourEnabled && !config.rdEnabled && !(config.mode===1 && config.neonCurtain) && !(config.mode===5 && config.filmFoam);
 export const showsBrushColour = config => config.pourEnabled ? !config.pourMode && Number(config.pourTool??0)!==2
-  : showsFluid(config) && (config.mode===11 || (config.mode===10 && !config.paperPrint) || (config.mode===3 && !!config.paperInk));
+  : showsFluid(config) && (config.mode===11 || (config.mode===10 && !config.paperPrint) || (config.mode===3 && !!config.paperInk) || (config.mode===5 && config.filmFoam===3));
 // Ink alone on the canvas: the Couleur view shows the same drawing in the colour of the brush, without losing the scene.
 export const canShowBrushColour = config => showsBrushHairs(config) && !config.mpmEnabled && !config.physarum && !config.filmFoam && !config.neonCurtain;
 // The six scenes drawn by a view of the fluid (stained glass, frost, jellyfish, fireworks, lanterns, ice field).
@@ -182,10 +185,10 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
 
   // Optional engines, compiled on demand; until then, and for good if one fails, an inert stand-in.
   let tracers = inertEngine, swarm = inertEngine, rd = inertEngine, physarum = inertEngine, mpm = inertEngine, petals = inertEngine,
-    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, foam = inertEngine, bomb = inertEngine, lava = inertEngine, sumi = inertEngine, glass = inertEngine, frost = inertEngine, fireworks = inertEngine, jellies = inertEngine, icefield = inertEngine, lanterns = inertEngine;
+    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, foam = inertEngine, bomb = inertEngine, inkdrop = inertEngine, lava = inertEngine, sumi = inertEngine, glass = inertEngine, frost = inertEngine, fireworks = inertEngine, jellies = inertEngine, icefield = inertEngine, lanterns = inertEngine;
   const install = {
     tracers: e => tracers = e, swarm: e => swarm = e, rd: e => rd = e, physarum: e => physarum = e, mpm: e => mpm = e, petals: e => petals = e,
-    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, foam: e => foam = e, bomb: e => bomb = e, lava: e => lava = e, sumi: e => sumi = e, glass: e => glass = e, frost: e => frost = e, fireworks: e => fireworks = e, jellies: e => jellies = e, icefield: e => icefield = e, lanterns: e => lanterns = e
+    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, foam: e => foam = e, bomb: e => bomb = e, inkdrop: e => inkdrop = e, lava: e => lava = e, sumi: e => sumi = e, glass: e => glass = e, frost: e => frost = e, fireworks: e => fireworks = e, jellies: e => jellies = e, icefield: e => icefield = e, lanterns: e => lanterns = e
   };
   const engines = makeEngineRegistry(device, {
     tracers: d => makeTracers(d,"rgba16float"),
@@ -203,6 +206,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     satin: d => makeSatin(d,"rgba16float"),
     foam: d => makeFoam(d,"rgba16float"),
     bomb: d => makeBomb(d),
+    inkdrop: d => makeInkdrop(d,"rgba16float"),
     lava: d => makeLava(d,"rgba16float"),
     sumi: d => makeSumi(d,"rgba16float"),
     glass: d => makeGlass(d,"rgba16float"),
@@ -356,20 +360,20 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   }
   // An engine in use answers keep() with {gpu, memo}: its buffers ([buffer, bytes] for the part in use) and
   // textures, then the numbers that recall(memo) puts back. An idle or absent one answers null.
-  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning,aurora,satin,foam,bomb,lava,sumi,glass,frost,fireworks,jellies,icefield,lanterns})
+  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning,aurora,satin,foam,bomb,inkdrop,lava,sumi,glass,frost,fireworks,jellies,icefield,lanterns})
     .map(([name,engine])=>({name,engine,kept:engine.keep()})).filter(({kept})=>kept);
   // Everything to copy, as {name, source, bytes}: a missing texture means that there is nothing to keep yet.
   const keepState=(running=enginesKept())=>[
     ...Object.entries(historyFields()).map(([name,field])=>[name,textures[field]]),
     ...running.flatMap(({name,kept})=>kept.gpu.map((part,i)=>[name+i,...[part].flat()]))
-  ].map(([name,source,bytes])=>({name,source,bytes:bytes??source?.size??(source?source.width*source.height*8:0)}));
+  ].map(([name,source,bytes])=>({name,source,bytes:bytes??source?.size??(source?source.width*source.height*source.depthOrArrayLayers*(source.format==="r32float"?4:8):0)}));
   const keyOf=state=>state.map(({name,source,bytes})=>name+(source.width?source.width+"x"+source.height:bytes)).join("|");
   const canKeep=()=>!!profile&&!!grid&&Object.values(historyFields()).every(name=>textures[name]);
   const presentKey=()=>canKeep()?keyOf(keepState()):null;
   const entryBytes=state=>state.reduce((sum,{bytes})=>sum+bytes,pressureSolver.guess()?.size??0);
   function dropEntry(entry){for(const copy of Object.values(entry.copies))copy.destroy();entry.guess?.destroy();}
   const transfer=(encoder,source,target,bytes)=>source.width
-    ?encoder.copyTextureToTexture({texture:source},{texture:target},[source.width,source.height])
+    ?encoder.copyTextureToTexture({texture:source},{texture:target},[source.width,source.height,source.depthOrArrayLayers])
     :encoder.copyBufferToBuffer(source,0,target,0,bytes);
   const spareBuffer=(label,size)=>device.createBuffer({label,size,usage:GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
   // Copies the present state into entry. The pressure solver starts from its last answer: that belongs to the state too.
@@ -377,7 +381,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     const encoder=device.createCommandEncoder(),guess=pressureSolver.guess(),running=enginesKept(),state=keepState(running);
     for(const {name,source,bytes} of state){
       entry.copies[name]??=source.width
-        ?device.createTexture({label:"copie "+name,size:[source.width,source.height],format:source.format,usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST})
+        ?device.createTexture({label:"copie "+name,size:[source.width,source.height,source.depthOrArrayLayers],dimension:source.dimension,format:source.format,usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST})
         :spareBuffer("copie "+name,bytes);
       transfer(encoder,source,entry.copies[name],bytes);
     }
@@ -847,6 +851,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     sumi.update(compute,resources.solid,config,dt,time,reset,canvas,solidActive);
     lava.update(compute,resources[currentVelocity],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     satin.update(compute,resources[currentVelocity],resources.solid,resources.p0,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    inkdrop.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
     bomb.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     foam.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,bomb.getGuests(),config,dt,time,reset,canvas,paletteSlice,solidActive);
     aurora.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
@@ -879,7 +884,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     jellies.prepareDraw(encoder);
     icefield.prepareDraw(encoder);
     lanterns.prepareDraw(encoder);
-    const bathed = bomb.prepareDraw(encoder, size, starts);
+    const inked = inkdrop.prepareDraw(encoder, starts), bathed = bomb.prepareDraw(encoder, size, inked ? undefined : starts) || inked;
     const foamed = foam.prepareDraw(encoder, size, bathed ? undefined : starts) || bathed;
     const prepared = mpm.prepareDraw(encoder, size, foamed ? undefined : starts) || foamed;
     const pass=encoder.beginRenderPass({colorAttachments:[{view:resources.sceneHDR,
@@ -902,6 +907,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     aurora.draw(pass);
     satin.draw(pass);
     foam.draw(pass,bomb.getBath());
+    inkdrop.draw(pass);
     lava.draw(pass);
     sumi.draw(pass);
     glass.draw(pass);

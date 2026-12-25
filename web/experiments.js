@@ -73,6 +73,7 @@ export const looks={
   bubblebath:{name:"Bain moussant",blurb:"Des bulles de savon qui se collent et éclatent",scene:0,initial:2,mode:5,filmFoam:1,film:1,filmThickness:400,palette:"boreal",toneMap:"agx",auto:false,curl:6,drag:.6,decay:.12,deposit:.35,particles:0,bloomEnabled:true,bloom:.35,raysEnabled:false},
   foam:{name:"Million de grains",blurb:"Un nuage de grains violets et cyan",scene:0,seedAngle:155,mode:4,smokeVolumetric:false,smokeShadow:0,smokeBillows:0,palette:"boreal",particles:1048576,particleColor:4,particleSize:.9,trail:0,particleOpacity:.55,particleInk:0,deposit:.45,bloomEnabled:true,bloom:.75,raysEnabled:false},
   fizzbomb:{name:"Bombe de bain",blurb:"Une boule qui tombe, pétille et se dissout en rubans",scene:0,initial:2,mode:5,filmFoam:2,film:1,filmThickness:400,palette:"bathbomb",toneMap:"classic",auto:false,curl:8,drag:.12,decay:.12,deposit:.35,particles:0,bloomEnabled:false,raysEnabled:false},
+  inkdrop:{name:"Goutte d’encre",blurb:"Une goutte tombe dans l’eau, s’ouvre en anneau et se ramifie",scene:0,initial:2,mode:5,filmFoam:3,palette:"inkwell",inkCycle:true,toneMap:"classic",auto:false,curl:4,drag:.5,deposit:1,particles:0,bloomEnabled:false,raysEnabled:false},
   bathbomb:{name:"Encres pastel",blurb:"Encres et grains aux couleurs des bombes de bain",scene:0,seedAngle:75,mode:0,brushHairs:.5,palette:"bathbomb",background:"#000000",particles:1048576,particleColor:4,particleSize:.8,trail:0,particleOpacity:.42,particleInk:0,deposit:1.25,decay:.03,curl:4,drag:.1,bloomEnabled:false,raysEnabled:false},
   splash:{name:"Éclaboussures",blurb:"Gouttes de peinture vive et brillante",drops:true,scene:0,initial:2,mode:11,inkCycle:true,background:"#000000",palette:"spectrum",curl:6,drag:.55,decay:.085,colourPersistence:1,impasto:1,force:1.05,deposit:2.6,radius:3.2,shading:true,particles:0,bloomEnabled:true,bloom:.35,threshold:.8,raysEnabled:false},
   plasma:{name:"Plasma spectral",blurb:"Des bandes de couleurs qui filent",scene:0,seedAngle:230,mode:6,brushHairs:1.5,palette:"scene",particles:36000,particleSize:1.4,trail:2.4,particleOpacity:.68,particleInk:.95,bloomEnabled:true,raysEnabled:true,rays:.14,bloom:.6},
@@ -143,7 +144,7 @@ export const looks={
 
 // The families of the gallery, sorted by what one sees. They fit in a column without scrolling.
 export const lookCategories=[
-  {id:"fluids",label:"Encres & fluides",note:"Des couleurs qui coulent, se mêlent et tourbillonnent",keys:["silk","freesilk","dust","bubblebath","fizzbomb","foam","bathbomb","splash","plasma","waves","orb","aurora"]},
+  {id:"fluids",label:"Encres & fluides",note:"Des couleurs qui coulent, se mêlent et tourbillonnent",keys:["silk","freesilk","dust","inkdrop","bubblebath","fizzbomb","foam","bathbomb","splash","plasma","waves","orb","aurora"]},
   {id:"paper",label:"Papier",note:"L’encre et l’eau sur une feuille",keys:["sumi","watercolour","paper","cyanotype"]},
   {id:"fire",label:"Fumée, feu & éclairs",note:"Ce qui brûle, fume ou crépite",keys:["panache","smokestage","smokeaurora","combustion","lavalake","lava","plasmaarcs","plasmaball"]},
   {id:"pour",label:"Coulées & Ebru",note:"Peinture épaisse, vernis, cellules et marbrures",keys:["lacquer","patina","neonribbon","opalcells","pearlfoam","solarcobalt","geoderaku","lacingneon","swipeglitter","goldcobalt","emeraldfingers","blacklava","gelchrome","crackedclay","ebrustrata","turingink"]},
@@ -154,4 +155,4 @@ export const lookCategories=[
   {id:"tableaux",label:"Tableaux",note:"Des scènes à regarder et à toucher",keys:["lanterns","icefield","jellyfish","fireworks","glass","frost"]}
 ];
 // Scenes where a touch does something of its own, beyond stirring the ink: a tag says so on their card.
-export const touchLooks=new Set(["freesilk","sumi","watercolour","bubblebath","fizzbomb","lavalake","plasmaball","mpmwall","lanterns","icefield","jellyfish","fireworks","glass","frost"]);
+export const touchLooks=new Set(["inkdrop","freesilk","sumi","watercolour","bubblebath","fizzbomb","lavalake","plasmaball","mpmwall","lanterns","icefield","jellyfish","fireworks","glass","frost"]);

@@ -68,13 +68,16 @@ Chaque remarque a été vérifiée dans le code ou mesurée avant d’être suiv
 
 **Poils du pinceau, scène par scène.** Cinq valeurs comparées sur 24 scènes, avec le même trait. 150 % : Soie irisée, Plasma spectral, Bille d’encre, Rubans de soie, Billes flottantes, Arcs Plasma. 175 % : Aurore. 50 % : Encres pastel. 40 % : les trois fumées. Le curseur est retiré de Bain moussant, Bombe de bain et Poussière boréale, où l’écart ne se voit pas. Les autres restent à 100 % : aucune valeur n’y est meilleure.
 
+### 8a ter · Goutte d’encre dans un verre d’eau (25 décembre 2026)
+
+Le premier moteur de l’atelier où l’eau est un volume ([inkdrop.js](web/inkdrop.js)). Une grille de 160 × 100 × 64 cellules porte la vitesse, une pression la garde sans divergence, et un million de grains porte l’encre et son poids. L’image additionne l’ombre de chaque grain, puis laisse passer la lumière selon la loi de Beer-Lambert. L’anneau, les lobes et les voiles sortent du calcul. Le retour en arrière copie aussi les textures en trois dimensions.
+
 ### 8b · Ensuite, dans l’ordre
 
-1. **Goutte d’encre dans un verre d’eau.** Une idée de l’audit qui reste dans l’esprit des fluides : une goutte tombe, forme un anneau, puis se ramifie.
-2. **Réglages sans effet, suite.** Appliquer la règle de 8 aux autres curseurs de « Cette scène ». Fini quand une mesure sur tous les préréglages ne trouve plus de curseur visible sans effet.
-3. **Coulées : couleur choisie.** La couleur fixe du pinceau n’agit pas avec le chalumeau ni dans les modes Ebru et Turing. Décider coulée par coulée si elle doit agir.
-4. **Caustiques.** Quelques points blancs restent sur les lignes les plus fines. Fini quand ils ont disparu à 2048 × 1280 sans adoucir les lignes.
-5. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
+1. **Réglages sans effet, suite.** Appliquer la règle de 8 aux autres curseurs de « Cette scène ». Fini quand une mesure sur tous les préréglages ne trouve plus de curseur visible sans effet.
+2. **Coulées : couleur choisie.** La couleur fixe du pinceau n’agit pas avec le chalumeau ni dans les modes Ebru et Turing. Décider coulée par coulée si elle doit agir.
+3. **Caustiques.** Quelques points blancs restent sur les lignes les plus fines. Fini quand ils ont disparu à 2048 × 1280 sans adoucir les lignes.
+4. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
 

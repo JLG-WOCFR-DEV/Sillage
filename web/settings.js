@@ -14,6 +14,7 @@ const ranges={
   ],
   filmRanges:[["film","Iridescence",0,1,.01,0,"%"],["filmThickness","Épaisseur du film",120,1100,10,480," nm"]],
   foamRanges:[["foamSize","Taille des bulles",.6,1.8,.05,1,"×"],["foamCover","Quantité de mousse",.3,1.5,.05,1,"×"]],
+  inkRanges:[["dropSize","Taille des gouttes",.5,1.8,.05,1,"×"],["dropWeight","Poids de l’encre",.2,2.5,.05,1,"×"],["dropPause","Temps entre deux gouttes",0,15,.5,5," s"]],
   bombRanges:[["bombCount","Bombes à la fois",1,4,1,2,""],["bombLife","Durée d’une bombe",10,60,1,28," s"],["bombFizz","Pétillement",.3,2,.05,1,"×"]],
   schlierenRanges:[
     ["schlierenAngle","Angle du couteau",0,360,1,0,"deg"],
@@ -252,7 +253,7 @@ export function setupSettings(config,onChange,onPreset){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
   const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","smokeVolumetric","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],fireShell:[0,1,2,3,4,5,6,7,8,9],lampKind:[0,1,2,3],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4],causticsSource:[0,1,2,3,4,5,6],glassWindow:[0,1],jellyKind:[0,1,2,3,4],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1,2],filmFoam:[0,1,2],combLava:[0,1,2,3],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
+  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],fireShell:[0,1,2,3,4,5,6,7,8,9],lampKind:[0,1,2,3],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4],causticsSource:[0,1,2,3,4,5,6],glassWindow:[0,1],jellyKind:[0,1,2,3,4],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1,2],filmFoam:[0,1,2,3],combLava:[0,1,2,3],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -354,7 +355,7 @@ export function setupSettings(config,onChange,onPreset){
     if(el("toolHint"))el("toolHint").textContent=toolHints[config.tool]??"";
     el("inkColor").value=config.inkColor;el("inkColor").disabled=config.inkCycle;
     syncHairs();
-    el("filmGroup").hidden=config.mode!==5;el("foamRanges").hidden=!config.filmFoam;el("bombRanges").hidden=config.filmFoam!==2;
+    el("filmGroup").hidden=config.mode!==5;el("foamRanges").hidden=![1,2].includes(config.filmFoam);el("inkRanges").hidden=config.filmFoam!==3;el("filmRanges").hidden=config.filmFoam===3;el("bombRanges").hidden=config.filmFoam!==2;
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
     el("schlierenGroup").hidden=config.mode!==12;
     el("licGroup").hidden=config.mode!==13;

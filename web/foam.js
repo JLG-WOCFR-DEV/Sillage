@@ -389,7 +389,7 @@ export async function makeFoam(device, format = "rgba16float") {
   }
 
   function update(pass, velocityView, dyeView, solidView, bombs, config, dt, time, reset, canvas, colors, solidActive) {
-    enabled = config.mode === 5 && config.filmFoam >= 1;
+    enabled = config.mode === 5 && (config.filmFoam === 1 || config.filmFoam === 2);
     if (!enabled) { count = 0; return; }
     const size = config.foamSize ?? 1;
     // Smaller bubbles: more of them, for the same share of the bath.

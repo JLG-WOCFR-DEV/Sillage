@@ -2696,7 +2696,8 @@ fn agx(linear:vec3f)->vec3f{
   }
   if(cfg.grading.z>0){light+=cfg.grading.z*1.45*textureSampleLevel(aux,linearSampler,uv,0).rgb;}
   let isSchlierenMono=cfg.flags.y==12 && ((u32(cfg.obstacleExtra.w) & 8u) != 0u);
-  let paperLike=cfg.flags.y==3 || cfg.flags.y==10 || (cfg.flags.y>=7 && cfg.flags.y<=9) || isSchlierenMono;
+  let paperLike=cfg.flags.y==3 || cfg.flags.y==10 || (cfg.flags.y>=7 && cfg.flags.y<=9) || isSchlierenMono
+    || (cfg.flags.y==5 && cfg.material.x==3); // ink drop in a lit glass of water
   if(cfg.render.x>0.5 && !paperLike){
     // Filmic path: work in linear light and let AgX roll the highlights off.
     var lin=pow(max(c,vec3f(0)),vec3f(2.2))*1.6+light*.4;
