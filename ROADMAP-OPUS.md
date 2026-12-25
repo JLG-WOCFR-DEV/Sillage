@@ -112,11 +112,13 @@ Les 77 scènes ont été comparées à la moyenne de seize images décalées d�
 |---|---|---|---|
 | Gel & Chrome 3D | 23 976 et 933 | 4 lectures ([pour.js](web/pour.js), `pourLook`) | 0,5 ms |
 | Swipe Nacré, Nervures Or & Cobalt, Argile Craquelée, Géode & Porcelaine | 2 298, 1 053, 995, 477, puis 0 ou 1 | 4 lectures | 0,4 à 0,7 ms |
-| Cuivre & Turquoise | 9 410 et 542 | 4 lectures, relief tiré de ces lectures et non plus par blocs de 2 × 2 pixels | 2,6 ms |
-| Laque Rouge | 338 et 211 | la même chose | 1,2 ms |
+| Cuivre & Turquoise | 9 410 et 566 | 4 lectures, relief tiré de ces lectures et non plus par blocs de 2 × 2 pixels | 1,5 ms |
+| Laque Rouge | 338 et 210 | la même chose | 0,9 ms |
 | Rayleigh-Taylor, Barrage bicolore, Sablier liquide | 2 381, 357, 794, puis 291, 20, 68 | 4 lectures du reflet seul, bord doux sous le verre | non mesuré |
-| Coulée de lave | 1 561 et 8 | 4 lectures | 1,8 ms |
+| Coulée de lave | 1 561 et 11 | 4 lectures | 0,4 ms |
 | Drapeau au vent | 231 et 0 | bord fondu sur le dernier pixel | non mesuré |
+
+Les trois plus chères lisent une seule fois ce qui varie lentement (courbure des couches, veines, plaque de lave, lueur). Les plis du cuivre gardent leurs quatre lectures complètes : sinon des marches reviennent.
 
 Laissés tels quels, car leur grain est voulu : sable, neige, paillettes, poussière, bombe de bain, essaims, braises, reflets sur l’eau.
 

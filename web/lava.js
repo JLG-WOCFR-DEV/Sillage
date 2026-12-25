@@ -339,16 +339,11 @@ fn cracks(q: vec2f) -> f32 { // thin network: distance to the nearest cell borde
   }
   return b - a;
 }
-// The grain of the rock and the glowing threads are as thin as a pixel: four readings in each, or they sparkle.
+// The grain of the rock and the glowing threads are as thin as a pixel: they are read four times in each, or they sparkle.
+// The slope of the rock comes from these four readings. The plate and the light around are read once.
+const SPOTS = array<vec2f, 4>(vec2f(-0.125, -0.375), vec2f(0.375, -0.125), vec2f(0.125, 0.375), vec2f(-0.375, 0.125));
 @fragment fn fsLake(v: Seen) -> @location(0) vec4f {
-  let right = dpdx(v.uv);
-  let down = dpdy(v.uv);
-  let spots = array<vec2f, 4>(vec2f(-0.125, -0.375), vec2f(0.375, -0.125), vec2f(0.125, 0.375), vec2f(-0.375, 0.125));
-  var sum = vec3f(0.0);
-  for (var k = 0; k < 4; k++) { sum += 0.25 * lakeAt(v.uv + spots[k].x * right + spots[k].y * down); }
-  return vec4f(sum, 0.0);
-}
-fn lakeAt(uv: vec2f) -> vec3f {
+  let uv = v.uv;
   let p = uv * ASPECT;
   let size = vec2f(textureDimensions(map));
   let m = textureLoad(map, clamp(vec2i(uv * size), vec2i(0), vec2i(size) - 1), 0);
@@ -365,29 +360,29 @@ fn lakeAt(uv: vec2f) -> vec3f {
   for (var k = 0; k < 4; k++) { edge += 0.25 * textureLoad(map, clamp(vec2i(uv * size + vec2f(f32(k & 1), f32(k >> 1)) - 0.5), vec2i(0), vec2i(size) - 1), 0).y; }
   let old = smoothstep(4.0, 30.0, state.x);
 
-  let e = max(0.0011, wide);
   let bands = textureSampleLevel(crust, smooth_, uv + vec2f(1.5 * t.x, 0.0), 0.0).y - textureSampleLevel(crust, smooth_, uv - vec2f(1.5 * t.x, 0.0), 0.0).y;
   let bandsDown = textureSampleLevel(crust, smooth_, uv + vec2f(0.0, 1.5 * t.y), 0.0).y - textureSampleLevel(crust, smooth_, uv - vec2f(0.0, 1.5 * t.y), 0.0).y;
-  let here = rock(q + offset, b.seed);
-  let local = vec2f(rock(q + offset + vec2f(e, 0.0), b.seed) - here, rock(q + offset + vec2f(0.0, e), b.seed) - here) / e * 0.0066;
-  // Back from the frame of the plate to the picture.
-  var slope = vec2f(cos(b.angle) * local.x - sin(b.angle) * local.y, sin(b.angle) * local.x + cos(b.angle) * local.y) * (0.35 + 0.65 * old);
+  var at: array<vec2f, 4>;
+  var rocks: vec4f;
+  let reach = 2.2 * wide; // a little wider than the pixel: the relief stays calm
+  for (var k = 0; k < 4; k++) {
+    at[k] = q + turned(SPOTS[k] * wide, b.angle);
+    rocks[k] = rock(q + turned(SPOTS[k] * reach, b.angle) + offset, b.seed);
+  }
+  let climb = (rocks.x * SPOTS[0] + rocks.y * SPOTS[1] + rocks.z * SPOTS[2] + rocks.w * SPOTS[3]) / 0.3125 / reach * 0.0066;
+  // A grain finer than a pixel turns the slope from one pixel to the next: each reading takes its share of the turn.
+  let turning = mat2x2f(dpdx(climb), dpdy(climb)) * (0.35 + 0.65 * old) * 2.0;
+  var slope = climb * (0.35 + 0.65 * old);
   slope += vec2f(bands, bandsDown) * 1.1;
   // The rim of a plate stands up a little, more where it is pushed against the next one.
   let squeeze = clamp(-m.z / max(0.006 * cfg.play.x, 1e-4), 0.0, 1.0);
   let rise = (0.5 + 1.4 * squeeze) * exp(-edge / 0.0045);
   slope -= rel / max(length(rel), 1e-4) * rise * -0.9;
-  let n = normalize(vec3f(-slope, 1.0));
 
   // Heat: cool on top, hotter in the hollows and along the thin cracks of the young crust.
-  let hollow = clamp(0.62 - here * 0.55, -0.2, 0.6);
-  let base = heat(state.x);
-  let net = cracks((q + offset) * 38.0 + 0.7 * vec2f(noise(q * 120.0), noise(q * 120.0 + 9.0)));
-  let fine = smoothstep(0.055, 0.0, net) * smoothstep(0.03, 0.22, base) * (1.0 - smoothstep(0.75, 0.95, base));
   let seam = exp(-edge / (0.0011 + 0.0012 * noise(p * 23.0))) * (0.16 + 0.30 * noise(q * 30.0 + offset)) * (1.0 - 0.8 * squeeze);
-  var temp = base * (1.0 + 0.55 * hollow * smoothstep(0.95, 0.5, base)) + 0.20 * fine + seam;
   // Skin wrinkles on the brightest rock.
-  temp -= 0.16 * smoothstep(0.4, 0.8, base) * noise(p * vec2f(60.0, 60.0) + 3.0 * vec2f(noise(p * 17.0 + cfg.step.y * 0.05), noise(p * 19.0)));
+  let wrinkles = 0.16 * noise(p * vec2f(60.0, 60.0) + 3.0 * vec2f(noise(p * 17.0 + cfg.step.y * 0.05), noise(p * 19.0)));
 
   let light = textureSampleLevel(glow, smooth_, uv, 0.0).rgb;
   let gs = 2.0 / vec2f(textureDimensions(glow));
@@ -396,15 +391,30 @@ fn lakeAt(uv: vec2f) -> vec3f {
     dot(textureSampleLevel(glow, smooth_, uv + vec2f(0.0, gs.y), 0.0).rgb - textureSampleLevel(glow, smooth_, uv - vec2f(0.0, gs.y), 0.0).rgb, lumaOf));
   let beside = normalize(vec3f(toward / max(dot(light, lumaOf), 0.02) * 2.5, 0.55));
   let sky = normalize(vec3f(-0.62, -0.60, 0.50));
-  let stone = vec3f(0.125, 0.115, 0.118) * (0.65 + 0.6 * here) * mix(0.8, 1.25, hash(u32(b.seed) + 40u));
-  let glassy = pow(max(dot(n, normalize(sky + vec3f(0.0, 0.0, 1.0))), 0.0), 26.0) * (0.35 + 0.65 * hash(u32(b.seed) + 41u)) * old;
-  var col = stone * (0.25 + 1.9 * max(dot(n, sky), 0.0)) + vec3f(0.42, 0.46, 0.54) * glassy * 0.6;
-  col += light * (0.030 + 0.16 * max(dot(n, beside), 0.0));
-  col *= 1.0 - 0.75 * exp(-edge / 0.0016); // the joint is deep
-  col += ramp(temp) * 1.15;
+  let dark = 1.0 - 0.75 * exp(-edge / 0.0016); // the joint is deep
+  var col = vec3f(0.0);
+  for (var k = 0; k < 4; k++) {
+    let here = rocks[k];
+    let n = normalize(vec3f(-slope - turning * SPOTS[k], 1.0));
+    // Two plates side by side can be as different as day and night: the heat too is read four times.
+    let base = heat(textureSampleLevel(crust, smooth_, uv + SPOTS[k] * wide / ASPECT, 0.0).x);
+    let young = smoothstep(0.03, 0.22, base) * (1.0 - smoothstep(0.75, 0.95, base));
+    let hollow = clamp(0.62 - here * 0.55, -0.2, 0.6);
+    var fine = 0.0;
+    if (young > 0.0) {
+      let net = cracks((at[k] + offset) * 38.0 + 0.7 * vec2f(noise(at[k] * 120.0), noise(at[k] * 120.0 + 9.0)));
+      fine = smoothstep(0.055, 0.0, net) * young;
+    }
+    let temp = base * (1.0 + 0.55 * hollow * smoothstep(0.95, 0.5, base)) + 0.20 * fine + seam - wrinkles * smoothstep(0.4, 0.8, base);
+    let stone = vec3f(0.125, 0.115, 0.118) * (0.65 + 0.6 * here) * mix(0.8, 1.25, hash(u32(b.seed) + 40u));
+    let glassy = pow(max(dot(n, normalize(sky + vec3f(0.0, 0.0, 1.0))), 0.0), 26.0) * (0.35 + 0.65 * hash(u32(b.seed) + 41u)) * old;
+    let lit = stone * (0.25 + 1.9 * max(dot(n, sky), 0.0)) + vec3f(0.42, 0.46, 0.54) * glassy * 0.6
+      + light * (0.030 + 0.16 * max(dot(n, beside), 0.0));
+    col += 0.25 * (lit * dark + ramp(temp) * 1.15);
+  }
   if (cfg.play.w > 0.5) { col *= smoothstep(-0.002, 0.002, textureSampleLevel(solid, smooth_, uv, 0.0).g); }
   let luma = dot(col, vec3f(0.2126, 0.7152, 0.0722));
-  return max(mix(vec3f(luma), col, cfg.look.y) * cfg.look.x, vec3f(0.0));
+  return vec4f(max(mix(vec3f(luma), col, cfg.look.y) * cfg.look.x, vec3f(0.0)), 0.0);
 }
 // Sparks: drops of rock thrown up by a blow.
 struct Spark { @builtin(position) clipPos: vec4f, @location(0) rel: vec2f, @location(1) @interpolate(flat) light: vec3f }

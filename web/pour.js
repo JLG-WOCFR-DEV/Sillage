@@ -1030,11 +1030,14 @@ fn colourAt(uv: vec2f) -> vec4f {
   return vec4f(paint.rgb / max(paint.a, 1e-3), paint.a);
 }
 // Layers of paint: long streaks, bent twice, from the darkest colour (0) to the brightest (1).
-fn paintLayers(q: vec2f) -> f32 {
+// The two bends (layerBend) change slowly; the streaks along them (layerAt) are fine.
+fn layerBend(q: vec2f) -> vec2f {
   let wide = vec2f(fbm(q * vec2f(1.7, 0.6) + 11.3), fbm(q * vec2f(1.7, 0.6) + 47.9)) - 0.5;
   let a = q + wide * vec2f(0.62, 1.1);
   let fine = vec2f(fbm(a * vec2f(6.0, 1.9) + 5.1), fbm(a * vec2f(6.0, 1.9) + 83.7)) - 0.5;
-  let b = a + fine * vec2f(0.13, 0.42);
+  return wide * vec2f(0.62, 1.1) + fine * vec2f(0.13, 0.42);
+}
+fn layerAt(b: vec2f) -> f32 {
   let body = fbm(vec2f(b.x * 3.4, b.y * 0.62) + 29.0);
   let hairs = fbm(vec2f(b.x * 21.0, b.y * 1.9) + 61.0);
   let frayed = fbm(vec2f(b.x * 64.0, b.y * 9.0) + 17.0);
@@ -1095,15 +1098,17 @@ fn paintFolds(q: vec2f, packed: f32, footprint: f32) -> f32 {
   return zone * height * (0.55 + 0.6 * valueNoise(q * 9.0 + 3.0));
 }
 // Copper, bronze and slate in streaks, with veins of the two last colours of the palette.
-fn metalPaint(q: vec2f, layer: f32) -> vec3f {
-  var paint = samplePalette(clamp(layer, 0.0, 1.0) * 0.64);
+fn metalVeins(q: vec2f) -> vec2f {
   let bend = fbm(q * vec2f(3.0, 1.0) + 90.0) - 0.47;
   let torn = fbm(q * vec2f(46.0, 9.0) + 23.0) - 0.47;
-  let vein = fbm(vec2f(q.x * 5.2 + 3.4 * bend, q.y * 0.55) + 151.0) + 0.16 * torn;
-  let cloud = fbm(vec2f(q.x * 2.7 + 2.0 * bend, q.y * 0.8) + 307.0) + 0.22 * torn;
+  return vec2f(fbm(vec2f(q.x * 5.2 + 3.4 * bend, q.y * 0.55) + 151.0) + 0.16 * torn,
+    fbm(vec2f(q.x * 2.7 + 2.0 * bend, q.y * 0.8) + 307.0) + 0.22 * torn);
+}
+fn metalPaint(q: vec2f, layer: f32, veins: vec2f) -> vec3f {
+  var paint = samplePalette(clamp(layer, 0.0, 1.0) * 0.64);
   let worn = 0.55 + 0.75 * valueNoise(q * vec2f(75.0, 5.0) + 8.0);
-  paint = mix(paint, cfg.colors[7].rgb * worn, 0.80 * smoothstep(0.615, 0.640, cloud));
-  return mix(paint, cfg.colors[6].rgb * worn, 0.90 * smoothstep(0.024, 0.014, abs(vein - 0.575)));
+  paint = mix(paint, cfg.colors[7].rgb * worn, 0.80 * smoothstep(0.615, 0.640, veins.y));
+  return mix(paint, cfg.colors[6].rgb * worn, 0.90 * smoothstep(0.024, 0.014, abs(veins.x - 0.575)));
 }
 // Change of a value across the pixel, from its four readings.
 fn acrossPixel(read: vec4f) -> vec2f {
@@ -1149,16 +1154,29 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
   var layer: vec4f;
   var hairs: vec4f;
   var folds: vec4f;
+  // What changes slowly is computed once, in the middle of the pixel, and prolonged in a straight line to the four places.
+  // Not across the rim of a bead, where the paint jumps. The folds are read in full: their relief would show steps.
+  let whole = select(0.0, 1.0, fwidth(inside) == 0.0);
+  let packed = clamp(length(there[1]) - 1.0, 0.0, 2.0);
+  let shape = select(vec4f(1.0, 1.0, 0.0, 0.0), vec4f(1.5, 1.25, 40.0, 40.0), metal);
+  let middle = q + inside * (there * bead.xy) * (1.9 + 1.4 * radius * radius);
+  let layerWarp = layerBend(middle * shape.xy + shape.zw);
+  let warpX = dpdx(layerWarp) * whole;
+  let warpY = dpdy(layerWarp) * whole;
+  var veins = vec2f(0.0);
+  if (metal) { veins = metalVeins(middle); }
+  let veinX = dpdx(veins) * whole;
+  let veinY = dpdy(veins) * whole;
   for (var k = 0; k < 4; k++) {
     at[k] = q + across * SPOTS[k];
     if (inside > 0.0) {
       let way = bead.xy - SPOTS[k] * pixel;
       at[k] += there * way * (1.9 + 1.4 * dot(way, way) / (bead.w * bead.w));
     }
-    layer[k] = paintLayers(select(at[k], at[k] * vec2f(1.5, 1.25) + 40.0, metal));
+    layer[k] = layerAt(at[k] * shape.xy + shape.zw + layerWarp + SPOTS[k].x * warpX + SPOTS[k].y * warpY);
     if (metal) {
       hairs[k] = valueNoise(at[k] * vec2f(170.0, 34.0));
-      folds[k] = paintFolds(at[k], clamp(length(there[1]) - 1.0, 0.0, 2.0), tight);
+      folds[k] = paintFolds(at[k], packed, tight);
     }
   }
   // The surface is wet and almost flat.
@@ -1191,7 +1209,7 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
       continue;
     }
     let shade = mix(layer[k], flat, 0.62 * (1.0 - smoothstep(0.25, 0.8, crowd))) + 0.16 * (valueNoise(p * vec2f(130.0, 7.0)) - 0.5);
-    let plain = mix(metalPaint(p, shade), own.rgb, covered);
+    let plain = mix(metalPaint(p, shade, veins + SPOTS[k].x * veinX + SPOTS[k].y * veinY), own.rgb, covered);
     paint += 0.25 * plain;
     // Mica: a grain of tiny mirrors, each a little tilted, that shimmer when the light comes over them.
     let leaf = mat2x2f(0.8, 0.6, -0.6, 0.8) * p * 520.0;
