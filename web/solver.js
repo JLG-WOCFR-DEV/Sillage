@@ -113,6 +113,14 @@ export const showsGlow = config => (![3,7,8,9,10].includes(config.mode) && !isSc
 export const showsFluid = config => (!config.swarm && !config.pourEnabled && !config.wavesEnabled) || showsOverlay(config)
   || !!config.tunnel || (config.obstacle ?? "none") !== "none" || !!config.wallStrokes?.length
   || !!(config.rdEnabled || config.physarum || config.mpmEnabled || config.rigidsEnabled || config.ribbonsEnabled || config.lightningEnabled);
+// Where the brush leaves threads of ink, and where its colour reaches the picture. Measured on every preset: the other
+// scenes draw something else, or choose their colours themselves.
+export const showsBrushHairs = config => config.mode<=6 && config.mode!==3 && (config.deposit??1)>0 && showsFluid(config)
+  && !config.pourEnabled && !config.rdEnabled && !(config.mode===1 && config.neonCurtain===2);
+export const showsBrushColour = config => config.pourEnabled ? !config.pourMode && Number(config.pourTool??0)!==2
+  : showsFluid(config) && (config.mode===11 || (config.mode===10 && !config.paperPrint) || (config.mode===3 && !!config.paperInk));
+// Ink alone on the canvas: the Couleur view shows the same drawing in the colour of the brush, without losing the scene.
+export const canShowBrushColour = config => showsBrushHairs(config) && !config.mpmEnabled && !config.physarum && !config.filmFoam && !config.neonCurtain;
 const plainRendering = config => !showsOverlay(config) && !config.overlayWalls && !config.volume25d;
 
 // config: the scene about to be shown; what it needs compiles first. onEngine(name, state): an optional engine changed state.
@@ -518,7 +526,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     const bg=parseInt((config.background??"#020308").slice(1),16);
     uniform.set([(bg>>16)/255,((bg>>8)&255)/255,(bg&255)/255,config.transparent?1:0],64);
     const seedAngle=(config.seedAngle??0)*Math.PI/180;
-    uniform.set([Math.cos(seedAngle),Math.sin(seedAngle),config.impasto??0,0],68);
+    uniform.set([Math.cos(seedAngle),Math.sin(seedAngle),config.impasto??0,config.brushHairs??1],68);
     uniform.set([(config.vectors?1:0)|(config.overlayWalls?2:0)|(config.overlayCurl?4:0)|(config.overlayHeat?8:0)|(config.overlayPressure?16:0)|(config.overlayStreams?32:0)|(config.overlayEddies?64:0)|(config.overlayError?128:0),config.transport===false?0:1,config.threshold??.50,config.colorRate??0],100);
     uniform.set([config.cellDiffusion??.4,config.implicit?1:0,config.film??0,config.filmThickness??480],104);
     uniform.set([config.phaseR??.31,config.phaseG??.52,config.phaseB??.57,config.selfAdvection===false?0:1],108);

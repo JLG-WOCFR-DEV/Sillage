@@ -2,7 +2,7 @@
 // It borrows the groups of the settings panel while it is open (no second copy to keep in step),
 // says which settings have no effect here with a way out, and lists the matters that can be added.
 import { makeBorrower } from "./borrow.js";
-import { showsGlow, showsFluid } from "./solver.js";
+import { showsGlow, showsFluid, showsBrushColour, canShowBrushColour } from "./solver.js";
 
 const el=id=>document.getElementById(id);
 // Settings that open a group: the engine's switch, the box it reveals, its name and "turn it off".
@@ -36,7 +36,8 @@ export function makeSceneMenu({config,refreshColors,historyBlocker,openSection,o
     const list=[];
     const covering=matters.find(([key])=>["swarm","pourEnabled","wavesEnabled"].includes(key)&&config[key]);
     if(!showsFluid(config))list.push([`La visualisation du fluide est cachée par ${covering[3]}.`,`Couper ${covering[3]}`,()=>el(covering[0]).click()]);
-    else if(config.mode!==10&&config.mode!==11&&!(config.mode===3&&config.paperInk))list.push(["La couleur du pinceau ne se voit qu’en Couleur ou en Aquarelle.","Passer en Couleur",()=>refreshColors({mode:11})]);
+    // Only when a colour was chosen: with the automatic one there is nothing to miss.
+    else if(config.inkCycle===false&&!showsBrushColour(config)&&canShowBrushColour(config))list.push(["La couleur choisie pour le pinceau ne se voit pas dans cette vue.","Passer en Couleur",()=>refreshColors({mode:11})]);
     if(!showsGlow(config))list.push(["Le halo et les rayons sont sans effet dans cette visualisation.","Passer en Pigment",()=>refreshColors({mode:0})]);
     const history=historyBlocker();
     if(history)list.push([`« Reculer d’une image » est ${history}.`]);

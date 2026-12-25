@@ -72,7 +72,7 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
   const writeList=(key,list)=>{try{localStorage.setItem(key,JSON.stringify(list));}catch{}};
   const favorites=new Set(readList("sillage.favorites.v1"));
   let recents=readList("sillage.recents.v1");
-  const cardId=card=>card.dataset.look?"look:"+card.dataset.look:"scene:"+card.dataset.scene;
+  const cardId=card=>card.dataset.look?"look:"+card.dataset.look:card.dataset.preset?"preset:"+card.dataset.name:"scene:"+card.dataset.scene;
   // Every card gets a wrapper holding a favourite star beside it (a button cannot nest a button).
   const galleryCards=[...lookGridEl.querySelectorAll("[data-look],[data-scene]")];
   for(const card of galleryCards){
@@ -93,7 +93,7 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
     grid.replaceChildren();
     list.forEach((preset,index)=>{
       const wrap=document.createElement("div");wrap.className="gallery-card";
-      const card=document.createElement("button");card.type="button";card.dataset.preset=String(index);
+      const card=document.createElement("button");card.type="button";card.dataset.preset=String(index);card.dataset.name=preset.name;
       const when=preset.saved?new Date(preset.saved).toLocaleDateString("fr-FR",{day:"numeric",month:"short"}):"";
       card.innerHTML=`<img alt="" ${preset.thumb?"":"class=\"no-thumb\""}><span></span>`;
       if(preset.thumb)card.querySelector("img").src=preset.thumb;
@@ -138,8 +138,10 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
       shown+=visibleInSection;
     }
     const mineCount=refreshColors.presets.list().length;
+    // A deleted creation leaves its name in the list of recents.
+    const known=new Set([...lookGridEl.querySelectorAll("[data-look],[data-scene],[data-preset]")].map(cardId));
     for(const tab of catTabs)if(["favorites","recents","mine"].includes(tab.dataset.cat)){
-      const n=tab.dataset.cat==="favorites"?favorites.size:tab.dataset.cat==="recents"?recents.length:mineCount;tab.querySelector("small").textContent=n;
+      const n=tab.dataset.cat==="favorites"?favorites.size:tab.dataset.cat==="recents"?recents.filter(id=>known.has(id)).length:mineCount;tab.querySelector("small").textContent=n;
     }
     const total=totalLooks+mineCount;
     if(lookCountEl)lookCountEl.textContent=shown===total?`${total}`:`${shown} / ${total}`;
@@ -147,16 +149,24 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
     empty.hidden=shown>0;
     if(!shown)el("lookEmptyText").textContent=catId==="favorites"&&!query.length?"Aucun favori pour l’instant : touchez ☆ sur une vignette.":catId==="recents"&&!query.length?"Aucune scène ouverte récemment.":catId==="mine"&&!query.length?"Aucune création pour l’instant : enregistrez vos réglages sous « Mes préréglages », en bas de la galerie.":"Aucun préréglage ne correspond.";
   }
+  // A search looks everywhere, whatever the open tab; the tab comes back with an empty field.
+  let tabBeforeSearch=null;
   for(const t of tabDefs){
     const tab=document.createElement("button");
     tab.type="button";tab.role="tab";tab.dataset.cat=t.id;tab.setAttribute("aria-selected",String(t.id===activeLookCategory));
     tab.innerHTML=`${t.label}<small>${t.count??0}</small>`;
-    tab.onclick=()=>applyLookCategory(t.id);
+    tab.onclick=()=>{tabBeforeSearch=null;applyLookCategory(t.id);};
     lookTabsEl.append(tab);catTabs.push(tab);
   }
-  searchInput.oninput=()=>{searchText=searchInput.value;try{sessionStorage.setItem("sillage.presetSearch.v1",searchText);}catch{}applyLookCategory(activeLookCategory);};
+  searchInput.oninput=()=>{
+    const searched=!!searchText.trim(),searches=!!searchInput.value.trim();
+    searchText=searchInput.value;try{sessionStorage.setItem("sillage.presetSearch.v1",searchText);}catch{}
+    if(searches&&!searched&&activeLookCategory!=="all"){tabBeforeSearch=activeLookCategory;applyLookCategory("all");}
+    else if(!searches&&tabBeforeSearch){applyLookCategory(tabBeforeSearch);tabBeforeSearch=null;}
+    else applyLookCategory(activeLookCategory);
+  };
   searchInput.onkeydown=e=>{if(e.key!=="Escape")return;e.preventDefault();e.stopPropagation();if(searchInput.value){searchInput.value="";searchInput.oninput();}else close();};
-  el("lookClearFilter").onclick=()=>{searchInput.value="";searchText="";try{sessionStorage.removeItem("sillage.presetSearch.v1");}catch{}applyLookCategory("all");searchInput.focus();};
+  el("lookClearFilter").onclick=()=>{searchInput.value="";searchText="";try{sessionStorage.removeItem("sillage.presetSearch.v1");}catch{}tabBeforeSearch=null;applyLookCategory("all");searchInput.focus();};
   // The gallery reopens where it was left: same filter, same scroll position.
   let galleryScroll=0;
   scenes.addEventListener("scroll",()=>{galleryScroll=scenes.scrollTop;},{passive:true});
@@ -165,6 +175,8 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
   applyLookCategory(activeLookCategory);
   document.addEventListener("sillage:presets",()=>{renderMine();applyLookCategory(activeLookCategory);});
   let lastRecent=null;
+  function remember(id){recents=[id,...recents.filter(other=>other!==id)].slice(0,12);writeList("sillage.recents.v1",recents);}
+  document.addEventListener("sillage:preset-opened",e=>{remember("preset:"+e.detail);applyLookCategory(activeLookCategory);});
   function sync(){
     const look=el("looks").value;
     const activeCat=look?lookCategoryByKey.get(look)||"":(scenes.querySelector('[data-scene][aria-pressed="true"]')?"scenes":"");
@@ -172,7 +184,7 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
     for(const tab of catTabs)tab.classList.toggle("has-active",tab.dataset.cat!=="all" && tab.dataset.cat===activeCat);
     const current=look?"look:"+look:scenes.querySelector('[data-scene][aria-pressed="true"]')?"scene:"+scenes.querySelector('[data-scene][aria-pressed="true"]').dataset.scene:null;
     if(current&&current!==lastRecent){
-      lastRecent=current;recents=[current,...recents.filter(id=>id!==current)].slice(0,12);writeList("sillage.recents.v1",recents);
+      lastRecent=current;remember(current);
       if(activeLookCategory==="recents"||activeLookCategory==="all")applyLookCategory(activeLookCategory);
     }
   }

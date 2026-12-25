@@ -26,10 +26,20 @@ export function cyclingTint(t) {
   return [r + m, g + m, b + m];
 }
 
-// The same walk through the eight colours of the palette (32 numbers, rgba), for paints that belong to the picture.
-export function paletteTint(palette, t) {
-  const u = ((t % 1) + 1) % 1 * 8, i = Math.floor(u) % 8, j = (i + 1) % 8, w = (u - i) * (u - i) * (3 - 2 * (u - i));
-  return [0, 1, 2].map(k => palette[i * 4 + k] * (1 - w) + palette[j * 4 + k] * w);
+// The colours of a palette (32 numbers, rgba) that show up as paint. Most palettes start and end almost black:
+// good for the hollows of the ink, but a stroke of that colour looks like a hole. The three lightest always stay.
+export function paintColours(palette) {
+  const all = Array.from({ length: 8 }, (_, i) => {
+    const rgb = [palette[i * 4], palette[i * 4 + 1], palette[i * 4 + 2]];
+    return { rgb, light: .2126 * rgb[0] ** 2.2 + .7152 * rgb[1] ** 2.2 + .0722 * rgb[2] ** 2.2 };
+  });
+  const third = all.map(c => c.light).sort((a, b) => b - a)[2];
+  return all.filter(c => c.light >= Math.min(.045, third)).map(c => c.rgb);
+}
+// The same walk through these colours, for paints that belong to the picture.
+export function paintTint(colours, t) {
+  const n = colours.length, u = ((t % 1) + 1) % 1 * n, i = Math.floor(u) % n, j = (i + 1) % n, w = (u - i) * (u - i) * (3 - 2 * (u - i));
+  return [0, 1, 2].map(k => colours[i][k] * (1 - w) + colours[j][k] * w);
 }
 
 // Copies of a point and a vector under the chosen symmetry, in aspect space
@@ -58,7 +68,8 @@ export function makeStrokeList() {
   const data = new Float32Array(maxStrokes * 16);
   let lastRequested = 0, lastEmitted = 0, lastDroppedGroups = 0;
   function build(config, time, palette = null) {
-    const walk = t => palette ? paletteTint(palette, t) : cyclingTint(t);
+    const paints = palette && paintColours(palette);
+    const walk = t => paints ? paintTint(paints, t) : cyclingTint(t);
     let count = 0;
     let requested = 0;
     let droppedGroups = 0;

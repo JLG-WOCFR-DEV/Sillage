@@ -15,7 +15,7 @@ struct Settings {
   physics:vec4f, // example, diffusion coefficient, buoyancy, cooling
   optics:vec4f,  // velocity dissipation, pressure retention, light shafts, shading
   background:vec4f,
-  arrangement:vec4f, // cosine and sine of the angle that turns the opening pattern and its currents, thick paint
+  arrangement:vec4f, // cosine and sine of the angle that turns the opening pattern and its currents, thick paint, hairs of the brush
   spare:array<vec4f,7>,
   options:vec4f, // vectors, dye transport, bloom threshold, palette cycling
   diffusionLab:vec4f, // coefficient per step, implicit scheme, film strength, film thickness
@@ -349,7 +349,8 @@ fn hairLimit(s:Stroke,uv:vec2f)->f32{
   // A mirrored copy of the stroke turns the other way: its hairs are mirrored too.
   let across=select(length(q),dot(q,vec2f(-path.y,path.x))/max(len,1e-6),len>1e-5)*select(1.0,-1.0,s.force.z<0.0);
   let hair=.62*valueNoise(vec2f(across*3.6+40.0,cfg.step.y*.8))+.38*valueNoise(vec2f(across*9.5+90.0,cfg.step.y*1.6));
-  return 2.6+7.4*smoothstep(.12,.88,hair);
+  let marked=max(cfg.arrangement.w-1.0,0.0); // above 100 %: the hairs without ink are wider and drier
+  return 2.6-2.2*marked+(7.4+2.2*marked)*smoothstep(.12+.22*marked,.88-.08*marked,hair);
 }
 fn strokeDose(s:Stroke,uv:vec2f,dt:f32)->f32{
   let kind=u32(s.style.x+.5);
@@ -723,7 +724,7 @@ fn sampleDyeAt(t: texture_2d<f32>, p: vec2f) -> vec4f {
     let s=strokes[i];
     var dose=strokeDose(s,uv,dt);
     let kind=u32(s.style.x+.5);
-    if(kind==0u && cfg.flags.y<=6 && cfg.flags.y!=3){dose*=clamp(1.0-c.x/hairLimit(s,uv),0.0,1.0);}
+    if(kind==0u && cfg.flags.y<=6 && cfg.flags.y!=3){dose*=mix(1.0,clamp(1.0-c.x/hairLimit(s,uv),0.0,1.0),min(cfg.arrangement.w,1.0));}
     if(kind==2u){c*=exp(-dt*s.style.w*7.0*elementFalloff(s,uv));heat*=exp(-dt*s.style.w*7.0*elementFalloff(s,uv));continue;}
     if(kind==5u){let keep=eraseFactor(s,uv,dt);c*=keep;heat*=keep;continue;}
     if(dose<=0){continue;}

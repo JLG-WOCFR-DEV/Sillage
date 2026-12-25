@@ -1,4 +1,4 @@
-import { palettes, scenePalettes, qualityProfiles } from "./solver.js";
+import { palettes, scenePalettes, qualityProfiles, showsBrushHairs } from "./solver.js";
 import { obstacleShapes, obstaclePlacement } from "./obstacles.js";
 import { rdPresets } from "./reaction-diffusion.js";
 
@@ -201,7 +201,8 @@ const ranges={
   brushRanges:[
     ["radius","Rayon du pinceau",1,12,.5,4,"radius"],
     ["force","Force du geste",0,3,.05,1,"%"],
-    ["deposit","Charge d’encre",0,3,.05,1,"%"]
+    ["deposit","Charge d’encre",0,3,.05,1,"%"],
+    ["brushHairs","Poils du pinceau",0,2,.05,1,"%"]
   ]
 };
 
@@ -331,6 +332,7 @@ export function setupSettings(config,onChange,onPresetScene){
     const re = Math.round((uPhys * lenPhys) / config.viscosity);
     out.textContent = "Re ≈ " + re.toLocaleString("fr-FR");
   }
+  function syncHairs(){el("brushHairs").parentElement.hidden=!showsBrushHairs(config);}
   function sync(){
     refreshColors();
     for(const [key,,,,,,unit] of specs){
@@ -351,6 +353,7 @@ export function setupSettings(config,onChange,onPresetScene){
     document.body.classList.toggle("placing-elements",["vortex","blackhole","jet","source"].includes(config.tool));
     if(el("toolHint"))el("toolHint").textContent=toolHints[config.tool]??"";
     el("inkColor").value=config.inkColor;el("inkColor").disabled=config.inkCycle;
+    syncHairs();
     el("filmGroup").hidden=config.mode!==5;el("foamRanges").hidden=!config.filmFoam;el("bombRanges").hidden=config.filmFoam!==2;
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
     el("schlierenGroup").hidden=config.mode!==12;
@@ -398,7 +401,7 @@ export function setupSettings(config,onChange,onPresetScene){
       const out=document.createElement("output");out.id=key+"Value";out.htmlFor=key;
       const input=document.createElement("input");
       Object.assign(input,{id:key,type:"range",min,max,step});
-      input.oninput=()=>{config[key]=input.valueAsNumber;out.value=formatted(config[key],unit);paintRange(input);updateReynolds();onChange();};
+      input.oninput=()=>{config[key]=input.valueAsNumber;out.value=formatted(config[key],unit);paintRange(input);updateReynolds();if(key==="deposit")syncHairs();onChange();};
       input.onchange=save;
       row.append(label,input,out);el(group).append(row);
     }
@@ -509,6 +512,7 @@ export function setupSettings(config,onChange,onPresetScene){
     onPresetScene(preset.scene);
     restore(preset.values);el("presetName").value=preset.name;
     el("savePreset").disabled=false;sync();save();
+    document.dispatchEvent(new CustomEvent("sillage:preset-opened",{detail:preset.name}));
   }
   function removePreset(index){
     const preset=presets[index];

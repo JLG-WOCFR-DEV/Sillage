@@ -19,6 +19,40 @@ Le parcours à réussir est simple. Je choisis une scène, je pose un vortex, je
 
 **Consigne d’exécution pour Opus** — Commencer par 1a et les tests du lot 2, livrer de petits changements indépendants. Distinguer à chaque livraison le problème reproduit, le changement, les preuves avant/après et les hôtes non testés. Garder la version WebGPU autonome et le pont natif. Aucun changement de framework, de modèle physique ou de format de sauvegarde dans les lots de correction.
 
+## 8 · Pinceau, menus et grand écran (25 décembre 2026)
+
+Cette section passe devant les autres. Elle part de `dc6c0a5` et d’un audit de l’interface en 1280 × 800, 1024 × 640 et 390 × 844.
+
+**Règle ajoutée.** Une commande ne s’affiche que si elle change l’image. On le mesure sur les préréglages, on ne le devine pas : même scène, même geste, deux valeurs du réglage, puis l’écart entre les deux images.
+
+### 8a · Fait dans ce lot
+
+| Sujet | Changement | Preuve |
+| --- | --- | --- |
+| Poils du pinceau | Un curseur de 0 à 200 %. À 100 %, l’image d’avant. | Écart nul à 100 % sur Plasma. |
+| Couleur du trait sur les coulées | Le trait saute les couleurs presque noires de la palette. Les palettes ne changent pas. | Digitations Émeraude, avant et après. |
+| Réglages sans effet | `showsBrushHairs` et `showsBrushColour` dans `solver.js` décident de l’affichage. « Passer en Couleur » n’est plus proposé là où il casse la scène. | 76 préréglages mesurés. |
+| Recherche de la galerie | Elle regarde partout, quel que soit l’onglet. L’onglet revient quand le champ est vide. | Scénario `creations`. |
+| Récents | Les créations personnelles y entrent. | Contrôle temporaire. |
+| Menu Exporter | Trois onglets : Image, Vidéo, Projet. Le bouton en double est retiré. | Plus aucun défilement en 1280 × 800. |
+| Barre d’outils | Une flèche signale les outils cachés et y conduit. | 1024 × 640 et 390 × 844. |
+| Téléphone | Onglets de la galerie sur une ligne, noms des vues en entier, raccourcis clavier retirés. | Captures 390 × 844. |
+| Quitter Zen | Le bouton se lit sur une scène claire. | Encre sur papier. |
+| Ondes & Interférences | Les vagues fortes s’amortissent à l’échelle d’une cellule. Plus d’écailles après un geste. | Figure d’interférence au repos conservée. |
+| Avalanche | La poudreuse a du volume et une ombre. | Capture après un geste. |
+
+**Écarté après vérification.** Partition ouverte sur téléphone : elle couvre le titre en entier, rien ne se chevauche à l’image. Boutons de 40 à 43 px de large : ils font 44 px de haut, et huit boutons doivent tenir sur 390 px.
+
+### 8b · Ensuite, dans l’ordre
+
+1. **Pinceau par scène.** Le réglage est le même partout. Choisir une valeur par préréglage d’encre, avec une capture avant et après pour chacun. Fini quand chaque préréglage où le curseur s’affiche a sa valeur.
+2. **Réglages sans effet, suite.** Appliquer la règle de 8 aux autres curseurs de « Cette scène ». Fini quand une mesure sur tous les préréglages ne trouve plus de curseur visible sans effet.
+3. **Coulées : couleur choisie.** La couleur fixe du pinceau n’agit pas avec le chalumeau ni dans les modes Ebru et Turing. Décider coulée par coulée si elle doit agir.
+4. **Caustiques.** Quelques points blancs restent sur les lignes les plus fines. Fini quand ils ont disparu à 2048 × 1280 sans adoucir les lignes.
+5. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
+
+**Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
+
 ## 1 · Démarrage et confinement des erreurs
 
 ### 1a · Corriger le shader de Coulée

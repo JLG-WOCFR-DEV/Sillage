@@ -115,7 +115,6 @@ export function makeExports({canvas,surfaces,ball,config,refreshColors,sessionId
     const codec=el("capVideo").textContent;
     el("exportTransparent").checked=!!config.transparent;
     el("exportCodec").textContent=codec&&codec!=="—"?"· "+codec:"";
-    el("exportTakeMenu").disabled=el("takeExport").disabled;
     syncCropGuide();showPrefs();
     loadRecoverySnapshot(sessionId).then(snap=>{
       const button=el("recoverProject"),at=snap&&new Date(snap.savedAt);
@@ -124,6 +123,14 @@ export function makeExports({canvas,surfaces,ball,config,refreshColors,sessionId
       button.title=snap?`Rouvrir la composition de la session précédente${Number.isFinite(+at)?", enregistrée le "+at.toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"}):""}`:"La composition de la session précédente apparaîtra ici";
     });
   });
+  const tabs=[...menu.querySelectorAll("[data-export-tab]")];
+  function showTab(id){
+    for(const tab of tabs){const on=tab.dataset.exportTab===id;tab.setAttribute("aria-pressed",String(on));el(tab.dataset.exportTab).hidden=!on;}
+    el("exportFraming").hidden=id==="exportProject";
+  }
+  for(const tab of tabs)tab.onclick=()=>showTab(tab.dataset.exportTab);
+  // What is running must be there to be stopped.
+  menu.addEventListener("beforetoggle",e=>{if(e.newState==="open"&&(recording||loop))showTab("exportVideo");});
   const choices=[...menu.querySelectorAll("[data-pref] button")],prefOf=button=>button.closest("[data-pref]").dataset.pref;
   function showPrefs(){for(const b of choices)b.setAttribute("aria-pressed",String(b.dataset.value===prefs[prefOf(b)]));}
   for(const b of choices)b.onclick=()=>{
@@ -132,7 +139,6 @@ export function makeExports({canvas,surfaces,ball,config,refreshColors,sessionId
     showPrefs();syncCropGuide();
   };
   el("exportTransparent").onchange=e=>refreshColors({transparent:e.target.checked});
-  el("exportTakeMenu").onclick=()=>{menu.hidePopover();el("takeExport").click();};
   for(const id of ["capture","copyImage","shareImage","share","openOutput"])el(id).addEventListener("click",closeMenu);
 
   async function exportLoop(format){

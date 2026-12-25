@@ -1,6 +1,6 @@
 import {experiments, looks, comparisonConfig} from "./experiments.js";
 import { setupSettings } from "./settings.js";
-import { makeSolver, qualityProfiles } from "./solver.js";
+import { makeSolver, qualityProfiles, showsBrushColour, canShowBrushColour } from "./solver.js";
 import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera, probeHardwareVideo } from "./studio.js";
 import { makeCameraHud, hudLayers } from "./camera-hud.js";
 import { paintRange } from "./settings.js";
@@ -264,6 +264,15 @@ function revealCurrentTool(){
   const b=document.querySelector(`#toolDock [data-tool="${config.tool}"]`),dock=el("toolDock");
   if(b&&dock.scrollHeight>dock.clientHeight+1)b.scrollIntoView({block:"nearest",inline:"nearest"});
 }
+// The rail scrolls on small screens: an arrow says that tools are hidden, and goes to them.
+function syncDockMore(){
+  const dock=el("toolDock"),more=el("dockMore"),hidden=dock.scrollHeight-dock.clientHeight;
+  more.hidden=hidden<8;more.classList.toggle("up",dock.scrollTop>hidden/2);
+  more.title=more.ariaLabel=more.classList.contains("up")?"Voir les premiers outils":"Voir les autres outils";
+}
+el("dockMore").onclick=()=>{const dock=el("toolDock");dock.scrollTo({top:el("dockMore").classList.contains("up")?0:dock.scrollHeight,behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"});};
+el("toolDock").addEventListener("scroll",syncDockMore,{passive:true});
+new ResizeObserver(syncDockMore).observe(el("toolDock"));
 function syncDock(){
   queueMicrotask(revealCurrentTool);
   const symmetryBadges={none:"",mirror:"⇋",r3:"×3",r4:"×4",r6:"×6",r8:"×8",k6:"✳"};
@@ -278,8 +287,9 @@ function syncDock(){
   el("dockHue").setAttribute("aria-pressed",String(cycling));
   el("dockInk").classList.toggle("is-off",cycling);
   el("dockColor").classList.toggle("cycling",cycling);el("hueRanges").hidden=!cycling;
-  // Brush colour only reaches the picture in the Couleur and Aquarelle views.
-  const colourShown=config.mode===10||config.mode===11;
+  const colourShown=showsBrushColour(config),offer=canShowBrushColour(config);
+  el("colorNoEffectText").textContent=offer?"Sans effet dans cette vue : l’encre y prend les couleurs de la palette.":"Sans effet ici : cette scène prend ses couleurs dans la palette ou les choisit elle-même.";
+  el("colorShowView").hidden=!offer;
   el("dockColor").classList.toggle("no-effect",!colourShown);el("colorNoEffect").hidden=colourShown;el("dockColor").style.setProperty("--ink",config.inkColor??"#d24a2c");
   if(el("wallTexture"))el("wallTexture").value=String(config.obstacleShader??0);
   document.body.classList.toggle("mpm-grab",!experiment && !!config.mpmEnabled && (config.tool==="fluid"||config.tool==="comb"));
@@ -459,9 +469,9 @@ function sceneBase(scene){
 function placeScenes(){placePopover(scenes);}
 // The scene title sits on the bare image: dark ink over a light scene, light ink over a dark one.
 // Two thresholds, so that a scene close to the limit does not blink.
+// In Zen mode, only the button that leaves it is there to be read.
 async function syncGround(){
-  if(document.body.classList.contains("zen"))return;
-  const box=canvas.getBoundingClientRect(),r=el("sceneButton").getBoundingClientRect();
+  const box=canvas.getBoundingClientRect(),r=el(document.body.classList.contains("zen")?"exitZen":"sceneButton").getBoundingClientRect();
   if(!box.width || !r.width)return;
   const lightShare=await solver.readGround({x:(r.left-box.left)/box.width,y:(r.top-box.top)/box.height,w:r.width/box.width,h:r.height/box.height});
   if(lightShare===null)return;

@@ -227,6 +227,10 @@ scenarios.creations = async () => {
     await page.ev(`userPresets.open=true;presetName.value="Mon essai";presetName.dispatchEvent(new Event("input"));savePreset.click()`); await until(page, `!!document.querySelector("[data-preset] img")?.src`);
     const card = await page.ev(`(()=>{const c=document.querySelector("[data-preset]");return c&&{name:c.textContent,thumb:(c.querySelector("img").src||"").slice(0,15),visible:!c.parentElement.hidden,empty:!lookEmpty.hidden}})()`);
     t.check("créations : la vignette apparaît avec une image", card && /Mon essai/.test(card.name) && card.thumb.startsWith("data:image/jp") && card.visible && !card.empty, JSON.stringify(card));
+    await page.ev(`lookSearch.value="eolienne";lookSearch.dispatchEvent(new Event("input"))`);
+    t.check("galerie : la recherche regarde partout, même depuis « Mes créations »", await page.ev(`!document.querySelector('[data-look="turbine"]').parentElement.hidden`));
+    await page.ev(`lookSearch.value="";lookSearch.dispatchEvent(new Event("input"))`);
+    t.check("galerie : champ vidé, l’onglet d’avant revient", await page.ev(`lookTabs.querySelector('[data-cat="mine"]').getAttribute("aria-selected")==="true"`));
     await page.ev(`lookSearch.value="essai";lookSearch.dispatchEvent(new Event("input"));document.querySelector('#lookTabs [data-cat="all"]').click()`);
     t.check("créations : retrouvée par la recherche", await page.ev(`!document.querySelector("[data-preset]").parentElement.hidden`));
     await page.ev(`lookSearch.value="";lookSearch.dispatchEvent(new Event("input"))`);

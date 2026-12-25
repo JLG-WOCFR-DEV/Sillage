@@ -132,16 +132,17 @@ fn chladniGrad(uv: vec2f) -> vec2f {
   return vec2f(fx, fy) / (2.0 * eps);
 }
 
-fn loadWaveHeight(coord: vec2i, dims: vec2i) -> f32 {
+// Height now, and one step before.
+fn loadWaveHeight(coord: vec2i, dims: vec2i) -> vec2f {
   let c = clamp(coord, vec2i(0), dims - vec2i(1));
   if (cfg.modeCfg.w > 0.5) {
     let nuv = (vec2f(c) + 0.5) / vec2f(dims);
     let s = sampleSolid(nuv);
     if (s.x > 0.5 || s.g <= 0.0) {
-      return 0.0;
+      return vec2f(0.0);
     }
   }
-  return textureLoad(waveSrc, c, 0).x;
+  return textureLoad(waveSrc, c, 0).xy;
 }
 
 // ---------------------------------------------------------------------------
@@ -194,14 +195,18 @@ fn stepWaves(@builtin(global_invocation_id) id: vec3u) {
   let uUL = loadWaveHeight(ic + vec2i(-1, 1), iDims);
   let uUR = loadWaveHeight(ic + vec2i(1, 1), iDims);
 
-  let lap = 0.8 * (uL + uR + uD + uU) + 0.2 * (uDL + uDR + uUL + uUR) - 4.0 * uCur;
+  let laps = 0.8 * (uL + uR + uD + uU) + 0.2 * (uDL + uDR + uUL + uUR) - 4.0 * vec2f(uCur, uPrev);
+  let lap = laps.x;
 
   // Soft absorbing sponge border to prevent muddy canvas-edge ringing.
   let edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
   let sponge = (1.0 - smoothstep(0.0, 0.055, edgeDist)) * 0.16;
   let damp = clamp(cfg.simCfg.w + sponge, 0.002, 0.24);
 
-  var uNext = (2.0 - damp) * uCur - (1.0 - damp) * uPrev + WAVE_C2 * lap;
+  // Strong waves break: there the water is viscous, or ripples the size of a cell stay and look like scales.
+  // The fine fringes of the quiet field are far weaker and keep their height.
+  let breaking = 0.05 * smoothstep(0.12, 0.5, envVal);
+  var uNext = (2.0 - damp) * uCur - (1.0 - damp) * uPrev + WAVE_C2 * lap + breaking * (laps.x - laps.y);
 
   let simTime = cfg.simCfg.y; // this step's own time, so the emitters stay in phase with the wave
   let omega = clamp(cfg.simCfg.z, 1.0, 12.0) * TAU;
@@ -232,9 +237,10 @@ fn stepWaves(@builtin(global_invocation_id) id: vec3u) {
       let rad = max(0.014 * max(s.force.w, 0.45), 0.009);
       let g = exp(-(d * d) / (rad * rad));
       if (g > 0.002) {
-        let drive = sin(omega * simTime + s.style.z * 1.7) * 0.72 + 0.28;
+        // The finger holds the water at a height instead of adding to it: piled up, it hit the limit below and broke.
+        let drive = sin(omega * simTime + s.style.z * 1.7);
         let amp = clamp(0.45 + length(s.force.xy) * 0.015, 0.35, 1.25);
-        uNext += g * drive * amp * 0.55;
+        uNext = mix(uNext, drive * amp, g * 0.6);
         tintVal = mix(tintVal, fract(s.style.z * 0.16), g * 0.35);
       }
     } else if (kind == 5u) {
@@ -461,6 +467,22 @@ fn ggxSpec(nrm: vec3f, viewDir: vec3f, lightDir: vec3f, rough: f32) -> f32 {
 // ---------------------------------------------------------------------------
 // A point source's wave is some twenty times weaker away from it: amplify the far field, soften the source.
 // ---------------------------------------------------------------------------
+// Cubic B-spline in four taps: the cells of the grid do not show on a large screen.
+fn waveAt(uv: vec2f) -> vec4f {
+  let dims = vec2f(cfg.gridCfg.x, cfg.gridCfg.y);
+  let at = clamp(uv, vec2f(0.0), vec2f(1.0)) * dims - 0.5;
+  let f = fract(at);
+  let home = floor(at) + 0.5;
+  let w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+  let w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+  let near = w0 + w1;
+  let a = (home - 1.0 + w1 / near) / dims;
+  let b = (home + 1.0 + f * f * f / 6.0 / (1.0 - near)) / dims;
+  return mix(
+    mix(textureSampleLevel(waveSrc, linSampler, b, 0.0), textureSampleLevel(waveSrc, linSampler, vec2f(a.x, b.y), 0.0), near.x),
+    mix(textureSampleLevel(waveSrc, linSampler, vec2f(b.x, a.y), 0.0), textureSampleLevel(waveSrc, linSampler, a, 0.0), near.x),
+    near.y);
+}
 fn seen(h: f32) -> f32 {
   let a = h * 8.0;
   return a / (1.0 + 0.4 * abs(a));
@@ -483,11 +505,11 @@ fn fsWaves(v: FullscreenOut) -> @location(0) vec4f {
   }
 
   let texel = 1.0 / vec2f(cfg.gridCfg.x, cfg.gridCfg.y);
-  let c = textureSampleLevel(waveSrc, linSampler, uv, 0.0);
-  let hL = seen(textureSampleLevel(waveSrc, linSampler, clamp(uv - vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x);
-  let hR = seen(textureSampleLevel(waveSrc, linSampler, clamp(uv + vec2f(texel.x, 0.0), vec2f(0.0), vec2f(1.0)), 0.0).x);
-  let hD = seen(textureSampleLevel(waveSrc, linSampler, clamp(uv - vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x);
-  let hU = seen(textureSampleLevel(waveSrc, linSampler, clamp(uv + vec2f(0.0, texel.y), vec2f(0.0), vec2f(1.0)), 0.0).x);
+  let c = waveAt(uv);
+  let hL = seen(waveAt(uv - vec2f(texel.x, 0.0)).x);
+  let hR = seen(waveAt(uv + vec2f(texel.x, 0.0)).x);
+  let hD = seen(waveAt(uv - vec2f(0.0, texel.y)).x);
+  let hU = seen(waveAt(uv + vec2f(0.0, texel.y)).x);
 
   let h = seen(c.x);
   let envVal = seen(c.z);
