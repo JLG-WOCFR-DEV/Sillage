@@ -2344,6 +2344,30 @@ fn cellDivergence(p:vec2i)->f32{
   let vT=select(cell(vel,p-vec2i(0,1)).y,0.0,p.y==0 || isSolidCell(p-vec2i(0,1)));
   return (uR-uL)+(vB-vT);
 }
+// Readings of the picture in each pixel. These views draw lines and reflections thinner than one: a single reading
+// broke them into dots. The others gain nothing from it (each measured against thirty six readings).
+fn readings()->i32{
+  if(shownMode()==12 || shownMode()==15 || (shownMode()==11 && cfg.arrangement.z>0)){return 4;}
+  if(shownMode()==1){return 2;}
+  return 1;
+}
+// The picture at one point; "deep" is the same point once the 2.5D volume has shifted it.
+fn viewAt(uv:vec2f,deep:vec2f)->vec3f{
+  if(shownMode()==12){return schlierenShade(uv);}
+  if(shownMode()==13){return licShade(uv);}
+  if(shownMode()==14){
+    if(cfg.material.x<3.5){return causticsShade(deep);}
+    return vec3f(0); // glass.js, frost.js or jellies.js draws the picture
+  }
+  if(shownMode()==15){return ferroShade(deep);}
+  if(shownMode()==16){return combustShade(deep);}
+  if(shownMode()>=10){return colourShade(deep);}
+  if(shownMode()==1){
+    let fringe=vec2f(1.15/f32(textureDimensions(dye).x),0);
+    return vec3f(shade(deep+fringe).r,shade(deep).g,shade(deep-fringe).b);
+  }
+  return shade(deep);
+}
 @fragment fn display(in:Vertex)->@location(0) vec4f{
   let uv=viewUv(in.uv);
   cellPixels=1.0/max(fwidth(uv.y)*f32(textureDimensions(dye).y),1e-4);
@@ -2431,30 +2455,17 @@ fn cellDivergence(p:vec2i)->f32{
   }
 
   var c=vec3f(0);
-  if(shownMode()==12){
-    c=schlierenShade(uv);
-  }else if(shownMode()==13){
-    c=licShade(uv);
-  }else if(shownMode()==14){
-    if(cfg.material.x<3.5){c=causticsShade(sUv);} // from 4 on, glass.js, frost.js or jellies.js draws the picture
-  }else if(shownMode()==15){
-    c=ferroShade(sUv);
-  }else if(shownMode()==16){
-    c=combustShade(sUv);
-  }else if(shownMode()>=10){
-    c=colourShade(sUv);
-  }else{
-    c=shade(sUv);
+  let reads=readings();
+  let across=dpdx(uv);let down=dpdy(uv);
+  for(var k=0;k<reads;k++){
+    var at=vec2f(0);
+    if(reads==2){at=vec2f(.25)*(2.0*f32(k)-1.0);}
+    if(reads==4){at=array<vec2f,4>(vec2f(-.125,-.375),vec2f(.375,-.125),vec2f(.125,.375),vec2f(-.375,.125))[k];}
+    let shift=at.x*across+at.y*down;
+    c+=viewAt(uv+shift,sUv+shift)/f32(reads);
   }
   if (volActive) {
     c = c * mix(0.45, 1.08, volShadow) + vec3f(0.95, 0.97, 1.0) * volRim;
-  }
-
-  if(shownMode()==1){
-    let px=1.0/vec2f(textureDimensions(dye));
-    let fringe=px.x*1.15;
-    c.r=shade(uv+vec2f(fringe,0)).r;
-    c.b=shade(uv-vec2f(fringe,0)).b;
   }
   // Analysis overlays, one bit each: 1 arrows, 2 wall behaviour, 4 rotation, 8 heat,
   // 16 pressure, 32 streamlines, 64 closed eddies, 128 solver error.

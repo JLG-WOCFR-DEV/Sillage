@@ -93,6 +93,17 @@ La couleur posée vit dans une texture transportée (`carryColour` dans [pour.js
 
 Les lignes de lumière sont souvent plus fines qu’un pixel. Une seule lecture par pixel les coupait en points et laissait des bords en escalier. La courbure du verre est maintenant calculée une fois par image dans une texture (`causticBend` dans [fluid.wgsl](web/fluid.wgsl)), et chaque pixel la lit seize fois. À 2048 × 1280, comparé à une image de référence à 36 lectures par pixel, il reste 44 pixels faux au lieu de 47 233. Coût mesuré : environ 0,4 ms par image en qualité Équilibrée.
 
+### 8a septies · Reflets et lignes fines sans pointillés (25 décembre 2026)
+
+Le même défaut touchait d’autres vues. Seize scènes ont été comparées à une image de 36 lectures par pixel. Quatre rendus coupaient leurs lignes, les autres n’y gagnaient rien. Le nombre de lectures dépend donc de la vue (`readings` dans [fluid.wgsl](web/fluid.wgsl)).
+
+| Vue | Lectures | Pixels faux à 1920 × 1200, avant et après | Coût par image à 2048 × 1280 |
+|---|---|---|---|
+| Couleur, peinture épaisse | 4 | 650 et 2 | non mesurable |
+| Optique Schlieren | 4 | 909 et 2 | 0,1 ms |
+| Mercure, Ferrofluide | 4 | 302 et 0 (Mercure) | 0,2 ms |
+| Aurore | 2 | 47 et 0 | 0,3 ms |
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
