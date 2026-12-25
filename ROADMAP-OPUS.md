@@ -76,11 +76,23 @@ Le premier moteur de l’atelier où l’eau est un volume ([inkdrop.js](web/ink
 
 Chaque curseur visible a été poussé à ses deux extrêmes dans les 77 préréglages, avec le même trait de pinceau. Une règle par réglage (`settingRules` dans [solver.js](web/solver.js)) cache sa ligne quand il ne change rien à l’image, et la ramène dès qu’il agit : allumer le halo rend ses curseurs, activer la soufflerie rend la vitesse d’entrée. Une scène montre 19 curseurs en moyenne au lieu de 43. Un réglage qui agit plus tard (cadence des tirs, remise en place du mur) reste visible. Dans le doute, le curseur reste.
 
+### 8a quinquies · Coulées : la couleur choisie (25 décembre 2026)
+
+La couleur fixe du pinceau agit dans les seize coulées. En couleur auto, rien ne change : 37 images de référence sur 37 identiques.
+
+| Coulée | Ce que fait la couleur |
+|---|---|
+| Ebru | Le pinceau pose une goutte qui grandit et repousse les autres couleurs. Le peigne remue sans rien poser, et le menu de couleur propose alors le pinceau |
+| Laque Rouge, Cuivre & Turquoise | La même goutte, avec ses propres stries, emportée par la coulée |
+| Encre Turing | L’encre versée prend la couleur et la garde en dérivant |
+| Lave Noire, Vitrail Opale (chalumeau) | La couleur passe sous le voile : on la voit dans les cellules que la flamme ouvre |
+
+La couleur posée vit dans une texture transportée (`carryColour` dans [pour.js](web/pour.js)), calculée seulement après le premier trait. La gomme l’efface, et reculer d’une image la rend au pixel près.
+
 ### 8b · Ensuite, dans l’ordre
 
-1. **Coulées : couleur choisie.** La couleur fixe du pinceau n’agit pas avec le chalumeau ni dans les modes Ebru et Turing. Décider coulée par coulée si elle doit agir.
-2. **Caustiques.** Quelques points blancs restent sur les lignes les plus fines. Fini quand ils ont disparu à 2048 × 1280 sans adoucir les lignes.
-3. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
+1. **Caustiques.** Quelques points blancs restent sur les lignes les plus fines. Fini quand ils ont disparu à 2048 × 1280 sans adoucir les lignes.
+2. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
 

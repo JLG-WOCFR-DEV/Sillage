@@ -116,11 +116,13 @@ export const showsGlow = config => (![3,7,8,9,10].includes(config.mode) && !isSc
 export const showsFluid = config => (!config.swarm && !config.pourEnabled && !config.wavesEnabled) || showsOverlay(config)
   || !!config.tunnel || (config.obstacle ?? "none") !== "none" || !!config.wallStrokes?.length
   || !!(config.rdEnabled || config.physarum || config.mpmEnabled || config.rigidsEnabled || config.ribbonsEnabled || config.lightningEnabled);
+// Marbling and thick paint: the comb stirs what lies there, only the brush lays a colour.
+export const combsPour = config => !!config.pourEnabled && [1,3].includes(Number(config.pourMode)) && config.tool==="comb";
 // Where the brush leaves threads of ink, and where its colour reaches the picture. Measured on every preset: the other
 // scenes draw something else, or choose their colours themselves.
 export const showsBrushHairs = config => config.mode<=6 && config.mode!==3 && (config.deposit??1)>0 && showsFluid(config)
   && !config.pourEnabled && !config.rdEnabled && !(config.mode===1 && config.neonCurtain) && !(config.mode===5 && config.filmFoam);
-export const showsBrushColour = config => config.pourEnabled ? !config.pourMode && Number(config.pourTool??0)!==2
+export const showsBrushColour = config => config.pourEnabled ? !combsPour(config)
   : showsFluid(config) && (config.mode===11 || (config.mode===10 && !config.paperPrint) || (config.mode===3 && !!config.paperInk) || (config.mode===5 && config.filmFoam===3));
 // Ink alone on the canvas: the Couleur view shows the same drawing in the colour of the brush, without losing the scene.
 export const canShowBrushColour = config => showsBrushHairs(config) && !config.mpmEnabled && !config.physarum && !config.filmFoam && !config.neonCurtain;

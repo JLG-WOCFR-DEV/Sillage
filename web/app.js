@@ -1,6 +1,6 @@
 import {experiments, looks, comparisonConfig} from "./experiments.js";
 import { setupSettings } from "./settings.js";
-import { makeSolver, qualityProfiles, showsBrushColour, canShowBrushColour } from "./solver.js";
+import { makeSolver, qualityProfiles, showsBrushColour, canShowBrushColour, combsPour } from "./solver.js";
 import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera, probeHardwareVideo } from "./studio.js";
 import { makeCameraHud, hudLayers } from "./camera-hud.js";
 import { paintRange } from "./settings.js";
@@ -287,9 +287,9 @@ function syncDock(){
   el("dockHue").setAttribute("aria-pressed",String(cycling));
   el("dockInk").classList.toggle("is-off",cycling);
   el("dockColor").classList.toggle("cycling",cycling);el("hueRanges").hidden=!cycling;
-  const colourShown=showsBrushColour(config),offer=canShowBrushColour(config);
-  el("colorNoEffectText").textContent=offer?"Sans effet dans cette vue : l’encre y prend les couleurs de la palette.":"Sans effet ici : cette scène prend ses couleurs dans la palette ou les choisit elle-même.";
-  el("colorShowView").hidden=!offer;
+  const colourShown=showsBrushColour(config),combing=combsPour(config),offer=combing||canShowBrushColour(config);
+  el("colorNoEffectText").textContent=combing?"Le peigne remue la peinture sans en poser. Le pinceau pose la couleur choisie.":offer?"Sans effet dans cette vue : l’encre y prend les couleurs de la palette.":"Sans effet ici : cette scène prend ses couleurs dans la palette ou les choisit elle-même.";
+  el("colorShowView").hidden=!offer;el("colorShowView").textContent=combing?"Prendre le pinceau":"Passer en Couleur";
   el("dockColor").classList.toggle("no-effect",!colourShown);el("colorNoEffect").hidden=colourShown;el("dockColor").style.setProperty("--ink",config.inkColor??"#d24a2c");
   if(el("wallTexture"))el("wallTexture").value=String(config.obstacleShader??0);
   document.body.classList.toggle("mpm-grab",!experiment && !!config.mpmEnabled && (config.tool==="fluid"||config.tool==="comb"));
@@ -408,7 +408,7 @@ function showBrushGizmo(atCenter=false){
 el("dockRadius").oninput=e=>{refreshColors({radius:e.target.valueAsNumber});showBrushGizmo(true);};
 el("radius").addEventListener("input",()=>showBrushGizmo(true));
 // Picking a fixed colour also leaves auto mode, so the choice shows at once.
-el("colorShowView").onclick=()=>{refreshColors({mode:11});el("colorMenu").hidePopover();};
+el("colorShowView").onclick=()=>{if(combsPour(config))refreshColors({tool:"fluid"});else refreshColors({mode:11});el("colorMenu").hidePopover();};
 el("dockInkColor").oninput=e=>refreshColors({inkColor:e.target.value,inkCycle:false});
 el("dockHue").onclick=()=>refreshColors({inkCycle:config.inkCycle===false});
 syncDock();

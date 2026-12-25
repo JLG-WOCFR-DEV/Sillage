@@ -39,6 +39,7 @@ struct PourParams {
   ebruCfg: vec4f,   // length of flowing paint already down, bubbleGain, veilDarkness, substepDt
   extraCfg: vec4f,  // phaseShift, reserve1, reserve2, reserve3
   colors: array<vec4f, 8>,
+  paintCfg: vec4f,  // the brush pours a chosen colour, there is some on the canvas, this step lays the first of it, reserve
 }
 
 struct Stroke {
@@ -592,6 +593,8 @@ fn advectPour(@builtin(global_invocation_id) id: vec3u) {
         let pop = smoothstep(0.55, 0.92, nCell) * fall;
         ph.y = clamp(ph.y + dosed(fall * 0.55 * cfg.cahnCfg.w), 0.0, 1.0);
         ph.x = mix(ph.x, 0.02, dose(pop * 0.85));
+        // A chosen colour waits under the veil: the cells that the flame opens show it.
+        if (cfg.paintCfg.x > 0.5) { bs = vec4f(mixKubelkaMunk(bs.rgb, st.tint.rgb, dose(fall * 0.30)), bs.a); }
         vl.a = clamp(vl.a - dosed(pop * 0.35), 0.1, 1.0);
       } else if (toolKind == 3u) {
         // Dutch Pour / Souffle: thins veil & exposes vivid base petals outward.
@@ -841,6 +844,64 @@ fn slideAt(uv: vec2f) -> vec2f {
   return slid * clamp(at.y * 2.0 + 1.0, 0.0, 1.0);
 }
 
+// A chosen colour (modes 1 to 3). The brush lays it as a marbler does: the drop grows while the hand stays, and pushes
+// the other colours aside without covering them. Gives where the paint of this point was before, and the colour laid on it.
+struct Laid { uv: vec2f, tint: vec4f }
+fn layColour(uv: vec2f) -> Laid {
+  var out = Laid(uv, vec4f(0.0));
+  if (cfg.paintCfg.x < 0.5) { return out; }
+  for (var i = 0u; i < u32(cfg.ctrlCfg.x); i++) {
+    let st = strokes[i];
+    if (st.style.x > 0.5) { continue; }
+    let grown = st.force.w * 0.042 * sqrt(0.055 * cfg.gridCfg.x * 60.0);
+    let ba = (st.seg.zw - st.seg.xy) * ASPECT;
+    let along = clamp(dot((out.uv - st.seg.xy) * ASPECT, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
+    let heart = mix(st.seg.xy, st.seg.zw, along);
+    let away = (out.uv - heart) * ASPECT;
+    let far = dot(away, away);
+    if (far <= grown * grown) { out.tint = vec4f(st.tint.rgb, 1.0); }
+    else { out.uv = heart + away * sqrt(1.0 - grown * grown / far) / ASPECT; }
+  }
+  return out;
+}
+
+// The chosen colour, carried by the same flow as the paint around it: colour times cover, cover.
+@compute @workgroup_size(8, 8)
+fn carryColour(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(baseDst);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  let dt = cfg.gridCfg.x;
+  let flowing = cfg.gridCfg.z > 2.5;
+  let soaks = cfg.gridCfg.z > 1.5 && !flowing; // Turing ink: the colour goes into the ink, it pushes nothing
+  var laid = Laid(uv, vec4f(0.0));
+  if (!soaks) { laid = layColour(uv); }
+  let here = laid.uv;
+  var back = here;
+  if (!isSolidAt(uv)) {
+    if (flowing) { back = here - dt * creep(here - 0.5 * dt * creep(here)); }
+    else { back = here - dt * sampleVel(here - 0.5 * dt * sampleVel(here)); }
+  }
+  var paint = sampleSharp(baseSrc, id.xy, (back - uv) * vec2f(dims));
+  if (cfg.paintCfg.z > 0.5 || (flowing && back.y < 0.0)) { paint = vec4f(0.0); }
+  if (laid.tint.a > 0.0) {
+    paint = laid.tint;
+    // Thick paint is never even: its shades stretch into streaks with the flow.
+    if (flowing) { paint = vec4f(paint.rgb * (0.50 + 0.92 * fbm(uv * ASPECT * 34.0 + vec2f(0.0, cfg.gridCfg.y * 2.6))), 1.0); }
+  }
+  for (var i = 0u; i < u32(cfg.ctrlCfg.x); i++) {
+    let st = strokes[i];
+    let rubs = u32(st.style.x + 0.5) == 5u;
+    if (!rubs && !(soaks && cfg.paintCfg.x > 0.5 && st.style.x < 0.5)) { continue; }
+    let rad = max(0.018, st.force.w * 0.042);
+    let d = distToSegment(uv, st.seg.xy, st.seg.zw);
+    let fall = exp(-(d * d) / (rad * rad * 0.55));
+    if (rubs) { paint *= 1.0 - dose(fall * 0.6); }
+    else { paint = mix(paint, vec4f(st.tint.rgb, 1.0), dose(fall * 0.5)); }
+  }
+  textureStore(baseDst, id.xy, toHalf(paint));
+}
+
 @compute @workgroup_size(8, 8)
 fn advectEbruPsi(@builtin(global_invocation_id) id: vec3u) {
   let dims = textureDimensions(psiDst);
@@ -851,19 +912,23 @@ fn advectEbruPsi(@builtin(global_invocation_id) id: vec3u) {
   if (cfg.gridCfg.z > 2.5) {
     // Flowing paint: the map holds how far the paint has slid from a sheet that comes down at an even speed. Fresh
     // paint enters by the top without any shift, so the streaks never wear out.
-    let here = (uv - 0.5) * SHEET + 0.5;
+    let laid = layColour((uv - 0.5) * SHEET + 0.5);
+    let here = laid.uv;
+    // Paint that has just been laid is new: its flakes and its bubbles too, instead of being drawn out from one point.
+    if (laid.tint.a > 0.0) { textureStore(psiDst, id.xy, vec4f(0.0)); return; }
     let half = here - 0.5 * dt * creep(here);
     let back = select(here - dt * creep(half), here, isSolidAt(here));
     let slid = select(slideAt(back), vec2f(0.0), back.y < 0.5 - 0.5 * SHEET);
-    textureStore(psiDst, id.xy, vec4f(slid + back - here + vec2f(0.0, dt * creepSpeed()), 0.0, 0.0));
+    textureStore(psiDst, id.xy, vec4f(slid + back - ((uv - 0.5) * SHEET + 0.5) + vec2f(0.0, dt * creepSpeed()), 0.0, 0.0));
     return;
   }
 
   // RK2 advection of 32-bit material coordinates psi(x, t) -> zero color diffusion!
-  let v0 = sampleVel(uv);
-  let midUv = clamp(uv - 0.5 * dt * v0, vec2f(0.001), vec2f(0.999));
+  let here = layColour(uv).uv;
+  let v0 = sampleVel(here);
+  let midUv = clamp(here - 0.5 * dt * v0, vec2f(0.001), vec2f(0.999));
   let vMid = sampleVel(midUv);
-  let backUv = select(clamp(uv - dt * vMid, vec2f(0.001), vec2f(0.999)), uv, isSolidAt(uv));
+  let backUv = select(clamp(here - dt * vMid, vec2f(0.001), vec2f(0.999)), here, isSolidAt(uv));
 
   // Manual bilinear fetch on non-filterable rg32float texture!
   let fPos = backUv * vec2f(dims) - 0.5;
@@ -955,6 +1020,11 @@ fn evalEbruStrata(psi: vec2f, aaBase: f32) -> vec3f {
 // Flowing paint, filmed from very close (mode 3). Where the paint of this point was poured, in heights of the canvas.
 fn pouredAt(uv: vec2f) -> vec2f {
   return (uv + slideAt(uv) - vec2f(0.0, cfg.ebruCfg.x)) * ASPECT;
+}
+// The colour laid by the brush at this point, and how much of the point it covers. Its edge is one pixel wide.
+fn colourAt(uv: vec2f) -> vec4f {
+  let paint = sampleSmooth(baseSrc, uv);
+  return vec4f(paint.rgb / max(paint.a, 1e-3), paint.a);
 }
 // Layers of paint: long streaks, bent twice, from the darkest colour (0) to the brightest (1).
 fn paintLayers(q: vec2f) -> f32 {
@@ -1055,6 +1125,10 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
   let inside = 1.0 - smoothstep(1.0 - 1.5 * pixel / max(bead.w, 1e-4), 1.0, radius);
   if (inside > 0.0) { q += there * (bead.xy - away * bead.w * (0.9 + 1.4 * radius * radius)); }
 
+  // The chosen colour, with the streaks that it carries. A bead shows it upside down too.
+  let own = colourAt(uv + inside * (bead.xy - away * bead.w * (0.9 + 1.4 * radius * radius)) / ASPECT);
+  let ownEdge = clamp(fwidth(own.a) * 0.7, 0.02, 0.5);
+  let covered = cfg.paintCfg.y * smoothstep(0.5 - ownEdge, 0.5 + ownEdge, own.a);
   let metal = cfg.gridCfg.w > 0.5 && cfg.gridCfg.w < 1.5;
   let layer = paintLayers(select(q, q * vec2f(1.5, 1.25) + 40.0, metal));
   // Flat layers with a clear edge, over a slow change of shade.
@@ -1063,24 +1137,28 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
   let flat = (floor(steps) + smoothstep(0.5 - edge, 0.5 + edge, fract(steps))) / 6.0;
   let shade = mix(layer, flat, 0.72);
   var paint = samplePalette(clamp(shade, 0.0, 1.0) * 0.67);
-  paint *= 0.80 + 0.40 * valueNoise(q * vec2f(90.0, 11.0));
+  paint = mix(paint * (0.80 + 0.40 * valueNoise(q * vec2f(90.0, 11.0))), own.rgb, covered);
 
-  // The surface is wet and almost flat.
-  let slope = vec2f(dpdx(layer), dpdy(layer)) / max(pixel, 1e-5) * (1.0 - inside);
+  // The surface is wet and almost flat. No relief on the seam between the laid colour and the rest, where the streaks jump.
+  let seam = 1.0 - cfg.paintCfg.y * smoothstep(0.02, 0.25, own.a * (1.0 - own.a));
+  let streak = 0.55 * log(dot(own.rgb, vec3f(0.24, 0.57, 0.19)) + 0.02);
+  let ownSlope = vec2f(dpdx(streak), dpdy(streak));
+  let slope = mix(vec2f(dpdx(layer), dpdy(layer)), ownSlope, covered) / max(pixel, 1e-5) * (1.0 - inside) * seam;
   let n = normalize(vec3f(-slope * 0.028 * cfg.optCfg.z, 1.0));
   let shine = pow(max(dot(reflect(vec3f(0.0, 0.0, -1.0), n), light), 0.0), 34.0);
   var col = paint * (0.62 + 0.52 * max(dot(n, light), 0.0)) + vec3f(1.0, 0.95, 0.92) * shine * 0.10;
   if (metal) {
     let crowd = fwidth(steps);
     paint = metalPaint(q, mix(layer, flat, 0.62 * (1.0 - smoothstep(0.25, 0.8, crowd))) + 0.16 * (valueNoise(q * vec2f(130.0, 7.0)) - 0.5));
+    paint = mix(paint, own.rgb, covered);
     let folds = paintFolds(q, clamp(length(qy) - 1.0, 0.0, 2.0), pixel * max(length(qx), length(qy)));
     // Layers and streaks lose their relief where the flow packs them below the size of a pixel.
     let fine = vec2f(layer * 0.0045, 0.0009 * valueNoise(q * vec2f(170.0, 34.0)));
     let packing = vec2f(crowd * 2.0, fwidth(q.x) * 170.0);
     let height = folds * 0.0105;
     let keep = 1.0 - smoothstep(vec2f(0.25), vec2f(1.0), packing);
-    let climb = vec2f(dpdx(height) + dot(dpdx(fine), keep), dpdy(height) + dot(dpdy(fine), keep));
-    let rise = clamp(climb / max(pixel, 1e-5) * cfg.optCfg.z, vec2f(-2.2), vec2f(2.2)) * (1.0 - inside);
+    let climb = mix(vec2f(dpdx(height) + dot(dpdx(fine), keep), dpdy(height) + dot(dpdy(fine), keep)), ownSlope * 0.011, covered);
+    let rise = clamp(climb / max(pixel, 1e-5) * cfg.optCfg.z, vec2f(-2.2), vec2f(2.2)) * (1.0 - inside) * seam;
     let skin = normalize(vec3f(-rise, 1.0));
     let between = normalize(light + vec3f(0.0, 0.0, 1.0));
     // Mica: a grain of tiny mirrors, each a little tilted, that shimmer when the light comes over them.
@@ -1089,9 +1167,9 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
     let mirror = normalize(skin + vec3f(grain - 0.5, 0.0) * 0.85);
     let sheen = pow(max(dot(skin, between), 0.0), 9.0);
     let spark = pow(max(dot(mirror, between), 0.0), 42.0);
-    let valley = mix(1.0, 0.45 + 0.55 * smoothstep(0.0, 0.30, folds), smoothstep(0.02, 0.10, folds));
+    let valley = mix(1.0, 0.45 + 0.55 * smoothstep(0.0, 0.30, folds), smoothstep(0.02, 0.10, folds) * (1.0 - covered));
     col = paint * (0.20 + 0.55 * max(dot(skin, light), 0.0) + 0.55 * sheen) * valley
-        + mix(paint, vec3f(1.0, 0.90, 0.78), 0.45) * spark * 0.62 * min(cfg.optCfg.w, 1.0);
+        + mix(paint, vec3f(1.0, 0.90, 0.78), 0.45) * spark * 0.62 * min(cfg.optCfg.w, 1.0) * (1.0 - 0.7 * covered);
   }
 
   // Silver flakes, each turned its own way: they light up one after the other as the paint slides.
@@ -1101,7 +1179,7 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
   let covers = vec2f(1.0) - smoothstep(vec2f(-pixel), vec2f(pixel), vec2f(length(dust.xy) - dust.w, length(flake.xy) - flake.w));
   let drift = 0.55 + 1.3 * smoothstep(0.45, 0.7, valueNoise(q * vec2f(6.0, 1.4) + 31.0));
   let glitter = drift * dot(covers * (vec2f(0.16, 0.34) + turn * vec2f(0.9, 1.5)), vec2f(1.0)) * (1.0 - inside) * cfg.optCfg.w;
-  col += vec3f(1.0, 0.93, 0.88) * glitter;
+  col += vec3f(1.0, 0.93, 0.88) * glitter * seam * (1.0 - covered);
 
   if (bead.w > 0.0) {
     // Soft shadow on the paint, away from the light, then the bead itself.
@@ -1137,6 +1215,9 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
     let psi = curvePsi(uv);
     let aaBase = 0.7 * max(length(dpdx(psi) * ASPECT), length(dpdy(psi) * ASPECT));
     var col = evalEbruStrata(psi, aaBase);
+    let own = colourAt(uv);
+    let ownEdge = clamp(fwidth(own.a) * 0.7, 0.02, 0.5);
+    col = mix(col, own.rgb, cfg.paintCfg.y * smoothstep(0.5 - ownEdge, 0.5 + ownEdge, own.a));
     // Subtle liquid surface sheen from velocity gradient.
     let vLocal = sampleVel(uv);
     let nEbru = normalize(vec3f(-vLocal.x * 2.2 * cfg.optCfg.z, -vLocal.y * 2.2 * cfg.optCfg.z, 1.0));
@@ -1176,9 +1257,12 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
     }
     let grain = 0.965 + 0.05 * valueNoise(uv * vec2f(900.0, 560.0)) + 0.02 * valueNoise(uv * vec2f(60.0, 300.0));
     let hue = 0.20 + 0.62 * valueNoise(uv * vec2f(2.6, 1.7) + vec2f(0.03 * cfg.gridCfg.y, 4.0));
-    let bgPaper = mix(vec3f(1.12, 1.07, 0.98) * grain, samplePalette(hue) * 0.55, 0.62 * smoothstep(0.03, 0.26, shadow));
-    let inkDeep = samplePalette(hue) * 0.80;
-    let inkCrest = mix(samplePalette(hue + 0.10), vec3f(1.0), 0.10);
+    let own = colourAt(uv);
+    let soaked = cfg.paintCfg.y * clamp(own.a, 0.0, 1.0);
+    let ink = mix(samplePalette(hue), own.rgb, soaked);
+    let bgPaper = mix(vec3f(1.12, 1.07, 0.98) * grain, ink * 0.55, 0.62 * smoothstep(0.03, 0.26, shadow));
+    let inkDeep = ink * 0.80;
+    let inkCrest = mix(mix(samplePalette(hue + 0.10), own.rgb, soaked), vec3f(1.0), 0.10);
     var albedo = mix(bgPaper, mix(inkDeep, inkCrest, smoothstep(0.12, 0.36, vs) * 0.8), inkMask);
     albedo = mix(albedo, vec3f(0.95, 0.97, 1.0), bubble * 0.35);
 
@@ -1384,7 +1468,7 @@ export async function makePour(device, format = "rgba16float") {
 
   const [
     seedPipe, advectPipe, measurePipe, chemPotPipe, cahnPipe, forcePipe, heightPipe,
-    seedPsiPipe, advectPsiPipe, drawPipe, flowPipe
+    seedPsiPipe, advectPsiPipe, colourPipe, drawPipe, flowPipe
   ] = await Promise.all([
     device.createComputePipelineAsync({ label: "seedPour", layout: "auto", compute: { module, entryPoint: "seedPour" } }),
     device.createComputePipelineAsync({ label: "advectPour", layout: "auto", compute: { module, entryPoint: "advectPour" } }),
@@ -1395,6 +1479,7 @@ export async function makePour(device, format = "rgba16float") {
     device.createComputePipelineAsync({ label: "buildPourHeight", layout: "auto", compute: { module, entryPoint: "buildPourHeight" } }),
     device.createComputePipelineAsync({ label: "seedEbruPsi", layout: "auto", compute: { module, entryPoint: "seedEbruPsi" } }),
     device.createComputePipelineAsync({ label: "advectEbruPsi", layout: "auto", compute: { module, entryPoint: "advectEbruPsi" } }),
+    device.createComputePipelineAsync({ label: "carryColour", layout: "auto", compute: { module, entryPoint: "carryColour" } }),
     ...["fragPour", "fragFlow"].map(entryPoint => device.createRenderPipelineAsync({
       label: entryPoint === "fragPour" ? "drawPour" : "drawFlowingPaint",
       layout: "auto",
@@ -1429,6 +1514,7 @@ export async function makePour(device, format = "rgba16float") {
   let idx = 0, psiIdx = 0;
   let active = false;
   let needSeed = true;
+  let laid = false, colourIdx = 0; // is a colour chosen for the brush on the canvas? (modes 1 to 3, in the base textures)
   let owedSteps = 0;
   let poured = 0; // flowing paint: length of the sheet that has come down, in heights of the canvas
   let lastMode = -1;
@@ -1437,7 +1523,7 @@ export async function makePour(device, format = "rgba16float") {
   let lastVelView = null;
 
   let seedBg = null, heightBgs = [], measureBgs = [], chemBgs = [], cahnBgs = [], seedPsiBg = null;
-  let advectBgCache = new Map(), forceBgCache = new Map(), advectPsiCache = new Map(), drawBgCache = new Map();
+  let advectBgCache = new Map(), forceBgCache = new Map(), advectPsiCache = new Map(), drawBgCache = new Map(), colourBgCache = new Map();
 
   function allocTex(label, size, texFormat) {
     return device.createTexture({
@@ -1448,11 +1534,15 @@ export async function makePour(device, format = "rgba16float") {
     });
   }
 
+  function forgetBindings() {
+    for (const cache of [advectBgCache, forceBgCache, advectPsiCache, drawBgCache, colourBgCache]) cache.clear();
+  }
+
   function destroyResources() {
     for (const t of [...phaseTex, ...baseTex, ...veilTex, ...psiTex, heightTex, forceTex, dummyTex]) t?.destroy();
     phaseTex = []; baseTex = []; veilTex = []; psiTex = [];
     heightTex = null; forceTex = null; dummyTex = null;
-    advectBgCache.clear(); forceBgCache.clear(); advectPsiCache.clear(); drawBgCache.clear();
+    forgetBindings();
     allocated = false;
   }
 
@@ -1552,7 +1642,7 @@ export async function makePour(device, format = "rgba16float") {
     ensureResources(qSpec.size);
     active = true;
     if (lastVelView !== velocityView) {
-      advectBgCache.clear(); forceBgCache.clear(); advectPsiCache.clear(); drawBgCache.clear();
+      forgetBindings();
       lastVelView = velocityView;
     }
 
@@ -1581,6 +1671,11 @@ export async function makePour(device, format = "rgba16float") {
     const camYaw = volOn ? ((config._camYaw ?? (config.volumeTiltX ?? 0)) * Math.PI) / 180 : 0;
     const camPitch = volOn ? ((config._camPitch ?? (config.volumeTiltY ?? 0)) * Math.PI) / 180 : 0;
 
+    const chosen = config.inkCycle === false && !(config.tool === "comb" && pourMode % 2 === 1); // there the comb only stirs (combsPour)
+    const lays = chosen && !needSeed && dtClamped > 0 && pourMode > 0 && (!!config.drawing || !!config.contacts?.length);
+    const first = lays && !laid;
+    laid = (laid && !needSeed) || lays;
+
     paramData.set([
       dtClamped, time, pourMode, pourFinish,
       0.24, 0.28, config.pourTension ?? 1.0, config.pourSilicone ?? 0.7,
@@ -1592,6 +1687,7 @@ export async function makePour(device, format = "rgba16float") {
       (config.phase ?? 0) / 360, volDepth, camYaw, camPitch
     ]);
     writeShiftedPalette(paramData, 32, colors, (config.phase ?? 0) / 360);
+    paramData.set([chosen ? 1 : 0, laid ? 1 : 0, first ? 1 : 0], 64);
     device.queue.writeBuffer(paramBuf, 0, paramData);
 
     const [w, h] = curSize;
@@ -1608,7 +1704,6 @@ export async function makePour(device, format = "rgba16float") {
         needSeed = false;
       } else if (dtClamped > 0) {
         const aKey = `${idx}`;
-        if (lastVelView !== velocityView) { advectBgCache.clear(); forceBgCache.clear(); advectPsiCache.clear(); drawBgCache.clear(); lastVelView = velocityView; }
         let advBg = advectBgCache.get(aKey);
         if (!advBg) {
           advBg = device.createBindGroup({
@@ -1665,7 +1760,6 @@ export async function makePour(device, format = "rgba16float") {
         pass.dispatchWorkgroups(wgX, wgY);
         needSeed = false;
       } else if (dtClamped > 0) {
-        if (lastVelView !== velocityView) { advectBgCache.clear(); forceBgCache.clear(); advectPsiCache.clear(); drawBgCache.clear(); lastVelView = velocityView; }
         const pKey = `${psiIdx}`;
         let pBg = advectPsiCache.get(pKey);
         if (!pBg) {
@@ -1676,6 +1770,7 @@ export async function makePour(device, format = "rgba16float") {
               { binding: 1, resource: velocityView },
               { binding: 2, resource: solidView },
               { binding: 3, resource: sampler },
+              { binding: 4, resource: { buffer: strokesBuffer } },
               { binding: 12, resource: psiViews[psiIdx] },
               { binding: 13, resource: psiViews[1 - psiIdx] }
             ]
@@ -1690,7 +1785,30 @@ export async function makePour(device, format = "rgba16float") {
     } else {
       // Mode 2: Glossy Turing Ink Bridge (reads rdView directly!)
       needSeed = false;
-      if (lastVelView !== velocityView) { drawBgCache.clear(); lastVelView = velocityView; }
+    }
+
+    // Same step for the chosen colour, once there is some: until then these scenes pay nothing.
+    if (laid && pourMode > 0 && dtClamped > 0) {
+      let cBg = colourBgCache.get(colourIdx);
+      if (!cBg) {
+        cBg = device.createBindGroup({
+          layout: colourPipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: paramBuf } },
+            { binding: 1, resource: velocityView },
+            { binding: 2, resource: solidView },
+            { binding: 3, resource: sampler },
+            { binding: 4, resource: { buffer: strokesBuffer } },
+            { binding: 6, resource: baseViews[colourIdx] },
+            { binding: 9, resource: baseViews[1 - colourIdx] }
+          ]
+        });
+        colourBgCache.set(colourIdx, cBg);
+      }
+      pass.setPipeline(colourPipe);
+      pass.setBindGroup(0, cBg);
+      pass.dispatchWorkgroups(wgX, wgY);
+      colourIdx = 1 - colourIdx;
     }
 
     if (pourMode < 2) {
@@ -1723,13 +1841,16 @@ export async function makePour(device, format = "rgba16float") {
   function draw(pass) {
     if (!active || !allocated) return;
     const flowing = lastMode === 3;
-    const dKey = `${idx}:${psiIdx}:${flowing}`;
+    const base = baseViews[lastMode === 0 ? idx : colourIdx];
+    const dKey = `${idx}:${psiIdx}:${colourIdx}:${lastMode}`;
     let bg = drawBgCache.get(dKey);
     if (!bg) {
       bg = flowing ? device.createBindGroup({
         layout: flowPipe.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: paramBuf } },
+          { binding: 3, resource: sampler },
+          { binding: 6, resource: base },
           { binding: 12, resource: psiViews[psiIdx] }
         ]
       }) : device.createBindGroup({
@@ -1739,7 +1860,7 @@ export async function makePour(device, format = "rgba16float") {
           { binding: 1, resource: lastVelView },
           { binding: 3, resource: sampler },
           { binding: 5, resource: phaseViews[idx] },
-          { binding: 6, resource: baseViews[idx] },
+          { binding: 6, resource: base },
           { binding: 7, resource: veilViews[idx] },
           { binding: 11, resource: heightView },
           { binding: 12, resource: psiViews[psiIdx] },
@@ -1755,12 +1876,13 @@ export async function makePour(device, format = "rgba16float") {
   }
 
   // What a kept instant needs from this engine (see keepState in solver.js).
-  // Turing ink (mode 2) has no state of its own: it reads the reaction-diffusion field.
+  // Turing ink (mode 2) has no state of its own but the colour laid on it: it reads the reaction-diffusion field.
   const keep = () => active && allocated && !needSeed ? {
-    gpu: lastMode === 0 ? [phaseTex[idx], baseTex[idx], veilTex[idx], forceTex, shareBuf] : lastMode !== 2 ? [psiTex[psiIdx]] : [],
-    memo: { owedSteps, poured, lastMode, lastVariant }
+    gpu: lastMode === 0 ? [phaseTex[idx], baseTex[idx], veilTex[idx], forceTex, shareBuf]
+      : [...(lastMode !== 2 ? [psiTex[psiIdx]] : []), baseTex[colourIdx]],
+    memo: { owedSteps, poured, lastMode, lastVariant, laid }
   } : null;
-  function recall(memo) { ({ owedSteps, poured, lastMode, lastVariant } = memo); }
+  function recall(memo) { ({ owedSteps, poured, lastMode, lastVariant, laid } = memo); }
 
   return {
     update,
