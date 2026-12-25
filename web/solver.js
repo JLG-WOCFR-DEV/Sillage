@@ -116,11 +116,13 @@ export const showsFluid = config => (!config.swarm && !config.pourEnabled && !co
 // Where the brush leaves threads of ink, and where its colour reaches the picture. Measured on every preset: the other
 // scenes draw something else, or choose their colours themselves.
 export const showsBrushHairs = config => config.mode<=6 && config.mode!==3 && (config.deposit??1)>0 && showsFluid(config)
-  && !config.pourEnabled && !config.rdEnabled && !(config.mode===1 && config.neonCurtain===2);
+  && !config.pourEnabled && !config.rdEnabled && !(config.mode===1 && config.neonCurtain) && !(config.mode===5 && config.filmFoam);
 export const showsBrushColour = config => config.pourEnabled ? !config.pourMode && Number(config.pourTool??0)!==2
   : showsFluid(config) && (config.mode===11 || (config.mode===10 && !config.paperPrint) || (config.mode===3 && !!config.paperInk));
 // Ink alone on the canvas: the Couleur view shows the same drawing in the colour of the brush, without losing the scene.
 export const canShowBrushColour = config => showsBrushHairs(config) && !config.mpmEnabled && !config.physarum && !config.filmFoam && !config.neonCurtain;
+// The six scenes drawn by a view of the fluid (stained glass, frost, jellyfish, fireworks, lanterns, ice field).
+export const drawsScenery = config => (config.mode===14 && config.causticsSource>=4) || (config.mode===16 && config.combLava>=2) || (config.mode===1 && config.neonCurtain===2);
 const plainRendering = config => !showsOverlay(config) && !config.overlayWalls && !config.volume25d;
 
 // config: the scene about to be shown; what it needs compiles first. onEngine(name, state): an optional engine changed state.

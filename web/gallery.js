@@ -1,14 +1,15 @@
 // The presets gallery: cards by category, search, favourites, recents, the
 // user's own presets, and the directed variations (C2) shown above them.
 // app.js applies a scene or a look; this module only asks for it.
-import { looks, lookCategories } from "./experiments.js";
-import { generateVariations } from "./contracts.js";
+import { looks, lookCategories, touchLooks } from "./experiments.js";
+import { generateVariations, sceneTrialKeys } from "./contracts.js";
 
 const el=id=>document.getElementById(id);
 
 // refreshColors applies settings and holds the saved presets; commitEdit marks
 // an undo step; onChange asks for a new frame; trials draws the pictures of the variations.
-export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
+// creation() is the name of the user's preset on screen, or null.
+export function makeGallery({config,refreshColors,commitEdit,trials,creation,onChange}){
   const scenes=el("scenes");
   // The gallery is a manual popover (it stays open while scenes are tried), so
   // Escape is handled here; focus goes back to the button that opened it.
@@ -54,13 +55,13 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
   for(const cat of resolvedCategories){
     const sec=document.createElement("section");
     sec.className="gallery-cat";sec.dataset.cat=cat.id;
-    sec.innerHTML=`<div class="gallery-cat-head"><h4>${cat.label}</h4><small>${cat.keys.length}</small></div>`;
+    sec.innerHTML=`<div class="gallery-cat-head"><h4>${cat.label}</h4><small>${cat.keys.length}</small><p>${cat.note}</p></div>`;
     const grid=document.createElement("div");grid.className="gallery-grid";
     for(const key of cat.keys){
       const item=looks[key];
       const card=document.createElement("button");
       card.dataset.look=key;card.dataset.cat=cat.id;card.setAttribute("aria-pressed","false");
-      card.innerHTML=`<img src="presets/${key}.webp" alt="" loading="lazy"><span>${item.name}<small>${item.blurb??""}</small></span>`;
+      card.innerHTML=`<img src="presets/${key}.webp" alt="" loading="lazy"><span>${item.name}<small>${item.blurb??""}</small></span>${touchLooks.has(key)?'<em class="touch-tag">Au toucher</em>':""}`;
       card.onclick=()=>{el("looks").value=key;el("looks").dispatchEvent(new Event("change"));};
       grid.append(card);lookCards.push(card);
     }
@@ -112,7 +113,11 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
   let searchText="";
   try{searchText=sessionStorage.getItem("sillage.presetSearch.v1")??"";}catch{}
   searchInput.value=searchText;
-  const tabDefs=[{id:"all",label:"Toutes",count:totalLooks},{id:"mine",label:"Mes créations"},{id:"favorites",label:"★ Favoris"},{id:"recents",label:"Récents"},{id:"scenes",label:"Scènes",count:sceneCount},...resolvedCategories.map(c=>({id:c.id,label:c.label,count:c.keys.length}))];
+  // Two groups: the views (what I opened, kept or made), then the families of presets.
+  const tabGroups=[
+    ["Mes vues",[{id:"all",label:"Tout",count:totalLooks},{id:"favorites",label:"★ Favoris"},{id:"recents",label:"Récents"},{id:"mine",label:"Mes créations"}]],
+    ["Familles",[{id:"scenes",label:"Scènes de base",count:sceneCount},...resolvedCategories.map(c=>({id:c.id,label:c.label,count:c.keys.length}))]]
+  ];
   const catTabs=[];
   function applyLookCategory(catId){
     activeLookCategory=catId;
@@ -120,7 +125,6 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
     for(const tab of catTabs)tab.setAttribute("aria-selected",String(tab.dataset.cat===catId));
     const query=fold(searchText).trim().split(/\s+/).filter(Boolean);
     const recentSet=new Set(recents);
-    const mixed=catId==="all"||catId==="favorites"||catId==="recents"||query.length>0;
     let shown=0;
     for(const sec of catSections){
       let visibleInSection=0;
@@ -133,11 +137,12 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
         if(ok)visibleInSection++;
       }
       sec.hidden=!visibleInSection;
-      const head=sec.querySelector(".gallery-cat-head");
-      if(head)head.hidden=!mixed;
       shown+=visibleInSection;
     }
     const mineCount=refreshColors.presets.list().length;
+    // In "Mes créations", the field that saves the scene comes first and is open.
+    const mine=catId==="mine";
+    el("userPresets").classList.toggle("first",mine);if(mine)el("userPresets").open=true;
     // A deleted creation leaves its name in the list of recents.
     const known=new Set([...lookGridEl.querySelectorAll("[data-look],[data-scene],[data-preset]")].map(cardId));
     for(const tab of catTabs)if(["favorites","recents","mine"].includes(tab.dataset.cat)){
@@ -146,17 +151,26 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
     const total=totalLooks+mineCount;
     if(lookCountEl)lookCountEl.textContent=shown===total?`${total}`:`${shown} / ${total}`;
     const empty=el("lookEmpty");
-    empty.hidden=shown>0;
-    if(!shown)el("lookEmptyText").textContent=catId==="favorites"&&!query.length?"Aucun favori pour l’instant : touchez ☆ sur une vignette.":catId==="recents"&&!query.length?"Aucune scène ouverte récemment.":catId==="mine"&&!query.length?"Aucune création pour l’instant : enregistrez vos réglages sous « Mes préréglages », en bas de la galerie.":"Aucun préréglage ne correspond.";
+    empty.hidden=shown>0;el("lookClearFilter").hidden=!query.length;
+    if(!shown)el("lookEmptyText").textContent=catId==="favorites"&&!query.length?"Aucun favori pour l’instant : touchez ☆ sur une vignette.":catId==="recents"&&!query.length?"Aucune scène ouverte récemment.":catId==="mine"&&!query.length?"Aucune création pour l’instant : donnez un nom à votre scène ci-dessus, puis « Enregistrer ».":"Aucun préréglage ne correspond.";
   }
   // A search looks everywhere, whatever the open tab; the tab comes back with an empty field.
   let tabBeforeSearch=null;
-  for(const t of tabDefs){
-    const tab=document.createElement("button");
-    tab.type="button";tab.role="tab";tab.dataset.cat=t.id;tab.setAttribute("aria-selected",String(t.id===activeLookCategory));
-    tab.innerHTML=`${t.label}<small>${t.count??0}</small>`;
-    tab.onclick=()=>{tabBeforeSearch=null;applyLookCategory(t.id);};
-    lookTabsEl.append(tab);catTabs.push(tab);
+  for(const [title,tabs] of tabGroups){
+    const heading=document.createElement("span");heading.className="gallery-tabs-title";heading.setAttribute("role","presentation");heading.textContent=title;
+    lookTabsEl.append(heading);
+    for(const t of tabs){
+      const tab=document.createElement("button");
+      tab.type="button";tab.role="tab";tab.dataset.cat=t.id;tab.setAttribute("aria-selected",String(t.id===activeLookCategory));
+      tab.innerHTML=`<span>${t.label}</span><small>${t.count??0}</small>`;
+      tab.onclick=()=>{
+        tabBeforeSearch=null;applyLookCategory(t.id);
+        // Another family starts from its first card, not from the middle of the previous one.
+        scenes.scrollTop=Math.min(scenes.scrollTop,el("lookSearch").closest(".gallery-search").offsetTop);
+        tab.scrollIntoView({block:"nearest",inline:"nearest"});
+      };
+      lookTabsEl.append(tab);catTabs.push(tab);
+    }
   }
   searchInput.oninput=()=>{
     const searched=!!searchText.trim(),searches=!!searchInput.value.trim();
@@ -173,16 +187,18 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
   scenes.addEventListener("toggle",e=>{if(e.newState==="open")requestAnimationFrame(()=>{scenes.scrollTop=galleryScroll;});});
   renderMine();
   applyLookCategory(activeLookCategory);
-  document.addEventListener("sillage:presets",()=>{renderMine();applyLookCategory(activeLookCategory);});
+  document.addEventListener("sillage:presets",()=>{renderMine();applyLookCategory(activeLookCategory);sync();});
   let lastRecent=null;
   function remember(id){recents=[id,...recents.filter(other=>other!==id)].slice(0,12);writeList("sillage.recents.v1",recents);}
-  document.addEventListener("sillage:preset-opened",e=>{remember("preset:"+e.detail);applyLookCategory(activeLookCategory);});
   function sync(){
     const look=el("looks").value;
-    const activeCat=look?lookCategoryByKey.get(look)||"":(scenes.querySelector('[data-scene][aria-pressed="true"]')?"scenes":"");
-    for(const card of lookCards)card.setAttribute("aria-pressed",String(card.dataset.look===look));
+    const mine=creation();
+    const activeCat=mine?"mine":look?lookCategoryByKey.get(look)||"":(scenes.querySelector('[data-scene][aria-pressed="true"]')?"scenes":"");
+    for(const card of lookCards)card.setAttribute("aria-pressed",String(!mine&&card.dataset.look===look));
+    for(const card of mineSection.querySelectorAll("[data-preset]"))card.setAttribute("aria-pressed",String(card.dataset.name===mine));
+    if(mine)for(const card of scenes.querySelectorAll("[data-scene]"))card.setAttribute("aria-pressed","false");
     for(const tab of catTabs)tab.classList.toggle("has-active",tab.dataset.cat!=="all" && tab.dataset.cat===activeCat);
-    const current=look?"look:"+look:scenes.querySelector('[data-scene][aria-pressed="true"]')?"scene:"+scenes.querySelector('[data-scene][aria-pressed="true"]').dataset.scene:null;
+    const current=mine?"preset:"+mine:look?"look:"+look:scenes.querySelector('[data-scene][aria-pressed="true"]')?"scene:"+scenes.querySelector('[data-scene][aria-pressed="true"]').dataset.scene:null;
     if(current&&current!==lastRecent){
       lastRecent=current;remember(current);
       if(activeLookCategory==="recents"||activeLookCategory==="all")applyLookCategory(activeLookCategory);
@@ -192,18 +208,30 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
   // C2 · Directed Variations (A Color, B Light, C Motion) with lockable groups and 1-step Ctrl+Z undo.
   // The three trials start from the same scene: choosing one replaces the previous one, and
   // choosing it again returns to the scene as it was.
-  let variationSeed=1,variationBase={},variationActive=null;
+  let variationSeed=1,variationBase={},variationActive=null,variationList=[];
   function lockedVariationKeys(){
     const keys=[];
     if(el("lockVarColor")?.checked)keys.push("palette","phase","saturation","smokeTint","mpmBifluidTheme");
-    if(el("lockVarLight")?.checked)keys.push("sunX","sunY","exposure","bloom","smokeShadow","smokeDensity");
-    if(el("lockVarMotion")?.checked)keys.push("curl","drag","symmetry","mpmGravity","mpmStiffness");
+    if(el("lockVarLight")?.checked)keys.push("sunX","sunY","exposure","bloom","smokeShadow","smokeDensity",...sceneTrialKeys(config,"light"));
+    if(el("lockVarMotion")?.checked)keys.push("curl","drag","symmetry",...sceneTrialKeys(config,"motion"));
     return keys;
+  }
+  function pressVariations(){
+    for(const card of el("variationsGrid").children)card.setAttribute("aria-pressed",String(card.dataset.variation===variationActive));
+  }
+  // After an undo or a redo: the card on screen is the one whose values are all there. Neither a trial nor
+  // the scene they start from: the trials are drawn again from what is on screen.
+  function syncVariations(){
+    if(el("variationsPanel").hidden)return;
+    const shows=values=>Object.entries(values).every(([key,value])=>config[key]===value);
+    const active=variationList.find(item=>Object.keys(item.patch).length&&shows({...variationBase,...item.patch}));
+    if(!active&&!shows(variationBase)){renderVariations();return;}
+    variationActive=active?.id??null;pressVariations();
   }
   function renderVariations(){
     const grid=el("variationsGrid");
     if(!grid)return;
-    const list=generateVariations(config,variationSeed,lockedVariationKeys());
+    const list=variationList=generateVariations(config,variationSeed,lockedVariationKeys());
     variationActive=null;
     variationBase=Object.fromEntries(list.flatMap(item=>Object.keys(item.patch)).map(key=>[key,config[key]]));
     grid.replaceChildren(...list.map(item=>{
@@ -217,7 +245,7 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
         commitEdit(true);
         variationActive=variationActive===item.id?null:item.id;
         refreshColors({...variationBase,...(variationActive?item.patch:{})});commitEdit(true);onChange();
-        for(const card of grid.children)card.setAttribute("aria-pressed",String(card.dataset.variation===variationActive));
+        pressVariations();
       };
       return btn;
     }));
@@ -262,5 +290,5 @@ export function makeGallery({config,refreshColors,commitEdit,trials,onChange}){
     scenes.hidePopover();scenes.classList.remove("unseen");scenes.inert=false;
   }
 
-  return {close,sync,refreshVariations,warmUp};
+  return {close,sync,refreshVariations,syncVariations,warmUp};
 }

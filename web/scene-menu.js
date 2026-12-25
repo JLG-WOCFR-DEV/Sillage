@@ -38,7 +38,8 @@ export function makeSceneMenu({config,refreshColors,historyBlocker,openSection,o
     if(!showsFluid(config))list.push([`La visualisation du fluide est cachée par ${covering[3]}.`,`Couper ${covering[3]}`,()=>el(covering[0]).click()]);
     // Only when a colour was chosen: with the automatic one there is nothing to miss.
     else if(config.inkCycle===false&&!showsBrushColour(config)&&canShowBrushColour(config))list.push(["La couleur choisie pour le pinceau ne se voit pas dans cette vue.","Passer en Couleur",()=>refreshColors({mode:11})]);
-    if(!showsGlow(config))list.push(["Le halo et les rayons sont sans effet dans cette visualisation.","Passer en Pigment",()=>refreshColors({mode:0})]);
+    // Said only when one of them is on. No button: changing the view would lose the scene.
+    if((config.bloomEnabled||config.raysEnabled)&&!showsGlow(config))list.push(["Le halo et les rayons sont sans effet dans cette visualisation."]);
     const history=historyBlocker();
     if(history)list.push([`« Reculer d’une image » est ${history}.`]);
     return list;

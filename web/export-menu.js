@@ -32,7 +32,7 @@ export function makeExports({canvas,surfaces,ball,config,refreshColors,sessionId
 
   const newTarget=()=>{const target=document.createElement("canvas");target.width=0;return target;};
   // The canvases side by side, cropped to the chosen framing.
-  function composite(target=newTarget()){
+  function composite(target=newTarget(),labels=true){
     const rect=el("surfaces").getBoundingClientRect();
     const scale=canvas.width/canvas.clientWidth;
     const fullW=Math.round(rect.width*scale),fullH=Math.round(rect.height*scale);
@@ -48,6 +48,17 @@ export function makeExports({canvas,surfaces,ball,config,refreshColors,sessionId
       const r=surface.getBoundingClientRect();
       ctx.drawImage(surface,(r.left-rect.left)*sx-crop.x*kx,(r.top-rect.top)*sy-crop.y*ky,r.width*sx,r.height*sy);
     }
+    // The laboratory: each half carries the name it has on screen.
+    if(labels&&surfaces().length>1)surfaces().forEach((surface,i)=>{
+      const r=surface.getBoundingClientRect(),text=el(i?"caseB":"caseA").textContent;
+      const left=Math.max(0,(r.left-rect.left)*sx-crop.x*kx),right=Math.min(target.width,(r.right-rect.left)*sx-crop.x*kx);
+      const top=Math.max(0,(r.top-rect.top)*sy-crop.y*ky);
+      if(right-left<40*sx)return;
+      ctx.save();ctx.font=`600 ${13*sx}px "Inter","Segoe UI",sans-serif`;ctx.textAlign="center";ctx.textBaseline="middle";
+      const w=Math.min(right-left-12*sx,ctx.measureText(text).width+24*sx),x=(left+right)/2,y=top+28*sx;
+      ctx.fillStyle="#14151bdb";ctx.beginPath();ctx.roundRect(x-w/2,y-14*sx,w,28*sx,14*sx);ctx.fill();
+      ctx.fillStyle="#fff";ctx.fillText(text,x,y,w-16*sx);ctx.restore();
+    });
     const orb=ball();
     if(orb){
       const r=canvas.getBoundingClientRect();
@@ -57,7 +68,7 @@ export function makeExports({canvas,surfaces,ball,config,refreshColors,sessionId
   }
   // A small JPEG of the current image, cropped to the gallery's 16:10 cards.
   function thumbnail(){
-    const source=composite(),t=document.createElement("canvas");t.width=240;t.height=150;
+    const source=composite(undefined,false),t=document.createElement("canvas");t.width=240;t.height=150;
     const ratio=t.width/t.height,sw=Math.min(source.width,source.height*ratio),sh=sw/ratio;
     t.getContext("2d").drawImage(source,(source.width-sw)/2,(source.height-sh)/2,sw,sh,0,0,t.width,t.height);
     try{return t.toDataURL("image/jpeg",.72);}catch{return null;}

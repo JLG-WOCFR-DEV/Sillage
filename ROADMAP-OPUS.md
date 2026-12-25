@@ -43,9 +43,34 @@ Cette section passe devant les autres. Elle part de `dc6c0a5` et d’un audit de
 
 **Écarté après vérification.** Partition ouverte sur téléphone : elle couvre le titre en entier, rien ne se chevauche à l’image. Boutons de 40 à 43 px de large : ils font 44 px de haut, et huit boutons doivent tenir sur 390 px.
 
+### 8a bis · Second audit d’Antigravity (25 décembre 2026)
+
+Chaque remarque a été vérifiée dans le code ou mesurée avant d’être suivie.
+
+| Remarque | Décision |
+| --- | --- |
+| Sous-titre vide sur Laque Rouge et Cuivre & Turquoise | Corrigé : « PEINTURE ÉPAISSE ». |
+| « Passer en Pigment » casse la scène | Corrigé. La note ne vient que si le halo ou les rayons sont allumés, et le bouton est retiré. |
+| « Mes créations » incomplètes | Corrigé. Une création garde son rendu, ses éléments et ses murs. Son nom sert de titre et elle n’entre qu’une fois dans les récents. Les anciennes créations restent lisibles. |
+| Étiquette d’outil qui flotte | Corrigé. Elle suit la barre et disparaît avec l’outil. |
+| Carte de variation active après Annuler | Corrigé, aussi pour Rétablir. |
+| Variations sans effet sur les Tableaux | Mesuré sur les 76 préréglages : l’essai C ne changeait rien sur les six Tableaux et sur une quinzaine d’autres scènes. Chaque scène fait maintenant varier ses propres réglages (`SCENE_TRIALS` dans `contracts.js`). L’essai A est grisé quand la scène garde ses couleurs. |
+| Familles et vues mélangées | Fait. Une colonne à gauche : quatre vues personnelles, puis dix familles rangées par ce que l’on voit. Une phrase par famille. |
+| Étiquette « Au toucher » | Fait, sur les quatorze scènes où un toucher a sa propre réponse. |
+| Noms des Tableaux dans le sous-titre | Suivi autrement : « TABLEAU ». Répéter « LANTERNES » au-dessus de « Lanternes sur l’eau » n’apprend rien. |
+| Papier avec Fumée & Feu, Coulées en deux sous-familles | Non suivi. Le papier et le feu n’ont rien en commun à l’œil. Seize coulées tiennent en six rangées. |
+| Onglets du téléphone | Le bord droit s’efface : on voit qu’il reste des familles. |
+| Étiquettes A et B dans les exports du Laboratoire | Fait, dans l’image et la vidéo. |
+| Palette suivante au clavier | Fait : touche C. |
+| Palette tirée d’une photo | Fait : « Prendre ses couleurs », à côté de « Charger une photo ». |
+| Diaporama des favoris, projection | Hors du périmètre choisi (pas de second écran). |
+| Gravité au téléphone, pochoirs | Reporté. Le téléphone n’est pas urgent, et le texte et la maquette font déjà office de pochoir. |
+
+**Poils du pinceau, scène par scène.** Cinq valeurs comparées sur 24 scènes, avec le même trait. 150 % : Soie irisée, Plasma spectral, Bille d’encre, Rubans de soie, Billes flottantes, Arcs Plasma. 175 % : Aurore. 50 % : Encres pastel. 40 % : les trois fumées. Le curseur est retiré de Bain moussant, Bombe de bain et Poussière boréale, où l’écart ne se voit pas. Les autres restent à 100 % : aucune valeur n’y est meilleure.
+
 ### 8b · Ensuite, dans l’ordre
 
-1. **Pinceau par scène.** Le réglage est le même partout. Choisir une valeur par préréglage d’encre, avec une capture avant et après pour chacun. Fini quand chaque préréglage où le curseur s’affiche a sa valeur.
+1. **Goutte d’encre dans un verre d’eau.** Une idée de l’audit qui reste dans l’esprit des fluides : une goutte tombe, forme un anneau, puis se ramifie.
 2. **Réglages sans effet, suite.** Appliquer la règle de 8 aux autres curseurs de « Cette scène ». Fini quand une mesure sur tous les préréglages ne trouve plus de curseur visible sans effet.
 3. **Coulées : couleur choisie.** La couleur fixe du pinceau n’agit pas avec le chalumeau ni dans les modes Ebru et Turing. Décider coulée par coulée si elle doit agir.
 4. **Caustiques.** Quelques points blancs restent sur les lignes les plus fines. Fini quand ils ont disparu à 2048 × 1280 sans adoucir les lignes.

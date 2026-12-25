@@ -175,6 +175,36 @@ const VARIATION_PALETTES = [
 const BIFLUID_THEMES = ["Or & Ardoise", "Indigo & Ivoire", "Corail & Émeraude", "Palette active"];
 const VARIATION_SYMMETRIES = [["none", "Aucune"], ["mirror", "Miroir"], ["r3", "×3"], ["r4", "×4"], ["r6", "×6"]];
 
+// Scenes that draw something of their own: the settings of the fluid do nothing there, so the trials B and C turn
+// theirs. [key, min, max, step, name]. The first line that fits the scene is used. Measured on every preset.
+const PAINTED_VARIANT = 7; // pours from this one on carry their own paints
+const SCENE_TRIALS = [
+  { on: c => c.mpmEnabled, motion: [["mpmGravity", .55, 1.6, .01, "Gravité"], ["mpmStiffness", .8, 1.7, .01, "Rigidité"]] },
+  { on: c => c.pourEnabled && Number(c.pourMode) === 2, light: [["pourRelief", .4, 2.2, .05, "Relief"]], motion: [["rdFeed", .012, .03, .0005, "Alimentation"], ["rdLife", 0, 1.4, .05, "Renouvellement"]] },
+  { on: c => c.pourEnabled, light: [["pourMica", 0, 1.3, .05, "Nacre"], ["pourRelief", .4, 2.2, .05, "Relief"]], motion: [["pourSpin", -1.5, 1.5, .05, "Tournette"], ["pourTiltX", -1, 1, .05, "Pente"], ["pourTiltY", -1, 1, .05, null]] },
+  { on: c => c.swarm, motion: [["swarmElasticity", .3, 2.2, .05, "Rappel"], ["swarmMorphSpeed", .4, 2.8, .05, "Vitesse"]] },
+  { on: c => c.wavesEnabled && Number(c.wavesMode) === 1, motion: [["chladniM", 1, 8, 1, "Mode M"], ["chladniN", 2, 9, 1, "Mode N"]] },
+  { on: c => c.wavesEnabled, motion: [["wavesFreq", 2, 10, .1, "Fréquence"], ["wavesDamping", .004, .03, .001, "Amortissement"]] },
+  { on: c => c.lightningEnabled && Number(c.lightningMode) === 1, motion: [["lightningBranches", 1, 5, 1, "Ramifications"], ["lightningRate", .3, 2.6, .05, "Cadence"]] },
+  { on: c => c.rdEnabled, light: [["rdRelief", .2, 1.9, .05, "Relief"]], motion: [["rdFeed", .03, .062, .0005, "Alimentation"], ["rdLife", 0, 1.4, .05, "Renouvellement"]] },
+  { on: c => c.mode === 1 && c.neonCurtain === 1, motion: [["curtainHeight", .5, 2.2, .05, "Hauteur"], ["curtainRays", 0, 1, .05, "Rayons"]] },
+  { on: c => c.mode === 1 && c.neonCurtain === 2, light: [["boreForce", .4, 2.2, .05, "Aurore"]], motion: [["boreDance", .3, 3.5, .05, "Danse"], ["boreFolds", .2, 1.9, .05, "Plis"]] },
+  { on: c => c.mode === 3 && c.paperInk, motion: [["sumiSpread", .3, 2.4, .05, "Diffusion"], ["sumiLoad", .4, 2.8, .05, "Charge"]] },
+  { on: c => c.mode === 5 && c.filmFoam === 1, motion: [["foamSize", .6, 1.8, .05, "Bulles"], ["foamCover", .4, 1.5, .05, "Mousse"]] },
+  { on: c => c.mode === 5 && c.filmFoam === 2, motion: [["bombFizz", .3, 2, .05, "Pétillement"], ["bombCount", 1, 4, 1, "Bombes"]] },
+  { on: c => c.mode === 10 && c.paperPrint, light: [["printSun", .4, 2.4, .05, "Soleil"]], motion: [["printSway", .1, 2.8, .05, "Balancement"]] },
+  { on: c => c.mode === 13 && c.licTint === 4, motion: [["licSteps", 8, 24, 1, "Fils"], ["licContrast", .7, 2.8, .05, "Relief"]] },
+  { on: c => c.mode === 14 && c.causticsSource === 4, light: [["glassSun", .4, 2.2, .05, "Soleil"], ["glassDust", .2, 2.8, .05, "Poussière"]], motion: [["glassDrift", 0, 3.8, .05, "Course du soleil"]] },
+  { on: c => c.mode === 14 && c.causticsSource === 5, motion: [["frostSpeed", .4, 2.8, .05, "Vitesse du gel"], ["frostReach", .5, 2.2, .05, "Étendue"]] },
+  { on: c => c.mode === 14 && c.causticsSource === 6, light: [["jellyGlow", .4, 2.2, .05, "Lueur"]], motion: [["jellyPulse", .4, 2.2, .05, "Battements"], ["jellyCount", 3, 14, 1, "Méduses"]] },
+  { on: c => c.mode === 16 && c.combLava === 1, light: [["lavaHeat", .4, 2.6, .05, "Chaleur"]], motion: [["lavaFlow", .2, 2.8, .05, "Coulée"], ["lavaPlates", .6, 1.8, .05, "Plaques"]] },
+  { on: c => c.mode === 16 && c.combLava === 2, light: [["fireSmoke", 0, 2.4, .05, "Fumée"]], motion: [["fireRate", .4, 2.8, .05, "Cadence"], ["fireWind", -1.8, 1.8, .05, "Vent"], ["fireSize", .6, 1.7, .05, "Gerbes"]] },
+  { on: c => c.mode === 16 && c.combLava === 3, motion: [["lampDrift", .2, 4.5, .05, "Courant"], ["lampWaves", .1, 2.4, .05, "Vagues"], ["lampCount", 16, 120, 4, "Lanternes"]] }
+];
+
+// The settings of the scene itself that the boxes "Figer lumière" and "Figer mouvement" hold.
+export const sceneTrialKeys = (config, group) => (SCENE_TRIALS.find(line => line.on(config))?.[group] ?? []).map(([key]) => key);
+
 /**
  * C2 Directed Variations: produces 3 reproducible, bounded interpretations (A Color, B Light, C Motion).
  * Contract: no key in `lockedKeys` is ever present in any returned `patch`.
@@ -195,6 +225,18 @@ export function generateVariations(config, seed = 1, lockedKeys = []) {
     if (label) notes.push(label);
   };
 
+  const own = SCENE_TRIALS.find(line => line.on(config)) ?? {};
+  // At least a third of the range away from the present value, so the change shows.
+  const setOwn = (patch, notes, list) => {
+    for (const [key, min, max, step, label] of list) {
+      const span = max - min, gap = span / 3, now = Number(config[key] ?? (min + max) / 2);
+      const below = Math.max(0, now - gap - min), above = Math.max(0, max - now - gap), at = rng() * (below + above);
+      const raw = at < below ? min + at : now + gap + at - below;
+      const val = Number((Math.round(Math.min(max, Math.max(min, raw)) / step) * step).toFixed(4));
+      setIf(patch, notes, key, val, label && `${label} ${fr(val)}`);
+    }
+  };
+
   const isSmoke = config.mode === 4 && config.smokeVolumetric !== false;
   const isBifluid = !!config.mpmEnabled && [4, 5].includes(Number(config.mpmMaterial ?? 0));
 
@@ -205,12 +247,19 @@ export function generateVariations(config, seed = 1, lockedKeys = []) {
     setIf(patchA, notesA, "mpmBifluidTheme", themeIdx, BIFLUID_THEMES[themeIdx]);
   }
   const [palKey, palName] = pick(VARIATION_PALETTES, config.palette);
-  setIf(patchA, notesA, "palette", palKey, palName);
-  // At least 40 degrees away from the current phase, so the change always shows.
   const nextPhase = Math.round(((Number(config.phase) || 0) + 40 + rng() * 280) % 360);
-  setIf(patchA, notesA, "phase", nextPhase, `Phase ${nextPhase}°`);
-  const nextSat = round2(0.85 + rng() * 0.5);
-  setIf(patchA, notesA, "saturation", nextSat, `Saturation ×${fr(nextSat)}`);
+  const satRoll = rng();
+  // The palette does nothing where the colours come with the scene. Paper, frost and flames have almost none to
+  // strengthen either: no trial. The pours with their own paints can only be made paler or stronger.
+  const noColours = !config.mpmEnabled && !config.swarm && (config.mode === 3 || (config.mode === 14 && config.causticsSource === 5) || (config.mode === 16 && !config.combLava));
+  const ownPaints = config.pourEnabled && !config.pourMode && (Number(config.pourVariant) >= PAINTED_VARIANT || Number(config.pourFinish) === 2);
+  if (!noColours && !ownPaints) {
+    setIf(patchA, notesA, "palette", palKey, palName);
+    // At least 40 degrees away from the current phase, so the change always shows.
+    setIf(patchA, notesA, "phase", nextPhase, `Phase ${nextPhase}°`);
+  }
+  const nextSat = round2(ownPaints ? (satRoll < .5 ? 0.2 + satRoll * .6 : 1.2 + satRoll * .7) : 0.85 + satRoll * 0.5);
+  if (!noColours) setIf(patchA, notesA, "saturation", nextSat, `Saturation ×${fr(nextSat)}`);
   if (isSmoke) {
     const nextTint = round2(rng());
     setIf(patchA, notesA, "smokeTint", nextTint, `Teinte ${Math.round(nextTint * 100)} %`);
@@ -221,11 +270,13 @@ export function generateVariations(config, seed = 1, lockedKeys = []) {
   const nextSunX = round2(0.16 + rng() * 0.68);
   const nextSunY = round2(0.14 + rng() * 0.56);
   // Moving a light that lights nothing would be a change nobody can see.
-  if (isSmoke || config.raysEnabled || config.swarm || config.mode === 16 || config.volume25d) {
+  if (isSmoke || config.raysEnabled || config.swarm || (config.mode === 16 && !config.combLava) || config.volume25d) {
     setIf(patchB, notesB, "sunX", nextSunX, `Lumière ${nextSunX < .4 ? "à gauche" : nextSunX > .6 ? "à droite" : "au centre"}`);
     setIf(patchB, notesB, "sunY", nextSunY, null);
   }
-  const nextExp = round2(0.88 + rng() * 0.44);
+  // Clearly darker or clearly lighter: near 100 %, nobody sees it.
+  const roll = rng();
+  const nextExp = round2(roll < .4 ? 0.7 + roll * .3 : 1.15 + (roll - .4) * .45);
   setIf(patchB, notesB, "exposure", nextExp, `Luminosité ×${fr(nextExp)}`);
   if (isSmoke) {
     const nextSh = round2(0.45 + rng() * 1.25);
@@ -236,15 +287,12 @@ export function generateVariations(config, seed = 1, lockedKeys = []) {
     const nextBloom = round2(0.25 + rng() * 1.05);
     setIf(patchB, notesB, "bloom", nextBloom, `Halo ×${fr(nextBloom)}`);
   }
+  setOwn(patchB, notesB, own.light ?? []);
 
   // C · Mouvement (keeps color & light, varies turbulence, drag, gravity or symmetry)
   const patchC = {}, notesC = [];
-  if (config.mpmEnabled) {
-    const nextGrav = round2(0.55 + rng() * 1.05);
-    const nextStiff = round2(0.8 + rng() * 0.9);
-    setIf(patchC, notesC, "mpmGravity", nextGrav, `Gravité ${fr(nextGrav)} g`);
-    setIf(patchC, notesC, "mpmStiffness", nextStiff, `Rigidité ×${fr(nextStiff)}`);
-  } else {
+  if (own.motion) setOwn(patchC, notesC, own.motion);
+  else {
     const nextCurl = Math.round(rng() * 26);
     const nextDrag = round2(0.04 + rng() * 0.30);
     setIf(patchC, notesC, "curl", nextCurl, `Tourbillons ${nextCurl}`);
@@ -256,10 +304,51 @@ export function generateVariations(config, seed = 1, lockedKeys = []) {
   }
 
   return [
-    { id: "A", label: "A · Couleur", blurb: "Même mouvement, nouvelle palette", patch: patchA, summary: notesA.join(" · ") || "Verrouillé" },
+    { id: "A", label: "A · Couleur", blurb: "Même mouvement, nouvelle palette", patch: patchA, summary: notesA.join(" · ") || (noColours ? "Cette scène garde ses couleurs" : "Verrouillé") },
     { id: "B", label: "B · Lumière", blurb: "Mêmes teintes, nouvel éclairage", patch: patchB, summary: notesB.join(" · ") || "Verrouillé" },
     { id: "C", label: "C · Mouvement", blurb: "Mêmes teintes, autre dynamique", patch: patchC, summary: notesC.join(" · ") || "Verrouillé" }
   ];
+}
+
+/**
+ * Eight colours taken from a picture (RGBA bytes), in the order of the built-in palettes: from dark to
+ * light, then back to dark, because a palette is a loop. Vivid pixels weigh more than grey ones, so that
+ * a small bright flower counts beside a large wall.
+ */
+export function paletteFromPixels(data) {
+  const points = [];
+  for (let i = 0; i + 3 < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    points.push([r, g, b, 1 + 3 * (Math.max(r, g, b) - Math.min(r, g, b)) / 255]);
+  }
+  if (!points.length) return null;
+  const far = (p, c) => (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2;
+  const light = c => .299 * c[0] + .587 * c[1] + .114 * c[2];
+  // Starts from the darkest pixel, then each time from the one that looks least like those already taken.
+  const centres = [points.reduce((a, b) => light(b) < light(a) ? b : a).slice(0, 3)];
+  const nearest = points.map(p => far(p, centres[0]) * p[3]);
+  while (centres.length < 8) {
+    let best = 0;
+    for (let i = 1; i < points.length; i++) if (nearest[i] > nearest[best]) best = i;
+    centres.push(points[best].slice(0, 3));
+    points.forEach((p, i) => { nearest[i] = Math.min(nearest[i], far(p, centres.at(-1)) * p[3]); });
+  }
+  for (let round = 0; round < 12; round++) {
+    const sums = centres.map(() => [0, 0, 0, 0]);
+    for (const p of points) {
+      let k = 0;
+      for (let i = 1; i < 8; i++) if (far(p, centres[i]) < far(p, centres[k])) k = i;
+      for (let c = 0; c < 3; c++) sums[k][c] += p[c] * p[3];
+      sums[k][3] += p[3];
+    }
+    sums.forEach((s, k) => { if (s[3]) centres[k] = [s[0] / s[3], s[1] / s[3], s[2] / s[3]]; });
+  }
+  const sorted = centres.sort((a, b) => light(a) - light(b));
+  // The first colour is the still fluid: it stays dark, even for a pale photo.
+  const dim = Math.min(1, 26 / Math.max(1, light(sorted[0])));
+  sorted[0] = sorted[0].map(v => v * dim);
+  return [0, 2, 4, 6, 7, 5, 3, 1].map(i => "#" + sorted[i].map(v => Math.round(v).toString(16).padStart(2, "0")).join(""));
 }
 
 export const TIMELINE_TRACK_DEFS = [

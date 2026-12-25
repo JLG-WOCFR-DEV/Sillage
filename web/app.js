@@ -10,7 +10,7 @@ import { obstaclePlacement, obstacleShapes, modelPreview } from "./obstacles.js"
 import { makeAutoVj } from "./autovj.js";
 import { makeExports } from "./export-menu.js";
 import { makeOutputLink } from "./output-link.js";
-import { domainView, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
+import { domainView, paletteFromPixels, LAB_GUIDED_TRACKS, formatMeasurementsCsv } from "./contracts.js";
 import { makeGallery } from "./gallery.js";
 import { makeTrials } from "./trials.js";
 import { makeLabCurve } from "./lab-curve.js";
@@ -255,7 +255,7 @@ let pendingShareImage = false;
 probeHardwareVideo().then(info => bridge.setMediaCapabilities({ hardwareVideo: info, systemAudio: audio.systemAudioAvailable() }));
 let pendingCopyImage = false;
 el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
-const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();output.sendState();syncEngineNotice();syncLabWarn();sceneMenu?.refresh();if(solver){renderAero();syncStepBack();}},scene=>scenes.querySelector('[data-scene="'+scene+'"]').click());
+const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();output.sendState();syncEngineNotice();syncLabWarn();sceneMenu?.refresh();if(solver){renderAero();syncStepBack();}},{composition:()=>structuredClone({look:appearance||null,elements:config.elements,walls:config.wallStrokes}),open:openCreation});
 
 // Floating tool dock: tools, symmetry, brush size, ink colour, undo. Tool
 // buttons share [data-tool] with the panel, so settings.js highlights both.
@@ -271,7 +271,7 @@ function syncDockMore(){
   more.title=more.ariaLabel=more.classList.contains("up")?"Voir les premiers outils":"Voir les autres outils";
 }
 el("dockMore").onclick=()=>{const dock=el("toolDock");dock.scrollTo({top:el("dockMore").classList.contains("up")?0:dock.scrollHeight,behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"});};
-el("toolDock").addEventListener("scroll",syncDockMore,{passive:true});
+el("toolDock").addEventListener("scroll",()=>{syncDockMore();syncToolBadge();},{passive:true});
 new ResizeObserver(syncDockMore).observe(el("toolDock"));
 function syncDock(){
   queueMicrotask(revealCurrentTool);
@@ -414,9 +414,11 @@ el("dockHue").onclick=()=>refreshColors({inkCycle:config.inkCycle===false});
 syncDock();
 const scenes=el("scenes");
 const navigationKey="sillage.atelier.scene.v1";
+// The user's own preset on screen: its name is the title, until another scene is opened.
+let creation=null,openingCreation=null;
 
 function rememberView(){
-  try{localStorage.setItem(navigationKey,JSON.stringify({scene:config.scene,look:appearance,experiment:el("experiment").value,baseValues,initial:config.initial,elements:cloneElements(config.elements)}));}catch{}
+  try{localStorage.setItem(navigationKey,JSON.stringify({scene:config.scene,look:appearance,creation,experiment:el("experiment").value,baseValues,initial:config.initial,elements:cloneElements(config.elements)}));}catch{}
 }
 function leaveLook(again=false){
   if(!appearance)return;
@@ -480,7 +482,7 @@ async function syncGround(){
 }
 for(const button of scenes.querySelectorAll("[data-scene]")){
   button.onclick=()=>{
-    leaveLook();setExperiment(null);el("looks").value="";el("experiment").value="";
+    leaveLook();setExperiment(null);el("looks").value="";el("experiment").value="";creation=openingCreation;
     config.scene=Number(button.dataset.scene);el("sceneTitle").textContent=button.dataset.name;
     for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed",String(choice===button));
     syncGallery();
@@ -491,7 +493,7 @@ for(const button of scenes.querySelectorAll("[data-scene]")){
 // The panel itself (grid, search, favourites, variations) lives in gallery.js.
 const trials=makeTrials({picture:()=>exporter.thumbnail(),blocker:historyBlocker});
 const labCurve=makeLabCurve({measure:measureBoth,ready:()=>!!secondarySolver});
-const gallery=makeGallery({config,refreshColors,commitEdit,trials,onChange:()=>{dirty=true;}});
+const gallery=makeGallery({config,refreshColors,commitEdit,trials,creation:()=>creation,onChange:()=>{dirty=true;}});
 function syncGallery(){
   timeline?.refresh();
   gallery.sync();
@@ -663,7 +665,7 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
   select.onchange=()=>{
     if(!select.value)return;
     const item=items[select.value];
-    el("sceneTitle").textContent=item.name;
+    el("sceneTitle").textContent=item.name;creation=openingCreation;
     if(id==="looks"){
       el("experiment").value="";setExperiment(null);
       // Asking for the current look again means starting over from its recipe.
@@ -705,8 +707,9 @@ try{
     else if(look && Array.isArray(looks[look].elements))config.elements=elementsInView(cloneElements(looks[look].elements),viewSpan()).map(item=>({...item,recipe:true}));
     if(Number.isInteger(saved.initial))config.initial=saved.initial;
     else if(look && Number.isInteger(looks[look].initial))config.initial=looks[look].initial;
+    creation=!lab && typeof saved.creation==="string"?saved.creation:null;
     syncGallery();
-    el("sceneTitle").textContent=lab?experiments[lab].name:look?looks[look].name:button.dataset.name;
+    el("sceneTitle").textContent=lab?experiments[lab].name:creation??(look?looks[look].name:button.dataset.name);
     setExperiment(lab?experiments[lab]:null);refreshColors({});drawMarks();restart();
   }
 }catch{}
@@ -1534,7 +1537,7 @@ async function usePhoto(file){
     const bitmap=await createImageBitmap(file);
     await keepProjectPhoto(bitmap);
     solver.setPhoto(bitmap);bitmap.close();
-    el("clearPhoto").disabled=false;syncLabWarn();
+    el("clearPhoto").disabled=el("photoPalette").disabled=false;syncLabWarn();
     if(config.mode!==10 && config.mode!==11 && config.mode!==14)refreshColors({mode:11});
     dirty=true;
   }catch(error){window.alert("Image illisible : "+error.message);}
@@ -1586,7 +1589,16 @@ el("pourReset").onclick=()=>{
 el("loadPhoto").onclick=()=>el("photoFile").click();
 el("causticsPhoto").onclick=()=>el("photoFile").click();
 el("photoFile").onchange=e=>{usePhoto(e.target.files[0]);e.target.value="";};
-el("clearPhoto").onclick=()=>{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;syncLabWarn();restart();};
+el("clearPhoto").onclick=()=>{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=el("photoPalette").disabled=true;syncLabWarn();restart();};
+el("photoPalette").onclick=async()=>{
+  const image=new Image();image.src=projectPhoto;
+  try{await image.decode();}catch{return;}
+  const c=document.createElement("canvas"),k=96/Math.max(image.width,image.height);
+  c.width=Math.max(1,Math.round(image.width*k));c.height=Math.max(1,Math.round(image.height*k));
+  const context=c.getContext("2d",{willReadFrequently:true});context.drawImage(image,0,0,c.width,c.height);
+  const colors=paletteFromPixels(context.getImageData(0,0,c.width,c.height).data);
+  if(colors){refreshColors.palette(colors);commitEdit(true);}
+};
 let dragDepth=0;
 window.addEventListener("dragenter",e=>{
   if(e.dataTransfer?.types.includes("Files")){
@@ -1884,6 +1896,7 @@ function applyEdit(state){
   config.elements=saved.elements;config.wallStrokes=saved.walls;config.wallVersion++;
   selected=null;hovered=null;dirty=true;drawMarks();rememberView();
   edits.current=editState();edits.pending=null;syncEdits();
+  gallery.syncVariations();
 }
 function undoEdit(){
   commitEdit(true);if(!edits.past.length)return;
@@ -1964,6 +1977,9 @@ function syncToolBadge(){
   badge.textContent=(button.dataset.label??button.title).replace(/\s*\(.*\)$/,"")+(symmetry?" · "+symmetry:"");
   badge.hidden=false;
   const r=button.getBoundingClientRect(),dock=el("toolDock").getBoundingClientRect();
+  // The rail scrolls on small screens: no label beside a tool that is out of view.
+  const middle=r.top+r.height/2;
+  if(middle<dock.top||middle>dock.bottom){badge.hidden=true;return;}
   badge.style.left=Math.round(dock.right+8)+"px";badge.style.top=Math.round(r.top+r.height/2)+"px";
 }
 addEventListener("resize",syncToolBadge);
@@ -2182,6 +2198,10 @@ const actions={
   larger:()=>{refreshColors({radius:Math.min(12,(config.radius??4)+.5)});showBrushGizmo(false);},
   symmetry:()=>refreshColors({symmetry:symmetryOrder[(symmetryOrder.indexOf(config.symmetry)+1)%symmetryOrder.length]}),
   hue:()=>refreshColors({inkCycle:config.inkCycle===false}),
+  palette:()=>{
+    const list=[...el("palette").options].map(o=>o.value).filter(v=>v!=="custom");
+    refreshColors({palette:list[(list.indexOf(config.palette)+1)%list.length]});commitEdit(true);
+  },
 };
 function runAction(name){
   const now=performance.now();
@@ -2220,6 +2240,7 @@ const shortcuts=[
   ["[","smaller","Pinceau plus petit"],["]","larger","Pinceau plus grand"],
   ["y","symmetry","Symétrie suivante"],
   ["i","hue","Couleur auto du pinceau"],
+  ["c","palette","Palette de couleurs suivante"],
   ["1-8","tool","Outils : pinceau, peigne, vortex, trou noir, jet, source, mur, gomme"],
   ["shift+?","help","Aide et raccourcis"],["f1","help",null],
   ["mod+p","toggle",null],["mod+b","stir",null],["mod+shift+h","zen",null],
@@ -2304,7 +2325,7 @@ el("resetEverything").onclick=()=>{
   exporter.reset();
   audio.stop();autoVj.reset();syncAutoVjHud(autoVj.getState());showAudio();
   setCameraEnabled(false);
-  solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;syncLabWarn();
+  solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=el("photoPalette").disabled=true;syncLabWarn();
   config.elements=[];config.wallStrokes=[];config.wallVersion++;selected=null;hovered=null;
   cancelSun();
   if(document.body.classList.contains("zen"))toggleZen();
@@ -2369,31 +2390,41 @@ function projectData(){
 function validateProject(p){
   return validateProjectData(p,{looks,experiments,elementLabels,maxElements,mineChoices});
 }
+// Opens a look or a base scene, then puts back what was made of it. Presets saved before elements and
+// walls were kept with them have neither: those on screen stay.
+function openComposition(p){
+  if(p.look && Object.hasOwn(looks,p.look)){el("looks").value=p.look;el("looks").dispatchEvent(new Event("change"));}
+  else scenes.querySelector('[data-scene="'+p.scene+'"]').click();
+  refreshColors.restore(p.values);
+  if(p.elements)config.elements=cloneElements(p.elements);
+  if(p.walls){config.wallStrokes=structuredClone(p.walls);config.wallVersion++;}
+}
+function openCreation(preset){
+  openingCreation=preset.name;
+  try{openComposition(preset);}finally{openingCreation=null;}
+  el("sceneTitle").textContent=preset.name;
+  selected=null;hovered=null;
+  restart();drawMarks();rememberView();forgetEdits();
+}
 async function applyProject(p){
   // Decode the photo first: a broken image must not leave a half-applied project.
   let bitmap=null;
   if(p.photo){const blob=await (await fetch(p.photo)).blob();bitmap=await createImageBitmap(blob);}
   if(p.lab==="mine" && p.mine){
     setExperiment(null);el("experiment").value="";
-    if(p.look){el("looks").value=p.look;el("looks").dispatchEvent(new Event("change"));}
-    else scenes.querySelector('[data-scene="'+p.scene+'"]').click();
-    refreshColors.restore(p.values);
-    config.elements=cloneElements(p.elements);
-    config.wallStrokes=p.walls;config.wallVersion++;
+    openComposition(p);
     el("mineParam").value=p.mine.param;fillMineValues();
     startMine(p.mine.param,p.mine.valueA,p.mine.valueB);
-  }else{
-    if(p.lab){el("experiment").value=p.lab;el("experiment").dispatchEvent(new Event("change"));}
-    else if(p.look){el("looks").value=p.look;el("looks").dispatchEvent(new Event("change"));}
-    else scenes.querySelector('[data-scene="'+p.scene+'"]').click();
+  }else if(p.lab){
+    el("experiment").value=p.lab;el("experiment").dispatchEvent(new Event("change"));
     refreshColors.restore(p.values);
     config.elements=cloneElements(p.elements);
     config.wallStrokes=p.walls;config.wallVersion++;
-  }
+  }else openComposition(p);
   selected=null;hovered=null;
   timeline.load(p.timeline);
-  if(bitmap){await keepProjectPhoto(bitmap);solver?.setPhoto(bitmap);bitmap.close();el("clearPhoto").disabled=false;syncLabWarn();}
-  else{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=true;syncLabWarn();}
+  if(bitmap){await keepProjectPhoto(bitmap);solver?.setPhoto(bitmap);bitmap.close();el("clearPhoto").disabled=el("photoPalette").disabled=false;syncLabWarn();}
+  else{solver?.setPhoto(null);projectPhoto=null;el("clearPhoto").disabled=el("photoPalette").disabled=true;syncLabWarn();}
   restart();drawMarks();rememberView();forgetEdits();
 }
 el("saveProject").onclick=async()=>{

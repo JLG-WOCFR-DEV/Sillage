@@ -39,8 +39,8 @@
           </div>
           <div id="variationsGrid" class="variations-grid"></div>
         </section>
-        <div class="gallery-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="lookSearch" type="search" placeholder="Rechercher : éolienne, encre, soie…" aria-label="Rechercher un préréglage" autocomplete="off" spellcheck="false"></div><div class="gallery-tabs" id="lookTabs" role="tablist" aria-label="Catégories de variations"></div><div id="lookEmpty" class="gallery-empty" hidden><p id="lookEmptyText">Aucun préréglage ne correspond.</p><button id="lookClearFilter" type="button" class="chip">Effacer le filtre</button></div>
-        <div id="lookGrid" class="gallery-groups"><section class="gallery-cat" data-cat="scenes"><div class="gallery-cat-head"><h4>Scènes</h4><small>4</small></div><div class="gallery-grid">
+        <div class="gallery-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="lookSearch" type="search" placeholder="Rechercher : éolienne, encre, soie…" aria-label="Rechercher un préréglage" autocomplete="off" spellcheck="false"></div><div class="gallery-body"><div class="gallery-tabs" id="lookTabs" role="tablist" aria-label="Vues et familles de préréglages"></div><div class="gallery-main"><div id="lookEmpty" class="gallery-empty" hidden><p id="lookEmptyText">Aucun préréglage ne correspond.</p><button id="lookClearFilter" type="button" class="chip">Effacer le filtre</button></div>
+        <div id="lookGrid" class="gallery-groups"><section class="gallery-cat" data-cat="scenes"><div class="gallery-cat-head"><h4>Scènes de base</h4><small>4</small><p>Quatre courants simples, pour partir de zéro</p></div><div class="gallery-grid">
         <button data-scene="0" data-name="Confluence" aria-pressed="true"><img src="confluence.webp" alt=""><span>Confluence<small>Courants croisés</small></span></button>
         <button data-scene="1" data-name="Marée polaire" aria-pressed="false"><img src="polaire.webp" alt=""><span>Marée polaire<small>Nappes latérales</small></span></button>
         <button data-scene="2" data-name="Incandescence" aria-pressed="false"><img src="incandescence.webp" alt=""><span>Incandescence<small>Panaches ascendants</small></span></button>
@@ -48,6 +48,7 @@
         </div></section></div>
         <select id="looks" hidden aria-hidden="true"><option value="">Choisir un rendu…</option></select>
         <details id="userPresets" class="gallery-presets"><summary>Mes préréglages</summary><div class="preset-save-row"><input id="presetName" maxlength="48" placeholder="Nom du préréglage" aria-label="Nom du préréglage"><button id="savePreset" class="glass" disabled>Enregistrer</button></div><label class="form-label" for="savedPresets">Rappeler un préréglage</label><select id="savedPresets"></select></details>
+        </div></div>
       </nav>
     </div>
     <div class="playback" role="toolbar" aria-label="Lecture et édition">
@@ -184,7 +185,7 @@
         <fieldset><legend>Couleur transportée</legend>
           <label class="switch">Teinte cyclique<input id="inkCycle" type="checkbox"></label>
           <label class="switch">Couleur du pigment<input id="inkColor" type="color"></label>
-          <div class="row-buttons"><button id="loadPhoto" class="glass">Charger une photo</button><button id="clearPhoto" class="glass" disabled>Retirer la photo</button></div>
+          <div class="row-buttons"><button id="loadPhoto" class="glass">Charger une photo</button><button id="clearPhoto" class="glass" disabled>Retirer la photo</button><button id="photoPalette" class="glass" disabled title="Fait une palette de huit couleurs avec celles de la photo">Prendre ses couleurs</button></div>
           <input id="photoFile" type="file" accept="image/*" hidden>
           <p class="effects-note">Vues Aquarelle et Couleur. Vous pouvez aussi déposer une image sur la toile.</p>
           <div id="paintRanges"></div>

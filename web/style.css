@@ -476,7 +476,7 @@ body.solid-ui .glass:hover{background:#2c2d34}
 @media(max-width:900px){.top-menu .label{display:none}.top-menu{padding-inline:9px}}
 
 /* Presets gallery */
-#scenes.preset-gallery{width:min(620px,calc(100vw - 24px));max-height:calc(100dvh - var(--top) - 72px);padding:12px}
+#scenes.preset-gallery{width:min(720px,calc(100vw - 24px));max-height:calc(100dvh - var(--top) - 72px);padding:12px}
 .gallery-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:2px 2px 8px}
 .gallery-head-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .variations-panel{margin:0 0 10px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09)}
@@ -541,17 +541,27 @@ body.solid-ui .glass:hover{background:#2c2d34}
 .gallery-head h3{margin:0;font:600 11px var(--mono);letter-spacing:1.4px;text-transform:uppercase;color:#c3c4c9}
 .gallery-count{font:600 10.5px var(--mono);color:var(--muted)}
 .gallery-head + .gallery-grid + .gallery-head{margin-top:14px}
-.gallery-tabs{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 10px;position:sticky;top:-12px;z-index:2;padding:6px 2px 8px;margin-inline:-2px;background:linear-gradient(180deg,rgba(20,21,26,.94) 76%,rgba(20,21,26,0))}
-#scenes .gallery-tabs button{width:auto;flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;min-height:26px;padding:0 9px;border-radius:999px;background:#ffffff0c;border:1px solid #ffffff1c;font-size:11.5px;font-weight:600;color:#d6d8df;transition:background .12s,border-color .12s,color .12s}
-#scenes .gallery-tabs button:hover{background:#ffffff1a;border-color:#ffffff38;color:#fff}
-#scenes .gallery-tabs button[aria-selected=true]{background:#fff3a724;border-color:#fff3a7b8;color:#fff7c8;box-shadow:0 0 0 1px #fff3a733}
+/* The views and the families stand in a column on the left, the cards on the right. */
+.gallery-body{display:grid;grid-template-columns:166px minmax(0,1fr);gap:12px;align-items:start;margin-top:8px}
+.gallery-main{display:flex;flex-direction:column;min-width:0}
+.gallery-main .gallery-presets.first :is(.form-label,#savedPresets){display:none}
+.gallery-main .gallery-presets.first{order:-1;margin:0 0 14px;border-top:0;padding-top:4px}
+.gallery-tabs{display:flex;flex-direction:column;gap:2px;position:sticky;top:44px;z-index:2}
+.gallery-tabs-title{margin:10px 9px 4px;font:600 10px var(--mono);letter-spacing:1.1px;text-transform:uppercase;color:var(--muted)}
+.gallery-tabs-title:first-child{margin-top:2px}
+#scenes .gallery-tabs button{position:relative;width:auto;flex:0 0 auto;display:flex;align-items:center;gap:8px;min-height:29px;padding:0 9px;border-radius:7px;background:none;border:1px solid transparent;font-size:12.5px;font-weight:500;color:#d6d8df;transition:background .12s,color .12s}
+#scenes .gallery-tabs button span{flex:1;min-width:0;white-space:nowrap}
+#scenes .gallery-tabs button:hover{background:#ffffff14;color:#fff}
+#scenes .gallery-tabs button[aria-selected=true]{background:#fff3a71f;border-color:#fff3a78c;color:#fff7c8;font-weight:600}
 #scenes .gallery-tabs button small{display:inline;margin-top:0;font:600 10px var(--mono);opacity:.68}
-#scenes .gallery-tabs button.has-active::before{content:"";width:5px;height:5px;border-radius:50%;background:#fff3a7;box-shadow:0 0 6px #fff3a7}
+#scenes .gallery-tabs button.has-active::before{content:"";position:absolute;left:2px;width:5px;height:5px;border-radius:50%;background:#fff3a7;box-shadow:0 0 6px #fff3a7}
 .gallery-groups{display:flex;flex-direction:column;gap:14px}
 .gallery-cat[hidden]{display:none}
-.gallery-cat-head{display:flex;align-items:center;justify-content:space-between;margin:0 2px 7px;padding-bottom:4px;border-bottom:1px solid #ffffff12}
+.gallery-cat-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:0 2px 7px;padding-bottom:4px;border-bottom:1px solid #ffffff12}
 .gallery-cat-head h4{margin:0;font:600 10.5px var(--mono);letter-spacing:1.1px;text-transform:uppercase;color:#aeb1bc}
 .gallery-cat-head small{font:600 10px var(--mono);color:var(--muted)}
+.gallery-cat-head p{flex:1 0 100%;margin:3px 0 1px;font-size:11.5px;line-height:1.3;color:var(--muted)}
+#scenes .touch-tag{position:absolute;top:9px;left:9px;padding:2px 7px;border-radius:999px;background:#0d0e14c8;color:#fff;font:600 10px var(--mono);font-style:normal}
 .gallery-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .gallery-grid.scenes-grid{grid-template-columns:repeat(4,1fr)}
 #scenes .gallery-grid button{display:flex;flex-direction:column;align-items:stretch;gap:6px;width:auto;padding:5px 5px 7px;border-radius:10px;background:#ffffff08;border:1px solid #ffffff14;text-align:left;font-weight:600;font-size:12.5px;transition:background .12s,border-color .12s,transform .12s}
@@ -782,7 +792,6 @@ button.monitor{white-space:nowrap}
 .gallery-search .icon{width:15px;height:15px;opacity:.7;flex:none}
 #scenes .gallery-search input{flex:1;min-width:0;height:28px;border:0;background:none;color:inherit;font:inherit;font-size:13px;outline:none}
 .gallery-search:focus-within{border-color:#fff3a7a0;box-shadow:0 0 0 2px #fff3a733}
-.gallery-tabs{top:32px}
 .gallery-card{position:relative;display:grid}
 .gallery-card[hidden]{display:none}
 /* See warmUp() in gallery.js. */
@@ -915,8 +924,12 @@ button.monitor{white-space:nowrap}
 /* Phones: no keyboard shortcuts, tabs of the gallery on one line, view names that fit. */
 @media(hover:none) and (pointer:coarse){.menu-item kbd{display:none}}
 @media(max-width:620px){
-  .gallery-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
-  #scenes .gallery-tabs button{min-height:36px}
+  .gallery-body{display:block;margin-top:0}
+  /* The families in one line that scrolls: the faded edge says that there are more. */
+  .gallery-tabs{flex-direction:row;gap:5px;top:32px;margin:0 -2px 10px;padding:8px 34px 8px 2px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;background:#14151a;-webkit-mask:linear-gradient(90deg,#000 calc(100% - 40px),#0000);mask:linear-gradient(90deg,#000 calc(100% - 40px),#0000)}
+  .gallery-tabs-title{display:none}
+  .gallery-tabs-title:not(:first-child){display:block;flex:none;width:1px;margin:6px 4px;overflow:hidden;color:transparent;background:#ffffff38}
+  #scenes .gallery-tabs button{min-height:36px;padding:0 11px;border-radius:999px;background:#ffffff0c;border-color:#ffffff1c}
   .gallery-head #closeScenes span{display:none}
   .gallery-head,.gallery-head-actions{flex-wrap:nowrap}.gallery-head h3{display:none}.gallery-head .gallery-count{margin-left:4px}
   .modes{grid-template-columns:repeat(3,1fr)}

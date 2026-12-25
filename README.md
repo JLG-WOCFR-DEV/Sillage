@@ -151,7 +151,7 @@ Les menus et panneaux ont un fond en verre liquide : flou et saturation de l’a
 | Calcul | Trois profils, grille de vitesse de 64 × 40 à 512 × 320, solveur et itérations de pression, mémoire de pression, transport de la vitesse, projection et vecteurs |
 | Appareil | Adaptateur GPU, fonctions du système et fond des menus |
 
-Les réglages et la scène sont mémorisés dans le profil local. **Studio → Mes préréglages** conserve plusieurs configurations nommées. Les comparaisons imposent les paramètres nécessaires au phénomène choisi.
+Les réglages et la scène sont mémorisés dans le profil local. La galerie (P) conserve plusieurs scènes nommées dans **Mes créations** : réglages, éléments et murs. Une photo n’y entre pas, elle se garde dans un fichier de projet. La touche C passe à la palette suivante, et **Prendre ses couleurs** fait une palette avec une photo. Les comparaisons imposent les paramètres nécessaires au phénomène choisi.
 
 ## Calcul
 

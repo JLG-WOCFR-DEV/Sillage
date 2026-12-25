@@ -1,4 +1,4 @@
-import { palettes, scenePalettes, qualityProfiles, showsBrushHairs } from "./solver.js";
+import { palettes, scenePalettes, qualityProfiles, showsBrushHairs, drawsScenery } from "./solver.js";
 import { obstacleShapes, obstaclePlacement } from "./obstacles.js";
 import { rdPresets } from "./reaction-diffusion.js";
 
@@ -223,7 +223,7 @@ export function paintRange(input){
   input.style.setProperty("--p",((value-min)/(max-min||1)*100).toFixed(2)+"%");
 }
 document.addEventListener("input",e=>{if(e.target.matches?.("input[type=range]"))paintRange(e.target);});
-export function setupSettings(config,onChange,onPresetScene){
+export function setupSettings(config,onChange,onPreset){
   const defaults={
     quality:innerWidth<600?"eco":"standard",palette:"scene",auto:true,mode:0,particles:0,particleColor:0,
     grid:320,iterations:0,projection:true,vectors:false,overlayWalls:false,overlayCurl:false,overlayHeat:false,overlayPressure:false,overlayStreams:false,overlayEddies:false,overlayError:false,overlayInfluence:false,overlayProbe:false,shading:true,background:"#020308",transparent:false,
@@ -386,7 +386,7 @@ export function setupSettings(config,onChange,onPresetScene){
     el("lightningControls").hidden=!config.lightningEnabled;
     el("volumeControls").hidden=!config.volume25d;
     el("autoVjControls").hidden=!config.autoVj;
-    el("field").textContent=el("experiment").value?"COMPARAISON":config.pourEnabled?["COULÉE 2,5D","MARBRURE EBRU","ENCRE TURING"][config.pourMode??0]:config.wavesEnabled?(Number(config.wavesMode??0)===1?"CHLADNI":"ONDES 2D"):config.lightningEnabled?"PLASMA":config.rigidsEnabled?"CORPS RIGIDES":config.ribbonsEnabled?"TISSU VERLET":config.swarm?"ESSAIM 2,5D":config.mpmEnabled?"MLS-MPM":config.physarum?"PHYSARUM":config.rdEnabled?"TURING":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR","SCHLIEREN","LIC","CAUSTIQUES","FERROFLUIDE","COMBUSTION"][config.mode];
+    el("field").textContent=el("experiment").value?"COMPARAISON":config.pourEnabled?["COULÉE 2,5D","MARBRURE EBRU","ENCRE TURING","PEINTURE ÉPAISSE"][config.pourMode??0]:config.wavesEnabled?(Number(config.wavesMode??0)===1?"CHLADNI":"ONDES 2D"):config.lightningEnabled?"PLASMA":config.rigidsEnabled?"CORPS RIGIDES":config.ribbonsEnabled?"TISSU VERLET":config.swarm?"ESSAIM 2,5D":config.mpmEnabled?"MLS-MPM":config.physarum?"PHYSARUM":config.rdEnabled?"TURING":drawsScenery(config)?"TABLEAU":config.mode===16&&config.combLava===1?"LAVE":config.mode===10&&config.paperPrint?"CYANOTYPE":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR","SCHLIEREN","LIC","CAUSTIQUES","FERROFLUIDE","COMBUSTION"][config.mode];
     const profile=qualityProfiles[config.quality];
     el("qualityInk").textContent=profile.ink.join(" × ");
     el("qualityPressure").textContent=config.pressureSolver==="multigrid"?(config.retention>0?"1 cycle F":"2 cycles F"):(config.iterations||profile.pressure);
@@ -495,7 +495,7 @@ export function setupSettings(config,onChange,onPresetScene){
     if(!name)return;
     const previous=presets.findIndex(p=>p.name===name);
     if(previous>=0 && !window.confirm(`Un préréglage s’appelle déjà « ${name} ». Le remplacer ?`))return;
-    const preset={name,scene:config.scene,values:snapshot(),saved:Date.now()};
+    const preset={name,scene:config.scene,values:snapshot(),...onPreset.composition(),saved:Date.now()};
     const thumb=await apply.thumbnail?.().catch(()=>null);
     if(thumb)preset.thumb=thumb;
     const next=[...presets];
@@ -509,10 +509,8 @@ export function setupSettings(config,onChange,onPresetScene){
   function loadPreset(index){
     const preset=presets[index];
     if(!preset)return;
-    onPresetScene(preset.scene);
-    restore(preset.values);el("presetName").value=preset.name;
-    el("savePreset").disabled=false;sync();save();
-    document.dispatchEvent(new CustomEvent("sillage:preset-opened",{detail:preset.name}));
+    onPreset.open(preset);
+    el("presetName").value=preset.name;el("savePreset").disabled=false;
   }
   function removePreset(index){
     const preset=presets[index];
@@ -532,6 +530,7 @@ export function setupSettings(config,onChange,onPresetScene){
     else refreshColors();
   };
   apply.snapshot=snapshot;
+  apply.palette=colors=>{custom=[...colors];config.palette="custom";sync();save();};
   apply.presets={list:()=>presets,load:loadPreset,remove:removePreset};
   apply.restore=values=>{restore(values);sync();save();};
   apply.resetDefaults=()=>{

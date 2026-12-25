@@ -234,8 +234,13 @@ scenarios.creations = async () => {
     await page.ev(`lookSearch.value="essai";lookSearch.dispatchEvent(new Event("input"));document.querySelector('#lookTabs [data-cat="all"]').click()`);
     t.check("créations : retrouvée par la recherche", await page.ev(`!document.querySelector("[data-preset]").parentElement.hidden`));
     await page.ev(`lookSearch.value="";lookSearch.dispatchEvent(new Event("input"))`);
-    await page.ev(`__sillage.config.curl=3;document.querySelector("[data-preset]").click()`); await wait(400);
-    t.check("créations : un clic la rouvre", await page.ev(`__sillage.config.curl!==3`));
+    // The whole scene comes back: its look, elements and walls, under its own name, and once in the recents.
+    await page.ev(`looks.value="aurora";looks.dispatchEvent(new Event("change"));(()=>{const c=__sillage.config;c.curl=11;c.elements=[{kind:"jet",pos:[.3,.4],axis:[1,0],tint:[1,.2,.1],radius:.03,strength:1}];c.wallStrokes=[{start:[.1,.1],end:[.4,.4],radius:.01,mode:1}];c.wallVersion++})();presetName.value="Complète";presetName.dispatchEvent(new Event("input"));savePreset.click()`);
+    await until(page, `!!document.querySelector('[data-preset][data-name="Complète"]')`);
+    await page.ev(`document.querySelector('[data-scene="1"]').click();__sillage.config.elements=[];__sillage.config.wallStrokes=[];document.querySelector('[data-preset][data-name="Complète"]').click()`); await wait(400);
+    const back = await page.ev(`(()=>{const c=__sillage.config;return {titre:sceneTitle.textContent,rendu:looks.value,curl:c.curl,elements:c.elements.length,murs:c.wallStrokes.length,recents:JSON.parse(localStorage.getItem("sillage.recents.v1")).slice(0,2).join()}})()`);
+    t.check("créations : un clic rouvre la scène entière", back.titre === "Complète" && back.rendu === "aurora" && back.curl === 11 && back.elements === 1 && back.murs === 1 && back.recents === "preset:Complète,scene:1", JSON.stringify(back));
+    await page.ev(`document.querySelector('[data-preset][data-name="Complète"]').parentElement.querySelector(".del").click()`);
     await page.ev(`document.querySelector("[data-preset]").parentElement.querySelector(".del").click()`); await wait(200);
     t.check("créations : supprimer la retire", await page.ev(`!document.querySelector("[data-preset]") && savedPresets.disabled`));
     await page.ev(`scenes.hidePopover();presetButton.focus()`); await page.key("Enter", { code: "Enter", keyCode: 13 }); await wait(300);
