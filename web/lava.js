@@ -339,11 +339,20 @@ fn cracks(q: vec2f) -> f32 { // thin network: distance to the nearest cell borde
   }
   return b - a;
 }
+// The grain of the rock and the glowing threads are as thin as a pixel: four readings in each, or they sparkle.
 @fragment fn fsLake(v: Seen) -> @location(0) vec4f {
-  let p = v.uv * ASPECT;
+  let right = dpdx(v.uv);
+  let down = dpdy(v.uv);
+  let spots = array<vec2f, 4>(vec2f(-0.125, -0.375), vec2f(0.375, -0.125), vec2f(0.125, 0.375), vec2f(-0.375, 0.125));
+  var sum = vec3f(0.0);
+  for (var k = 0; k < 4; k++) { sum += 0.25 * lakeAt(v.uv + spots[k].x * right + spots[k].y * down); }
+  return vec4f(sum, 0.0);
+}
+fn lakeAt(uv: vec2f) -> vec3f {
+  let p = uv * ASPECT;
   let size = vec2f(textureDimensions(map));
-  let m = textureLoad(map, clamp(vec2i(v.uv * size), vec2i(0), vec2i(size) - 1), 0);
-  let state = textureSampleLevel(crust, smooth_, v.uv, 0.0);
+  let m = textureLoad(map, clamp(vec2i(uv * size), vec2i(0), vec2i(size) - 1), 0);
+  let state = textureSampleLevel(crust, smooth_, uv, 0.0);
   let b = plates[u32(max(m.x, 0.0) + 0.5)];
   let rel = p - b.at;
   let q = turned(rel, b.angle);
@@ -353,12 +362,12 @@ fn cracks(q: vec2f) -> f32 { // thin network: distance to the nearest cell borde
   // Edges: smooth distance, whichever plate the point is on.
   let t = 1.0 / size;
   var edge = 0.0;
-  for (var k = 0; k < 4; k++) { edge += 0.25 * textureLoad(map, clamp(vec2i(v.uv * size + vec2f(f32(k & 1), f32(k >> 1)) - 0.5), vec2i(0), vec2i(size) - 1), 0).y; }
+  for (var k = 0; k < 4; k++) { edge += 0.25 * textureLoad(map, clamp(vec2i(uv * size + vec2f(f32(k & 1), f32(k >> 1)) - 0.5), vec2i(0), vec2i(size) - 1), 0).y; }
   let old = smoothstep(4.0, 30.0, state.x);
 
   let e = max(0.0011, wide);
-  let bands = textureSampleLevel(crust, smooth_, v.uv + vec2f(1.5 * t.x, 0.0), 0.0).y - textureSampleLevel(crust, smooth_, v.uv - vec2f(1.5 * t.x, 0.0), 0.0).y;
-  let bandsDown = textureSampleLevel(crust, smooth_, v.uv + vec2f(0.0, 1.5 * t.y), 0.0).y - textureSampleLevel(crust, smooth_, v.uv - vec2f(0.0, 1.5 * t.y), 0.0).y;
+  let bands = textureSampleLevel(crust, smooth_, uv + vec2f(1.5 * t.x, 0.0), 0.0).y - textureSampleLevel(crust, smooth_, uv - vec2f(1.5 * t.x, 0.0), 0.0).y;
+  let bandsDown = textureSampleLevel(crust, smooth_, uv + vec2f(0.0, 1.5 * t.y), 0.0).y - textureSampleLevel(crust, smooth_, uv - vec2f(0.0, 1.5 * t.y), 0.0).y;
   let here = rock(q + offset, b.seed);
   let local = vec2f(rock(q + offset + vec2f(e, 0.0), b.seed) - here, rock(q + offset + vec2f(0.0, e), b.seed) - here) / e * 0.0066;
   // Back from the frame of the plate to the picture.
@@ -380,11 +389,11 @@ fn cracks(q: vec2f) -> f32 { // thin network: distance to the nearest cell borde
   // Skin wrinkles on the brightest rock.
   temp -= 0.16 * smoothstep(0.4, 0.8, base) * noise(p * vec2f(60.0, 60.0) + 3.0 * vec2f(noise(p * 17.0 + cfg.step.y * 0.05), noise(p * 19.0)));
 
-  let light = textureSampleLevel(glow, smooth_, v.uv, 0.0).rgb;
+  let light = textureSampleLevel(glow, smooth_, uv, 0.0).rgb;
   let gs = 2.0 / vec2f(textureDimensions(glow));
   let lumaOf = vec3f(0.4, 0.45, 0.15);
-  let toward = vec2f(dot(textureSampleLevel(glow, smooth_, v.uv + vec2f(gs.x, 0.0), 0.0).rgb - textureSampleLevel(glow, smooth_, v.uv - vec2f(gs.x, 0.0), 0.0).rgb, lumaOf),
-    dot(textureSampleLevel(glow, smooth_, v.uv + vec2f(0.0, gs.y), 0.0).rgb - textureSampleLevel(glow, smooth_, v.uv - vec2f(0.0, gs.y), 0.0).rgb, lumaOf));
+  let toward = vec2f(dot(textureSampleLevel(glow, smooth_, uv + vec2f(gs.x, 0.0), 0.0).rgb - textureSampleLevel(glow, smooth_, uv - vec2f(gs.x, 0.0), 0.0).rgb, lumaOf),
+    dot(textureSampleLevel(glow, smooth_, uv + vec2f(0.0, gs.y), 0.0).rgb - textureSampleLevel(glow, smooth_, uv - vec2f(0.0, gs.y), 0.0).rgb, lumaOf));
   let beside = normalize(vec3f(toward / max(dot(light, lumaOf), 0.02) * 2.5, 0.55));
   let sky = normalize(vec3f(-0.62, -0.60, 0.50));
   let stone = vec3f(0.125, 0.115, 0.118) * (0.65 + 0.6 * here) * mix(0.8, 1.25, hash(u32(b.seed) + 40u));
@@ -393,9 +402,9 @@ fn cracks(q: vec2f) -> f32 { // thin network: distance to the nearest cell borde
   col += light * (0.030 + 0.16 * max(dot(n, beside), 0.0));
   col *= 1.0 - 0.75 * exp(-edge / 0.0016); // the joint is deep
   col += ramp(temp) * 1.15;
-  if (cfg.play.w > 0.5) { col *= smoothstep(-0.002, 0.002, textureSampleLevel(solid, smooth_, v.uv, 0.0).g); }
+  if (cfg.play.w > 0.5) { col *= smoothstep(-0.002, 0.002, textureSampleLevel(solid, smooth_, uv, 0.0).g); }
   let luma = dot(col, vec3f(0.2126, 0.7152, 0.0722));
-  return vec4f(max(mix(vec3f(luma), col, cfg.look.y) * cfg.look.x, vec3f(0.0)), 0.0);
+  return max(mix(vec3f(luma), col, cfg.look.y) * cfg.look.x, vec3f(0.0));
 }
 // Sparks: drops of rock thrown up by a blow.
 struct Spark { @builtin(position) clipPos: vec4f, @location(0) rel: vec2f, @location(1) @interpolate(flat) light: vec3f }

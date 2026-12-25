@@ -760,6 +760,7 @@ fn vsRibbons(@builtin(vertex_index) vIdx: u32) -> VsOut {
 }
 
 @fragment
+@diagnostic(off, derivative_uniformity) // the kind of drawing is the same over a whole triangle
 fn fsRibbons(inV: VsOut) -> @location(0) vec4f {
   let rMode = u32(inV.metaData.x + 0.5);
   let partId = u32(inV.metaData.w + 0.5);
@@ -828,7 +829,9 @@ fn fsRibbons(inV: VsOut) -> @location(0) vec4f {
       let sss = fabric * backLit * 0.38;
       let sheen = mix(fabric, vec3f(1.0, 0.98, 0.94), 0.62) * (spec * 0.34 + fresnel * 0.22);
       col = diff + sss + sheen;
-      alpha = 1.0;
+      // The outline fades over the last pixel of the cloth: no steps along it.
+      let rim = min(inV.uvCoord, 1.0 - inV.uvCoord) / max(fwidth(inV.uvCoord), vec2f(1e-6));
+      alpha = clamp(min(rim.x, rim.y), 0.0, 1.0);
     }
   } else if (rMode == 1u) {
     // --- Luminous Silk Ribbons ---

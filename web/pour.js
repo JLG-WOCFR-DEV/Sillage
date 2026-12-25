@@ -947,6 +947,9 @@ fn advectEbruPsi(@builtin(global_invocation_id) id: vec3u) {
 // ============================================================================
 // 7. FULLSCREEN 2.5D PBR RENDER (Cellular / Ebru / Turing Ink Bridge) (5.2–5.4)
 // ============================================================================
+// Four places of a pixel, on a turned grid: no two of them share a row or a column.
+const SPOTS = array<vec2f, 4>(vec2f(-0.125, -0.375), vec2f(0.375, -0.125), vec2f(0.125, 0.375), vec2f(-0.375, 0.125));
+
 struct VSOut {
   @builtin(position) pos: vec4f,
   @location(0) uv: vec2f,
@@ -1102,11 +1105,17 @@ fn metalPaint(q: vec2f, layer: f32) -> vec3f {
   paint = mix(paint, cfg.colors[7].rgb * worn, 0.80 * smoothstep(0.615, 0.640, cloud));
   return mix(paint, cfg.colors[6].rgb * worn, 0.90 * smoothstep(0.024, 0.014, abs(vein - 0.575)));
 }
+// Change of a value across the pixel, from its four readings.
+fn acrossPixel(read: vec4f) -> vec2f {
+  return (read.x * SPOTS[0] + read.y * SPOTS[1] + read.z * SPOTS[2] + read.w * SPOTS[3]) / 0.3125;
+}
+// Streaks and folds pack tighter than the pixels, and one reading of them leaves dots: the paint is read four times in each
+// one, and its relief comes from these readings. Bubbles and flakes are looked for once.
 @fragment
 fn fragFlow(s: VSOut) -> @location(0) vec4f {
   let uv = clamp(mapViewUv(s.uv), vec2f(0.0), vec2f(1.0));
   let light = normalize(vec3f((mapViewUv(cfg.optCfg.xy) - uv) * ASPECT + vec2f(-0.2, -0.45), 0.7));
-  var q = pouredAt(uv);
+  let q = pouredAt(uv);
   let e = 0.004;
   let qx = (pouredAt(uv + vec2f(e / 1.6, 0.0)) - pouredAt(uv - vec2f(e / 1.6, 0.0))) / (2.0 * e);
   let qy = (pouredAt(uv + vec2f(0.0, e)) - pouredAt(uv - vec2f(0.0, e))) / (2.0 * e);
@@ -1123,62 +1132,88 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
   let away = -bead.xy / max(bead.w, 1e-4);
   let radius = select(9.0, length(away), bead.w > 0.0);
   let inside = 1.0 - smoothstep(1.0 - 1.5 * pixel / max(bead.w, 1e-4), 1.0, radius);
-  if (inside > 0.0) { q += there * (bead.xy - away * bead.w * (0.9 + 1.4 * radius * radius)); }
 
   // The chosen colour, with the streaks that it carries. A bead shows it upside down too.
   let own = colourAt(uv + inside * (bead.xy - away * bead.w * (0.9 + 1.4 * radius * radius)) / ASPECT);
   let ownEdge = clamp(fwidth(own.a) * 0.7, 0.02, 0.5);
   let covered = cfg.paintCfg.y * smoothstep(0.5 - ownEdge, 0.5 + ownEdge, own.a);
-  let metal = cfg.gridCfg.w > 0.5 && cfg.gridCfg.w < 1.5;
-  let layer = paintLayers(select(q, q * vec2f(1.5, 1.25) + 40.0, metal));
-  // Flat layers with a clear edge, over a slow change of shade.
-  let steps = layer * 6.0;
-  let edge = clamp(fwidth(steps) * 0.8, 0.03, 0.5);
-  let flat = (floor(steps) + smoothstep(0.5 - edge, 0.5 + edge, fract(steps))) / 6.0;
-  let shade = mix(layer, flat, 0.72);
-  var paint = samplePalette(clamp(shade, 0.0, 1.0) * 0.67);
-  paint = mix(paint * (0.80 + 0.40 * valueNoise(q * vec2f(90.0, 11.0))), own.rgb, covered);
-
-  // The surface is wet and almost flat. No relief on the seam between the laid colour and the rest, where the streaks jump.
+  // No relief on the seam between the laid colour and the rest, where the streaks jump, nor under a bead.
   let seam = 1.0 - cfg.paintCfg.y * smoothstep(0.02, 0.25, own.a * (1.0 - own.a));
   let streak = 0.55 * log(dot(own.rgb, vec3f(0.24, 0.57, 0.19)) + 0.02);
   let ownSlope = vec2f(dpdx(streak), dpdy(streak));
-  let slope = mix(vec2f(dpdx(layer), dpdy(layer)), ownSlope, covered) / max(pixel, 1e-5) * (1.0 - inside) * seam;
-  let n = normalize(vec3f(-slope * 0.028 * cfg.optCfg.z, 1.0));
-  let shine = pow(max(dot(reflect(vec3f(0.0, 0.0, -1.0), n), light), 0.0), 34.0);
-  var col = paint * (0.62 + 0.52 * max(dot(n, light), 0.0)) + vec3f(1.0, 0.95, 0.92) * shine * 0.10;
-  if (metal) {
-    let crowd = fwidth(steps);
-    paint = metalPaint(q, mix(layer, flat, 0.62 * (1.0 - smoothstep(0.25, 0.8, crowd))) + 0.16 * (valueNoise(q * vec2f(130.0, 7.0)) - 0.5));
-    paint = mix(paint, own.rgb, covered);
-    let folds = paintFolds(q, clamp(length(qy) - 1.0, 0.0, 2.0), pixel * max(length(qx), length(qy)));
-    // Layers and streaks lose their relief where the flow packs them below the size of a pixel.
-    let fine = vec2f(layer * 0.0045, 0.0009 * valueNoise(q * vec2f(170.0, 34.0)));
-    let packing = vec2f(crowd * 2.0, fwidth(q.x) * 170.0);
-    let height = folds * 0.0105;
-    let keep = 1.0 - smoothstep(vec2f(0.25), vec2f(1.0), packing);
-    let climb = mix(vec2f(dpdx(height) + dot(dpdx(fine), keep), dpdy(height) + dot(dpdy(fine), keep)), ownSlope * 0.011, covered);
-    let rise = clamp(climb / max(pixel, 1e-5) * cfg.optCfg.z, vec2f(-2.2), vec2f(2.2)) * (1.0 - inside) * seam;
-    let skin = normalize(vec3f(-rise, 1.0));
-    let between = normalize(light + vec3f(0.0, 0.0, 1.0));
+  let still = (1.0 - inside) * seam;
+  let metal = cfg.gridCfg.w > 0.5 && cfg.gridCfg.w < 1.5;
+  let across = mat2x2f(dpdx(q), dpdy(q));
+  let tight = max(max(length(there[0]), length(there[1])) * pixel, max(length(across[0]), length(across[1])));
+  var at: array<vec2f, 4>;
+  var layer: vec4f;
+  var hairs: vec4f;
+  var folds: vec4f;
+  for (var k = 0; k < 4; k++) {
+    at[k] = q + across * SPOTS[k];
+    if (inside > 0.0) {
+      let way = bead.xy - SPOTS[k] * pixel;
+      at[k] += there * way * (1.9 + 1.4 * dot(way, way) / (bead.w * bead.w));
+    }
+    layer[k] = paintLayers(select(at[k], at[k] * vec2f(1.5, 1.25) + 40.0, metal));
+    if (metal) {
+      hairs[k] = valueNoise(at[k] * vec2f(170.0, 34.0));
+      folds[k] = paintFolds(at[k], clamp(length(there[1]) - 1.0, 0.0, 2.0), tight);
+    }
+  }
+  // The surface is wet and almost flat.
+  let layerSlope = acrossPixel(layer);
+  let slope = mix(layerSlope, ownSlope, covered) / max(pixel, 1e-5) * still;
+  let bend = mat2x2f(dpdx(slope), dpdy(slope)) * 2.0;
+  // A metal has more relief: its folds, then its layers and streaks, which lose theirs where the flow packs them below the size of a pixel.
+  let crowd = 6.0 * (abs(layerSlope.x) + abs(layerSlope.y));
+  let keep = 1.0 - smoothstep(vec2f(0.25), vec2f(1.0), vec2f(crowd * 2.0, (abs(across[0].x) + abs(across[1].x)) * 170.0));
+  let climb = mix(acrossPixel(folds * 0.0105 + layer * (0.0045 * keep.x) + hairs * (0.0009 * keep.y)), ownSlope * 0.011, covered);
+  let rise = clamp(climb / max(pixel, 1e-5) * cfg.optCfg.z, vec2f(-2.2), vec2f(2.2)) * still;
+  // On a fold thinner than a pixel, the slope turns from one pixel to the next: each reading takes its share of the turn.
+  let turning = mat2x2f(dpdx(rise), dpdy(rise)) * 2.0;
+  let between = normalize(light + vec3f(0.0, 0.0, 1.0));
+  let edge = clamp(crowd * 0.8, 0.03, 0.5);
+  var col = vec3f(0.0);
+  var paint = vec3f(0.0);
+  for (var k = 0; k < 4; k++) {
+    // Flat layers with a clear edge, over a slow change of shade.
+    let p = at[k];
+    let steps = layer[k] * 6.0;
+    let flat = (floor(steps) + smoothstep(0.5 - edge, 0.5 + edge, fract(steps))) / 6.0;
+    if (!metal) {
+      let plain = samplePalette(clamp(mix(layer[k], flat, 0.72), 0.0, 1.0) * 0.67) * (0.80 + 0.40 * valueNoise(p * vec2f(90.0, 11.0)));
+      let n = normalize(vec3f(-(slope + bend * SPOTS[k]) * 0.028 * cfg.optCfg.z, 1.0));
+      let shine = pow(max(dot(reflect(vec3f(0.0, 0.0, -1.0), n), light), 0.0), 34.0);
+      let seen = mix(plain, own.rgb, covered);
+      paint += 0.25 * seen;
+      col += 0.25 * (seen * (0.62 + 0.52 * max(dot(n, light), 0.0)) + vec3f(1.0, 0.95, 0.92) * shine * 0.10);
+      continue;
+    }
+    let shade = mix(layer[k], flat, 0.62 * (1.0 - smoothstep(0.25, 0.8, crowd))) + 0.16 * (valueNoise(p * vec2f(130.0, 7.0)) - 0.5);
+    let plain = mix(metalPaint(p, shade), own.rgb, covered);
+    paint += 0.25 * plain;
     // Mica: a grain of tiny mirrors, each a little tilted, that shimmer when the light comes over them.
-    let leaf = mat2x2f(0.8, 0.6, -0.6, 0.8) * q * 520.0;
+    let leaf = mat2x2f(0.8, 0.6, -0.6, 0.8) * p * 520.0;
     let grain = mix(cellRandom(floor(leaf)), cellRandom(floor(leaf * 0.41 + 0.3)), 0.35);
-    let mirror = normalize(skin + vec3f(grain - 0.5, 0.0) * 0.85);
+    let skin = normalize(vec3f(-rise - turning * SPOTS[k], 1.0));
     let sheen = pow(max(dot(skin, between), 0.0), 9.0);
+    let mirror = normalize(skin + vec3f(grain - 0.5, 0.0) * 0.85);
     let spark = pow(max(dot(mirror, between), 0.0), 42.0);
-    let valley = mix(1.0, 0.45 + 0.55 * smoothstep(0.0, 0.30, folds), smoothstep(0.02, 0.10, folds) * (1.0 - covered));
-    col = paint * (0.20 + 0.55 * max(dot(skin, light), 0.0) + 0.55 * sheen) * valley
-        + mix(paint, vec3f(1.0, 0.90, 0.78), 0.45) * spark * 0.62 * min(cfg.optCfg.w, 1.0) * (1.0 - 0.7 * covered);
+    let valley = mix(1.0, 0.45 + 0.55 * smoothstep(0.0, 0.30, folds[k]), smoothstep(0.02, 0.10, folds[k]) * (1.0 - covered));
+    col += 0.25 * (plain * (0.20 + 0.55 * max(dot(skin, light), 0.0) + 0.55 * sheen) * valley
+        + mix(plain, vec3f(1.0, 0.90, 0.78), 0.45) * spark * 0.62 * min(cfg.optCfg.w, 1.0) * (1.0 - 0.7 * covered));
   }
 
   // Silver flakes, each turned its own way: they light up one after the other as the paint slides.
   let dust = nearestSpeck(uv, q, inverse, 0.0105, 0.30, 0.0005, 0.0011);
   let flake = nearestSpeck(uv, q, inverse, 0.034, 0.32, 0.0009, 0.0026);
   let turn = pow(0.5 + 0.5 * cos(vec2f(dust.z, flake.z) * 40.0 + cfg.gridCfg.y * vec2f(0.9, 0.6) + uv.y * 9.0), vec2f(5.0));
-  let covers = vec2f(1.0) - smoothstep(vec2f(-pixel), vec2f(pixel), vec2f(length(dust.xy) - dust.w, length(flake.xy) - flake.w));
+  // Where the flow crushes them, their edge widens and they fade, or they would show as dots.
+  let crushed = max(pixel, max(length(inverse * across[0]), length(inverse * across[1])));
+  let covers = vec2f(1.0) - smoothstep(vec2f(-crushed), vec2f(crushed), vec2f(length(dust.xy) - dust.w, length(flake.xy) - flake.w));
   let drift = 0.55 + 1.3 * smoothstep(0.45, 0.7, valueNoise(q * vec2f(6.0, 1.4) + 31.0));
-  let glitter = drift * dot(covers * (vec2f(0.16, 0.34) + turn * vec2f(0.9, 1.5)), vec2f(1.0)) * (1.0 - inside) * cfg.optCfg.w;
+  let glitter = drift * dot(covers * (vec2f(0.16, 0.34) + turn * vec2f(0.9, 1.5)), vec2f(1.0)) * (1.0 - inside) * cfg.optCfg.w * pixel / crushed;
   col += vec3f(1.0, 0.93, 0.88) * glitter * seam * (1.0 - covered);
 
   if (bead.w > 0.0) {
@@ -1196,6 +1231,8 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
   return vec4f(max(mix(vec3f(luma), col, cfg.viewCfg.w) * cfg.viewCfg.z, vec3f(0.0)), 1.0);
 }
 
+// Threads of light and cracks are thinner than a pixel: one reading of them leaves rows of dots. So the picture is read
+// four times in each pixel. The marbling (mode 1) has edges of its own that are one pixel wide.
 @fragment
 @diagnostic(off, derivative_uniformity) // the pixels that leave early are the empty ones outside the canvas
 fn fragPour(s: VSOut) -> @location(0) vec4f {
@@ -1203,6 +1240,20 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
     return vec4f(0.0);
   }
+  if (u32(cfg.gridCfg.z + 0.5) == 1u) { return vec4f(pourLook(uv), 1.0); }
+  let right = dpdx(uv);
+  let down = dpdy(uv);
+  var sum = vec3f(0.0);
+  for (var k = 0; k < 4; k++) {
+    let seen = pourLook(clamp(uv + SPOTS[k].x * right + SPOTS[k].y * down, vec2f(0.0), vec2f(1.0)));
+    // A lamp must not outweigh the three other readings.
+    sum += 0.25 * seen / (1.0 + 2.0 * seen);
+  }
+  return vec4f(sum / (1.0 - 2.0 * sum), 1.0);
+}
+
+@diagnostic(off, derivative_uniformity)
+fn pourLook(uv: vec2f) -> vec3f {
   let pourMode = u32(cfg.gridCfg.z + 0.5);
   let finish = u32(cfg.gridCfg.w + 0.5);
 
@@ -1226,7 +1277,7 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
     col = col * (0.85 + 0.25 * ndl) + vec3f(1.0, 0.98, 0.95) * spec;
     let luma = dot(col, vec3f(0.24, 0.57, 0.19));
     col = max(mix(vec3f(luma), col, cfg.viewCfg.w) * cfg.viewCfg.z, vec3f(0.0));
-    return vec4f(col, 1.0);
+    return col;
   }
 
   // --- MODE 2: GLOSSY TURING INK BRIDGE (REUSES PHASE 3.1 rdTex!) ---
@@ -1275,7 +1326,7 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
     var col = albedo * (0.28 + 0.82 * ndl) + env * (fres * (0.35 + 0.65 * inkMask)) + vec3f(1.0, 0.97, 0.92) * (spec * 0.42);
     let luma = dot(col, vec3f(0.24, 0.57, 0.19));
     col = max(mix(vec3f(luma), col, cfg.viewCfg.w) * cfg.viewCfg.z, vec3f(0.0));
-    return vec4f(col, 1.0);
+    return col;
   }
 
   // --- MODE 0: CELLULAR ACRYLIC POURING + 3 PBR FINISHES (5.1 + 5.2) ---
@@ -1337,12 +1388,12 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
   let veilMask = smoothstep(0.38, 0.62, ph.x);
   let variant = u32(cfg.ctrlCfg.w + 0.5);
   let useDirectMix = variant == 2u || variant >= 7u;
-  // A little dark paint darkens a light one at once: the edge is thinner than a pixel. Mean of eight points across it.
+  // A little dark paint darkens a light one at once: the edge is thinner than a pixel. Mean of two points across this reading.
   let across = fwidth(ph.x);
   var albedo = vec3f(0.0);
-  for (var k = 0; k < 8; k++) {
-    let share = smoothstep(0.38, 0.62, ph.x + (f32(k) * 0.125 - 0.4375) * across) * clamp(vl.a, 0.0, 1.0);
-    if (useDirectMix) { albedo += 0.125 * mix(bs.rgb, vl.rgb, share); } else { albedo += 0.125 * mixKubelkaMunk(bs.rgb, vl.rgb, share); }
+  for (var k = 0; k < 2; k++) {
+    let share = smoothstep(0.38, 0.62, ph.x + (f32(k) * 0.25 - 0.125) * across) * clamp(vl.a, 0.0, 1.0);
+    if (useDirectMix) { albedo += 0.5 * mix(bs.rgb, vl.rgb, share); } else { albedo += 0.5 * mixKubelkaMunk(bs.rgb, vl.rgb, share); }
   }
   // Variant 10 (Vortex Solaire): crisp midnight-black outline right between cobalt cells & fiery yellow web!
   if (variant == 10u) {
@@ -1420,7 +1471,7 @@ fn fragPour(s: VSOut) -> @location(0) vec4f {
 
   let luma = dot(col, vec3f(0.24, 0.57, 0.19));
   col = max(mix(vec3f(luma), col, cfg.viewCfg.w) * cfg.viewCfg.z, vec3f(0.0));
-  return vec4f(col, 1.0);
+  return col;
 }
 `;
 

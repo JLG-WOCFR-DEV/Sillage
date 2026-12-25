@@ -2661,6 +2661,7 @@ fn lightAt(uv: vec2f) -> vec4f {
 // "Continu": the two liquids as one surface with a clean border between them.
 // Map: r = density, then silver share, speed and swirl, all three weighted by the density.
 @fragment
+@diagnostic(off, derivative_uniformity) // the pixels that leave early are the empty ones around the liquids
 fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
   let aspect = cfg.viewCfg.x / max(cfg.viewCfg.y, 1.0);
   let scale = min(vec2f(1.0), vec2f(aspect / 1.6, 1.6 / aspect));
@@ -2680,9 +2681,12 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
   // Particles stop short of the walls: a thin band is stretched up to the edge, two colours would leave streaks.
   let gap = 2.05 * cfg.gridCfg.z * INV_ASPECT_VEC + 1.5 / cfg.renderCfg.xy;
   var place = inside + max(gap - inside / 3.0, vec2f(0.0)) - max(gap - (1.0 - inside) / 3.0, vec2f(0.0));
+  var held = 1.0;
   if (isHourglass()) {
     let glass = wallAt(inside);
-    if (glass.g < -0.002) { return vec4f(0.0); }
+    if (glass.g < -0.004) { return vec4f(0.0); }
+    // The liquid ends inside the thickness of the glass, on a soft edge.
+    held = smoothstep(-0.0025, -0.0005, glass.g);
     place = inside + glass.ba * max(0.9 * cfg.gridCfg.z + 1.5 / cfg.renderCfg.y - glass.g / 3.0, 0.0) * INV_ASPECT_VEC;
   }
   let s = surfaceAt(place);
@@ -2705,10 +2709,7 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
   // The edge with the air is as sharp as the screen allows.
   let steep = length(vec2f(dens[0] - dens[1], dens[2] - dens[3])) * 0.5;
   let soft = clamp(steep * 0.8 * cfg.renderCfg.y * cfg.turnCfg.z * scale.y / cfg.viewCfg.y, 0.01, 0.09);
-  let cover = smoothstep(-soft, soft, s.r - 0.15);
-  if (cover < 0.004) {
-    return vec4f(0.0);
-  }
+  let cover = held * smoothstep(-soft, soft, s.r - 0.15);
   let here = lightAt(place);
   let thick = here.a;
   let slope = (vec2f(near[0] - near[1], near[2] - near[3]) * 0.010 + vec2f(high[0] - high[1], high[2] - high[3]) * 0.5 * 0.045) * 0.5 * cfg.renderCfg.y;
@@ -2740,10 +2741,17 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
   rgb *= 1.0 + 0.16 * shafts * smoothstep(0.02, 0.25, shade) * smoothstep(1.0, 0.35, shade);
 
   // Reflections: a window near the sun, and the sky on the edges that look up.
-  let r = reflect(vec3f(0.0, 0.0, -1.0), n);
+  // On a sharp bend the window is thinner than a pixel: mean of four points of the pixel, or it breaks into dots.
   let side = normalize(cross(lightDir, vec3f(0.0, 1.0, 0.0)));
-  let window = abs(vec2f(dot(r, side), dot(r, cross(side, lightDir))));
-  let pane = smoothstep(0.24, 0.16, window.x) * smoothstep(0.18, 0.10, window.y) * step(0.0, dot(r, lightDir));
+  let spots = array<vec2f, 4>(vec2f(-0.125, -0.375), vec2f(0.375, -0.125), vec2f(0.125, 0.375), vec2f(-0.375, 0.125));
+  let bendX = dpdx(n);
+  let bendY = dpdy(n);
+  var pane = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let r = reflect(vec3f(0.0, 0.0, -1.0), normalize(n + spots[k].x * bendX + spots[k].y * bendY));
+    let window = abs(vec2f(dot(r, side), dot(r, cross(side, lightDir))));
+    pane += 0.25 * smoothstep(0.24, 0.16, window.x) * smoothstep(0.18, 0.10, window.y) * step(0.0, dot(r, lightDir));
+  }
   let fresnel = 0.04 + 0.96 * pow(1.0 - n.z, 3.0);
   rgb += vec3f(1.0, 0.98, 0.95) * pane * 0.55 + vec3f(0.80, 0.88, 1.0) * fresnel * 0.5 * max(-n.y, 0.0);
 

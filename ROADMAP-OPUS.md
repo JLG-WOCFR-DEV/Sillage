@@ -104,6 +104,22 @@ Le même défaut touchait d’autres vues. Seize scènes ont été comparées à
 | Mercure, Ferrofluide | 4 | 302 et 0 (Mercure) | 0,2 ms |
 | Aurore | 2 | 47 et 0 | 0,3 ms |
 
+### 8a octies · Les scènes qui ont leur propre dessin (25 décembre 2026)
+
+Les 77 scènes ont été comparées à la moyenne de seize images décalées d’une fraction de pixel. Bulles, vitrail, méduses et rubans étaient déjà nets. Douze avaient de vrais points ou de vraies marches.
+
+| Scène | Pixels faux à 1600 × 1000, avant et après | Remède | Coût par image à 2048 × 1280 |
+|---|---|---|---|
+| Gel & Chrome 3D | 23 976 et 933 | 4 lectures ([pour.js](web/pour.js), `pourLook`) | 0,5 ms |
+| Swipe Nacré, Nervures Or & Cobalt, Argile Craquelée, Géode & Porcelaine | 2 298, 1 053, 995, 477, puis 0 ou 1 | 4 lectures | 0,4 à 0,7 ms |
+| Cuivre & Turquoise | 9 410 et 542 | 4 lectures, relief tiré de ces lectures et non plus par blocs de 2 × 2 pixels | 2,6 ms |
+| Laque Rouge | 338 et 211 | la même chose | 1,2 ms |
+| Rayleigh-Taylor, Barrage bicolore, Sablier liquide | 2 381, 357, 794, puis 291, 20, 68 | 4 lectures du reflet seul, bord doux sous le verre | non mesuré |
+| Coulée de lave | 1 561 et 8 | 4 lectures | 1,8 ms |
+| Drapeau au vent | 231 et 0 | bord fondu sur le dernier pixel | non mesuré |
+
+Laissés tels quels, car leur grain est voulu : sable, neige, paillettes, poussière, bombe de bain, essaims, braises, reflets sur l’eau.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
