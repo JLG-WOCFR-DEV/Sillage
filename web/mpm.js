@@ -2752,6 +2752,11 @@ fn fragBifluidSurface(v: WaterVert) -> @location(0) vec4f {
     let window = abs(vec2f(dot(r, side), dot(r, cross(side, lightDir))));
     pane += 0.25 * smoothstep(0.24, 0.16, window.x) * smoothstep(0.18, 0.10, window.y) * step(0.0, dot(r, lightDir));
   }
+  // Where the surface turns so fast that the window is a few pixels wide, it blinks when the liquid moves: it fades out there.
+  let own = liquidCover(s);
+  let middle = fullness(vec2f(own.r, own.r * smoothstep(0.08, 0.92, own.g / max(own.r, 0.02))));
+  let turn = length(vec2f(near[0] + near[1], near[2] + near[3]) - 2.0 * middle) * 0.010 * cfg.renderCfg.y * cfg.renderCfg.y * cfg.turnCfg.z * scale.y / cfg.viewCfg.y;
+  pane *= smoothstep(0.09, 0.02, turn);
   let fresnel = 0.04 + 0.96 * pow(1.0 - n.z, 3.0);
   rgb += vec3f(1.0, 0.98, 0.95) * pane * 0.55 + vec3f(0.80, 0.88, 1.0) * fresnel * 0.5 * max(-n.y, 0.0);
 

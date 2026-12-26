@@ -105,8 +105,14 @@ fn samplePalette(phase: f32) -> vec3f {
   return mix(cfg.colors[idx].rgb, cfg.colors[(idx + 1u) % 8u].rgb, smoothstep(0.0, 1.0, fract(u)));
 }
 
-// Smooth 1D fractal midpoint noise in [-1, 1] for crackling plasma displacements.
+// One jag of a bolt: it slides from one random place to the next, so the bolt writhes instead of being redrawn.
+fn writhe(seed: u32, speed: f32) -> f32 {
+  return wave(cfg.simCfg.y * speed + 16.0 * hash1u(seed + 57u), seed);
+}
+
+// Smooth 1D fractal midpoint noise in [-1, 1] for crackling plasma displacements. Small jags move faster than large ones.
 fn fractalJag(u: f32, seed: u32) -> f32 {
+  var speed = 0.8;
   var acc = 0.0;
   var amp = 0.55;
   var freq = 4.0;
@@ -115,11 +121,12 @@ fn fractalJag(u: f32, seed: u32) -> f32 {
     let i0 = u32(floor(x));
     let f = fract(x);
     let blend = f * f * (3.0 - 2.0 * f);
-    let n0 = hashSigned(seed + oct * 997u + i0 * 131u);
-    let n1 = hashSigned(seed + oct * 997u + (i0 + 1u) * 131u);
+    let n0 = writhe(seed + oct * 997u + i0 * 131u, speed);
+    let n1 = writhe(seed + oct * 997u + (i0 + 1u) * 131u, speed);
     acc += mix(n0, n1, blend) * amp;
     amp *= 0.52;
     freq *= 2.05;
+    speed *= 1.7;
   }
   return acc;
 }
@@ -382,23 +389,23 @@ fn buildArcs(@builtin(global_invocation_id) id: vec3u) {
   let branchSetting = clamp(cfg.boltCfg.x, 1.0, 5.0);
   let strokeCount = u32(cfg.boltCfg.z + 0.5);
 
-  // Staggered strike cadence per arc so bolts flash, restrike, and crackle organically.
-  let arcRate = rate * (1.55 + 0.23 * f32(arcId));
+  // Each arc strikes in its own time. It lives about half a second: shorter strikes make the picture strobe.
+  let arcRate = rate * (0.50 + 0.07 * f32(arcId));
   let phase = simTime * arcRate + f32(arcId) * 0.371;
   let strikeTick = u32(floor(phase));
   let life = fract(phase);
 
-  // Crisp fast strike envelope with natural high-voltage flicker.
+  // It lights up at once, trembles a little and dies out.
   let hasStroke = strokeCount > 0u;
-  let duty = select(0.58, 0.84, hasStroke && arcId < min(strokeCount + 2u, 8u));
+  let duty = select(0.50, 0.90, hasStroke && arcId < min(strokeCount + 2u, 8u));
   if (life > duty) {
     boltsRW[segIdx] = BoltSeg(vec2f(0.0), vec2f(0.0), 0.0, 0.0, 0.0, 0.0);
     return;
   }
 
   let normLife = life / duty;
-  let envFlash = smoothstep(0.0, 0.08, normLife) * pow(1.0 - normLife, 0.65);
-  let flicker = 0.72 + 0.28 * sin(simTime * 85.0 + f32(arcId) * 4.1 + f32(strikeTick) * 2.7);
+  let envFlash = smoothstep(0.0, 0.08, normLife) * (1.0 - normLife);
+  let flicker = 0.82 + 0.16 * writhe(arcId * 977u + 5u, 9.0);
   let arcPower = envFlash * flicker * intensityScale;
 
   // Limit simultaneous autonomous arcs slightly when user isn't interacting so frame stays dramatic.
@@ -417,9 +424,7 @@ fn buildArcs(@builtin(global_invocation_id) id: vec3u) {
     return;
   }
 
-  // Re-jitter micro-geometry at ~18 Hz during a strike for authentic electric crackle.
-  let crackleStep = u32(floor(simTime * (14.0 + 4.0 * rate)));
-  let trunkSeed = arcId * 12289u + strikeTick * 6151u + (crackleStep % 3u) * 389u + 71u;
+  let trunkSeed = arcId * 12289u + strikeTick * 6151u + 71u;
   let arcHue = fract(0.28 + 0.11 * f32(arcId) + 0.08 * hash1u(trunkSeed + 3u) + cfg.lookCfg.x);
 
   var p0 = vec2f(0.0);
@@ -655,7 +660,7 @@ fn fsBolt(v: BoltVertOut) -> @location(0) vec4f {
   let coronaCol = mix(mix(electricCyan, electricViolet, fract(hue * 2.3)), palCol, 0.42);
 
   // Subtle plasma flicker along the filament.
-  let shimmer = 0.88 + 0.12 * sin(cfg.simCfg.y * 62.0 + v.localCoord.x * 4.5 + hue * 19.0);
+  let shimmer = 0.94 + 0.06 * sin(cfg.simCfg.y * 31.0 + v.localCoord.x * 4.5 + hue * 19.0);
 
   // Bright spark node at branch tips (branchLvl fractional part ~ 0.5).
   let isTip = fract(branchLvl) > 0.25;

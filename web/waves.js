@@ -495,6 +495,7 @@ fn seen(h: f32) -> f32 {
 @fragment
 fn fsWaves(v: FullscreenOut) -> @location(0) vec4f {
   let uv = mapViewUv(v.screenUv);
+  let cells = fwidth(uv.y) * cfg.gridCfg.y; // cells of the grid in one pixel
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
     return vec4f(0.0);
   }
@@ -535,7 +536,9 @@ fn fsWaves(v: FullscreenOut) -> @location(0) vec4f {
   let viewDir = vec3f(0.0, 0.0, 1.0);
   let ndl = max(dot(nrm, lightDir), 0.0);
   // Still water would mirror the sun as one flat grey disc: only strong waves glint, not the last ripples near the edges.
-  let spec = ggxSpec(nrm, viewDir, lightDir, 0.14) * smoothstep(0.15, 0.9, envVal);
+  // The glint is as wide as the turn of the surface across a pixel. Thinner, it was a dot that came and went.
+  let turn = 9.6 * cells * vec2f(hL + hR - 2.0 * h, hU + hD - 2.0 * h);
+  let spec = ggxSpec(nrm, viewDir, lightDir, pow(0.000384 + min(dot(turn, turn), 0.16), 0.25)) * smoothstep(0.15, 0.9, envVal);
   let fresnel = pow(1.0 - max(dot(nrm, viewDir), 0.0), 3.0);
 
   let crestTint = mix(palCol, vec3f(0.95, 0.99, 1.0), 0.55);

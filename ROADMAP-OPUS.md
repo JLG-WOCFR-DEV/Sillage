@@ -128,6 +128,18 @@ Laissés tels quels, car leur grain est voulu : sable, neige, paillettes, poussi
 - **Essaims.** Une poussière qui visait hors de l’image s’arrêtait au bord. Elles formaient une ligne en haut et en bas du Tore. Elles reviennent maintenant dans l’image, comme dans un miroir (`fold` dans [swarm.js](web/swarm.js)).
 - **Feu d’artifice.** La fumée lisait des copies de la lumière larges de quelques cases, et ces cases se voyaient. Elles sont lues avec une courbe cubique, une taille après l’autre (`glow` dans [fireworks.js](web/fireworks.js)). Coût : 0,13 ms en 2048 × 1280.
 
+### 8a decies · Les scènes en mouvement (fait)
+
+Les 77 scènes ont été simulées image par image pendant 20 secondes, et celles qui ont un cycle pendant une minute. On cherche une image très différente de ses voisines (saut) et des pixels qui clignotent d’une image à l’autre.
+
+- **Arcs Plasma.** Chaque éclair était redessiné 19 fois par seconde et battait à 13 Hz. Il vit maintenant environ une demi-seconde et ondule sans coupure. Images où la clarté change de plus de 3 % : 77 sur 1 200, contre 512.
+- **Goutte d’encre.** La goutte apparaissait entière sous l’eau. Elle traverse la surface peu à peu, et reste ronde jusqu’à ce qu’elle soit toute dans l’eau. Saut : 0,6 au lieu de 3,7.
+- **Bombe de bain.** Elle surgissait au milieu de l’image. Elle arrive floue, près de l’œil, puis tombe. Saut : 1,0 au lieu de 4,9.
+- **Ondes.** Le reflet du soleil, plus fin qu’un pixel, clignotait en points blancs. Il a maintenant la largeur du pixel.
+- **Deux liquides.** Le reflet de la fenêtre s’efface là où la surface tourne trop vite : il y formait des pointillés le long des bords.
+
+Rien trouvé ailleurs. Le grain des scènes à un million de points se déplace avec le fluide : il est voulu.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.

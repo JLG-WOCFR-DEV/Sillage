@@ -388,7 +388,7 @@ fn rings(p: vec2f) -> vec2f {
     let high = clamp(-b.age / FALL, 0.0, 1.0);
     let d = distance(p, b.at + vec2f(0.022, 0.030) + high * vec2f(0.16, 0.20));
     let blur = 0.012 + 0.07 * high;
-    under *= 1.0 - (0.45 - 0.2 * high) * (1.0 - smoothstep(b.r - blur, b.r + blur, d));
+    under *= 1.0 - (0.45 - 0.2 * high) * smoothstep(1.0, 0.6, high) * (1.0 - smoothstep(b.r - blur, b.r + blur, d));
   }
   var col = enamel * under * exp(-soaked / (1.0 + 0.55 * max(soaked.r, max(soaked.g, soaked.b))) * (1.15 - 0.15 * net));
   col = mix(col, vec3f(0.90, 0.86, 0.97) * (0.75 + 0.25 * under), ink * ink * 0.42); // the brush pours a little milk
@@ -432,7 +432,8 @@ fn rings(p: vec2f) -> vec2f {
     let around = turnBy(back, vec3f(rel / max(length(rel), 1e-5), 0.0));
     let rough = 0.03 + 0.07 * smoothstep(0.0, 0.15, worn);
     let edge = 1.0 - rough * noise(around * 5.0 + b.seed) - 0.5 * rough * noise(around * 13.0);
-    let cut = 1.0 - smoothstep(edge - 1.2 * pixel / r, edge + 1.2 * pixel / r, d);
+    let close = smoothstep(0.6, 1.0, high); // still near the eye: out of focus, and it comes into view little by little
+    let cut = (1.0 - close) * (1.0 - smoothstep(edge - 1.2 * pixel / r - 0.5 * close, edge + 1.2 * pixel / r, d));
     if (cut <= 0.0) { continue; }
     let q = rel / (r * edge);
     let n = vec3f(q, sqrt(max(1.0 - dot(q, q), 0.0)));

@@ -19,7 +19,7 @@ struct Event {
   a: vec4f, // from, radius
   b: vec4f, // to, number of the drop in the list
   v: vec4f, // speed it gives to the water, first grain
-  n: vec4f, // grains, lobes of the drop (0: a stroke), seed, -
+  n: vec4f, // grains, lobes of the drop (0: a stroke), seed, 1 while the drop goes through the surface
 }
 struct Params {
   grid: vec4f, // cells, size of a cell
@@ -106,7 +106,9 @@ fn ball(k: u32, seed: f32, lobes: f32) -> vec3f {
     if (k >= u32(it.n.x)) { continue; }
     let key = i * 7u + u32(it.n.z * 977.0);
     let at = mix(it.a.xyz, it.b.xyz, hash(key + 5u));
-    g = vec4f(at + it.a.w * ball(key, it.n.z, it.n.y), it.b.w);
+    let place = at + it.a.w * ball(key, it.n.z, it.n.y);
+    if (it.n.w > 0.5 && place.y <= cfg.look.w) { continue; } // this part is still in the air
+    g = vec4f(place, it.b.w);
     g.y = max(g.y, cfg.look.w + 0.001);
   }
   grains[i] = g;
@@ -169,6 +171,7 @@ fn still(c: vec3i, own: vec3f) -> vec3f {
   u += vec3f(flat_ - u.xy, 0.0) * strong * (1.0 - exp(-6.0 * dt));
   for (var e = 0u; e < u32(cfg.play.y); e++) {
     let it = cfg.events[e];
+    if (it.n.w > 0.5) { continue; } // the drop stays round until it is all in the water
     let way = it.b.xyz - it.a.xyz;
     let t = clamp(dot(p - it.a.xyz, way) / max(dot(way, way), 1e-9), 0.0, 1.0);
     let d = distance(p, it.a.xyz + way * t) / max(it.a.w, 0.8 * cfg.grid.w);
@@ -308,6 +311,10 @@ fn stained(ink: vec4f) -> vec3f {
     uv.y = v.uv.y + (-2.0 * below) / cfg.view.y;
     uv.x += 0.25 * wave(p.x + 0.013);
     veiled = 0.62 * smoothstep(cfg.look.w - top, 0.0, -below);
+    for (var i = 0; i < ${RIPPLES}; i++) { // no mirror for a moment where a drop has just gone through
+      let r = cfg.ripples[i];
+      veiled *= 1.0 - step(1e-6, r.z) * smoothstep(1.4, 0.3, r.y) * exp(-pow(abs(p.x - r.x) / 0.16, 4.0));
+    }
     light = mix(light, vec3f(1.0, 1.0, 0.995), 0.35) * (1.0 - 0.05 * smoothstep(0.0, 0.02, -below));
   }
   let ink = inkAt(uv) * veiled;
@@ -408,14 +415,20 @@ export async function makeInkdrop(device, format) {
   function rain(config, colours, seen, surface, top, events) {
     if (state.fall) {
       const f = state.fall;
-      f.v += 9 * clock; f.y += f.v * clock;
-      if (f.y > surface - .2 * f.r) {
+      f.v += f.count ? (.42 - f.v) * .2 : 9 * clock; // the water slows it down
+      f.y += f.v * clock;
+      if (f.y + 1.15 * f.r <= surface) return; // with its bumps
+      if (!f.count) {
         const count = Math.round(Math.min(tier.grains / 5, Math.max(tier.grains / 24, tier.grains * (config.dropPause ?? 5) / 34)));
-        const volume = 4.19 * f.r ** 3, id = enter(f.colour, volume, count, f.id), at = [f.x, surface + 1.05 * f.r, f.z];
-        events.push([...at, f.r, ...at, id, f.lean, .42, 0, take(count), count, 4 + Math.floor(f.luck * 4), 1 + f.luck * 50, 0]);
+        enter(f.colour, 4.19 * f.r ** 3, count, f.id);
+        f.count = count; f.first = take(count);
         state.ripples = [{ x: f.x, since: state.now, strong: Math.min(1.6, f.r / .05) }, ...state.ripples].slice(0, RIPPLES);
+      }
+      const at = [f.x, f.y, f.z], under = f.y > surface + 1.05 * f.r;
+      events.push([...at, f.r, ...at, f.id, f.lean, .42, 0, f.first, f.count, 4 + Math.floor(f.luck * 4), 1 + f.luck * 50, under ? 0 : 1]);
+      if (under) {
         // The last of the drop hangs from the surface and is drawn down in a thread.
-        state.thread = { x: f.x, z: f.z, r: f.r, since: state.now, id, luck: f.luck };
+        state.thread = { x: f.x, z: f.z, r: f.r, since: state.now, id: f.id, luck: f.luck };
         state.fall = null;
       }
       return;
