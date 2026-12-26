@@ -140,6 +140,16 @@ Les 77 scènes ont été simulées image par image pendant 20 secondes, et celle
 
 Rien trouvé ailleurs. Le grain des scènes à un million de points se déplace avec le fluide : il est voulu.
 
+### 8a undecies · Passage d’une scène à l’autre (fait)
+
+Les 81 scènes (77 rendus et 4 scènes de base) ont été enchaînées image par image en direct, en vérifiant les réglages, la mémoire GPU, les menus et l’entrée dans le Laboratoire.
+
+- **Départs noirs.** Feu & Corps noir (`seedCombust` dans [fluid.wgsl](web/fluid.wgsl)) affiche ses flammes dès la première image au lieu de 16 images noires. Ondes & Interférences (`resetWaves` dans [waves.js](web/waves.js)) démarre avec des ondes visibles au lieu de 4 images noires. Réseau Physarum ([physarum.js](web/physarum.js)) marque son dépôt initial dès la première image. Éclaboussures et Choc des vagues partent sans délai (`waveNext = 0` dans [app.js](web/app.js)) et s’éclairent dès la deuxième image au lieu de 22 à 23 images noires.
+- **Restes de l’ancienne scène.** Le solveur vide les textures de couleur `c0`/`c1` en quittant les modes couleur, coupe les forces externes des moteurs désactivés pendant la remise à zéro et teste les indicateurs de la scène active pour `fluidStill` ([solver.js](web/solver.js)). Les doigts de la boule plasma sont remis à zéro ([lightning.js](web/lightning.js)). Les compteurs de gouttes, de bille, de soufflerie et la parallaxe sont remis à zéro dans `restart()` ([app.js](web/app.js)).
+- **Fuites de réglages.** `leaveLook` compare maintenant à la valeur réellement appliquée (`appliedValues`), même en profil Éco, et `sceneBase` remet à zéro les variantes de rendu et de maquette. Résultat : zéro fuite sur les 81 scènes, y compris Éco (0 grain sur la scène 0 après `foam`, 262 144 après `swarm`), `sumi` modifié puis `paper`, et `karman` après déplacement du cylindre de `panache`.
+- **Interface et contraste.** La bille `#orb` disparaît dès la sortie de Bille d’encre et les menus flottants se ferment au changement de scène. `syncGround` s’exécute sur la première image après chaque changement ou bascule Zen, même en pause : le titre passe aussitôt en clair sur `silk` après `sumi` (en 200 ms au lieu de rester sombre).
+- **Laboratoire.** L’écran ne se coupe en deux qu’au moment où les deux moteurs sont prêts et dessinent ensemble (`showSplit` dans [app.js](web/app.js)). La moitié droite ne passe plus au noir à l’ouverture (avant : 9,5 à 40 ms et 7,3 / 6,3 à 160 ms ; après : scène complète intacte jusqu’au partage synchronisé).
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.

@@ -212,7 +212,7 @@ fn stepAgents(@builtin(global_invocation_id) id: vec3u) {
     agentsBuf[idx] = ag;
     let tx0 = min(u32(clamp(ag.pos.x, 0.0, 0.9999) * trailDims.x), trailW - 1u);
     let ty0 = min(u32(clamp(ag.pos.y, 0.0, 0.9999) * trailDims.y), trailH - 1u);
-    let initDep = u32(clamp(round(cfg.trailCfg.z * 0.65 * DEPOSIT_FP), 1.0, 32768.0));
+    let initDep = u32(clamp(round(cfg.trailCfg.z * 4.5 * DEPOSIT_FP), 1.0, 65536.0));
     atomicAdd(&depositAtomic[ty0 * trailW + tx0], initDep);
     return;
   }

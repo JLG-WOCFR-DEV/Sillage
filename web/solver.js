@@ -91,6 +91,7 @@ const kernels = {
   seedLicNoise:[5],
   ferroHeight:[0,1,2,5,6,7,8],
   causticBend:[2,4,5,6],
+  seedCombust:[0,5,6,7],
   advectReactCombust:[0,1,2,3,5,6,7,8],
   combustBuoyancy:[0,1,2,5,6,7],
   applyExternalForce:[0,1,5,6,7,9],
@@ -688,7 +689,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     // Walls keep a still fluid still, except heated ones.
     const leftAlone = config.initial === 2 && !tunnel && !config.auto && strokeCount === 0 && !(camera > 0) && !colourActive && !photoSource
       && !burning && (config.wallPhysics ?? 0) !== 3
-      && !dustView && !physarum.isActive() && !pour.isActive() && !rigids.isActive() && !lightning.isActive() && !bomb.isActive();
+      && !dustView && !config.physarum && !config.pourEnabled && !config.rigidsEnabled && !config.lightningEnabled && !(config.mode === 5 && config.filmFoam === 2);
     fluidStill = leftAlone && (fluidStill || !!reset);
     // The velocity takes its own steps, near 1/60 s: none on some images of a fast display, two on a slow one.
     const movesFluid = dt > 0 && config.initial !== 6 && !fluidStill;
@@ -717,6 +718,12 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
         encoder.beginRenderPass({colorAttachments:[{view:resources[name],clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]}).end();
       }
     }
+    if (reset && colourReady && !colourActive && !photoSource) {
+      colourIdx = 0;
+      for (const name of ["c0", "c1"]) {
+        encoder.beginRenderPass({colorAttachments:[{view:resources[name],clearValue:[0,0,0,0],loadOp:"clear",storeOp:"store"}]}).end();
+      }
+    }
 
     // Pass 1: Pre-pressure simulation (seeding, velocity advection, viscosity, curl/confinement)
     let compute = encoder.beginComputePass(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : undefined);
@@ -738,6 +745,9 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       currentVelocity="v0";
       run("seedVelocity",{out:"v0"});
       run("seedDye",{out:"d0"},inkSize);
+    }
+    if (burning && combReady && (reset || combAllocated)) {
+      run("seedCombust", { out: "comb" + combIdx }, combSize);
     }
     if(colourActive || photoSource){
       const resized=ensureColour(inkSize);
@@ -791,11 +801,11 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       }
       // Engines that push the fluid.
       for (const [name, view] of [
-        ["physarumForce", physarum.isActive() && (config.physarumAgentToFluid ?? 0) > 0 && physarum.getForceView()],
-        ["pourForce", pour.isActive() && pour.getForceView()],
-        ["rigidsForce", rigids.isActive() && rigids.getForceView()],
-        ["lightningForce", lightning.isActive() && lightning.getForceView()],
-        ["bombForce", bomb.isActive() && bomb.getForceView()],
+        ["physarumForce", !reset && config.physarum && physarum.isActive() && (config.physarumAgentToFluid ?? 0) > 0 && physarum.getForceView()],
+        ["pourForce", !reset && config.pourEnabled && pour.isActive() && pour.getForceView()],
+        ["rigidsForce", !reset && config.rigidsEnabled && rigids.isActive() && rigids.getForceView()],
+        ["lightningForce", !reset && config.lightningEnabled && lightning.isActive() && lightning.getForceView()],
+        ["bombForce", !reset && config.mode === 5 && config.filmFoam === 2 && bomb.isActive() && bomb.getForceView()],
         ["mpmDust", dustView]
       ]) {
         if (!view) continue;
@@ -1145,7 +1155,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   // read from the next frame drawn. A share, not an average: a few highlights must not decide for a dark scene.
   let groundAsk = null, groundBuf = null;
   function readGround(area) {
-    if (groundAsk) return Promise.resolve(null);
+    if (groundAsk?.taken) return Promise.resolve(null);
+    if (groundAsk) groundAsk.done(null);
     return new Promise(done => { groundAsk = { area, done }; });
   }
   function copyGround(encoder, texture) {

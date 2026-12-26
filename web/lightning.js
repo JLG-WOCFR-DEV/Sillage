@@ -999,6 +999,7 @@ export async function makeLightning(device, format = "rgba16float") {
   ) {
     if (!config || !config.lightningEnabled) {
       enabled = false;
+      for (const f of fingers) f[2] = 0;
       return;
     }
 
@@ -1045,6 +1046,7 @@ export async function makeLightning(device, format = "rgba16float") {
       canvasAspect, tunnelShift, exposure, saturation,
       phaseShift, opacity, reset ? 1.0 : 0.0, ball ? 1.0 : 0.0
     ], 0);
+    if (reset) for (const f of fingers) f[2] = 0;
     if (ball) followFingers(config, dt);
 
     if (colors && colors.length >= 32) {

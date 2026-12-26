@@ -1248,6 +1248,38 @@ fn blackbody(kelvin: f32) -> vec3f {
   textureStore(result, id.xy, cell(dye, vec2i(id.xy)) + vec4f(pigment(dose, 0.5, 0.5), dose)); // warm: the cloud rises
 }
 
+@compute @workgroup_size(8, 8) fn seedCombust(@builtin(global_invocation_id) id: vec3u) {
+  let dims = textureDimensions(result);
+  if (any(id.xy >= dims)) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  if (cfg.obstacleExtra.y > 0.5 && sampleSolid(uv).g <= 0.0) {
+    textureStore(result, id.xy, vec4f(0.0));
+    return;
+  }
+  var fuel = 0.0;
+  var temp = 0.0;
+  var soot = 0.0;
+  var burnRate = 0.0;
+  if (cfg.flags.z > 0.5 && cfg.physics.x == 0 && cfg.tunnel.x < 0.5) {
+    let n = 0.55 + 0.75 * valueNoise(uv * vec2f(30.0, 18.0));
+    for (var b = 0u; b < 5u; b++) {
+      let fb = f32(b);
+      let bx = 0.30 + 0.10 * fb + 0.030 * sin(fb * 2.1);
+      let by = 0.93 + 0.012 * cos(fb * 1.7);
+      let dx = (uv.x - bx) * 1.6;
+      let up = by - uv.y;
+      let rise = smoothstep(-0.035, 0.02, up) * exp(-max(up, 0.0) / 0.14);
+      let spread = 0.048 + 0.07 * max(up, 0.0);
+      let spot = rise * exp(-(dx * dx) / (spread * spread)) * n;
+      fuel += spot * 1.3 * smoothstep(0.18, 0.0, up);
+      temp += spot * 1.35 * cfg.dynamics.y;
+      soot += spot * 0.30 * smoothstep(0.02, 0.16, up);
+      burnRate += spot * 1.4 * cfg.dynamics.y;
+    }
+  }
+  textureStore(result, id.xy, vec4f(min(fuel, 4.0), min(temp, 6.0), min(soot, 5.0), min(burnRate, 8.0)));
+}
+
 @compute @workgroup_size(8, 8) fn advectReactCombust(@builtin(global_invocation_id) id: vec3u) {
   let dims = textureDimensions(result);
   if (any(id.xy >= dims)) { return; }

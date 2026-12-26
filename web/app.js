@@ -33,7 +33,10 @@ const touches=new Map();
 let placing=null, selected=null, hovered=null, hoverKey="", dragging=null, marksQueued=false;
 // Wind-tunnel loads: simulated time and the running coefficients.
 let editHint=true, editWallVersion=-1;
-let simClock=0, aeroTick=0, tunnelLag=0, tunnelBehind=0, tunnelBehindShown=false, waveClock=0, waveNext=.2, waves=[], waveCount=0, drops=[];
+let simClock=0, aeroTick=0, tunnelLag=0, tunnelBehind=0, tunnelBehindShown=false, waveClock=0, waveNext=0, waves=[], waveCount=0, drops=[];
+let wanderClock=0, dropCount=0, lastDrops=[], dropHue=0, groundTicket=0, wantGround=false;
+let orbitPointer=null, orbitStart=null, camParTarget=[0,0], camParCurr=[0,0];
+const orb=el("orb");
 // Undo history (see commitEdit): states before, current and undone.
 const edits={past:[],future:[],current:null,pending:null};
 const overlayKeys=["vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe"];
@@ -54,7 +57,7 @@ const output=makeOutputLink({
     return {at:[...lastPoint],size:ball.d/unit,seen:[ball.x/box.width,ball.y/box.height,ball.d/box.height],pixels:ball.d};
   }
 });
-let appearance=null, baseValues={};
+let appearance=null, baseValues={}, appliedValues={};
 // The partition (timeline.js), made once the page is wired.
 let timeline=null,sceneMenu=null;
 const aeroState={cx:null,cz:null,st:null,last:0,samples:[]};
@@ -92,11 +95,18 @@ function syncLabWarn(){
   box.hidden=!only.length;
   if(only.length)box.textContent="Seule la vue A reçoit "+only.join(", ").replace(/, ([^,]*)$/," et $1")+" : l’écart entre A et B ne vient alors plus seulement du réglage comparé.";
 }
+function showSplit(on){
+  const was=document.body.classList.contains("comparing");
+  document.body.classList.toggle("comparing",on);
+  el("secondSurface").hidden=!on;
+  el("caseA").hidden=!on;
+  if(was!==on)resizeCanvas();
+}
 function setExperiment(next) {
   experiment=next;
   scheduleSecondaryRelease();
-  document.body.classList.toggle("comparing",!!next);
-  el("secondSurface").hidden=!next;el("caseA").hidden=!next;
+  if(!next){showSplit(false);if(solver)syncOrb();}
+  else if(solver && sceneReady())showSplit(true);
   el("labInfo").hidden=!next;el("stabilityControls").hidden=next!==experiments.stability;
   syncLab();
   if(next){
@@ -133,8 +143,14 @@ function showState(){
 function toggle(){paused=!paused; showState(); previous=0; output.sendState();}
 function restart(){
   reset=true;dirty=true;stepOnce=false;jets=[];stirring=null;stirCount=0;pulse=false;
-  simClock=0;lastSnapshot=-1;solver?.clearHistory?.();resetAero();waveClock=0;waveNext=.2;waves=[];waveCount=0;drops=[];
-  if(solver)syncStepBack();
+  simClock=0;lastSnapshot=-1;solver?.clearHistory?.();resetAero();
+  aeroTick=0;tunnelLag=0;tunnelBehind=0;syncTunnelBehind();
+  waveClock=0;waveNext=0;waves=[];waveCount=0;drops=[];
+  wanderClock=0;dropCount=0;lastDrops=[];
+  camParCurr[0]=0;camParCurr[1]=0;
+  if(appearance && looks[appearance]?.wander){lastPoint=[.5,.5];config.brushStart=lastPoint;}
+  groundTicket++;wantGround=true;
+  if(solver){syncStepBack();syncOrb();}
   output.sendState(true);
   if(experiment?.initial===2){
     stirring={angle:1.55,elapsed:0};
@@ -418,20 +434,24 @@ const navigationKey="sillage.atelier.scene.v1";
 let creation=null,openingCreation=null;
 
 function rememberView(){
-  try{localStorage.setItem(navigationKey,JSON.stringify({scene:config.scene,look:appearance,creation,experiment:el("experiment").value,baseValues,initial:config.initial,elements:cloneElements(config.elements)}));}catch{}
+  try{localStorage.setItem(navigationKey,JSON.stringify({scene:config.scene,look:appearance,creation,experiment:el("experiment").value,baseValues,appliedValues,initial:config.initial,elements:cloneElements(config.elements)}));}catch{}
+}
+function clearSelection(){
+  selected=null;hovered=null;hoverKey="";placing=null;dragging=null;cancelSun();
 }
 function leaveLook(again=false){
   if(!appearance)return;
   const previous=looks[appearance];
   for(const [key,value] of Object.entries(baseValues)){
-    if(key!=="elements" && config[key]===previous[key])config[key]=value;
+    const set=Object.hasOwn(appliedValues,key)?appliedValues[key]:previous[key];
+    if(key!=="elements" && config[key]===set)config[key]=value;
   }
   // Sources brought by the look leave with it; the ones the user added stay.
   if(Array.isArray(previous.elements)){
     config.elements=[...(baseValues.elements??[]),...(again?[]:config.elements.filter(item=>!item.recipe))].slice(-maxElements);
     selected=null;hovered=null;drawMarks();
   }
-  appearance=null;baseValues={};
+  appearance=null;baseValues={};appliedValues={};
 }
 // Opens a popover next to the button that called it: below a button in the top
 // half of the window, above one in the bottom half, kept inside the window.
@@ -463,7 +483,12 @@ el("sceneButton").dataset.align="start";
 popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),el("labButton"));popoverAnchors.set(el("resetMenu"),el("resetAllButton"));popoverAnchors.set(el("exportMenu"),el("exportButton"));popoverAnchors.set(el("perfMenu"),el("perfButton"));popoverAnchors.set(el("viewMenu"),el("viewButton"));popoverAnchors.set(el("profileMenu"),el("perfProfile"));popoverAnchors.set(el("deviceMenu"),el("deviceButton"));popoverAnchors.set(el("mediaMenu"),el("mediaButton"));
 // Physics each scene starts from; a variation applies its own values on top.
 function sceneBase(scene){
-  const coupledOff={initial:0,swarm:false,rdEnabled:false,physarum:false,mpmEnabled:false,petalsEnabled:false,pourEnabled:false,rigidsEnabled:false,ribbonsEnabled:false,wavesEnabled:false,lightningEnabled:false};
+  const coupledOff={
+    initial:0,swarm:false,rdEnabled:false,physarum:false,mpmEnabled:false,petalsEnabled:false,
+    pourEnabled:false,rigidsEnabled:false,ribbonsEnabled:false,wavesEnabled:false,lightningEnabled:false,
+    paperInk:0,paperPrint:0,neonCurtain:0,filmFoam:0,combLava:0,causticsSource:0,licTint:0,ferroPreset:0,
+    smokeVolumetric:true,volume25d:false,mpmTank:0,obstacleX:null,obstacleY:null,obstacleAngle:0,impasto:0,seedAngle:0
+  };
   return scene===3
     ?{tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack",...coupledOff}
     :{tunnel:false,obstacle:"none",viscosity:0,curl:6,drag:0.15,decay:0.065,buoyancy:scene===2?37:0,pressureSolver:"jacobi",advectionScheme:"euler",...coupledOff};
@@ -474,20 +499,23 @@ function placeScenes(){placePopover(scenes);}
 // In Zen mode, only the button that leaves it is there to be read.
 async function syncGround(){
   const box=canvas.getBoundingClientRect(),r=el(document.body.classList.contains("zen")?"exitZen":"sceneButton").getBoundingClientRect();
-  if(!box.width || !r.width)return;
+  if(!box.width || !r.width)return false;
+  const ticket=++groundTicket;
   const lightShare=await solver.readGround({x:(r.left-box.left)/box.width,y:(r.top-box.top)/box.height,w:r.width/box.width,h:r.height/box.height});
-  if(lightShare===null)return;
+  if(ticket!==groundTicket)return true;
+  if(lightShare===null)return false;
   const light=document.body.classList.contains("light-scene");
   document.body.classList.toggle("light-scene",lightShare>(light?.5:.7));
+  return true;
 }
 for(const button of scenes.querySelectorAll("[data-scene]")){
   button.onclick=()=>{
-    leaveLook();setExperiment(null);el("looks").value="";el("experiment").value="";creation=openingCreation;
+    leaveLook();if(solver)clearSelection();setExperiment(null);el("looks").value="";el("experiment").value="";creation=openingCreation;
     config.scene=Number(button.dataset.scene);el("sceneTitle").textContent=button.dataset.name;
     for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed",String(choice===button));
     syncGallery();
     refreshColors(sceneBase(config.scene));
-    rememberView();syncHostState();bridge.haptic("selection");restart();forgetEdits();
+    rememberView();syncHostState();bridge.haptic("selection");restart();if(solver)drawMarks();forgetEdits();
   };
 }
 // The panel itself (grid, search, favourites, variations) lives in gallery.js.
@@ -667,7 +695,7 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
     const item=items[select.value];
     el("sceneTitle").textContent=item.name;creation=openingCreation;
     if(id==="looks"){
-      el("experiment").value="";setExperiment(null);
+      el("experiment").value="";if(solver)clearSelection();setExperiment(null);
       // Asking for the current look again means starting over from its recipe.
       leaveLook(appearance===select.value);
       const {name,scene,blurb,drops:falling,wander,waves:swell,...own}=item;
@@ -679,14 +707,15 @@ for(const [id,items] of [["looks",looks],["experiment",experiments]]){
       if(["foam","bathbomb"].includes(select.value) && config.quality==="eco")style.particles=262144;
       if(style.swarm && config.quality==="eco")style.swarmCount=131072;
       if(style.physarum && config.quality==="eco")style.physarumCount=131072;
+      appliedValues=Object.fromEntries(Object.keys(style).filter(key=>key!=="elements").map(key=>[key,style[key]]));
       refreshColors({...style,scene});
       for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed","false");
     }else{
       if(!item.own)mineReturn=null;
-      leaveLook();el("looks").value="";setExperiment(item);refreshColors({});
+      leaveLook();if(solver)clearSelection();el("looks").value="";setExperiment(item);refreshColors({});
     }
     syncGallery();
-    rememberView();restart();forgetEdits();
+    rememberView();restart();if(solver)drawMarks();forgetEdits();
     gallery.refreshVariations();
     if(id==="looks" && item.drops && paused)toggle();
   };
@@ -699,7 +728,7 @@ try{
     config.scene=saved.scene;
     const look=Object.hasOwn(looks,saved.look)?saved.look:null;
     const lab=Object.hasOwn(experiments,saved.experiment)?saved.experiment:null;
-    appearance=look;baseValues=saved.baseValues??{};
+    appearance=look;baseValues=saved.baseValues??{};appliedValues=saved.appliedValues??{};
     el("looks").value=look??"";el("experiment").value=lab??"";
     const button=scenes.querySelector('[data-scene="'+config.scene+'"]');
     for(const choice of scenes.querySelectorAll("[data-scene]"))choice.setAttribute("aria-pressed",String(!look && !lab && choice===button));
@@ -821,7 +850,6 @@ function input(point,now){
   lastInput=now;lastPoint=point;pulse=true;
 }
 let wallPointer=null, wallLast=null, wallEraser=false;
-let orbitPointer=null, orbitStart=null, camParTarget=[0,0], camParCurr=[0,0];
 el("volumeResetTilt").onclick=()=>refreshColors({volumeTiltX:0,volumeTiltY:0});
 window.addEventListener("pointermove",e=>{
   if(!config.volume25d || !config.volumeParallax){camParTarget=[0,0];return;}
@@ -1782,7 +1810,6 @@ function advanceJets(dt){
 // The ink drop look: when nobody draws, the brush wanders on a slow path and a
 // glossy ball rides on it, as in the classic "ball in ink" demos. Pointer
 // strokes take over and the ball follows them.
-let wanderClock=0;
 function wanderActive(){return !!(appearance && looks[appearance]?.wander) && !experiment && activePointer===null && !stirring && !take.playing && (!paused||offline);}
 function advanceWander(dt){
   if(!wanderActive()||dt<=0)return;
@@ -1793,7 +1820,6 @@ function advanceWander(dt){
   config.brush=[...next,(next[0]-lastPoint[0])*320/dt,(next[1]-lastPoint[1])*200/dt];
   config.brushStart=lastPoint;lastPoint=next;
 }
-const orb=el("orb");
 // "Choc des vagues": at a steady beat, two swells leave opposite sides and
 // meet near the middle. Each swell is a front of short jets that set off
 // together, like a row of splats; they merge into one sheet of ink whose tips
@@ -1830,7 +1856,6 @@ function advanceWaves(dt){
 }
 // "Éclaboussures": drops of paint hit the canvas one after the other, each with its own colour. A drop is a
 // round blot and a crown of thin fingers that shoot out of it, longer on one side, for it falls at an angle.
-let dropCount=0,lastDrops=[],dropHue=0;
 function dropsActive(){return !!(appearance && looks[appearance]?.drops) && !experiment && !take.playing && (!paused||offline);}
 function launchDrop(delay=0){
   // The freest of a few places, so that the drops spread over the canvas.
@@ -2099,6 +2124,7 @@ let zenFullscreen=false;
 function toggleZen(withFullscreen=false){
   const zen=document.body.classList.toggle("zen");
   el("exitZen").hidden=!zen;
+  wantGround=true;dirty=true;
   if(zen){
     showSettings(false);if(scenes.matches(":popover-open"))scenes.hidePopover();canvas.focus();
     if(withFullscreen && !document.fullscreenElement){zenFullscreen=true;bridge.setFullscreen(true).catch(()=>{zenFullscreen=false;});}
@@ -2308,7 +2334,7 @@ function sceneAgain(){
 }
 el("resetSettingsOnly").onclick=()=>{
   resetMenu.hidePopover();
-  refreshColors.resetDefaults();appearance=null;baseValues={};el("looks").value="";
+  refreshColors.resetDefaults();appearance=null;baseValues={};appliedValues={};el("looks").value="";
   sceneAgain();drawMarks();
 };
 el("resetSimulation").onclick=()=>{resetMenu.hidePopover();restart();};
@@ -2336,7 +2362,7 @@ el("resetEverything").onclick=()=>{
   hudOn.clear();for(const key of ["vectors","shapes","hud"])hudOn.add(key);showHudChips();
   applyGlass(glassDefault);
   refreshColors.resetDefaults();
-  appearance=null;baseValues={};el("experiment").value="";setExperiment(null);
+  appearance=null;baseValues={};appliedValues={};el("experiment").value="";setExperiment(null);
   // The look a new profile starts on.
   el("looks").value="silk";el("looks").dispatchEvent(new Event("change"));
   if(paused)toggle();
@@ -2405,7 +2431,7 @@ function openCreation(preset){
   openingCreation=preset.name;
   try{openComposition(preset);}finally{openingCreation=null;}
   el("sceneTitle").textContent=preset.name;
-  selected=null;hovered=null;
+  clearSelection();
   restart();drawMarks();rememberView();forgetEdits();
 }
 async function applyProject(p){
@@ -2475,7 +2501,7 @@ try{
 }catch{}
 function resizeCanvas(){
   const profile=qualityProfiles[config.quality];
-  for(const surface of experiment?[canvas,secondary]:[canvas]){
+  for(const surface of document.body.classList.contains("comparing")?[canvas,secondary]:[canvas]){
     const rect=surface.getBoundingClientRect();
     const scale=Math.min(devicePixelRatio,profile.dpr,profile.maxPixels/Math.max(rect.width,rect.height,1));
     const width=Math.max(1,Math.round(rect.width*scale)),height=Math.max(1,Math.round(rect.height*scale));
@@ -2553,7 +2579,7 @@ async function holdScene(now){
   if(experiment)compiling.push(secondarySolver.prepare(comparisonConfig(config,experiment,true)));
   for(const work of compiling)work.catch(error=>failure(error.message));
   syncEngineNotice();
-  if(experiment||paused||!lastLive||!solver.isReady(lastLive))return;
+  if(document.body.classList.contains("comparing")||paused||!lastLive||!solver.isReady(lastLive))return;
   const dt=Math.min((now-(previous||now-16.67))/1000,1/30)*config.speed;
   if(now-lastInput>70){config.brush[2]=0;config.brush[3]=0;}
   solver.frame({...lastLive,brush:config.brush,brushStart:config.brushStart,drawing:activePointer!==null,contacts:[]},dt,false);
@@ -2651,7 +2677,12 @@ async function tick(now){
       lastLive=experiment?null:{...live};
       if(experiment)trials.refuse(historyBlocker());
       else if(!reset&&activePointer===null&&!touches.size)trials.run(solver,live,paused?null:simClock);
+      if(wantGround){
+        wantGround=false;
+        syncGround().then(ok=>{if(!ok&&!failed){wantGround=true;if(paused)dirty=true;}});
+      }
       if(experiment){
+        if(!document.body.classList.contains("comparing"))showSplit(true);
         solver.frame(comparisonConfig(live,experiment,false),dt,reset);
         secondarySolver.frame(comparisonConfig(live,experiment,true),dt,reset);
         simClock+=dt;

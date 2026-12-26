@@ -154,8 +154,24 @@ fn resetWaves(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= dims)) {
     return;
   }
-  let dummy = cfg.simCfg.x * 0.0;
-  textureStore(waveDst, id.xy, vec4f(dummy, 0.0, 0.0, 0.5));
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
+  if (isSolidUv(uv) || u32(cfg.modeCfg.x + 0.5) != 0u) {
+    textureStore(waveDst, id.xy, vec4f(0.0, 0.0, 0.0, 0.5));
+    return;
+  }
+  let hasSolid = cfg.modeCfg.w > 0.5;
+  let e1 = select(vec2f(0.34, 0.50), vec2f(0.16, 0.44), hasSolid);
+  let e2 = select(vec2f(0.66, 0.50), vec2f(0.16, 0.56), hasSolid);
+  let omega = clamp(cfg.simCfg.z, 1.0, 12.0) * TAU;
+  let k = omega / (sqrt(WAVE_C2) * 120.0 / 200.0);
+  let d1 = length((uv - e1) * ASPECT);
+  let d2 = length((uv - e2) * ASPECT);
+  let env1 = exp(-(d1 * d1) / 0.045) / sqrt(1.0 + d1 * 18.0);
+  let env2 = exp(-(d2 * d2) / 0.045) / sqrt(1.0 + d2 * 18.0);
+  let uCur = 0.85 * (env1 * sin(-k * d1) + env2 * sin(-k * d2));
+  let uPrev = 0.85 * (env1 * sin(-k * d1 - omega / 120.0) + env2 * sin(-k * d2 - omega / 120.0));
+  let envVal = min(0.55 * (env1 + env2), 2.2);
+  textureStore(waveDst, id.xy, vec4f(uCur, uPrev, envVal, 0.5));
 }
 
 // ---------------------------------------------------------------------------
@@ -816,12 +832,14 @@ export async function makeWaves(device, format = "rgba16float") {
     return fallbackStrokeBuf;
   }
 
-  function getResetGroup(dstIdx) {
+  function getResetGroup(solidRes, dstIdx) {
     if (!resetGroups[dstIdx]) {
       resetGroups[dstIdx] = device.createBindGroup({
         layout: resetPipeline.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: paramsBuffer } },
+          { binding: 3, resource: solidRes },
+          { binding: 4, resource: sampler },
           { binding: 6, resource: waveViews[dstIdx] }
         ]
       });
@@ -988,9 +1006,9 @@ export async function makeWaves(device, format = "rgba16float") {
 
     if (needsWaveInit || reset) {
       pass.setPipeline(resetPipeline);
-      pass.setBindGroup(0, getResetGroup(0));
+      pass.setBindGroup(0, getResetGroup(solidRes, 0));
       pass.dispatchWorkgroups(wgX, wgY);
-      pass.setBindGroup(0, getResetGroup(1));
+      pass.setBindGroup(0, getResetGroup(solidRes, 1));
       pass.dispatchWorkgroups(wgX, wgY);
       ping = 0;
       owedSteps = doneSteps = 0;
