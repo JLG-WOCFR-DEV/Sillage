@@ -122,6 +122,12 @@ Les trois plus chères lisent une seule fois ce qui varie lentement (courbure de
 
 Laissés tels quels, car leur grain est voulu : sable, neige, paillettes, poussière, bombe de bain, essaims, braises, reflets sur l’eau.
 
+### 8a novies · Vignettes à jour, tore sans lignes, fumée sans carrés (fait)
+
+- **Vignettes.** Les 80 images de la galerie montrent le rendu actuel. Elles sont prises en 1440 × 900 puis réduites avec un filtre Lanczos : la réduction faite par le navigateur créait des pointillés.
+- **Essaims.** Une poussière qui visait hors de l’image s’arrêtait au bord. Elles formaient une ligne en haut et en bas du Tore. Elles reviennent maintenant dans l’image, comme dans un miroir (`fold` dans [swarm.js](web/swarm.js)).
+- **Feu d’artifice.** La fumée lisait des copies de la lumière larges de quelques cases, et ces cases se voyaient. Elles sont lues avec une courbe cubique, une taille après l’autre (`glow` dans [fireworks.js](web/fireworks.js)). Coût : 0,13 ms en 2048 × 1280.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.

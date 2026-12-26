@@ -119,6 +119,12 @@ fn rot2(v: vec2f, ang: f32) -> vec2f {
   return vec2f(v.x * c - v.y * s, v.x * s + v.y * c);
 }
 
+// A place outside the picture comes back inside, as in a mirror. Stopped at the edge, the dust piled up in a line there.
+fn fold(p: vec2f) -> vec2f {
+  let edge = vec2f(0.796, 0.496);
+  return clamp(sign(p) * (edge - abs(edge - abs(p))), -edge, edge);
+}
+
 // 2.5D tilted perspective camera projection: rotates (q.x, q.y, z) by (camYaw, camPitch)
 // with gentle perspective foreshortening. Returns (projX, projY, viewZ).
 fn project3d(q: vec2f, depthNorm: f32) -> vec3f {
@@ -515,7 +521,7 @@ fn sampleSeparableCdf(i: u32, gridW: u32, gridH: u32) -> GoalSample {
   }
   let dustAng = hash(i * 31u + 11u) * 6.2831853;
   let dustRad = 0.045 + pow(max(hash(i * 47u + 23u), 1e-6), 1.45) * 0.24;
-  let dustPos = clamp(basePhys + vec2f(cos(dustAng), sin(dustAng)) * dustRad, vec2f(-0.78, -0.48), vec2f(0.78, 0.48));
+  let dustPos = fold(basePhys + vec2f(cos(dustAng), sin(dustAng)) * dustRad);
   let dustDepth = (hash(i * 61u + 37u) - 0.5) * 1.75;
   return GoalSample(dustPos, dustDepth, 3.0);
 }
@@ -739,7 +745,7 @@ fn advanceSwarm(@builtin(global_invocation_id) id: vec3u) {
   let gs = goalRO[i];
 
   if (cfg.time.w > 0.5 && cfg.time.w < 1.5) {
-    let uv = clamp(toUv(gs.dstPos), vec2f(0.002), vec2f(0.998));
+    let uv = clamp(toUv(fold(gs.dstPos)), vec2f(0.002), vec2f(0.998));
     grainsRW[i] = Grain(uv, vec2f(0.0), gs.dstPos, gs.roleWeight, gs.dstDepth);
     return;
   }
@@ -792,6 +798,7 @@ fn advanceSwarm(@builtin(global_invocation_id) id: vec3u) {
   // while nonlinear spring hardening + critical damping guarantee crisp reformation even
   // under lingering vortices or continuous auto-jets.
   let tear = exp(-max(fSpeed - 0.32, 0.0) * 1.45);
+  goal = fold(goal);
   let toGoal = goal - q;
   let distGoal = length(toGoal);
 

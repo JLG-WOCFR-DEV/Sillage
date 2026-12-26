@@ -355,17 +355,34 @@ struct Seen { @builtin(position) clipPos: vec4f, @location(0) uv: vec2f }
   return Seen(vec4f(ndc, 0.0, 1.0), ndc * vec2f(0.5, -0.5) * cfg.view.yz + 0.5 + vec2f(0.0, cfg.view.w));
 }
 fn light(uv: vec2f, level: f32) -> vec3f { return textureSampleLevel(lights, smooth_, uv, level).rgb; }
+// The same on the smallest copies, a few cells wide: read with a cubic curve, or the cells show as squares in the smoke.
+fn glow(uv: vec2f, level: f32) -> vec3f {
+  let size = vec2f(textureDimensions(lights, i32(level)));
+  let at = uv * size - 0.5;
+  let f = fract(at);
+  let g = 1.0 - f;
+  let w0 = g * g * g / 6.0;
+  let w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
+  let w3 = f * f * f / 6.0;
+  let near = w0 + w1;
+  let a = (floor(at) - 0.5 + w1 / near) / size;
+  let b = (floor(at) + 1.5 + w3 / (1.0 - near)) / size;
+  return mix(mix(light(b, level), light(vec2f(a.x, b.y), level), near.x), mix(light(vec2f(b.x, a.y), level), light(a, level), near.x), near.y);
+}
 fn above(p: vec2f, level: f32, fine: f32) -> vec3f {
   let uv = p / ASPECT;
   let back = textureSampleLevel(backdrop, smooth_, vec2f(uv.x, min(uv.y, H - 0.001)), 0.0);
-  var far = light(uv, 7.0) + 0.6 * light(vec2f(uv.x, 0.35), 8.0);
+  var far = glow(uv, 7.0) + 0.6 * light(vec2f(uv.x, 0.35), 8.0);
   far /= 1.0 + 9.0 * max(far.r, max(far.g, far.b));
   var c = back.rgb + max(back.a, 0.0) * far * 60.0 + far * vec3f(0.25, 0.27, 0.36) * step(back.a, 0.002);
   let d = textureSampleLevel(smoke, smooth_, uv, 0.0).x * cfg.look.w * mix(1.0, fine, 0.75);
   let cover = 1.0 - exp(-d * 1.1);
-  var lit = light(uv, 4.6) * 0.55 + light(uv, 5.8) * 1.1 + light(uv, 7.0) * 1.3;
-  lit *= 3.2 / (1.0 + 3.4 * max(lit.r, max(lit.g, lit.b)));
-  c = mix(c, c * 0.6 + vec3f(0.020, 0.024, 0.042) + lit, cover);
+  if (cover > 0.002) {
+    // Each size takes over where the smaller one ends: a missing size leaves a straight edge.
+    var lit = glow(uv, 4.0) * 0.5 + glow(uv, 5.0) * 0.9 + glow(uv, 6.0) * 0.8 + glow(uv, 7.0) * 0.6 + glow(uv, 8.0) * 0.4;
+    lit *= 3.2 / (1.0 + 3.4 * max(lit.r, max(lit.g, lit.b)));
+    c = mix(c, c * 0.6 + vec3f(0.020, 0.024, 0.042) + lit, cover);
+  }
   let direct = light(uv, level);
   return c + direct / (1.0 + 0.09 * max(direct.r, max(direct.g, direct.b))); // many shells at once do not burn the picture
 }
