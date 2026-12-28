@@ -804,8 +804,9 @@ fn particlePos(raw: vec2f) -> vec2f {
 }
 
 // 4 unified constitutive models + affine MLS-MPM transfer matrix.
-fn particleTransfer(i: u32) -> Transfer {
-  let p = particlesRO[i];
+// 'slot' is where the particle is read, 'who' its number: they differ in the sorted copy.
+fn particleTransfer(slot: u32, who: u32) -> Transfer {
+  let p = particlesRO[slot];
   let dtSub = cfg.simCfg.x;
   let dx = cfg.gridCfg.z;
   let invDx = cfg.gridCfg.w;
@@ -903,7 +904,7 @@ fn particleTransfer(i: u32) -> Transfer {
 
   let xGrid = pos * invDx;
   let baseNode = vec2i(floor(xGrid - 0.5));
-  return Transfer(baseNode + vec2i(0, bodyOf(i) * i32(cfg.gridCfg.y)), xGrid - vec2f(baseNode), mass * vel, aff0, aff1, mass);
+  return Transfer(baseNode + vec2i(0, bodyOf(who) * i32(cfg.gridCfg.y)), xGrid - vec2f(baseNode), mass * vel, aff0, aff1, mass);
 }
 
 // Quadratic B-spline weights on the 3 nodes of one axis.
@@ -942,7 +943,7 @@ fn p2g(@builtin(global_invocation_id) id: vec3u) {
   if (idx >= u32(cfg.simCfg.z)) {
     return;
   }
-  let t = particleTransfer(idx);
+  let t = particleTransfer(idx, idx);
   let wx = splineWeights(t.fx.x);
   let wy = splineWeights(t.fx.y);
   for (var oy = 0; oy < 3; oy++) {
@@ -958,9 +959,10 @@ fn p2g(@builtin(global_invocation_id) id: vec3u) {
 
 // ---------------------------------------------------------------------------
 // P2G for large counts. Half a million particles mean 13 million atomic additions per substep on a
-// few thousand nodes, and they queue up. Once per frame the particle numbers (not the particles: the
-// draw order stays) are sorted by 4x4-cell tile; each workgroup then sums its 128 neighbours in its own
-// memory and adds the totals to the grid. The sums are integers, so the grid is the same to the last
+// few thousand nodes, and they queue up. Once per frame the particles are copied, sorted by 4x4-cell
+// tile; each workgroup then sums its 128 neighbours in its own memory and adds the totals to the grid.
+// The substeps work on the copy, where neighbours are read together, and the particles then go back to
+// their own place: the draw order stays. The sums are integers, so the grid is the same to the last
 // bit whatever the order: a poor sort costs time, never accuracy.
 // ---------------------------------------------------------------------------
 const TILE: i32 = 4;
@@ -1044,7 +1046,16 @@ fn orderByTile(@builtin(global_invocation_id) id: vec3u) {
     let dims = tileDims();
     let tile = tileOf(id.x);
     let rowStart = atomicLoad(&tileAtomic[dims.x * dims.y + tile.y]);
-    orderRW[rowStart + atomicAdd(&tileAtomic[tile.y * dims.x + tile.x], 1u)] = id.x;
+    let slot = rowStart + atomicAdd(&tileAtomic[tile.y * dims.x + tile.x], 1u);
+    orderRW[slot] = id.x;
+    particlesRW[slot] = particlesRO[id.x];
+  }
+}
+
+@compute @workgroup_size(128)
+fn putBack(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < u32(cfg.simCfg.z)) {
+    particlesRW[orderRO[id.x]] = particlesRO[id.x];
   }
 }
 
@@ -1060,7 +1071,7 @@ fn p2gTiled(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_
   let live = id.x < u32(cfg.simCfg.z);
   var t: Transfer;
   if (live) {
-    t = particleTransfer(orderRO[id.x]);
+    t = particleTransfer(id.x, orderRO[id.x]);
     // Offset by 65536 because workgroup memory starts at zero and this keeps a minimum.
     atomicMin(&localMinX, t.baseNode.x - 65536);
     atomicMin(&localMinY, t.baseNode.y - 65536);
@@ -1329,13 +1340,16 @@ fn updateMpmGrid(@builtin(global_invocation_id) id: vec3u) {
 // Grid-to-Particle (G2P): B-spline gather, affine C, F/plasticity update, advection & strict SDF push-out.
 @compute @workgroup_size(128)
 fn g2p(@builtin(global_invocation_id) id: vec3u) {
-  let idx = id.x;
-  let total = u32(cfg.simCfg.z);
-  if (idx >= total) {
-    return;
-  }
+  if (id.x < u32(cfg.simCfg.z)) { moveParticle(id.x, id.x); }
+}
 
-  var p = particlesRW[idx];
+@compute @workgroup_size(128)
+fn g2pTiled(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < u32(cfg.simCfg.z)) { moveParticle(id.x, orderRO[id.x]); }
+}
+
+fn moveParticle(slot: u32, idx: u32) {
+  var p = particlesRW[slot];
   let dtSub = cfg.simCfg.x;
   let gridW = i32(cfg.gridCfg.x);
   let gridH = i32(cfg.gridCfg.y);
@@ -1550,7 +1564,7 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
   p.vel = newVel;
   p.c0 = newC0;
   p.c1 = newC1;
-  particlesRW[idx] = p;
+  particlesRW[slot] = p;
 }
 
 // Clear the density/height splat buffer (4 i32 per cell: mass, vx, vy, aux).
@@ -2924,6 +2938,8 @@ export async function makeMpm(device, format) {
     scanTileRowsPipe,
     orderByTilePipe,
     p2gTiledPipe,
+    g2pTiledPipe,
+    putBackPipe,
     tendWallPipe,
     raiseDustPipe,
     gatherDustPipe,
@@ -2984,7 +3000,7 @@ export async function makeMpm(device, format) {
       vertex: { module: shader, entryPoint: "vertWater" },
       fragment: { module: shader, entryPoint: "fragGlass", targets: [{ format, blend }] }
     }),
-    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "layerSand", "smoothBorder", "restoreBorder", "widenH", "widenV", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled", "tendWall", "raiseDust", "gatherDust", "spreadLiquidsH", "spreadLiquidsV", "lightLiquids"].map(entryPoint =>
+    ...["gatherShare", "borderPull", "pullParticles", "turnParticles", "layerSand", "smoothBorder", "restoreBorder", "widenH", "widenV", "clearTiles", "countTiles", "scanTileRow", "scanTileRows", "orderByTile", "p2gTiled", "g2pTiled", "putBack", "tendWall", "raiseDust", "gatherDust", "spreadLiquidsH", "spreadLiquidsV", "lightLiquids"].map(entryPoint =>
       device.createComputePipelineAsync({ label: "mpm:" + entryPoint, layout: "auto", compute: { module: shader, entryPoint } }))
   ]);
 
@@ -3024,7 +3040,9 @@ export async function makeMpm(device, format) {
   // Tile sort of the large counts: counters, sorted particle numbers and their bind groups.
   let tileBuf = null;
   let orderBuf = null;
+  let sortedBuf = null;
   let tileGroups = null;
+  let g2pTiledGroup = null;
   let clearSplatGroup = null;
   let splatGroup = null;
   let resolveSplatGroup = null;
@@ -3212,7 +3230,7 @@ export async function makeMpm(device, format) {
     return true;
   }
 
-  function ensureTileResources() {
+  function ensureTileResources(solidView) {
     const tileCount = Math.ceil(gridW / 4) * Math.ceil(gridRows / 4) + 256;
     if (!tileBuf || tileBuf.size < tileCount * 4) {
       tileBuf?.destroy();
@@ -3221,24 +3239,28 @@ export async function makeMpm(device, format) {
     }
     if (!orderBuf || orderBuf.size < particleCapacity * 4) {
       orderBuf?.destroy();
+      sortedBuf?.destroy();
       orderBuf = device.createBuffer({ label: "mpmOrder", size: particleCapacity * 4, usage: GPUBufferUsage.STORAGE });
+      sortedBuf = device.createBuffer({ label: "mpmSorted", size: particleCapacity * 64, usage: GPUBufferUsage.STORAGE });
       tileGroups = null;
     }
+    const group = (pipe, entries) => device.createBindGroup({
+      layout: pipe.getBindGroupLayout(0),
+      entries: Object.entries(entries).map(([binding, resource]) => ({ binding: Number(binding), resource: resource instanceof GPUBuffer ? { buffer: resource } : resource }))
+    });
     if (!tileGroups) {
-      const buffers = { 0: paramsBuf, 2: particlesBuf, 3: gridAtomicBuf, 13: tileBuf, 14: orderBuf, 15: orderBuf };
-      const group = (pipe, ...bindings) => device.createBindGroup({
-        layout: pipe.getBindGroupLayout(0),
-        entries: bindings.map(binding => ({ binding, resource: { buffer: buffers[binding] } }))
-      });
+      g2pTiledGroup = null;
       tileGroups = {
-        clear: group(clearTilesPipe, 0, 13),
-        count: group(countTilesPipe, 0, 2, 13),
-        row: group(scanTileRowPipe, 0, 13),
-        rows: group(scanTileRowsPipe, 0, 13),
-        order: group(orderByTilePipe, 0, 2, 13, 14),
-        p2g: group(p2gTiledPipe, 0, 2, 3, 15)
+        clear: group(clearTilesPipe, { 0: paramsBuf, 13: tileBuf }),
+        count: group(countTilesPipe, { 0: paramsBuf, 2: particlesBuf, 13: tileBuf }),
+        row: group(scanTileRowPipe, { 0: paramsBuf, 13: tileBuf }),
+        rows: group(scanTileRowsPipe, { 0: paramsBuf, 13: tileBuf }),
+        order: group(orderByTilePipe, { 0: paramsBuf, 1: sortedBuf, 2: particlesBuf, 13: tileBuf, 14: orderBuf }),
+        p2g: group(p2gTiledPipe, { 0: paramsBuf, 2: sortedBuf, 3: gridAtomicBuf, 15: orderBuf }),
+        putBack: group(putBackPipe, { 0: paramsBuf, 1: particlesBuf, 2: sortedBuf, 15: orderBuf })
       };
     }
+    g2pTiledGroup ??= group(g2pTiledPipe, { 0: paramsBuf, 1: sortedBuf, 5: gridVelBuf, 10: solidView, 12: linSampler, 15: orderBuf });
   }
 
   // Built on first use: surface map -> wide share -> slope and pull -> particles.
@@ -3371,6 +3393,7 @@ export async function makeMpm(device, format) {
       });
     }
     if (!g2pGroup) {
+      g2pTiledGroup = null;
       g2pGroup = device.createBindGroup({
         layout: g2pPipe.getBindGroupLayout(0),
         entries: [
@@ -3711,7 +3734,7 @@ export async function makeMpm(device, format) {
     if (dtSub > 0 && wallAction !== 3) {
       const tiled = config._mpmTiled ?? count >= TILED_MIN; // the bench forces either path
       if (tiled) {
-        ensureTileResources();
+        ensureTileResources(solidView);
         const sort = (pipe, group, n) => { pass.setPipeline(pipe); pass.setBindGroup(0, group); pass.dispatchWorkgroups(n); };
         sort(clearTilesPipe, tileGroups.clear, Math.ceil((Math.ceil(gridW / 4) * Math.ceil(gridRows / 4) + 256) / 256));
         sort(countTilesPipe, tileGroups.count, particleWG);
@@ -3732,8 +3755,13 @@ export async function makeMpm(device, format) {
         pass.setBindGroup(0, updateGridGroup);
         pass.dispatchWorkgroups(gridWGX, gridWGY);
 
-        pass.setPipeline(g2pPipe);
-        pass.setBindGroup(0, g2pGroup);
+        pass.setPipeline(tiled ? g2pTiledPipe : g2pPipe);
+        pass.setBindGroup(0, tiled ? g2pTiledGroup : g2pGroup);
+        pass.dispatchWorkgroups(particleWG);
+      }
+      if (tiled) {
+        pass.setPipeline(putBackPipe);
+        pass.setBindGroup(0, tileGroups.putBack);
         pass.dispatchWorkgroups(particleWG);
       }
     }
