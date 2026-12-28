@@ -9,10 +9,10 @@ const el=id=>document.getElementById(id);
 const matters=[
   ["swarm","swarmControls","Essaim","l’essaim"],["petalsEnabled","petalsControls","Corps flottants","les corps flottants"],
   ["ribbonsEnabled","ribbonsControls","Tissu et algues","le tissu"],["rigidsEnabled","rigidsControls","Corps rigides","les corps rigides"],
-  ["mpmEnabled","mpmControls","Eau, gelée, sable","la matière libre"],["pourEnabled","pourControls","Coulée","la coulée"],
+  ["mpmEnabled","mpmControls","Eau, gelée, sable","la matière libre"],["watermillEnabled","watermillControls","Moulin à eau","le moulin à eau"],["pourEnabled","pourControls","Coulée","la coulée"],
   ["wavesEnabled","wavesControls","Ondes","les ondes"],["lightningEnabled","lightningControls","Arcs électriques","les arcs"],
   ["physarum","physarumControls","Physarum","le Physarum"],["rdEnabled","rdControls","Turing","la réaction-diffusion"],
-  ["volume25d","volumeControls","Volume 2,5D","le volume 2,5D"]
+  ["giEnabled","giControls","Éclairage global 2D","l’éclairage global"],["volume25d","volumeControls","Volume 2,5D","le volume 2,5D"]
 ];
 const viewGroups={1:"neonGroup",3:"paperGroup",4:"smokeGroup",5:"filmGroup",6:"cosineGroup",12:"schlierenGroup",13:"licGroup",14:"causticsGroup",15:"ferroGroup",16:"combustionGroup"};
 

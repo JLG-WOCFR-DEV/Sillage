@@ -211,6 +211,15 @@
         <fieldset><legend>Sunrays</legend>
           <label class="switch">Rayons de lumière<input id="raysEnabled" type="checkbox"></label>
           <button id="placeSun" class="glass">Placer le soleil sur la scène</button><div id="rayRanges"></div></fieldset>
+        <fieldset><legend>Éclairage global 2D (Radiance Sweeping)</legend>
+          <label class="switch">Activer l’éclairage global 2D<input id="giEnabled" type="checkbox"></label>
+          <div id="giControls" hidden>
+            <label class="form-label" for="giLamps">Éclairage studio</label>
+            <select id="giLamps"><option value="0">Fluide seul</option><option value="1">Studio chaud &amp; froid</option><option value="2">Rampe de plafond</option><option value="3">Lampe mobile</option></select>
+            <div id="giRanges"></div>
+            <p class="effects-note">Propagation multi-directionnelle en temps réel : ombres douces colorées, rebonds diffus et transmission dans la fumée et l’eau.</p>
+          </div>
+        </fieldset>
         <fieldset><legend>Rendu</legend>
           <label class="form-label" for="toneMap">Courbe de tons</label><select id="toneMap"><option value="classic">Classique</option><option value="agx">AgX filmique</option></select>
           <label class="switch">Sortie HDR étendue<input id="hdr" type="checkbox"></label><p class="effects-note" id="hdrNote"></p>
@@ -251,6 +260,14 @@
             <div id="mpmTurnRanges"></div>
             <div id="mpmShadeRanges" hidden></div>
             <button id="mpmDrop" class="glass full-btn" type="button">Verser une vague</button>
+          </div>
+        </fieldset>
+        <fieldset><legend>Moulin à eau &amp; Flotteurs</legend>
+          <label class="switch">Activer le moulin à eau<input id="watermillEnabled" type="checkbox"></label>
+          <div id="watermillControls" hidden>
+            <label class="form-label" for="watermillMode">Scène</label>
+            <select id="watermillMode"><option value="0">Moulin à eau &amp; flotteurs lumineux</option><option value="1">Atelier lumière &amp; fumée</option></select>
+            <div id="watermillRanges"></div>
           </div>
         </fieldset>
         <fieldset id="pourFolder"><legend>Coulée &amp; Marbrure</legend>

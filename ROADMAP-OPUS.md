@@ -150,9 +150,29 @@ Les 81 scènes (77 rendus et 4 scènes de base) ont été enchaînées image par
 - **Interface et contraste.** La bille `#orb` disparaît dès la sortie de Bille d’encre et les menus flottants se ferment au changement de scène. `syncGround` s’exécute sur la première image après chaque changement ou bascule Zen, même en pause : le titre passe aussitôt en clair sur `silk` après `sumi` (en 200 ms au lieu de rester sombre).
 - **Laboratoire.** L’écran ne se coupe en deux qu’au moment où les deux moteurs sont prêts et dessinent ensemble (`showSplit` dans [app.js](web/app.js)). La moitié droite ne passe plus au noir à l’ouverture (avant : 9,5 à 40 ms et 7,3 / 6,3 à 160 ms ; après : scène complète intacte jusqu’au partage synchronisé).
 
+### 8a duodecies · Vitesse : trois pistes mesurées, une retenue (fait)
+
+Profil de 77 scènes sur la RTX 4080, en Ultra, 2560 × 1440 (`node tests/ab.mjs <scènes> --profile`). Aucune ne dépasse 5 ms par image. L’affichage prend 47 % du temps cumulé, les grains 11 % environ.
+
+- **Grains rangés en mémoire (retenu).** Le tri par tuiles existait déjà, mais il ne rangeait que les numéros. Les grains sont maintenant recopiés dans l’ordre du tri, les sous-pas travaillent sur cette copie, puis chaque grain reprend sa place (`orderByTile`, `g2pTiled`, `putBack` dans [mpm.js](web/mpm.js)). Temps médian par image, en blocs alternés contre `e9f49a7` : Rayleigh-Taylor 3,09 → 2,55 ms, sablier à deux liquides 1,99 → 1,66, mur 2,78 → 2,46, neige 2,20 → 1,93, rupture de barrage 1,91 → 1,70, sable 0,63 → 0,60. Les dix scènes de grains sont identiques au bit près après 90 images. Prix : une copie des grains en mémoire vidéo, 32 Mo pour 500 000 grains.
+- **Calcul en `f16` (écarté ici).** Bruit fractal en 2560 × 1440 : 0,58 ms en f32, 0,61 ms en f16. Neuf lectures de texture par pixel : 0,030 ms dans les deux cas.
+- **Textures `r16float` et `rg16float` (écarté ici).** Neuf lectures et une écriture par pixel : 0,030 ms en `rgba16float`, 0,029 en `rg16float`, 0,028 en `r16float`. WebGPU ne les accepte en écriture qu’avec la fonction optionnelle `texture-formats-tier1`.
+- **Carte de surface lue dans la copie rangée (essayé, non gardé).** 0,34 → 0,31 ms.
+- **`subgroups` (non essayé).** Après le rangement, le dépôt des grains sur la grille coûte environ 0,5 ms sur 2,2 pour 500 000 grains. Il faudrait un tri par cellule et un second chemin de code.
+
+### 8a terdecies · Éclairage global 2D (Radiance Sweeping) et Moulin à eau (fait)
+
+Ajout de deux moteurs WebGPU chargés à la demande (zéro mémoire et zéro coût quand ils sont éteints) :
+
+- **Éclairage global 2D (`radiance.js`).** Balayage directionnel en mémoire partagée par groupe de travail (`sweepH`, `sweepV`, 4 quadrants × 16 à 32 pentes selon le profil, 64 à 128 directions), loi de Beer-Lambert exacte sur le pas de marche, 2e rebond diffus optionnel (`buildBounce`), et composition linéaire/sRGB sur `sceneHDR` avant le halo et AgX. Activable sur n'importe quelle scène depuis **Effets** ou **Cette scène** (`giEnabled`, `giLamps`, `giStrength`, `giBounce`, `giEmit`, `giDensity`, `giBackdrop`), y compris lampe mobile déplaçable à l'outil Déplacer (`V`). Mesure sur `panache` + GI : 0,45 ms GPU à 165 IPS (1280 × 800, RTX 4080).
+- **Moulin à eau, sable et flotteurs lumineux (`watermill.js`).** Simulation MLS-MPM biphasique (eau translucide + sable granulaire lourd) couplée dans les deux sens à une roue à 6 pales et à 5 flotteurs rigides lumineux soumis à la poussée d'Archimède, aux collisions et au geste de la souris. Expose un champ optique pour `radiance.js` et un champ de brume pour la fumée volumétrique de `solver.js`.
+- **Deux nouveaux préréglages et vignettes.** `watermill` (**Moulin à eau · GI**, catégorie *Eau, sable & neige*, 0,49 ms GPU, 164 IPS) et `giatelier` (**Atelier lumière & fumée**, catégorie *Fumée, feu & éclairs*, 0,79 ms GPU, 160 IPS).
+
 ### 8b · Ensuite, dans l’ordre
 
-1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC.
+1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
+2. **Coût de l’affichage.** Lanternes (4,2 ms), Patine (3,9) et Laque (2,5) sont les plus lourdes à dessiner. À reprendre si un écran 4K ou une petite carte le demande.
+3. **Bac à sable rigide complet + 10 matériaux de surface (piste future).** Engrenages, chaînes, empilement stable de centaines de blocs et matériaux mouillables : à tester plus tard comme application distincte (en réutilisant `radiance.js`) plutôt que de charger l'interface de Sillage, même si un moteur secondaire paresseux resterait neutre en temps GPU sur les scènes existantes.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
 

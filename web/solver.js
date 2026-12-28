@@ -25,6 +25,8 @@ import {makeFireworks} from "./fireworks.js";
 import {makeJellies} from "./jellies.js";
 import {makeIcefield} from "./icefield.js";
 import {makeLanterns} from "./lanterns.js";
+import {makeRadiance} from "./radiance.js";
+import {makeWatermill} from "./watermill.js";
 import {withErrorScope, computePercentiles} from "./contracts.js";
 import {makeEngineRegistry, inertEngine} from "./engines.js";
 
@@ -113,11 +115,11 @@ const renderTargets = {display:"rgba16float", finishFrame:null, finishFrameHDR:"
 const showsOverlay = config => !!(config.vectors || config.overlayCurl || config.overlayHeat || config.overlayPressure || config.overlayStreams || config.overlayEddies || config.overlayError);
 const isSchlierenMono = config => config.mode===12 && ((config.palette ?? "scene")==="scene" || config.palette==="graphite");
 // Views that read as paper or as a chart keep neither halo nor rays, unless an engine draws over them.
-export const showsGlow = config => (![3,7,8,9,10].includes(config.mode) && !isSchlierenMono(config)) || !!config.swarm || !!config.rdEnabled || !!config.physarum || !!config.mpmEnabled || !!config.petalsEnabled || !!config.pourEnabled || !!config.rigidsEnabled || !!config.ribbonsEnabled || !!config.wavesEnabled || !!config.lightningEnabled;
+export const showsGlow = config => (![3,7,8,9,10].includes(config.mode) && !isSchlierenMono(config)) || !!config.swarm || !!config.rdEnabled || !!config.physarum || !!config.mpmEnabled || !!config.watermillEnabled || !!config.giEnabled || !!config.petalsEnabled || !!config.pourEnabled || !!config.rigidsEnabled || !!config.ribbonsEnabled || !!config.wavesEnabled || !!config.lightningEnabled;
 // The swarm, the pour and the waves replace the picture of the fluid, unless something needs it.
 export const showsFluid = config => (!config.swarm && !config.pourEnabled && !config.wavesEnabled) || showsOverlay(config)
   || !!config.tunnel || (config.obstacle ?? "none") !== "none" || !!config.wallStrokes?.length
-  || !!(config.rdEnabled || config.physarum || config.mpmEnabled || config.rigidsEnabled || config.ribbonsEnabled || config.lightningEnabled);
+  || !!(config.rdEnabled || config.physarum || config.mpmEnabled || config.watermillEnabled || config.rigidsEnabled || config.ribbonsEnabled || config.lightningEnabled);
 // Marbling and thick paint: the comb stirs what lies there, only the brush lays a colour.
 export const combsPour = config => !!config.pourEnabled && [1,3].includes(Number(config.pourMode)) && config.tool==="comb";
 // Where the brush leaves threads of ink, and where its colour reaches the picture. Measured on every preset: the other
@@ -139,7 +141,7 @@ const showsInk = config => {
 const poursInk = config => (config.deposit ?? 1) > 0 || config.initial !== 2 || !!config.elements?.length || config.mode === 4;
 const paintsThick = config => config.mode === 11 && config.impasto >= 1;
 const readsAsPaper = config => [3,7,8,9,10].includes(config.mode) || isSchlierenMono(config) || (config.mode === 5 && config.filmFoam === 3);
-const drawsBodies = config => !!(config.rdEnabled || config.physarum || config.mpmEnabled || config.petalsEnabled || config.ribbonsEnabled || config.lightningEnabled
+const drawsBodies = config => !!(config.rdEnabled || config.physarum || config.mpmEnabled || config.watermillEnabled || config.petalsEnabled || config.ribbonsEnabled || config.lightningEnabled
   || (config.particles > 0 && config.particleColor === 0 && config.mode !== 16));
 const stirs = config => showsOverlay(config) || !((config.mode === 3 && config.paperInk) || (config.mode === 14 && config.causticsSource === 5) || (config.mpmEnabled && !showsInk(config)));
 const heats = config => showsOverlay(config) || showsInk(config) || (poursInk(config) && (!!config.rdEnabled || config.mode === 13 || (config.mode === 5 && config.filmFoam === 3)) && showsFluid(config));
@@ -159,6 +161,8 @@ export const settingRules = {
   filmThickness: c => c.filmFoam !== 3 && c.film > 0,
   ...only("bloom", "threshold", "bloomKnee", "bloomRadius")(c => !!c.bloomEnabled),
   ...only("rays", "rayLength", "rayFalloff", "rayOcclusion")(c => !!c.raysEnabled),
+  ...only("giStrength", "giBounce", "giEmit", "giDensity", "giBackdrop")(c => !!c.giEnabled),
+  ...only("watermillGravity", "watermillFlow", "watermillGlow", "watermillWheelGlow")(c => !!c.watermillEnabled),
   hdrPeak: c => !!c.hdr,
   ...only("wetness", "granulation")(c => c.mode === 10),
   edgeDarkening: c => c.mode === 10 && !c.paperPrint,
@@ -247,10 +251,10 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
 
   // Optional engines, compiled on demand; until then, and for good if one fails, an inert stand-in.
   let tracers = inertEngine, swarm = inertEngine, rd = inertEngine, physarum = inertEngine, mpm = inertEngine, petals = inertEngine,
-    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, foam = inertEngine, bomb = inertEngine, inkdrop = inertEngine, lava = inertEngine, sumi = inertEngine, glass = inertEngine, frost = inertEngine, fireworks = inertEngine, jellies = inertEngine, icefield = inertEngine, lanterns = inertEngine;
+    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, foam = inertEngine, bomb = inertEngine, inkdrop = inertEngine, lava = inertEngine, sumi = inertEngine, glass = inertEngine, frost = inertEngine, fireworks = inertEngine, jellies = inertEngine, icefield = inertEngine, lanterns = inertEngine, radiance = inertEngine, watermill = inertEngine;
   const install = {
     tracers: e => tracers = e, swarm: e => swarm = e, rd: e => rd = e, physarum: e => physarum = e, mpm: e => mpm = e, petals: e => petals = e,
-    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, foam: e => foam = e, bomb: e => bomb = e, inkdrop: e => inkdrop = e, lava: e => lava = e, sumi: e => sumi = e, glass: e => glass = e, frost: e => frost = e, fireworks: e => fireworks = e, jellies: e => jellies = e, icefield: e => icefield = e, lanterns: e => lanterns = e
+    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, foam: e => foam = e, bomb: e => bomb = e, inkdrop: e => inkdrop = e, lava: e => lava = e, sumi: e => sumi = e, glass: e => glass = e, frost: e => frost = e, fireworks: e => fireworks = e, jellies: e => jellies = e, icefield: e => icefield = e, lanterns: e => lanterns = e, radiance: e => radiance = e, watermill: e => watermill = e
   };
   const engines = makeEngineRegistry(device, {
     tracers: d => makeTracers(d,"rgba16float"),
@@ -276,7 +280,9 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     fireworks: d => makeFireworks(d,"rgba16float"),
     jellies: d => makeJellies(d,"rgba16float"),
     icefield: d => makeIcefield(d,"rgba16float"),
-    lanterns: d => makeLanterns(d,"rgba16float")
+    lanterns: d => makeLanterns(d,"rgba16float"),
+    radiance: d => makeRadiance(d),
+    watermill: d => makeWatermill(d,"rgba16float")
   }, {
     install: (name, engine) => install[name](engine),
     isGone: () => released || lost,
@@ -422,7 +428,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   }
   // An engine in use answers keep() with {gpu, memo}: its buffers ([buffer, bytes] for the part in use) and
   // textures, then the numbers that recall(memo) puts back. An idle or absent one answers null.
-  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,petals,pour,rigids,ribbons,waves,lightning,aurora,satin,foam,bomb,inkdrop,lava,sumi,glass,frost,fireworks,jellies,icefield,lanterns})
+  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,watermill,petals,pour,rigids,ribbons,waves,lightning,aurora,satin,foam,bomb,inkdrop,lava,sumi,glass,frost,fireworks,jellies,icefield,lanterns})
     .map(([name,engine])=>({name,engine,kept:engine.keep()})).filter(({kept})=>kept);
   // Everything to copy, as {name, source, bytes}: a missing texture means that there is nothing to keep yet.
   const keepState=(running=enginesKept())=>[
@@ -684,12 +690,12 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     if (burning) {
       combAllocated = ensureCombustion(combSize);
     }
-    const dustView = config.mpmEnabled && !reset ? mpm.getDustView?.() : null;
+    const dustView = (config.mpmEnabled && !reset ? mpm.getDustView?.() : null) || (config.watermillEnabled && !reset ? watermill.getDustView?.() : null);
     // Whatever can move or colour the fluid ends the rest, until the next empty start (see fluidStill).
     // Walls keep a still fluid still, except heated ones.
     const leftAlone = config.initial === 2 && !tunnel && !config.auto && strokeCount === 0 && !(camera > 0) && !colourActive && !photoSource
       && !burning && (config.wallPhysics ?? 0) !== 3
-      && !dustView && !config.physarum && !config.pourEnabled && !config.rigidsEnabled && !config.lightningEnabled && !(config.mode === 5 && config.filmFoam === 2);
+      && !dustView && !config.physarum && !config.pourEnabled && !config.rigidsEnabled && !config.lightningEnabled && !config.watermillEnabled && !(config.mode === 5 && config.filmFoam === 2);
     fluidStill = leftAlone && (fluidStill || !!reset);
     // The velocity takes its own steps, near 1/60 s: none on some images of a fast display, two on a slow one.
     const movesFluid = dt > 0 && config.initial !== 6 && !fluidStill;
@@ -936,6 +942,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     rd.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,rdCfg,dt,time,reset,canvas,paletteSlice,solidActive);
     physarum.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
     mpm.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    watermill.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
     petals.update(compute,resources[currentVelocity],resources.curl,resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     pour.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,rd.getOutputView(),config,dt,time,reset,canvas,paletteSlice,solidActive);
     rigids.update(compute,resources[currentVelocity],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
@@ -948,7 +955,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     if (render) {
     fitTexture("sceneHDR",[canvas.width,canvas.height]);
     const overlays = showsOverlay(config), display = displayFor(config);
-    const fluidShown = (!swarm.isActive() && !pour.isActive() && !waves.isActive()) || overlays || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive() || rigids.isActive() || ribbons.isActive() || lightning.isActive();
+    const fluidShown = (!swarm.isActive() && !pour.isActive() && !waves.isActive()) || overlays || solidActive || rd.isActive() || physarum.isActive() || mpm.isActive() || watermill.isActive() || rigids.isActive() || ribbons.isActive() || lightning.isActive();
     // These renderings draw a still fluid as plain black: clearing does the same.
     const blackFluid = fluidStill && !overlays && !solidActive && !config.volume25d && [0,1,2,5,6].includes(config.mode);
     const size = [canvas.width, canvas.height], starts = recordTs ? { querySet, beginningOfPassWriteIndex: 6 } : undefined;
@@ -995,6 +1002,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     waves.draw(pass);
     physarum.draw(pass);
     mpm.draw(pass,resources["d"+ink]);
+    watermill.draw(pass);
     swarm.draw(pass);
     tracers.draw(pass);
     ribbons.draw(pass);
@@ -1002,6 +1010,26 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     petals.draw(pass);
     lightning.draw(pass);
     pass.end();
+
+    let litScene = "sceneHDR";
+    if (config.giEnabled) {
+      const giOut = radiance.apply(encoder, {
+        sceneView: resources.sceneHDR,
+        dyeView: resources["d" + ink],
+        solidView: resources.solid,
+        wmMediumView: watermill.getMediumView?.(),
+        canvasW: canvas.width,
+        canvasH: canvas.height,
+        config,
+        solidActive,
+        time,
+        quality
+      });
+      if (giOut) {
+        borrow("sceneGI", giOut);
+        litScene = "sceneGI";
+      }
+    }
 
     if(bloom>0 || rays>0){
       const scale=Math.min(.5,optical.width/Math.max(canvas.width,canvas.height));
@@ -1014,7 +1042,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
           pyramid.push(pyramid[level-1].map(n=>Math.ceil(n/2)));
         }
         fitTexture("bloom0",size);
-        run("prefilterBloom",{d:"sceneHDR",out:"bloom0"},size);
+        run("prefilterBloom",{d:litScene,out:"bloom0"},size);
         halo="bloom0";
         for(let i=1;i<pyramid.length;i++){
           const smaller="bloom"+i;
@@ -1033,7 +1061,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
         const raySize=size.map(n=>Math.max(1,Math.ceil(n/2)));
         fitTexture("rayMask",raySize);
         fitTexture("shafts",raySize);
-        run("lightMask",{d:"d"+ink,a:"sceneHDR",out:"rayMask"},raySize);
+        run("lightMask",{d:"d"+ink,a:litScene,out:"rayMask"},raySize);
         run("scatterRays",{a:"rayMask",out:"shafts"},raySize);
         shafts="shafts";
       }
@@ -1045,7 +1073,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       ...(recordTs ? { timestampWrites: { querySet, beginningOfPassWriteIndex: 10, endOfPassWriteIndex: 11 } } : {})});
     const finish=outputHDR?"finishFrameHDR":"finishFrame";
     output.setPipeline(pipelines[finish]);
-    output.setBindGroup(0,bindings(finish,{d:"sceneHDR",a:halo,v:shafts,p:"curl"}));
+    output.setBindGroup(0,bindings(finish,{d:litScene,a:halo,v:shafts,p:"curl"}));
     output.draw(3);
     output.end();
     if (groundAsk && !groundAsk.taken) finishGround = copyGround(encoder, shown);

@@ -63,6 +63,13 @@ const ranges={
     ["rayFalloff","Atténuation",0,4,.05,1.25,""],["rayOcclusion","Ombre du pigment",0,3,.05,1,"×"],
     ["sunX","Source · horizontale",0,1,.01,.50,"%"],["sunY","Source · verticale",0,1,.01,.27,"%"]
   ],
+  giRanges:[
+    ["giStrength","Intensité GI",0,2.5,.05,1.1,"×"],
+    ["giBounce","Rebonds de lumière",0,1.5,.05,.55,"×"],
+    ["giEmit","Émission du fluide",0,2.5,.05,.9,"×"],
+    ["giDensity","Densité des ombres",.2,3,.05,1.2,"×"],
+    ["giBackdrop","Fond studio mat",0,1,.05,0,"%"]
+  ],
   cosineRanges:[["phaseR","Rouge",0,1,.01,.31,"%"],["phaseG","Vert",0,1,.01,.52,"%"],["phaseB","Bleu",0,1,.01,.57,"%"]],
   cellRanges:[["cellDiffusion","Coefficient par pas",.05,.8,.05,.4,""]],
   flowRanges:[
@@ -126,6 +133,12 @@ const ranges={
   ],
   mpmBifluidRanges:[
     ["mpmTension","Tension de surface",0,2,.05,0,"×"]
+  ],
+  watermillRanges:[
+    ["watermillGravity","Gravité",.2,2.2,.05,1," g"],
+    ["watermillFlow","Débit du courant",0,2,.05,1,"×"],
+    ["watermillGlow","Éclat lumineux",0,2.5,.05,1.1,"×"],
+    ["watermillWheelGlow","Lueur de la roue",0,1.8,.05,0,"%"]
   ],
   physarumRanges:[
     ["physarumSensorAngle","Angle capteurs",10,75,1,32,"deg"],
@@ -228,13 +241,14 @@ export function setupSettings(config,onChange,onPreset){
   const defaults={
     quality:innerWidth<600?"eco":"standard",palette:"scene",auto:true,mode:0,particles:0,particleColor:0,
     grid:320,iterations:0,projection:true,vectors:false,overlayWalls:false,overlayCurl:false,overlayHeat:false,overlayPressure:false,overlayStreams:false,overlayEddies:false,overlayError:false,overlayInfluence:false,overlayProbe:false,shading:true,background:"#020308",transparent:false,
-    bloomEnabled:true,raysEnabled:false,tunnel:false,obstacle:"none",obstacleText:"SILLAGE",tool:"fluid",
+    bloomEnabled:true,raysEnabled:false,giEnabled:false,giLamps:1,tunnel:false,obstacle:"none",obstacleText:"SILLAGE",tool:"fluid",
     pressureSolver:"jacobi",advectionScheme:"euler",
     symmetry:"none",toneMap:"classic",hdr:false,inkCycle:true,inkColor:"#d24a2c",audioBursts:true,
     smokeRake:true,smokeLines:0,paperPrint:0,neonCurtain:0,filmFoam:0,combLava:0,fireShell:0,lampKind:0,paperInk:0,glassWindow:0,jellyKind:0,aeroHud:true,obstacleX:null,obstacleY:null,obstacleShader:0,wallPhysics:0,swarm:false,swarmCount:262144,
     swarmShape:"star",swarmText:"SILLAGE",swarmFont:"sans",swarmLogoMask:"auto",
     rdEnabled:false,rdPreset:"coral",
     mpmEnabled:false,mpmMaterial:0,mpmTank:0,mpmCount:65536,mpmBifluidStyle:0,mpmBifluidTheme:0,
+    watermillEnabled:false,watermillMode:0,
     physarum:false,physarumCount:262144,
     petalsEnabled:false,petalShape:0,
     pourEnabled:false,pourMode:0,pourFinish:0,pourTool:0,pourVariant:0,
@@ -252,8 +266,8 @@ export function setupSettings(config,onChange,onPreset){
   function read(key,fallback){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
-  const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","smokeVolumetric","rdEnabled","mpmEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],fireShell:[0,1,2,3,4,5,6,7,8,9],lampKind:[0,1,2,3],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4],causticsSource:[0,1,2,3,4,5,6],glassWindow:[0,1],jellyKind:[0,1,2,3,4],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1,2],filmFoam:[0,1,2,3],combLava:[0,1,2,3],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
+  const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","giEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","smokeVolumetric","rdEnabled","mpmEnabled","watermillEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
+  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],fireShell:[0,1,2,3,4,5,6,7,8,9],lampKind:[0,1,2,3],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4],causticsSource:[0,1,2,3,4,5,6],glassWindow:[0,1],jellyKind:[0,1,2,3,4],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],watermillMode:[0,1],giLamps:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1,2],filmFoam:[0,1,2,3],combLava:[0,1,2,3],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -383,6 +397,8 @@ export function setupSettings(config,onChange,onPreset){
     el("mpmShadeRanges").hidden=![2,3,6].includes(Number(config.mpmMaterial??0));
     el("mpmTurnRanges").hidden=[3,6].includes(Number(config.mpmMaterial??0));
     el("mpmBifluidGroup").hidden=!config.mpmEnabled || ![4,5].includes(Number(config.mpmMaterial??0));
+    el("watermillControls").hidden=!config.watermillEnabled;
+    el("giControls").hidden=!config.giEnabled;
     el("physarumControls").hidden=!config.physarum;
     el("petalsControls").hidden=!config.petalsEnabled;
     el("pourControls").hidden=!config.pourEnabled;
@@ -393,7 +409,7 @@ export function setupSettings(config,onChange,onPreset){
     el("lightningControls").hidden=!config.lightningEnabled;
     el("volumeControls").hidden=!config.volume25d;
     el("autoVjControls").hidden=!config.autoVj;
-    el("field").textContent=el("experiment").value?"COMPARAISON":config.pourEnabled?["COULÉE 2,5D","MARBRURE EBRU","ENCRE TURING","PEINTURE ÉPAISSE"][config.pourMode??0]:config.wavesEnabled?(Number(config.wavesMode??0)===1?"CHLADNI":"ONDES 2D"):config.lightningEnabled?"PLASMA":config.rigidsEnabled?"CORPS RIGIDES":config.ribbonsEnabled?"TISSU VERLET":config.swarm?"ESSAIM 2,5D":config.mpmEnabled?"MLS-MPM":config.physarum?"PHYSARUM":config.rdEnabled?"TURING":drawsScenery(config)?"TABLEAU":config.mode===16&&config.combLava===1?"LAVE":config.mode===10&&config.paperPrint?"CYANOTYPE":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR","SCHLIEREN","LIC","CAUSTIQUES","FERROFLUIDE","COMBUSTION"][config.mode];
+    el("field").textContent=el("experiment").value?"COMPARAISON":config.watermillEnabled?"MOULIN · GI":config.pourEnabled?["COULÉE 2,5D","MARBRURE EBRU","ENCRE TURING","PEINTURE ÉPAISSE"][config.pourMode??0]:config.wavesEnabled?(Number(config.wavesMode??0)===1?"CHLADNI":"ONDES 2D"):config.lightningEnabled?"PLASMA":config.rigidsEnabled?"CORPS RIGIDES":config.ribbonsEnabled?"TISSU VERLET":config.swarm?"ESSAIM 2,5D":config.mpmEnabled?"MLS-MPM":config.physarum?"PHYSARUM":config.rdEnabled?"TURING":drawsScenery(config)?"TABLEAU":config.mode===16&&config.combLava===1?"LAVE":config.mode===10&&config.paperPrint?"CYANOTYPE":["PIGMENT","NÉON","VITESSE","PAPIER","FUMÉE","LIQUIDE","COSINUS","DIVERGENCE","PRESSION","GRILLE","AQUARELLE","COULEUR","SCHLIEREN","LIC","CAUSTIQUES","FERROFLUIDE","COMBUSTION"][config.mode];
     const profile=qualityProfiles[config.quality];
     el("qualityInk").textContent=profile.ink.join(" × ");
     el("qualityPressure").textContent=config.pressureSolver==="multigrid"?(config.retention>0?"1 cycle F":"2 cycles F"):(config.iterations||profile.pressure);

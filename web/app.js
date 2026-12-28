@@ -484,7 +484,8 @@ popoverAnchors.set(scenes,el("presetButton"));popoverAnchors.set(el("labMenu"),e
 // Physics each scene starts from; a variation applies its own values on top.
 function sceneBase(scene){
   const coupledOff={
-    initial:0,swarm:false,rdEnabled:false,physarum:false,mpmEnabled:false,petalsEnabled:false,
+    initial:0,swarm:false,rdEnabled:false,physarum:false,mpmEnabled:false,watermillEnabled:false,watermillMode:0,watermillWheelGlow:0,
+    giEnabled:false,giLamps:1,giBackdrop:0,petalsEnabled:false,
     pourEnabled:false,rigidsEnabled:false,ribbonsEnabled:false,wavesEnabled:false,lightningEnabled:false,
     paperInk:0,paperPrint:0,neonCurtain:0,filmFoam:0,combLava:0,causticsSource:0,licTint:0,ferroPreset:0,
     smokeVolumetric:true,volume25d:false,mpmTank:0,obstacleX:null,obstacleY:null,obstacleAngle:0,impasto:0,seedAngle:0
@@ -804,15 +805,15 @@ function moveSun(e){
   const box=e.currentTarget.getBoundingClientRect();
   const fraction=n=>Math.max(0,Math.min(1,Math.round(n*100)/100));
   const place={sunX:fraction((e.clientX-box.left)/box.width),sunY:fraction((e.clientY-box.top)/box.height)};
-  const smokeLight=sunArmed==="smoke"||(!sunArmed&&config.mode===4&&!config.raysEnabled&&!config.swarm);
+  const smokeLight=sunArmed==="smoke"||(!sunArmed&&((config.mode===4&&!config.raysEnabled&&!config.swarm)||(config.giEnabled&&Number(config.giLamps)===3)));
   refreshColors(smokeLight?place:{...place,raysEnabled:true});
 }
 function cancelSun(){sunArmed=false;sunPointer=null;document.body.classList.remove("placing-sun");}
 function armSun(kind){sunArmed=kind;showSettings(false);document.body.classList.add("placing-sun");canvas.focus();}
 el("placeSun").onclick=()=>armSun("rays");
 el("placeSmokeLight").onclick=()=>armSun("smoke");
-// The light handle shows wherever a light is in use: rays, the swarm, or the lit smoke view.
-const lightInUse=()=>config.raysEnabled||config.swarm||(config.mode===4&&((config.smokeShadow??1)>0||(config.smokeBillows??.6)>0));
+// The light handle shows wherever a light is in use: rays, the swarm, movable GI lamp, or the lit smoke view.
+const lightInUse=()=>config.raysEnabled||config.swarm||(config.giEnabled&&Number(config.giLamps)===3)||(config.mode===4&&((config.smokeShadow??1)>0||(config.smokeBillows??.6)>0));
 function position(e){
   const box=e.currentTarget.getBoundingClientRect(),v=viewMap(box);
   const clip=x=>Math.max(0,Math.min(1,x));
