@@ -212,10 +212,13 @@ export function makeWater(limit = 5000, cold = 20) {
   // Column by column, `settle` measures how far the drawn surface is from the level of its pool, and `lift` moves the drops by that much in the picture.
   // Only where the water is quiet: waves, streams and splashes are drawn as they are.
   const WIDE = .08, TALL = .12, DEEP = 3; // columns, rows, and the rows of water that make a pool
+  // SKIN: metres of water that the wind moves; GUST: push of a gust for a wind of one metre per second; SWELL: for each length of wave, its turns in one metre, in one second, and its share.
+  const SKIN = .6, GUST = 2.3, SWELL = [[2.6, .6], [1.7, .4]].map(([l, share]) => [6.283 / l, .9 * Math.sqrt(9.81 * 6.283 / l), share]);
+  let gust = new Float32Array(0), drag = gust, white = gust, gale = 0, clock = 0; // gale: seconds during which the picture still takes the wind into account
   let first = 0, across = 0, filled = new Uint8Array(0), heads = new Float32Array(0), above = new Float32Array(0), under = new Float32Array(0), stain = new Float32Array(0), feet = new Float32Array(0), rise = new Float32Array(0);
   function settle(dt) {
     if (!count || !starts.length) { across = 0; return; }
-    whip(dt); if (dyed) { dyed = false; for (let i = 0; i < count && !dyed; i++) dyed = dye[0][i] + dye[1][i] + dye[2][i] > 1e-4; }
+    gale -= dt; whip(dt); if (dyed) { dyed = false; for (let i = 0; i < count && !dyed; i++) dyed = dye[0][i] + dye[1][i] + dye[2][i] > 1e-4; }
     const begin = Math.floor(left / WIDE), n = Math.ceil((left + columns * REACH) / WIDE) - begin + 1, high = Math.ceil(rows * REACH / TALL) + 2;
     const before = rise, shift = begin - first, held = across, speed = new Float32Array(n), weight = new Float32Array(n);
     if (filled.length < n * high) filled = new Uint8Array(n * high); else filled.fill(0);
@@ -236,14 +239,14 @@ export function makeWater(limit = 5000, cold = 20) {
     for (let c = 0; c < n;) {
       if (Number.isNaN(heads[c])) { c++; continue; }
       let e = c + 1; while (e < n && heads[e] < feet[e - 1] - TALL && heads[e - 1] < feet[e] - TALL) e++;
-      const level = heads.slice(c, e).sort()[(e - c) >> 1];
+      const level = heads.slice(c, e).sort()[(e - c) >> 1]; let waves = false; if (gale > 0) for (let k = c; k < e; k++) if (drag[k + shift]) waves = true;
       if (e - c > 4) for (let k = c; k < e; k++) {
         let sum = 0, all = 0; for (let j = Math.max(c, k - 6); j <= Math.min(e - 1, k + 6); j++) { sum += speed[j]; all += weight[j]; }
         const gap = level - heads[k], calm = Math.min(1, Math.max(0, (.45 - sum / Math.max(1, all)) / .3)), near = Math.min(1, Math.max(0, (.26 - Math.abs(gap)) / .1));
-        rise[k] = gap * calm * near;
+        rise[k] = waves ? 0 : gap * calm * near; // waves are drawn as they are
       }
-      // A body in the pool hides the water below it: the depth is counted from the highest water nearby.
-      if (e - c > 11) for (let k = c; k < e; k++) for (let j = Math.max(c, k - 14); j <= Math.min(e - 1, k + 14); j++) { if (!(above[k] <= heads[j])) above[k] = heads[j]; under[k] = Math.max(under[k], feet[j]); }
+      // A body in the pool hides the water below it: the depth is counted from the highest water nearby, less far among waves.
+      if (e - c > 11) for (let k = c; k < e; k++) for (let far = waves ? 3 : 14, j = Math.max(c, k - far); j <= Math.min(e - 1, k + far); j++) { if (!(above[k] <= heads[j])) above[k] = heads[j]; under[k] = Math.max(under[k], feet[j]); }
       c = e;
     }
     // Mean dye of each column, for the bodies seen through the water.
@@ -263,6 +266,24 @@ export function makeWater(limit = 5000, cold = 20) {
     shock.fill(0, 0, count);
     for (let p = 0; p < met; p++) { const a = pairA[p], b = pairB[p], s = ((vx[a] - vx[b]) * pairX[p] + (vy[a] - vy[b]) * pairY[p]) * pairQ[p]; if (s > 0) { shock[a] += s; shock[b] += s; } }
     for (let i = 0; i < count; i++) foam[i] = Math.min(1, foam[i] * Math.exp(-dt * (.9 + 5 * depth(i))) + 5 * dt * Math.min(1, Math.max(0, shock[i] - 1.1)) * Math.max(0, 1 - 3 * depth(i)));
+  }
+  // The wind on the pools: `at(x, y)` gives its speed. It drags the first drops along, and its gusts press here and suck there.
+  // The gusts run about as fast as real waves of their length, so each wave grows on its way.
+  function blow(at, dt) {
+    gale = .3; clock += dt;
+    if (drag.length < across) { [gust, drag, white] = [0, 1, 2].map(() => new Float32Array(2 * across)); }
+    for (let c = 0; c < across; c++) {
+      gust[c] = drag[c] = 0; if (Number.isNaN(heads[c]) || above[c] !== above[c]) continue;
+      const px = (c + first + .5) * WIDE, air = at(px, heads[c] - .2).x; if (Math.abs(air) < .3) continue;
+      let sum = 0; for (const [k, w, share] of SWELL) sum += share * Math.sin(k * Math.sign(air) * px - w * clock);
+      const crest = .5 * (heads[Math.max(0, c - 7)] + heads[Math.min(across - 1, c + 7)]) - heads[c]; white[c] = Math.min(1, Math.max(0, 8 * crest - .7)) || 0;
+      drag[c] = air; gust[c] = Math.min(12, GUST * air * air) * Math.min(1, feet[c] - heads[c]) * sum; // shallow water has smaller waves
+    }
+    for (let i = 0; i < count; i++) {
+      const c = Math.floor(x[i] / WIDE) - first, air = c >= 0 && c < across ? drag[c] : 0, deep = y[i] - heads[c]; if (!air || !(deep > -.1 && deep < SKIN)) continue;
+      const share = Math.min(1, 1 - deep / SKIN); vx[i] += .3 * (air - vx[i]) * share * dt; vy[i] += gust[c] * share * dt;
+      if (deep < .1) foam[i] = Math.min(1, foam[i] + 5 * dt * white[c]); // the crests break and turn white
+    }
   }
   function inPool(px, py) { const c = Math.floor(px / WIDE) - first; return c >= 0 && c < across && py > above[c] && py < under[c] + 1.2; }
   // Metres of water above this drop; 0 for a drop in the air or in a narrow stream.
@@ -300,5 +321,5 @@ export function makeWater(limit = 5000, cold = 20) {
   function sweep(gone) { let n = 0; for (let i = count - 1; i >= 0; i--) if (gone(x[i], y[i])) { removeAt(i); n++; } return n; }
   function push(px, py, r, sx, sy) { for (let i = 0; i < count; i++) if (Math.hypot(x[i] - px, y[i] - py) < r) { vx[i] += .3 * (sx - vx[i]); vy[i] += .3 * (sy - vy[i]); } }
 
-  return { x, y, vx, vy, heat, alone, foam, oil, dye, limit, pools, WIDE, get poolStart() { return first * WIDE; }, get oils() { return oils; }, add, boil, stir, fill, drop, step, sweep, push, settle, lift, depth, clear() { count = oils = 0; warm = dyed = false; }, get hottest() { return count ? hottest : cold; }, get warm() { return warm; }, set warm(on) { warm = on; }, get count() { return count; } };
+  return { x, y, vx, vy, heat, alone, foam, oil, dye, limit, pools, WIDE, get poolStart() { return first * WIDE; }, get oils() { return oils; }, add, boil, stir, fill, drop, step, sweep, push, settle, blow, lift, depth, clear() { count = oils = gale = 0; warm = dyed = false; }, get hottest() { return count ? hottest : cold; }, get warm() { return warm; }, set warm(on) { warm = on; }, get count() { return count; } };
 }

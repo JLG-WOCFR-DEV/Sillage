@@ -167,7 +167,7 @@ export function makeWorld(R, { width = 16 } = {}) {
         if (item.wet && !item.touched) item.wet = Math.max(0, item.wet - STEP / 60);
       }
     }
-    wind.step(STEP); heat.step(STEP); burning.step(STEP); optics.step(STEP);
+    wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); burning.step(STEP); optics.step(STEP);
     world.step(events, chains.hooks);
     for (const item of bodies) if (item.fixed || !item.body.isSleeping()) readBody(item);
     const out = (x, y) => y > HEIGHT + 1.5 || y < -20 || x < edges.left - 1.5 || x > edges.right + 1.5;

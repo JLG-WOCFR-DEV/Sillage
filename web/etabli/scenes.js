@@ -212,5 +212,20 @@ export const scenes = {
         if (time < next) return; next = time + 1; if (!world.bodies.includes(far)) far = crate(); if (!world.bodies.some(b => b.material.burns && b !== wheel && b !== far)) log(); } };
     }
   },
+  vagues: {
+    name: "Vent et vagues", hint: "Le ventilateur lève des vagues, qui courent jusqu’à la plage. L’outil Lampe l’arrête : l’eau redevient plate.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const r = dice(11), low = 9.76, level = low - 1.35, left = W * .19, right = W - .45, foot = right - 3.6, slope = .42, wide = right - left;
+      tank(world, left + wide / 2, 9.88, wide, 1.95);
+      // The beach: its top goes from the bottom of the tank to above the water.
+      world.add({ shape: "box", size: [2.1, .35], material: "stone", x: foot + 2 * Math.cos(slope) + .35 * Math.sin(slope), y: low - 2 * Math.sin(slope) + .35 * Math.cos(slope), angle: -slope, fixed: true });
+      for (let px = left + SPACING / 2, k = 0; px < right; px += .866 * SPACING, k++) for (let py = level + (k & 1) * SPACING / 2; py < low - .04 - Math.max(0, px - foot + .1) * Math.tan(slope); py += SPACING) world.water.add(px, py);
+      world.add({ shape: "fan", size: [.3, .95], material: "steel", x: W * .09, y: 6.85, angle: .14, color: [.52, .56, .62], beam: 1 });
+      const mid = left + .55 * wide;
+      world.add({ shape: "box", size: [.75, .1], material: "wood", x: mid, y: level - .12 }); world.add({ shape: "box", size: [.2, .2], material: "plastic", x: mid - .1, y: level - .43, color: tints[2] });
+      for (let i = 0; i < 3; i++) world.add({ shape: "ball", size: [.17 + .06 * r()], material: "plastic", x: left + [.14, .38, .70][i] * wide, y: level - .25, color: tints[[0, 5, 1][i]] });
+    }
+  },
   vide: { name: "Table vide", hint: "À toi de construire.", light: 1, build(world, W) { world.setRoom(W, true); } }
 };
