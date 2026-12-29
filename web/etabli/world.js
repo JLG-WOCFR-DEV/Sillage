@@ -51,8 +51,8 @@ export function makeWorld(R, { width = 16 } = {}) {
       const collider = world.createCollider(desc, body);
       area += collider.volume();
     }
-    // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines or a fan that blows. `burning`: 1 while the body itself burns, `char`: share already burnt; `safe`: a scene needs it, it never burns. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
-    const item = { body, fire, beam, burning, char, area, doused: 0, floats: !!form.floats, hot, store: Math.max(.002, area * m.density * (m.key === "steel" ? .11 : .2)), spec: { shape, size, material, fixed, friction, density, group, safe }, shape, look: form.look, reach: form.reach, parts: form.parts.map(readPart), material: m, kind: materialIndex[material], color: color ?? m.color, glow, fixed,
+    // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines or a fan that blows. `burning`: 1 while the body itself burns, `char`: share already burnt; `fed`: 0 to 1, how much the wind feeds its fire; `safe`: a scene needs it, it never burns. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
+    const item = { body, fire, beam, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: Math.max(.002, area * m.density * (m.key === "steel" ? .11 : .2)), spec: { shape, size, material, fixed, friction, density, group, safe }, shape, look: form.look, reach: form.reach, parts: form.parts.map(readPart), material: m, kind: materialIndex[material], color: color ?? m.color, glow, fixed,
       x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, room: m.room * area, seed: bodies.length * .618 % 1 };
     bodies.push(item); body.userData = item;
     return item;

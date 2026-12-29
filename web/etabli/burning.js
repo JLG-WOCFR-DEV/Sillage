@@ -1,12 +1,13 @@
 // Bodies that catch fire: wood, plastic and rubber. A burning body gives flames, smoke and heat, blackens, lights what touches it, and ends as ashes.
+// The wind feeds the fire: hotter, taller, sooner finished, and its sparks light what stands further on.
 // Water puts it out, and a wet body must dry first: the water it drank leaves as steam.
 import { BOIL } from "./heat.js";
 
-const LIMIT = 1100, TURNS = 3, SKIN = .05, NEAR = .12, HEAT = 9; // HEAT: same unit as FIRE in heat.js, for one metre of body
+const LIMIT = 1100, TURNS = 3, SKIN = .05, NEAR = .12, HEAT = 9, FULL = 3, SPARKS = 3, ASHES = 60; // FULL: metres per second that feed a fire fully; SPARKS: metres they fly then; HEAT: same unit as FIRE in heat.js, for one metre of body
 
 export function makeBurning({ R, world, heat, wind, bodies, add, remove }) {
   const x = new Float32Array(LIMIT), y = new Float32Array(LIMIT), vx = new Float32Array(LIMIT), vy = new Float32Array(LIMIT), age = new Float32Array(LIMIT), life = new Float32Array(LIMIT), seed = new Float32Array(LIMIT), soot = new Float32Array(LIMIT);
-  const lists = [x, y, vx, vy, age, life, seed, soot], spot = { x: 0, y: 0 };
+  const ashes = [], lists = [x, y, vx, vy, age, life, seed, soot], spot = { x: 0, y: 0 }, ray = new R.Ray({ x: 0, y: 0 }, { x: 1, y: 0 });
   let count = 0, turn = 0, time = 0;
 
   function puff(px, py, dark, sx = 0) { if (count < LIMIT) { const i = count++; x[i] = px; y[i] = py; vx[i] = sx + .3 * (Math.random() - .5); vy[i] = -.7; age[i] = 0; life[i] = 4 + 3 * Math.random(); seed[i] = Math.random(); soot[i] = dark; } }
@@ -30,15 +31,25 @@ export function makeBurning({ R, world, heat, wind, bodies, add, remove }) {
   function burn(item, dt) {
     const { at, time: lasts, soot: dark } = item.material.burns;
     if (item.edge && item.doused > .2 * item.edge) { item.burning = 0; item.hot = Math.min(item.hot, .5 * at); for (let k = 0; k < 6; k++) puff(item.x, item.y - .5 * item.reach, .15); return; }
-    const size = Math.sqrt(item.area), wide = 2 * item.reach, strong = Math.min(1, .35 + 6 * item.char) * Math.min(1, 6 * (1 - item.char)), tall = Math.min(.95, .45 + .6 * size) * strong;
-    item.hot += (650 - item.hot) * Math.min(1, dt); item.char += dt / (lasts * Math.min(2, Math.max(.5, size / .5)));
+    const size = Math.sqrt(item.area), wide = 2 * item.reach, strong = Math.min(1, .35 + 6 * item.char) * Math.min(1, 6 * (1 - item.char)), fed = item.fed, tall = Math.min(.95, (.45 + .6 * size) * (1 + .4 * fed)) * strong;
+    item.hot += (650 + 250 * fed - item.hot) * Math.min(1, dt); item.char += (1 + 1.2 * fed) * dt / (lasts * Math.min(2, Math.max(.5, size / .5)));
     const n = Math.max(3, Math.min(9, Math.ceil(wide / .22))), tops = [];
     for (let k = 0; k < n; k++) { const px = item.x + ((k + .5) / n * 2 - 1) * item.reach, py = topAt(item, px); if (py === py) tops.push([px, py]); }
-    tops.forEach(([px, py], k) => heat.blaze(item, px, py - .01, Math.max(.12, wide / n), HEAT * wide / n * strong, tall, k, dt));
-    if (tops.length && Math.random() < (5 + 14 * size) * (.6 + .8 * dark) * dt) { const [px, py] = tops[Math.random() * tops.length | 0]; puff(px, py - .55 * tall, dark, .5 * item.vx); }
+    let air = 0; if (wind.blows) for (const [px, py] of tops) { const a = wind.at(px, py - .2); air = Math.max(air, Math.hypot(a.x, a.y)); }
+    item.fed += (Math.min(1, air / FULL) - fed) * Math.min(1, 3 * dt);
+    tops.forEach(([px, py], k) => heat.blaze(item, px, py - .01, Math.max(.12, wide / n), HEAT * (1 + fed) * wide / n * strong, tall, k, dt));
+    if (tops.length && Math.random() < (5 + 14 * size) * (.6 + .8 * dark) * (1 + .6 * fed) * dt) { const [px, py] = tops[Math.random() * tops.length | 0]; puff(px, py - .55 * tall, dark, .5 * item.vx); }
     // What stands close to the fire warms up quickly.
     if (turn === 0) for (const b of bodies) if (b !== item && b.material.burns && !b.burning && Math.hypot(b.x - item.x, b.y - item.y) < b.reach + item.reach + NEAR && gap(item, b) < NEAR) b.hot += 3 * TURNS * dt * Math.max(0, 1 - b.hot / 600) / b.store;
+    if (turn === 0 && fed > .15 && tops.length) spit(item, tops[Math.random() * tops.length | 0], TURNS * dt);
     if (item.char >= 1) crumble(item);
+  }
+  // A spark leaves with the wind, falls a little, and warms the first body it meets.
+  function spit(item, [px, py], dt) {
+    const air = wind.at(px, py - .2), way = Math.atan2(air.y, air.x) + .7 * Math.random() - .25; if (!air.x && !air.y) return;
+    ray.origin.x = px; ray.origin.y = py - .05; ray.dir.x = Math.cos(way); ray.dir.y = Math.sin(way);
+    const b = world.castRay(ray, SPARKS * item.fed, true, undefined, undefined, undefined, item.body)?.collider.parent().userData;
+    if (b?.material?.burns && !b.burning) b.hot += 12 * item.fed * dt * Math.max(0, 1 - b.hot / 600) / b.store;
   }
   // Nearest point of a body to a place; and about how far two bodies stand from each other.
   function nearest(item, p) { let best = p, near = 1e9; for (let k = item.body.numColliders() - 1; k >= 0; k--) { const q = item.body.collider(k).projectPoint(p, true)?.point; if (q) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < near) { near = d; best = q; } } } return best; }
@@ -47,7 +58,9 @@ export function makeBurning({ R, world, heat, wind, bodies, add, remove }) {
     const n = Math.min(8, Math.max(2, Math.round(16 * item.area))), { x: px, y: py, reach, vx: sx } = item, dark = item.material.burns.soot;
     for (let k = 0; k < 5; k++) puff(px + (Math.random() - .5) * reach, py, dark);
     remove(item);
-    for (let k = 0; k < n; k++) { const a = 2.4 * k, r = .55 * reach * Math.sqrt((k + .5) / n), g = .16 + .10 * Math.random(); add({ shape: "ball", size: [.026 + .012 * Math.random()], material: "sand", x: px + r * Math.cos(a), y: py + .5 * r * Math.sin(a), color: [g, .96 * g, .92 * g] }); }
+    for (let k = 0; k < n; k++) { const a = 2.4 * k, r = .55 * reach * Math.sqrt((k + .5) / n), g = .16 + .10 * Math.random(); ashes.push(add({ shape: "ball", size: [.026 + .012 * Math.random()], material: "sand", x: px + r * Math.cos(a), y: py + .5 * r * Math.sin(a), color: [g, .96 * g, .92 * g] })); }
+    // The oldest ashes go away.
+    while (ashes.length > ASHES) { const old = ashes.shift(); if (bodies.includes(old)) remove(old); }
   }
   // Water that a hot body drank leaves it as steam, and keeps it near 100 degrees meanwhile.
   function dry(item, dt) {
@@ -86,5 +99,5 @@ export function makeBurning({ R, world, heat, wind, bodies, add, remove }) {
     x[i] = near.point.x + nx * SKIN; y[i] = near.point.y + ny * SKIN; const into = vx[i] * nx + vy[i] * ny; if (into < 0) { vx[i] -= into * nx; vy[i] -= into * ny; }
   }
   function push(px, py, r, sx, sy) { for (let i = 0; i < count; i++) if (Math.hypot(x[i] - px, y[i] - py) < r) { vx[i] += .1 * (sx - vx[i]); vy[i] += .1 * (sy - vy[i]); } }
-  return { x, y, vx, vy, age, life, seed, soot, step, light, push, clear() { count = 0; }, get count() { return count; } };
+  return { x, y, vx, vy, age, life, seed, soot, step, light, push, clear() { count = ashes.length = 0; }, get count() { return count; } };
 }

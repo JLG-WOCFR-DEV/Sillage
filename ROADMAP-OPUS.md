@@ -264,8 +264,9 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 
 - **Vent.** [wind.js](web/etabli/wind.js) : un jet de 11 rayons qui s'élargit et ralentit. Le premier objet touché l'arrête et reçoit la poussée : les boules roulent, les roues tournent.
 - **Fumée, vapeur, flammes.** Elles suivent l'air. Une flamme couchée chauffe ce qui se trouve dans sa nouvelle direction.
-- **Scène.** « Fumée et ventilateur » : le combustible revient dès qu'il est brûlé.
-- **Limites.** Le vent ne contourne pas les obstacles, ne pousse pas l'eau et n'attise pas le feu.
+- **Il attise le feu.** Un objet en feu dans le vent est plus chaud et plus vif, et brûle jusqu'à deux fois plus vite. Ses étincelles volent jusqu'à 3 m et allument ce qui brûle. Le brûleur, lui, a un débit de gaz fixe.
+- **Scène.** « Fumée et ventilateur » : la caisse au loin ne s'allume que si le vent souffle. Le combustible revient dès qu'il est brûlé.
+- **Limites.** Le vent ne contourne pas les obstacles, et ne pousse pas l'eau. Un vent fort n'éteint pas une petite flamme.
 
 ### 8b · Ensuite, dans l’ordre
 

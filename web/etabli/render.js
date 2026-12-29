@@ -10,7 +10,7 @@ const shader = /* wgsl */ `
 // map: metres of the left top corner, metres seen across and down; room: pixels, floor (or 99), time. The rest are the choices of image.js:
 // light: glowing objects, opacity of the bodies, shadow on the wall, detail · water: relief, clearness, reflections, exposure · tone: contrast, saturation, dark corners
 struct View { map: vec4f, room: vec4f, light: vec4f, water: vec4f, tone: vec4f }
-struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet, seed + 2 × reach, mark (+ 4 when it burns, + share burnt)
+struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet (how much the wind feeds it when it burns), seed + 2 × reach, mark (+ 4 when it burns, + share burnt)
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> cards: array<Card>;
 @group(0) @binding(2) var<storage, read> drops: array<Drop>;
@@ -245,7 +245,7 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   let mark = u32(c.state.w) & 3u; let burns = c.state.w >= 4.0; let char_ = fract(c.state.w); let outline = select(0.0, 0.035, mark == 1u);
   if (d > pixel + outline) { discard; }
   let cover = clamp(0.5 - d / pixel, 0.0, 1.0);
-  let kind = u32(c.tint.w); let glow = c.state.x; let wet = c.state.y; let seed = fract(c.state.z);
+  let kind = u32(c.tint.w); let glow = c.state.x; let wet = select(c.state.y, 0.0, burns); let fed = select(0.0, c.state.y, burns); let seed = fract(c.state.z);
   let turned = vec2f(b.at.x * c.place.z - b.at.y * c.place.w, b.at.x * c.place.w + b.at.y * c.place.z);
   var color = mix(c.tint.rgb, matter(kind, b.at, c.place.xy + turned, c.look, c.tint.rgb, seed), view.light.w);
   // Water darkens what drinks it.
@@ -263,7 +263,7 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   if (char_ > 0.0) {
     let bite = fbm(b.at * 9.0 + seed * 31.0); let black = smoothstep(bite - 0.12, bite + 0.12, 1.5 * char_ + 0.10 * smoothstep(-0.10, 0.0, d));
     color = mix(color, vec3f(0.055, 0.05, 0.05) * (0.7 + 0.9 * bite) + 0.4 * hit, black);
-    if (burns) { let crack = pow(1.0 - abs(2.0 * fbm(b.at * 11.0 + seed * 11.0) - 0.92), 14.0) * smoothstep(0.35, 0.75, noise(b.at * 5.0 + seed * 23.0)); ember = black * (crack + 0.5 * smoothstep(-0.05, 0.0, d)) * (0.55 + 0.45 * noise(b.at * 4.0 + vec2f(view.room.w * 1.7, 0.0))); }
+    if (burns) { let crack = pow(1.0 - abs(2.0 * fbm(b.at * 11.0 + seed * 11.0) - 0.92), 14.0) * smoothstep(0.35, 0.75, noise(b.at * 5.0 + seed * 23.0)); ember = black * (crack + 0.5 * smoothstep(-0.05, 0.0, d)) * (0.55 + 0.45 * noise(b.at * 4.0 + vec2f(view.room.w * mix(1.7, 5.0, step(0.3, fed)), 0.0))) * (1.0 + 1.8 * fed); }
   }
   var alpha = cover; var dim = max(6.0 * pow(view.light.y, 2.5), 0.02); var emit = c.tint.rgb * glow * view.light.x;
   if (kind == 3u && glow <= 0.0) { // glass: a clear body with a bright edge, and two streaks of light
@@ -484,7 +484,7 @@ export async function makeRenderer(device, canvas) {
     count = 0;
     for (const b of world.bodies) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
-      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char));
+      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char));
     }
     for (const l of world.links) if (!l.b && l.a.look[0] > 3) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.
@@ -521,10 +521,16 @@ export async function makeRenderer(device, canvas) {
     for (const b of world.bodies) if (b.ember > .05) {
       const near = Math.min(1, b.ember); puffAt(b.emberX, b.emberY, .05 + .07 * near, .05 + .07 * near, 4, 1.5 * near, .42 * near * near, .05 * near);
     }
-    // Sparks of the burning bodies: each one starts from the top, and lives one second.
-    for (const b of world.bodies) if (b.burning && b.char > .04) for (let k = 0; k < 4; k++) {
-      const clock_ = .9 * time + k / 4 + 7 * b.seed, old = clock_ % 1, turn = Math.floor(clock_), u = Math.sin(91.7 * turn + 37 * k) * .7, up = (1.1 + .5 * Math.cos(13 * turn + k)) * old;
-      const x = b.x + u * b.reach * .8 + (world.wind.blows ? .8 * world.wind.at(b.x, b.y - .5 * b.reach - .3).x * old : 0) + .12 * Math.sin(6 * old + 5 * k + turn), y = b.y - .3 * b.reach - up, r = .016 * (1 - .5 * old); puffAt(x, y, r, r, 4, 1.6 * (1 - old), .62 * (1 - old), .10 * (1 - old));
+    // Sparks of the burning bodies: each one starts from the top, shrinks, and lives one second. In the wind they are more, and leave a trail.
+    for (const b of world.bodies) if (b.burning && b.char > .04) {
+      const wind = world.wind.blows ? 1.3 * world.wind.at(b.x, b.y - .5 * b.reach - .3).x : 0, trail = b.fed > .15 ? 6 : 1;
+      for (let k = 0, all = 4 + Math.round(8 * b.fed); k < all; k++) {
+        const clock_ = .9 * time + .618 * k + 7 * b.seed, turn = Math.floor(clock_), u = Math.sin(91.7 * turn + 37 * k) * .7, up = (1.1 + .5 * Math.cos(13 * turn + k)) * (1 - .75 * b.fed);
+        for (let j = 0; j < trail; j++) {
+          const old = clock_ - turn - .005 * j; if (old < 0) break;
+          const r = (.018 + .010 * b.fed) * (1 - .8 * old) * (1 - .13 * j); puffAt(b.x + u * b.reach * .8 + wind * old + .12 * Math.sin(6 * old + 5 * k + turn), b.y - .3 * b.reach - up * old, r, r, 4, 1.7, .75 - .35 * old, .16 * (1 - old));
+        }
+      }
     }
     if (optics.count) device.queue.writeBuffer(lines, 0, optics.lines, 0, 8 * optics.count);
     if (soft) device.queue.writeBuffer(puffs, 0, puffData, 0, 8 * soft);
