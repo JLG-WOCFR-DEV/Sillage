@@ -3,8 +3,9 @@
 import { makeRadiance } from "../radiance.js";
 import { MAX_BODIES } from "./world.js";
 import { SPOT, SPOT_TOP, SURFACE } from "./water.js";
+import { MAX_LINES } from "./optics.js";
 
-const CARDS = 2 * MAX_BODIES, FLOATS = 16;
+const CARDS = 2 * MAX_BODIES, FLOATS = 16, PUFFS = 3600;
 const shader = /* wgsl */ `
 // map: metres of the left top corner, metres seen across and down; room: pixels, floor (or 99), time. The rest are the choices of image.js:
 // light: glowing objects, opacity of the bodies, shadow on the wall, detail · water: relief, clearness, reflections, exposure · tone: contrast, saturation, dark corners
@@ -12,12 +13,16 @@ struct View { map: vec4f, room: vec4f, light: vec4f, water: vec4f, tone: vec4f }
 struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet, seed + 2 × reach, mark
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> cards: array<Card>;
-@group(0) @binding(2) var<storage, read> drops: array<vec2f>;
+@group(0) @binding(2) var<storage, read> drops: array<vec4f>; // x, y, strength of the spot
 @group(0) @binding(3) var field: texture_2d<f32>;
 @group(0) @binding(4) var smooth_: sampler;
 @group(0) @binding(5) var lit: texture_2d<f32>;
 @group(0) @binding(6) var scene: texture_2d<f32>;
 @group(0) @binding(7) var medium: texture_2d<f32>;
+@group(0) @binding(8) var shade: texture_2d<f32>;
+@group(0) @binding(9) var<storage, read> puffs: array<Puff>;
+@group(0) @binding(10) var<storage, read> rays: array<Ray>;
+@group(0) @binding(11) var beams: texture_2d<f32>;
 
 const TAU = 6.2831853;
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -29,11 +34,52 @@ fn screen(p: vec2f) -> vec4f { let q = (p - view.map.xy) / view.map.zw; return v
 fn corner(n: u32) -> vec2f { return vec2f(f32(n & 1u), f32(n >> 1u)) * 2.0 - 1.0; }
 
 // ---- Water: soft spots that add up.
-struct Spot { @builtin(position) pos: vec4f, @location(0) at: vec2f }
+struct Spot { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) strength: f32 }
 @vertex fn vsSpot(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Spot {
-  let c = corner(n); return Spot(screen(drops[i] + c * ${SPOT.toFixed(4)}), c);
+  let c = corner(n); return Spot(screen(drops[i].xy + c * ${SPOT.toFixed(4)}), c, drops[i].z);
 }
-@fragment fn fsSpot(s: Spot) -> @location(0) vec4f { let w = max(1.0 - dot(s.at, s.at), 0.0); return vec4f(w * w * ${SPOT_TOP}); }
+@fragment fn fsSpot(s: Spot) -> @location(0) vec4f { let w = max(1.0 - dot(s.at, s.at), 0.0); return vec4f(w * w * s.strength); }
+
+// ---- Rays of the projectors, on half the size: soft lines that add up, so that the light is bright where they meet.
+struct Ray { ends: vec4f, tint: vec4f }
+struct Beam { @builtin(position) pos: vec4f, @location(0) side: f32, @location(1) @interpolate(flat) tint: vec3f, @location(2) at: vec2f }
+@vertex fn vsRay(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Beam {
+  let r = rays[i]; let c = corner(n); let along = r.ends.zw - r.ends.xy; let way = along / max(length(along), 1e-5);
+  let p = mix(r.ends.xy, r.ends.zw, c.x * 0.5 + 0.5) + vec2f(-way.y, way.x) * c.y * 0.026; return Beam(screen(p), c.y, r.tint.rgb, p);
+}
+@fragment fn fsRay(b: Beam) -> @location(0) vec4f {
+  let soft = 1.0 - b.side * b.side; let dust = 0.72 + 0.56 * noise(b.at * 3.0 + vec2f(view.room.w * 0.12, view.room.w * 0.07));
+  return vec4f(b.tint * soft * soft * dust * 0.042, 0.0);
+}
+
+// ---- Fire, bubbles and steam: soft cards behind the bodies.
+struct Puff { place: vec4f, state: vec4f } // x, y, half width, half height · kind (0 flame, 1 steam, 2 bubble, 3 light on a surface, 4 ember: their colour follows), seed, strength, flame: 1 when nothing stops it
+struct Soft { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) i: u32 }
+@vertex fn vsPuff(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Soft { let c = corner(n); let p = puffs[i].place; return Soft(screen(p.xy + c * p.zw), c, i); }
+@fragment fn fsPuff(s: Soft) -> Two {
+  let p = puffs[s.i]; let kind = u32(p.state.x); let seed = p.state.y; let t = view.room.w; let r = length(s.at);
+  if (kind == 1u) {
+    let q = p.place.xy + s.at * p.place.zw; let curl = noise(q * 2.6 + vec2f(seed * 6.0, t * 0.5)) * 0.6 + noise(q * 6.5 - vec2f(t * 0.3, seed * 9.0 - t * 0.5)) * 0.4;
+    let soft = max(1.0 - r * r, 0.0); let a = p.state.z * soft * soft * smoothstep(0.0, 0.8, curl);
+    return Two(vec4f(vec3f(0.90, 0.94, 0.98), a), vec4f(0.0));
+  }
+  if (kind > 2u) { let soft = max(1.0 - r * r, 0.0); return Two(vec4f(p.state.yzw, select(0.0, soft * soft, kind == 4u)), vec4f(p.state.yzw * soft * soft * view.light.x, 0.0)); }
+  if (kind == 2u) {
+    let a = smoothstep(1.0, 0.86, r) * (0.18 + 0.72 * smoothstep(0.55, 0.85, r)) + 0.7 * smoothstep(0.30, 0.0, length(s.at - vec2f(-0.35, -0.40)));
+    return Two(vec4f(vec3f(0.86, 0.97, 1.0), min(a, 1.0) * p.state.z), vec4f(0.0));
+  }
+  // A tongue of fire: blue at the burner, then nearly white, yellow and red. Under a pan it stays wide up to the metal.
+  let up = 0.5 - 0.5 * s.at.y; let tall = 2.0 * p.place.w; let climb = up * tall * 3.2 - t * 3.6;
+  let sway = (noise(vec2f(seed * 9.0, climb * 0.6)) - 0.5) * 1.5 * up + (noise(vec2f(seed * 5.0 + 30.0, climb * 1.7)) - 0.5) * 0.5 * up;
+  let flicker = 0.62 + 0.55 * noise(vec2f(seed * 13.0, t * 5.0)); let high = up / mix(1.0, flicker, p.state.w);
+  let wide = mix(0.62 - 0.12 * up, 0.72 * pow(max(1.0 - high, 0.0), 0.65), p.state.w) * smoothstep(-0.05, 0.10, up) * (0.45 + 1.05 * noise(vec2f(seed * 21.0, climb * 1.3)));
+  let across = abs(s.at.x + sway) / max(wide, 0.02); let body = smoothstep(1.0, 0.35, across) * smoothstep(1.0, 0.88, up * p.state.w);
+  let torn = smoothstep(0.10, 0.75, noise(vec2f(s.at.x * 1.6 + seed * 3.0, climb * 1.4)) + 0.75 - 0.75 * up);
+  let a = body * torn * p.state.z; let core = smoothstep(0.95, 0.1, across) * (1.0 - 0.70 * up);
+  var color = mix(vec3f(1.0, 0.26, 0.05), vec3f(1.0, 0.62, 0.16), smoothstep(0.0, 0.5, core)); color = mix(color, vec3f(1.0, 0.93, 0.70), smoothstep(0.45, 0.95, core));
+  color = mix(vec3f(0.20, 0.42, 1.0), color, smoothstep(0.02, 0.20, up * tall));
+  return Two(vec4f(color, a), vec4f(vec3f(1.0, 0.33, 0.07) * 0.26 * a * view.light.x, 0.0));
+}
 
 // ---- Bodies.
 struct Body { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) i: u32 }
@@ -56,6 +102,27 @@ fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
     }
     case 4u: { return vec2f(abs(r - 0.5 * (look.y + look.z)) - 0.5 * (look.y - look.z), 9.0); }
     case 5u: { let q = sector(p, look.z, 0.5); return vec2f(min(r - 0.16 * look.y, max(abs(q.y) - look.w, q.x - look.y)), 9.0); }
+    case 7u: { // link of a chain: an open ring, or a bar when seen from the side
+      let out = length(vec2f(max(abs(p.x) - look.y + look.z, 0.0), p.y)) - look.z;
+      return vec2f(select(abs(out + 0.020) - 0.020, out, look.w > 0.5), 9.0);
+    }
+    case 10u: { // lens: two arcs, cut by the rim
+      let q = abs(p); let deep = sqrt(look.w * look.w - look.y * look.y);
+      return vec2f(max(length(vec2f(q.x - look.z + deep, q.y)) - look.w, q.y - look.y), 9.0);
+    }
+    case 11u: { // projector: a body with fins behind, and a wide mouth
+      let mouth = abs(p - vec2f(0.72 * look.y, 0.0)) - vec2f(0.28 * look.y, look.z); let back = abs(p + vec2f(0.22 * look.y, 0.0)) - vec2f(0.72 * look.y, 0.74 * look.z);
+      let fin = max(abs(fract(p.x / 0.09) - 0.5) * 0.09 - 0.018, p.x + 0.25 * look.y);
+      return vec2f(min(max(mouth.x, mouth.y), max(max(back.x, back.y), -max(fin, 0.52 * look.z - abs(p.y)))), 9.0);
+    }
+    case 8u, 9u: { // pan or burner: a bottom and two sides
+      let t = look.w; let q = vec2f(abs(p.x), p.y);
+      let foot = abs(q - vec2f(0.0, look.z - t)) - vec2f(look.y, t) + 0.02; let side = abs(q - vec2f(look.y - t, 0.0)) - vec2f(t, look.z) + 0.02;
+      var d = min(length(max(foot, vec2f(0.0))) + min(max(foot.x, foot.y), 0.0), length(max(side, vec2f(0.0))) + min(max(side.x, side.y), 0.0)) - 0.02;
+      // The gas comes out of small slots.
+      if (look.x > 8.5) { let slot = abs(vec2f((fract(p.x / 0.12) - 0.5) * 0.12, p.y - look.z + 2.0 * t)) - vec2f(0.014, 0.05); d = max(d, -max(max(slot.x, slot.y), q.x - look.y + 3.0 * t)); }
+      return vec2f(d, 9.0);
+    }
     default: { // gear: same numbers as gearSizes in shapes.js
       let m = look.y; let pitch = 0.5 * m * look.z; let root = pitch - 1.15 * m; let tip = pitch + 0.85 * m;
       let q = sector(p, look.z, 0.5); let half_ = 0.25 * 3.14159265 * m - 0.07 * m + 0.36397 * (pitch - q.x);
@@ -132,7 +199,10 @@ fn matter(kind: u32, p: vec2f, at: vec2f, look: vec4f, tint: vec3f, seed: f32) -
       let mortar = vec3f(0.60, 0.56, 0.50) * (0.74 + 0.40 * noise(q * 38.0));
       return mix(mix(clay * 0.62, mortar, b.z), clay, smoothstep(0.0, 0.012, b.x));
     }
-    case 8u: { return tint * (0.62 + 0.62 * hash(vec2f(seed, 7.0))); }
+    case 8u: { // one body stands for a pinch of sand: many grains, light and dark
+      let grain_ = hash(floor(p * 95.0) + seed * 211.0);
+      return tint * (0.95 + 0.12 * hash(vec2f(seed, 7.0))) * (1.0 + (0.62 * grain_ - 0.31 - 0.25 * step(0.94, grain_)) * fine(48.0));
+    }
     default: { return tint; }
   }
 }
@@ -142,7 +212,10 @@ fn gloss(kind: u32) -> vec2f {
 }
 struct Two { @location(0) scene: vec4f, @location(1) medium: vec4f }
 @fragment fn fsBody(b: Body) -> Two {
-  let c = cards[b.i]; let pixel = view.map.w / view.room.y; let far = distanceTo(b.at, c.look); let d = far.x;
+  let c = cards[b.i]; let pixel = view.map.w / view.room.y; var far = distanceTo(b.at, c.look);
+  // Pinches of sand run into each other, with a rough edge.
+  if (u32(c.tint.w) == 8u) { far.x += 0.007 * hash(floor(b.at * 95.0) + fract(c.state.z) * 97.0) - 0.55 * c.look.y; }
+  let d = far.x;
   let slope = vec2f(dpdx(d), dpdy(d)) / pixel; // towards the outside, in the scene
   let mark = u32(c.state.w); let outline = select(0.0, 0.035, mark == 1u);
   if (d > pixel + outline) { discard; }
@@ -151,11 +224,11 @@ struct Two { @location(0) scene: vec4f, @location(1) medium: vec4f }
   let turned = vec2f(b.at.x * c.place.z - b.at.y * c.place.w, b.at.x * c.place.w + b.at.y * c.place.z);
   var color = mix(c.tint.rgb, matter(kind, b.at, c.place.xy + turned, c.look, c.tint.rgb, seed), view.light.w);
   // Water darkens what drinks it.
-  color = mix(color, color * color * 0.85, 0.75 * wet);
+  color = mix(color, color * color * 0.85, select(0.75 * wet, 0.0, c.look.x == 11.0));
   // The workshop light comes from the top left: it catches rounded edges, grain and joints.
   let e = max(pixel, 0.004); let h = height(kind, b.at, c.look, seed);
   let dh = vec2f(height(kind, b.at + vec2f(e, 0.0), c.look, seed) - h, height(kind, b.at + vec2f(0.0, e), c.look, seed) - h) / e * view.light.w;
-  let round_ = clamp(1.0 + d / select(0.045, 0.026, kind == 6u || kind == 7u), 0.0, 1.0);
+  let round_ = select(clamp(1.0 + d / select(0.045, 0.026, kind == 6u || kind == 7u), 0.0, 1.0), 0.0, kind == 8u);
   let n = normalize(vec3f((slope * round_ * round_ * 1.1 - vec2f(dh.x * c.place.z - dh.y * c.place.w, dh.x * c.place.w + dh.y * c.place.z)) * view.water.x, 1.0));
   let sun = vec3f(-0.38, -0.62, 0.686); let g = gloss(kind);
   let hit = g.x * pow(max(dot(n, normalize(sun + vec3f(0.0, 0.0, 1.0))), 0.0), g.y) * min(view.water.x, 1.0);
@@ -165,6 +238,11 @@ struct Two { @location(0) scene: vec4f, @location(1) medium: vec4f }
     let edge = smoothstep(0.045, 0.0, -d); let streak = smoothstep(0.80, 0.92, sin((turned.x + turned.y) * 9.0 + seed * 6.0)) * 0.22 * view.light.w;
     color = mix(c.tint.rgb * 0.75 + streak, vec3f(0.92, 0.98, 1.0), edge) + hit; alpha *= mix(0.30 + streak, 0.95, edge); dim = 0.12;
   }
+  // The light of the fire goes out between the feet of the burner.
+  if (c.look.x > 8.5 && b.at.y < c.look.z - 2.0 * c.look.w) { dim *= 0.04; }
+  if (c.look.x == 10.0) { color = mix(color, vec3f(0.62, 0.50, 0.30) * (0.7 + 0.6 * n.x), smoothstep(-0.05, -0.04, abs(b.at.y) - c.look.y)); alpha = max(alpha, cover * step(c.look.y - 0.045, abs(b.at.y))); }
+  // For a projector, wet says that it shines: see frame().
+  if (c.look.x == 11.0 && b.at.x > 0.84 * c.look.y && abs(b.at.y) < 0.88 * c.look.z) { color = mix(vec3f(0.30, 0.32, 0.36), vec3f(1.0, 0.98, 0.90), wet); emit = vec3f(1.0, 0.95, 0.86) * 1.6 * wet * view.light.x; }
   if (far.y < 0.0 && glow <= 0.0) { let deep = smoothstep(0.0, 0.05, -far.y); color *= mix(1.0, 0.16, deep); dim = mix(dim, 0.5, deep); }
   if (glow > 0.0) { color = mix(c.tint.rgb, vec3f(1.0), 0.45 + 0.35 * smoothstep(0.0, 0.14, -d)); emit *= select(1.0, 0.45, far.y < 0.0); }
   if (mark == 2u) { return Two(vec4f(mix(color, vec3f(1.0), 0.15), 0.5 * alpha), vec4f(0.0)); }
@@ -189,19 +267,26 @@ struct Full { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
   color += (vec3f(0.10, 0.20, 0.22) * web + vec3f(0.30, 0.28, 0.24) * skin * sky) * view.water.z;
   return Two(vec4f(color, mix(0.97, 0.45, view.water.y) * cover), vec4f(0.0, 0.0, 0.0, mix(0.044, 0.008, view.water.y) * cover));
 }
-// Shadow of the bodies on the wall behind them, down and to the right.
-fn onWall(uv: vec2f) -> f32 {
-  var sum = 0.0;
-  for (var i = 0; i < 25; i++) {
-    let o = (vec2f(f32(i % 5), f32(i / 5)) - 2.0) * 0.036; let q = uv + (o - vec2f(0.10, 0.15)) / view.map.zw;
-    let glows = textureSampleLevel(medium, smooth_, q, 0.0).rgb;
-    sum += smoothstep(0.93, 1.0, textureSampleLevel(scene, smooth_, q, 0.0).a) * step(max(glows.r, max(glows.g, glows.b)), 0.2) * exp(-90.0 * dot(o, o));
+// Shadow of the bodies on the wall behind them: their outline on a quarter of the size, softened across then down.
+@fragment fn fsMask(s: Full) -> @location(0) vec4f {
+  let px = 1.0 / view.room.xy; var sum = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let q = s.uv + (vec2f(f32(i & 1), f32(i >> 1u)) * 2.0 - 1.0) * px; let glows = textureSampleLevel(medium, smooth_, q, 0.0).rgb;
+    sum += smoothstep(0.90, 1.0, textureSampleLevel(scene, smooth_, q, 0.0).a) * (1.0 - smoothstep(0.1, 0.4, max(glows.r, max(glows.g, glows.b))));
   }
-  return sum / 16.3;
+  return vec4f(0.25 * sum);
 }
+fn soften(uv: vec2f, way: vec2f) -> vec4f {
+  var sum = 0.0; var all = 0.0;
+  for (var i = -5; i <= 5; i++) { let o = f32(i) * 0.024; let w = exp(-170.0 * o * o); sum += w * textureSampleLevel(shade, smooth_, uv + way * o / view.map.zw, 0.0).r; all += w; }
+  return vec4f(sum / all);
+}
+@fragment fn fsAcross(s: Full) -> @location(0) vec4f { return soften(s.uv, vec2f(1.0, 0.0)); }
+@fragment fn fsDown(s: Full) -> @location(0) vec4f { return soften(s.uv, vec2f(0.0, 1.0)); }
 @fragment fn fsEnd(s: Full) -> @location(0) vec4f {
   var c = textureLoad(lit, vec2u(s.pos.xy), 0).rgb;
-  if (view.light.z > 0.0) { let bare = 1.0 - textureLoad(scene, vec2u(s.pos.xy), 0).a; if (bare > 0.0) { c *= 1.0 - 0.62 * view.light.z * bare * min(onWall(s.uv), 1.0); } }
+  if (view.light.z > 0.0) { let bare = 1.0 - textureLoad(scene, vec2u(s.pos.xy), 0).a; if (bare > 0.0) { c *= 1.0 - 0.62 * view.light.z * bare * textureSampleLevel(shade, smooth_, s.uv - vec2f(0.10, 0.15) / view.map.zw, 0.0).r; } }
+  c += textureSampleLevel(beams, smooth_, s.uv, 0.0).rgb * view.light.x;
   c *= view.water.w;
   c = mix(vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), c, view.tone.y);
   c = max((c - 0.38) * view.tone.x + 0.38, vec3f(0.0));
@@ -218,13 +303,14 @@ export async function makeRenderer(device, canvas) {
   const pipeline = (vertex, fragment, targets, topology = "triangle-strip") => device.createRenderPipelineAsync({ label: "etabli:" + fragment, layout: "auto", vertex: { module, entryPoint: vertex }, fragment: { module, entryPoint: fragment, targets }, primitive: { topology } });
   const two = [{ format: "rgba16float", blend: over }, { format: "rgba16float" }];
   // The ghost of the shape about to be placed gives no light and casts no shadow.
-  const [spots, back, body, ghost, end, radiance] = await Promise.all([
+  const [spots, back, body, ghost, puff, rays, end, mask, across, down, radiance] = await Promise.all([
     pipeline("vsSpot", "fsSpot", [{ format: "r16float", blend: plus }]), pipeline("vsFull", "fsBack", two, "triangle-list"), pipeline("vsBody", "fsBody", two),
-    pipeline("vsBody", "fsBody", [two[0], { format: "rgba16float", writeMask: 0 }]), pipeline("vsFull", "fsEnd", [{ format }], "triangle-list"), makeRadiance(device)
+    pipeline("vsBody", "fsBody", [two[0], { format: "rgba16float", writeMask: 0 }]), pipeline("vsPuff", "fsPuff", [two[0], { format: "rgba16float", blend: plus }]), pipeline("vsRay", "fsRay", [{ format: "rgba16float", blend: plus }]), pipeline("vsFull", "fsEnd", [{ format }], "triangle-list"),
+    ...["fsMask", "fsAcross", "fsDown"].map(name => pipeline("vsFull", name, [{ format: "r8unorm" }], "triangle-list")), makeRadiance(device)
   ]);
   const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
-  const view = buffer(80, GPUBufferUsage.UNIFORM), cards = buffer(CARDS * FLOATS * 4, GPUBufferUsage.STORAGE), drops = buffer(5000 * 8, GPUBufferUsage.STORAGE);
-  const viewData = new Float32Array(20), cardData = new Float32Array(CARDS * FLOATS), dropData = new Float32Array(5000 * 2);
+  const view = buffer(80, GPUBufferUsage.UNIFORM), cards = buffer(CARDS * FLOATS * 4, GPUBufferUsage.STORAGE), drops = buffer(5000 * 16, GPUBufferUsage.STORAGE), puffs = buffer(PUFFS * 32, GPUBufferUsage.STORAGE), lines = buffer(MAX_LINES * 32, GPUBufferUsage.STORAGE);
+  const viewData = new Float32Array(20), cardData = new Float32Array(CARDS * FLOATS), dropData = new Float32Array(5000 * 4), puffData = new Float32Array(PUFFS * 8);
   const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   const owned = new Map(); // view → texture, to free it at the next size
   const texture = (w, h, format_) => { const t = device.createTexture({ size: [w, h], format: format_, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), v = t.createView(); owned.set(v, t); return v; };
@@ -237,8 +323,9 @@ export async function makeRenderer(device, canvas) {
     if (targets?.w === w && targets.h === h) return;
     canvas.width = w; canvas.height = h;
     for (const v of targets?.views ?? []) { owned.get(v).destroy(); owned.delete(v); }
-    const scene = texture(w, h, "rgba16float"), medium = texture(w, h, "rgba16float"), field = texture(Math.ceil(w / 2), Math.ceil(h / 2), "r16float");
-    targets = { w, h, scene, medium, field, views: [scene, medium, field], groups: { spots: group(spots, [[0, view], [2, drops]]), back: group(back, [[0, view], [3, field], [4, sampler]]), body: group(body, [[0, view], [1, cards]]), ghost: group(ghost, [[0, view], [1, cards]]), end: null }, lit: null };
+    const scene = texture(w, h, "rgba16float"), medium = texture(w, h, "rgba16float"), field = texture(Math.ceil(w / 2), Math.ceil(h / 2), "r16float"), beams = texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float"), [shadeA, shadeB] = [0, 1].map(() => texture(Math.ceil(w / 4), Math.ceil(h / 4), "r8unorm"));
+    targets = { w, h, scene, medium, field, beams, shadeA, shadeB, views: [scene, medium, field, beams, shadeA, shadeB], groups: { spots: group(spots, [[0, view], [2, drops]]), back: group(back, [[0, view], [3, field], [4, sampler]]), body: group(body, [[0, view], [1, cards]]), ghost: group(ghost, [[0, view], [1, cards]]), puff: group(puff, [[0, view], [9, puffs]]), rays: group(rays, [[0, view], [10, lines]]), end: null,
+      mask: group(mask, [[0, view], [4, sampler], [6, scene], [7, medium]]), across: group(across, [[0, view], [4, sampler], [8, shadeA]]), down: group(down, [[0, view], [4, sampler], [8, shadeB]]) }, lit: null };
   }
   function card(x, y, cos, sin, look, reach, color, kind, glow = 0, wet = 0, seed = 0, mark = 0) {
     if (count >= CARDS) return;
@@ -253,28 +340,57 @@ export async function makeRenderer(device, canvas) {
     count = 0;
     for (const b of world.bodies) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
-      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.wet, b.seed, b === marked ? 1 : 0);
+      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" ? b.beam : b.wet, b.seed, b === marked ? 1 : 0);
     }
     for (const l of world.links) if (!l.b && l.a.look[0] > 3) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
+    // Each held end of a chain shows its nail or its ring.
+    for (const c of world.chains.list) c.ends.forEach((end, i) => { if (!end.free) { const p = world.chains.endPlace(c, i); card(p.x + (end.item?.vx ?? 0) * ahead, p.y + (end.item?.vy ?? 0) * ahead, 1, 0, [1, .065, 0, 0], .065, [.82, .84, .88], 0); } });
     const solid = count;
     if (ghostOf) card(ghostOf.x, ghostOf.y, Math.cos(ghostOf.angle), Math.sin(ghostOf.angle), ghostOf.look, ghostOf.reach, ghostOf.color, ghostOf.kind, ghostOf.glow, 0, .3, 2);
     device.queue.writeBuffer(cards, 0, cardData, 0, count * FLOATS);
     const water = world.water, n = water.count;
-    for (let i = 0; i < n; i++) { dropData[2 * i] = water.x[i] + water.vx[i] * ahead; dropData[2 * i + 1] = water.y[i] + water.vy[i] * ahead + water.lift(i); }
-    if (n) device.queue.writeBuffer(drops, 0, dropData, 0, 2 * n);
+    // A drop on its own is drawn stronger: its spot alone would stay below the surface level, and a rain of single drops would not be seen.
+    for (let i = 0; i < n; i++) { dropData[4 * i] = water.x[i] + water.vx[i] * ahead; dropData[4 * i + 1] = water.y[i] + water.vy[i] * ahead + water.lift(i); dropData[4 * i + 2] = SPOT_TOP * (1 + .75 * water.alone[i]); }
+    if (n) device.queue.writeBuffer(drops, 0, dropData, 0, 4 * n);
+    const heat = world.heat; let soft = 0;
+    const puffAt = (...numbers) => { if (soft < PUFFS) puffData.set(numbers, 8 * soft++); };
+    for (const f of heat.flames) if (f.item.fire) { const tall = f.height / 2 + .03; puffAt(f.x, f.y + .06 - tall, .25, tall, 0, f.seed, .8, f.free); }
+    for (let i = 0; i < heat.count; i++) {
+      const px = heat.x[i] + heat.vx[i] * ahead, py = heat.y[i] + heat.vy[i] * ahead, old = heat.age[i];
+      if (heat.bubble[i]) { const r = .022 + .024 * heat.seed[i]; puffAt(px, py, r, r, 2, heat.seed[i], .8, 0); }
+      else { const r = .24 + .50 * (1 - Math.exp(-.7 * old)); puffAt(px, py, r, r, 1, heat.seed[i], .34 * Math.min(1, 2 * old) * Math.min(1, .35 + .02 * (heat.hot[i] - 45)), 0); }
+    }
+    const behind = soft; // what follows is drawn over the bodies
+    // Each spot of light shines on its surroundings. Before the fire: a red point, and a little smoke.
+    const optics = world.optics;
+    for (const s of optics.spots) puffAt(s.x, s.y, .07, .07, 3, ...s.rgb.map(v => .055 * v * s.power));
+    for (const b of world.bodies) if (b.ember > .05) {
+      const near = Math.min(1, b.ember); puffAt(b.emberX, b.emberY, .05 + .07 * near, .05 + .07 * near, 4, 1.5 * near, .42 * near * near, .05 * near);
+      for (let k = 0; k < 6; k++) { const old = (.55 * time + k / 6) % 1; puffAt(b.emberX + .10 * Math.sin(5 * old + 2 * k + time) * old, b.emberY - .05 - .9 * old, .07 + .20 * old, .07 + .20 * old, 1, k / 6, 1.3 * near * (1 - old) * Math.min(1, 6 * old), 0); }
+    }
+    if (optics.count) device.queue.writeBuffer(lines, 0, optics.lines, 0, 8 * optics.count);
+    if (soft) device.queue.writeBuffer(puffs, 0, puffData, 0, 8 * soft);
 
     const encoder = device.createCommandEncoder(), g = targets.groups, timed = clock && !clock.busy;
     const wet = encoder.beginRenderPass({ colorAttachments: [{ view: targets.field, loadOp: "clear", storeOp: "store" }], ...(timed ? { timestampWrites: { querySet: clock.set, beginningOfPassWriteIndex: 0 } } : {}) });
     if (n) { wet.setPipeline(spots); wet.setBindGroup(0, g.spots); wet.draw(4, n); }
     wet.end();
+    const shining = encoder.beginRenderPass({ colorAttachments: [{ view: targets.beams, loadOp: "clear", storeOp: "store" }] });
+    if (optics.count) { shining.setPipeline(rays); shining.setBindGroup(0, g.rays); shining.draw(4, optics.count); }
+    shining.end();
     const pass = encoder.beginRenderPass({ colorAttachments: [{ view: targets.scene, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }, { view: targets.medium, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }] });
     pass.setPipeline(back); pass.setBindGroup(0, g.back); pass.draw(3);
+    if (behind) { pass.setPipeline(puff); pass.setBindGroup(0, g.puff); pass.draw(4, behind); }
     if (solid) { pass.setPipeline(body); pass.setBindGroup(0, g.body); pass.draw(4, solid); }
+    if (soft > behind) { pass.setPipeline(puff); pass.setBindGroup(0, g.puff); pass.draw(4, soft - behind, 0, behind); }
     if (count > solid) { pass.setPipeline(ghost); pass.setBindGroup(0, g.ghost); pass.draw(4, 1, 0, solid); }
     pass.end();
+    if (image.wall > 0) for (const [pipe, bind, to] of [[mask, g.mask, targets.shadeA], [across, g.across, targets.shadeB], [down, g.down, targets.shadeA]]) {
+      const soft = encoder.beginRenderPass({ colorAttachments: [{ view: to, loadOp: "clear", storeOp: "store" }] }); soft.setPipeline(pipe); soft.setBindGroup(0, bind); soft.draw(3); soft.end();
+    }
     const lit = radiance.apply(encoder, { sceneView: targets.scene, dyeView: nothing, solidView: nothing, wmMediumView: targets.medium, canvasW: w, canvasH: h, solidActive: false, time, quality: image.quality,
-      config: { giEnabled: true, giStrength: light.strength * image.light, giBounce: image.bounce, giEmit: 1, giDensity: 1, giLamps: light.lamps, giBackdrop: 1, sunX: light.x, sunY: light.y, mode: 0, obstacleShader: 0, smokeVolumetric: false } });
-    if (targets.lit !== lit) { targets.lit = lit; g.end = group(end, [[0, view], [4, sampler], [5, lit], [6, targets.scene], [7, targets.medium]]); }
+      config: { giEnabled: true, giStrength: light.strength * image.light, giBounce: image.bounce, giEmit: 1, giDensity: 1, giSoftMatter: true, giLamps: light.lamps, giBackdrop: 1, sunX: light.x, sunY: light.y, mode: 0, obstacleShader: 0, smokeVolumetric: false } });
+    if (targets.lit !== lit) { targets.lit = lit; g.end = group(end, [[0, view], [4, sampler], [5, lit], [6, targets.scene], [8, targets.shadeA], [11, targets.beams]]); }
     const last = encoder.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }], ...(timed ? { timestampWrites: { querySet: clock.set, endOfPassWriteIndex: 1 } } : {}) });
     last.setPipeline(end); last.setBindGroup(0, g.end); last.draw(3); last.end();
     if (timed) { encoder.resolveQuerySet(clock.set, 0, 2, clock.sum, 0); encoder.copyBufferToBuffer(clock.sum, 0, clock.read, 0, 16); }

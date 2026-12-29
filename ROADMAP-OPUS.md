@@ -202,6 +202,41 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Réglages de l’image ([image.js](web/etabli/image.js)).** Qualité, lumières, ombres, matières, eau, tons. Gardés dans le navigateur.
 - **Aller-retour.** Un bouton dans chaque page. L’Établi garde ses corps, ses attaches et son eau tant que l’onglet vit (`save` et `load` dans [world.js](web/etabli/world.js)).
 
+### 8a octodecies · L’Établi : chaînes à deux bouts
+
+- **Un objet à part ([chains.js](web/etabli/chains.js)).** Une chaîne garde son départ, son arrivée et sa longueur. Chaque bout tient au mur, à un objet, ou pend. Avant, une arrivée posée dans le vide retombait.
+- **Tracer.** Glisser, ou cliquer les deux points, avec l’aperçu de la courbe. **Retoucher.** Tirer une pastille, ou régler longueur et bouts dans la barre. Une chaîne raccourcie hisse sa charge. La gomme sur un maillon la coupe en deux.
+- **Physique.** Une corde invisible relie les deux bouts et porte le poids : 0 cm d’écart sous un boulet. Une chaîne traverse les objets qui la tiennent, elle peut donc partir de leur milieu.
+
+### 8a novodecies · L’Établi : bords nets, ombre lisse, sable fin
+
+- **Lumière dans les objets.** Elle se lisait en carreaux près des bords : les poids du lissage ne tombaient pas à zéro au bout de la fenêtre. Option `giSoftMatter` de [radiance.js](web/radiance.js), demandée par l’Établi seul ; l’image de Sillage ne change pas. Elle retire aussi le liseré noir crénelé (pixels du bord assombris deux fois).
+- **Ombre au mur.** Une silhouette au quart de la taille, adoucie en deux passes, remplace 25 lectures par pixel qui laissaient des rayures.
+- **Sable.** Pincées de 3 à 4 cm de rayon au lieu de 5,5 à 8, dessinées comme une masse de grains d’un centimètre.
+
+### 8a vicies · L’Établi : feu, vapeur, eau récupérée
+
+- **Feu et gamelle.** Deux formes de plus dans Poser. La gamelle tient sur les deux montants du feu. L’outil Lampe allume et éteint le feu, et l’eau l’éteint quand elle le couvre.
+- **Chaleur.** [heat.js](web/etabli/heat.js) : le feu chauffe l’objet qu’il touche, l’objet chauffe l’eau selon son matériau (acier vite, bois très lentement), les gouttes se passent la chaleur. À 100 °C, une goutte doit encore recevoir de la chaleur avant de partir en vapeur.
+- **Vapeur.** Bulles dans l’eau, puis volutes qui montent et refroidissent. Elle redevient une goutte sur une surface froide (moins de 70 °C), ou toute seule sous 45 °C. Une goutte donne une vapeur, une vapeur rend une goutte : la quantité d’eau ne change pas.
+- **Scène Distillation.** En 80 s environ, plus de 80 % de l’eau passe de la gamelle au bol.
+- **Simplifications voulues.** Un objet a une seule température. La vapeur ne réchauffe pas la surface où elle se condense. Le feu ne brûle rien.
+- **Gouttes seules.** Elles étaient trop faibles pour être dessinées ; une pluie fine se voit maintenant.
+
+### 8a unvicies · L’Établi : loupe, prisme, lumière qui allume le feu
+
+- **Rayons.** [optics.js](web/etabli/optics.js) : un projecteur envoie 56 rayons, calculés 60 fois par seconde. Chaque face de verre les courbe (loi de Snell), les autres objets les arrêtent et chauffent. Tout objet de verre compte : bloc, boule, anneau.
+- **Loupe.** Deux faces courbes exactes. Le foyer et la caustique viennent du calcul, rien n’est dessiné à la main.
+- **Allumer le feu.** Il faut 5,5 fois plus de lumière que le rayon nu, sur 8 cm, pendant 1 à 3 secondes. Le point rougit et fume, puis le feu prend.
+- **Prisme.** Quatorze couleurs, séparées plus que dans la nature pour que l’arc-en-ciel tienne sur l’établi.
+- **Main.** Loupe, prisme et projecteur flottent. On les déplace par le milieu, on les incline par un bout ou à la molette.
+- **Limites.** La lumière traverse l’eau sans dévier. L’acier ne fait pas miroir. Seul un brûleur s’allume.
+
+### 8a duovicies · Changer d’application par le logo
+
+- Le logo ouvre un menu, le même sur les deux pages : Sillage ou Établi. Il remplace le bouton Établi et le lien Sillage.
+- L’Établi a son logo : un rouage (`i-gear`).
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.

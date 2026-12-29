@@ -39,9 +39,33 @@ const floor = 9.88;
   check("tours : le boulet lâché en abat une partie", moved > 50, `${moved} briques déplacées`);
 }
 { // A chain with a weight hangs without stretching.
-  const w = makeWorld(R), ball = w.add({ shape: "ball", size: [.5], material: "steel", x: 8, y: 6.5 }), links = w.chain(8, 1, 8, 6, { to: ball });
+  const w = makeWorld(R), ball = w.add({ shape: "ball", size: [.5], material: "steel", x: 8, y: 6.5 }), chain = w.chains.make({ x: 8, y: 1 }, { x: 8, y: 6, item: ball });
   run(w, 5);
-  check("chaîne : elle porte un boulet sans s’étirer", Math.abs(ball.y - 6.5) < .12, `${links.length} maillons, boulet à ${ball.y.toFixed(2)} m pour 6.50`);
+  check("chaîne : elle porte un boulet sans s’étirer", Math.abs(ball.y - 6.5) < .12, `${chain.links.length} maillons, boulet à ${ball.y.toFixed(2)} m pour 6.50`);
+  w.chains.setLength(chain, 2.5); run(w, 4);
+  check("chaîne : raccourcie, elle remonte le boulet", Math.abs(ball.y - 4) < .15 && Math.abs(ball.x - 8) < .4, `boulet à ${ball.y.toFixed(2)} m pour 4.00`);
+  w.chains.dropEnd(chain, 0, null, 5, 2); run(w, 14);
+  check("chaîne : son départ déplacé, le boulet suit", Math.abs(Math.hypot(ball.x - 5, ball.y - 2) - 3) < .05 && ball.x < 7, `boulet à ${Math.hypot(ball.x - 5, ball.y - 2).toFixed(2)} m du nouveau départ pour 3.00`);
+  w.chains.setFree(chain, 1, true); run(w, 3);
+  check("chaîne : son arrivée libérée, le boulet tombe", ball.y > 9.2 && chain.ends[0].free === false, `boulet à ${ball.y.toFixed(2)} m`);
+}
+{ // Changed during a pause, a loaded chain does not throw its load when time starts again.
+  const w = makeWorld(R), ball = w.add({ shape: "ball", size: [.5], material: "steel", x: 8, y: 6 }), chain = w.chains.make({ x: 8, y: 1 }, { x: 8, y: 6, item: ball });
+  w.chains.setLength(chain, 2.5, true); let most = 0; for (let i = 0; i < 360; i++) { w.step(); most = Math.max(most, Math.hypot(ball.vx, ball.vy)); }
+  check("chaîne : raccourcie en pause, elle hisse sans à-coup", most < 6 && Math.abs(ball.y - 3.5) < .15, `${most.toFixed(1)} m/s au plus, boulet à ${ball.y.toFixed(2)} m`);
+}
+{ // Both ends hold where they were put, and pulling one further makes the chain longer.
+  const w = makeWorld(R), chain = w.chains.make({ x: 3, y: 2 }, { x: 7, y: 3 }), ends = () => { const l = w.chains.line(chain); return [l[0], l.at(-1)]; };
+  const off = (a, b) => Math.max(Math.hypot(a[0][0] - b[0][0], a[0][1] - b[0][1]), Math.hypot(a[1][0] - b[1][0], a[1][1] - b[1][1]));
+  run(w, 3); const first = off(ends(), [[3, 2], [7, 3]]), before = chain.length;
+  w.chains.dropEnd(chain, 1, null, 12, 4); run(w, 3); const second = off(ends(), [[3, 2], [12, 4]]);
+  check("chaîne : départ et arrivée tiennent au mur, même déplacés", first < .03 && second < .03 && chain.length > before, `écart ${(100 * first).toFixed(1)} puis ${(100 * second).toFixed(1)} cm, ${before.toFixed(1)} → ${chain.length.toFixed(1)} m`);
+  const n = chain.links.length; w.remove(chain.links[n >> 1]); run(w, 2);
+  check("chaîne : couper un maillon en fait deux", w.chains.list.length === 2 && w.bodies.length === n - 1 && w.chains.list.every(c => c.ends.filter(e => e.free).length === 1), w.chains.list.map(c => c.links.length).join(" + ") + " maillons");
+}
+{ // A chain may start from the middle of a body: the two do not fight.
+  const w = makeWorld(R), a = w.add({ shape: "box", size: [.5, .4], material: "wood", x: 6, y: 9.45 }), b = w.add({ shape: "box", size: [.5, .3], material: "wood", x: 9, y: 9.5 }); w.chains.make({ x: 6, y: 9.4, item: a }, { x: 9, y: 9.5, item: b });
+  run(w, 4); check("chaîne : accrochée au milieu de deux objets, rien ne s’agite", Math.max(...w.bodies.map(q => Math.hypot(q.vx, q.vy))) < .1, `${w.asleep}/${w.bodies.length} endormis`);
 }
 { // Light bodies float, heavy ones sink, and no water leaks.
   const w = makeWorld(R, { width: 5 }); w.water.fill(0, 8.2, 5, floor);
@@ -64,11 +88,41 @@ const floor = 9.88;
   check("eau : au repos, la surface est plate", tops.length === 117 && relief < .03, `${(100 * relief).toFixed(1)} cm d’écart sur 6 m`);
 }
 { // The bench survives a visit to Sillage: same bodies, same water, and the gears still turn.
-  const a = makeWorld(R), b = makeWorld(R); scenes.engrenages.build(a, 16); a.chain(2, 1, 4, 1); a.water.fill(6, 8.5, 10, floor); run(a, 2);
+  const a = makeWorld(R), b = makeWorld(R); scenes.engrenages.build(a, 16); a.chains.make({ x: 2, y: 1 }, { x: 4, y: 1 }); a.water.fill(6, 8.5, 10, floor); run(a, 2);
   b.load(JSON.parse(JSON.stringify(a.save()))); b.step(); a.step();
   const far = Math.max(...a.bodies.map((p, i) => Math.hypot(p.x - b.bodies[i].x, p.y - b.bodies[i].y))); run(b, 2);
-  check("établi gardé : objets, attaches et eau reviennent en place", b.bodies.length === a.bodies.length && b.links.length === a.links.length && b.water.count === a.water.count && far < .01, `${b.bodies.length} objets, écart ${(1000 * far).toFixed(1)} mm`);
+  check("établi gardé : objets, attaches et eau reviennent en place", b.bodies.length === a.bodies.length && b.links.length === a.links.length && b.chains.list.length === 1 && b.water.count === a.water.count && far < .01, `${b.bodies.length} objets, écart ${(1000 * far).toFixed(1)} mm`);
   check("établi gardé : le moteur tourne toujours", Math.abs(b.bodies[0].spin - .9) < .1, `${b.bodies[0].spin.toFixed(2)} rad/s`);
+}
+{ // Fire, steam and back to water: the still gives most of its water to the bowl and loses none. Without fire, nothing leaves.
+  const w = makeWorld(R), { bowl } = scenes.distillation.build(w, 16), start = w.water.count, fire = w.bodies.find(b => b.shape === "burner");
+  fire.fire = 0; run(w, 4); const cold = w.water.count;
+  fire.fire = 1; run(w, 45); const kept = makeWorld(R); kept.load(JSON.parse(JSON.stringify(w.save())));
+  const pan = q => q.bodies.find(b => b.shape === "pan");
+  check("établi gardé : chaleur, feu et vapeur reviennent", kept.heat.count === w.heat.count && w.heat.count > 0 && Math.abs(pan(kept).hot - pan(w).hot) < 1 && kept.bodies.some(b => b.fire === 1) && Math.abs(kept.water.hottest - w.water.hottest) < 500, `${kept.heat.count} en vapeur, gamelle à ${pan(kept).hot.toFixed(0)} °C`);
+  run(w, 35); let back = 0; for (let i = 0; i < w.water.count; i++) if (Math.abs(w.water.x[i] - bowl) < 1.2 && w.water.y[i] > 6.9 && w.water.y[i] < 8.6) back++;
+  const drunk = w.bodies.reduce((s, b) => s + b.drunk, 0), all = w.water.count + w.heat.count + drunk + w.lost;
+  check("feu : sans lui, aucune goutte ne s’évapore", cold === start, `${cold}/${start}`);
+  check("feu : l’eau bout, se condense et arrive dans le bol", back > .6 * start, `${back} gouttes sur ${start}`);
+  check("feu : gouttes + vapeur = eau du départ", all === start, `${w.water.count} + ${w.heat.count} + ${drunk} bues = ${start}`);
+}
+{ // The magnifying glass lights the burner only where its rays meet, and stays in the air where it was left.
+  const w = makeWorld(R); scenes.loupe.build(w, 16);
+  const [lens, burner] = ["lens", "burner"].map(shape => w.bodies.find(b => b.shape === shape)), { x, y } = lens;
+  run(w, 5); const early = burner.fire, moved = Math.hypot(lens.x - x, lens.y - y);
+  w.grab(x, y); w.move(x - .7, y); run(w, 1); w.release(); const kept = makeWorld(R); kept.load(JSON.parse(JSON.stringify(w.save()))); run(w, 3); run(kept, 4);
+  check("loupe : elle flotte, et n’allume rien hors du foyer", moved < .01 && !early, `écart ${(100 * moved).toFixed(1)} cm`);
+  check("loupe : au foyer, elle allume le feu, aussi sur l’établi gardé", burner.fire === 1 && kept.bodies.find(b => b.shape === "burner").fire === 1);
+}
+{ // A prism bends violet more than red. No light is made on the way.
+  const w = makeWorld(R); w.setRoom(16, false); w.add({ shape: "projector", size: [.4, .2], material: "steel", x: 2, y: 5.2, angle: -.42, fixed: true, beam: 1 }); w.add({ shape: "prism", size: [.75], material: "glass", x: 5, y: 3.8, angle: -Math.PI / 2, fixed: true }); run(w, .1);
+  const wall = w.optics.spots.filter(s => s.x > 15.9 && s.y > 0), mean = k => wall.reduce((s, p) => s + p.y * p.rgb[k], 0) / wall.reduce((s, p) => s + p.rgb[k], 0);
+  check("prisme : l’arc-en-ciel va du rouge au bleu", mean(2) - mean(0) > .5, `rouge à ${mean(0).toFixed(2)} m, bleu à ${mean(2).toFixed(2)} m`);
+  const sum = w.optics.spots.reduce((s, p) => s + p.share, 0); check("prisme : aucune lumière en trop", sum > 20 && sum <= 56.01, `${sum.toFixed(1)} rayons arrivés sur 56`);
+}
+{ // A burner put under water goes out.
+  const w = makeWorld(R, { width: 4 }), fire = w.add({ shape: "burner", size: [.6, .3], material: "steel", x: 2, y: 9.55, fire: 1 }); w.water.fill(0, 7.6, 4, 9.2); run(w, 4);
+  check("feu : l’eau l’éteint", fire.fire === 0, `${w.water.count} gouttes, ${w.heat.count} en vapeur`);
 }
 { // The same drop on flat plates: it spreads on glass, stays round on rubber, and brick drinks it.
   const seen = {};

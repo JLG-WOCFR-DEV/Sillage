@@ -25,6 +25,8 @@ struct GiParams {
   view: vec4f,
   // mode, obstacleShader, time, smokeVol
   extra: vec4f,
+  // softMatter (0/1), unused
+  soft: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> cfg: GiParams;
@@ -470,14 +472,20 @@ fn sampleGiBilateral(uv: vec2f, pixOpaque: bool, hasOcc: bool) -> GiSample {
   var sumPosL = vec2f(0.0);
   var sumL = 0.0;
 
-  for (var dy = -1; dy <= 1; dy++) {
+  // Soft matter: weights that fall to zero at the edge of the window, so that no texel shows as a square,
+  // and a wider window inside opaque bodies, where the light fades over a few texels.
+  let soft = cfg.soft.x > 0.5;
+  let span = select(1, 3, soft && pixOpaque);
+  let wide = f32(span) + 0.5;
+  for (var dy = -span; dy <= span; dy++) {
     let ty = clamp(gCenter.y + dy, 0, h - 1);
-    for (var dx = -1; dx <= 1; dx++) {
+    for (var dx = -span; dx <= span; dx++) {
       let tx = clamp(gCenter.x + dx, 0, w - 1);
       let tapCoord = vec2u(u32(tx), u32(ty));
       let tapCenter = vec2f(f32(tx) + 0.5, f32(ty) + 0.5);
       let delta = tapCenter - gPos;
-      let wSpatial = exp(-0.72 * dot(delta, delta));
+      let fall = max(vec2f(1.0) - delta * delta / (wide * wide), vec2f(0.0));
+      let wSpatial = select(exp(-0.72 * dot(delta, delta)), fall.x * fall.x * fall.y * fall.y, soft);
 
       let tapGi = textureLoad(giSrc, tapCoord, 0).rgb;
       var wOcc = 1.0;
@@ -562,7 +570,9 @@ fn compositeGI(@builtin(global_invocation_id) id: vec3u) {
 
   if (backdrop > 0.001) {
     // Convert incoming scene color into linear light for physically consistent shading.
-    let sceneLin = pow(max(scene.rgb, vec3f(0.0)), vec3f(2.2));
+    // Soft matter: the scene comes multiplied by its coverage. Without this division, half covered pixels are darkened twice.
+    let softMatter = cfg.soft.x > 0.5;
+    let sceneLin = pow(max(select(scene.rgb, scene.rgb / max(scene.a, 0.004), softMatter), vec3f(0.0)), vec3f(2.2));
     let giLin = gi * 2.1;
 
     // Matte studio architectural backdrop (Videos 1-4): deep rich shadows, smooth lit wall.
@@ -579,7 +589,7 @@ fn compositeGI(@builtin(global_invocation_id) id: vec3u) {
     let smokeLin = vec3f(0.46, 0.45, 0.44) * (0.09 + giLin * 1.35);
 
     // Watermill walls, wheel, water, and sand shaded cleanly by GI + soft self-emission.
-    let wmCover = clamp(max(scene.a, wm.a * 4.5), 0.0, 1.0);
+    let wmCover = clamp(select(max(scene.a, wm.a * 4.5), scene.a, softMatter), 0.0, 1.0);
     let matterAlbedo = select(sceneLin, clamp(sceneLin * 0.85, vec3f(0.0), vec3f(0.95)), cfg.scene.w > 0.5);
     let litMatterLin = matterAlbedo * (0.28 + giLin * 1.25) + selfEmitLin;
 
@@ -626,10 +636,10 @@ export async function makeRadiance(device) {
   );
 
   const linSampler = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "clamp-to-edge", addressModeV: "clamp-to-edge" });
-  const paramBuf = device.createBuffer({ label: "giParams", size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const paramBounceBuf = device.createBuffer({ label: "giParamsBounce", size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  const paramData = new Float32Array(20);
-  const paramBounceData = new Float32Array(20);
+  const paramBuf = device.createBuffer({ label: "giParams", size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const paramBounceBuf = device.createBuffer({ label: "giParamsBounce", size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const paramData = new Float32Array(24);
+  const paramBounceData = new Float32Array(24);
 
   // 1x1 zero fallback texture when watermill is inactive.
   const emptyTex = device.createTexture({
@@ -747,7 +757,8 @@ export async function makeRadiance(device) {
       strength, bounce, emit, density,
       lamps, backdrop, solidActive ? 1 : 0, wmMediumView ? 1 : 0,
       config.sunX ?? 0.5, config.sunY ?? 0.27, canvasW, canvasH,
-      config.mode ?? 0, config.obstacleShader ?? 0, time ?? 0, config.smokeVolumetric !== false ? 1 : 0
+      config.mode ?? 0, config.obstacleShader ?? 0, time ?? 0, config.smokeVolumetric !== false ? 1 : 0,
+      config.giSoftMatter ? 1 : 0, 0, 0, 0
     ], 0);
     device.queue.writeBuffer(paramBuf, 0, paramData);
 

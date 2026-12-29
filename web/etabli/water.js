@@ -10,17 +10,20 @@ export const SPOT = 1.75 * SPACING, SPOT_TOP = .36, SURFACE = .46;
 // One drop stands for this much water, in square metres (density 1).
 export const DROP = .866 * SPACING * SPACING;
 
-export function makeWater(limit = 5000) {
+export function makeWater(limit = 5000, cold = 20) {
   const x = new Float32Array(limit), y = new Float32Array(limit), vx = new Float32Array(limit), vy = new Float32Array(limit);
   const oldX = new Float32Array(limit), oldY = new Float32Array(limit), kickX = new Float32Array(limit), kickY = new Float32Array(limit);
   const dense = new Float32Array(limit), close = new Float32Array(limit), cellOf = new Int32Array(limit), order = new Int32Array(limit), dead = new Uint8Array(limit);
+  // `heat`: degrees. Above 100, what the drop has already received to become steam (heat.js). `alone`: 1 for a drop far from all others.
+  const heat = new Float32Array(limit), alone = new Float32Array(limit);
+  let warm = false, hottest = cold; // nothing about heat is computed as long as everything is cold
   let pairs = 1 << 16, pairA = new Int32Array(pairs), pairB = new Int32Array(pairs), pairQ = new Float32Array(pairs), pairX = new Float32Array(pairs), pairY = new Float32Array(pairs);
   let starts = new Int32Array(0), columns = 0, rows = 0, left = 0, top = 0, count = 0, seed = 1;
   const random = () => { seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9 | 0; return ((seed ^ (seed >>> 13)) >>> 0) / 4294967296; };
 
-  function add(px, py, sx = 0, sy = 0) {
+  function add(px, py, sx = 0, sy = 0, degrees = cold) {
     if (count >= limit) return false;
-    x[count] = px; y[count] = py; vx[count] = sx; vy[count] = sy; dead[count] = 0; count++;
+    x[count] = px; y[count] = py; vx[count] = sx; vy[count] = sy; dead[count] = 0; heat[count] = degrees; alone[count] = 0; if (degrees > cold + 1) { warm = true; hottest = Math.max(hottest, degrees); } count++;
     return true;
   }
   // A filled rectangle, for tanks.
@@ -89,7 +92,10 @@ export function makeWater(limit = 5000) {
         if (part.ball) { const dx = px - part.x, dy = py - part.y, d = Math.hypot(dx, dy) || 1e-6; far = d - part.ball; nx = dx / d; ny = dy / d; }
         else for (const e of part.edges) { const d = px * e[0] + py * e[1] - e[2]; if (d > far) { far = d; nx = e[0]; ny = e[1]; if (d > stick) break; } }
         if (far > stick) continue;
-        if (far < SPACING) solid.touched++;
+        if (far < SPACING) {
+          solid.touched++;
+          if (warm && solid.hot !== undefined) { const given = m.heat * dt * (solid.hot - Math.min(100, heat[i])); heat[i] += given; solid.hot -= given * DROP / solid.store; }
+        }
         const wx = nx * cos - ny * sin, wy = nx * sin + ny * cos;
         let mx, my;
         if (far > RADIUS) {
@@ -121,7 +127,7 @@ export function makeWater(limit = 5000) {
     const n = findPairs();
     for (let p = 0; p < n; p++) { const w = pairQ[p], a = pairA[p], b = pairB[p], w2 = w * w; dense[a] += w2; dense[b] += w2; close[a] += w2 * w; close[b] += w2 * w; }
     const unit = .5 * dt * dt;
-    for (let i = 0; i < count; i++) { dense[i] = unit * STIFF * (dense[i] - REST) * (dense[i] < REST ? HOLD : 1); close[i] *= unit * NEAR; }
+    for (let i = 0; i < count; i++) { alone[i] = Math.max(0, 1 - 2 * dense[i]); dense[i] = unit * STIFF * (dense[i] - REST) * (dense[i] < REST ? HOLD : 1); close[i] *= unit * NEAR; }
     for (let p = 0; p < n; p++) {
       const w = pairQ[p], a = pairA[p], b = pairB[p], move = Math.min((dense[a] + dense[b]) * w + (close[a] + close[b]) * w * w, .25 * SPACING);
       const mx = move * pairX[p], my = move * pairY[p];
@@ -133,7 +139,33 @@ export function makeWater(limit = 5000) {
       const w = pairQ[p] * THICK, a = pairA[p], b = pairB[p], mx = (vx[b] - vx[a]) * w, my = (vy[b] - vy[a]) * w;
       vx[a] += mx; vy[a] += my; vx[b] -= mx; vy[b] -= my;
     }
+    if (warm) exchange(n, dt);
     for (let i = count - 1; i >= 0; i--) if (dead[i]) removeAt(i);
+  }
+  // Heat goes from drop to drop, and slowly to the air.
+  function exchange(n, dt) {
+    hottest = cold;
+    for (let p = 0; p < n; p++) {
+      const a = pairA[p], b = pairB[p], ha = heat[a], hb = heat[b], w = dt * pairQ[p];
+      // Above 100 the hotter drop takes from the other: bubbles start one here, one there, instead of everywhere at the same time.
+      const given = ha > 100 && hb > 100 ? 3 * w * (ha > hb ? hb - 100 : 100 - ha) : 4 * w * (Math.min(100, hb) - Math.min(100, ha));
+      heat[a] += given; heat[b] -= given;
+    }
+    for (let i = 0; i < count; i++) { heat[i] += (cold - Math.min(100, heat[i])) * .008 * dt; hottest = Math.max(hottest, heat[i]); }
+  }
+  // Drops that received enough heat leave the water, if `take(x, y, vx, vy)` has room for them.
+  function boil(enough, take) { for (let i = count - 1; i >= 0; i--) if (heat[i] > enough && take(x[i], y[i], .3 * vx[i], .3 * vy[i])) removeAt(i); }
+  // How full of water a place is (the drawn surface is at SURFACE). A bubble that rises there lifts the drops around it by `up` metres per second.
+  function stir(px, py, up) {
+    if (!count || !starts.length) return 0;
+    let sum = 0;
+    const i0 = Math.max(0, Math.floor((px - SPOT - left) / REACH)), i1 = Math.min(columns - 1, Math.floor((px + SPOT - left) / REACH));
+    if (i1 < i0) return 0;
+    for (let j = Math.max(0, Math.floor((py - SPOT - top) / REACH)), j1 = Math.min(rows - 1, Math.floor((py + SPOT - top) / REACH)); j <= j1; j++) for (let k = starts[j * columns + i0], end = starts[j * columns + i1 + 1]; k < end; k++) {
+      const i = order[k], w = 1 - ((x[i] - px) ** 2 + (y[i] - py) ** 2) / (SPOT * SPOT);
+      if (w > 0 && i < count) { sum += w * w * SPOT_TOP; vy[i] -= up * w; }
+    }
+    return sum;
   }
   // ---- The surface as it is drawn. Drops stand in rows: at rest they keep a relief of a few centimetres that real water has not.
   // Column by column, `settle` measures how far the drawn surface is from the level of its pool, and `lift` moves the drops by that much in the picture.
@@ -196,11 +228,11 @@ export function makeWater(limit = 5000) {
   }
   function removeAt(i) {
     const last = --count;
-    x[i] = x[last]; y[i] = y[last]; vx[i] = vx[last]; vy[i] = vy[last]; dead[i] = dead[last]; dead[last] = 0;
+    x[i] = x[last]; y[i] = y[last]; vx[i] = vx[last]; vy[i] = vy[last]; dead[i] = dead[last]; dead[last] = 0; heat[i] = heat[last]; alone[i] = alone[last];
   }
   // Removes the drops for which `gone(x, y)` is true; gives their number.
   function sweep(gone) { let n = 0; for (let i = count - 1; i >= 0; i--) if (gone(x[i], y[i])) { removeAt(i); n++; } return n; }
   function push(px, py, r, sx, sy) { for (let i = 0; i < count; i++) if (Math.hypot(x[i] - px, y[i] - py) < r) { vx[i] += .3 * (sx - vx[i]); vy[i] += .3 * (sy - vy[i]); } }
 
-  return { x, y, vx, vy, limit, add, fill, drop, step, sweep, push, settle, lift, clear() { count = 0; }, get count() { return count; } };
+  return { x, y, vx, vy, heat, alone, limit, add, boil, stir, fill, drop, step, sweep, push, settle, lift, clear() { count = 0; warm = false; }, get hottest() { return count ? hottest : cold; }, get warm() { return warm; }, set warm(on) { warm = on; }, get count() { return count; } };
 }

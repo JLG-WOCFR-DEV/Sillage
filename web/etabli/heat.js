@@ -1,0 +1,99 @@
+// Heat of the workbench. A fire warms the body above it, the body warms the water it touches, and boiling water leaves as steam.
+// Steam rises, cools, and turns back into drops on a cold surface, or by itself when it has lost its heat: one drop gives one steam, and one steam gives one drop.
+// Simple on purpose: a body has one temperature, and steam does not warm the surface where it condenses (the room keeps that surface cold).
+import { DROP, SURFACE, SPACING } from "./water.js";
+
+export const COLD = 20, BOIL = 100;
+// What a drop at 100 °C still has to receive before it leaves, in degrees of water. Real water asks 540.
+export const LATENT = 400;
+const FLAME = 1, FIRE = 18, HOTTEST = 700; // metres, degrees of water per second for one metre of fire, degrees
+const DEW = 70, MIST = 45, AIR = .045; // steam condenses on a surface colder than DEW, and by itself below MIST; AIR: share of its heat lost each second
+const COLUMNS = 7, CELL = .2, TURNS = 3, SKIN = .05, CEILING = .25;
+
+export function makeHeat({ R, world, water, bodies, limit = 3000 }) {
+  const x = new Float32Array(limit), y = new Float32Array(limit), vx = new Float32Array(limit), vy = new Float32Array(limit), hot = new Float32Array(limit), age = new Float32Array(limit), seed = new Float32Array(limit), bubble = new Uint8Array(limit);
+  const flames = []; // { x, y, height, free, seed, item }: free is 1 when nothing stops the flame
+  let count = 0, turn = 0, time = 0, crowd = new Float32Array(0);
+  const ray = new R.Ray({ x: 0, y: 0 }, { x: 0, y: -1 }), spot = { x: 0, y: 0 };
+
+  function add(px, py, sx = 0, sy = 0, heat = BOIL, since = 0) {
+    if (count >= limit) return false;
+    x[count] = px; y[count] = py; vx[count] = sx; vy[count] = sy; hot[count] = heat; age[count] = since; seed[count] = Math.random(); bubble[count] = 0; count++;
+    return true;
+  }
+  function removeAt(i) { const last = --count; for (const list of [x, y, vx, vy, hot, age, seed, bubble]) list[i] = list[last]; }
+
+  function burn(item, dt) {
+    // A fire under water goes out.
+    if (item.edge && item.touched > .5 * item.edge) { item.fire = 0; return; }
+    item.hot += (400 - item.hot) * Math.min(1, dt);
+    const [w, h, wall] = item.look.slice(1), inside = w - 2 * wall, v = h - 2 * wall, power = FIRE * 2 * w / COLUMNS;
+    for (let k = 0; k < COLUMNS; k++) {
+      const u = (2 * k / (COLUMNS - 1) - 1) * .82 * inside;
+      ray.origin.x = item.x + u * item.cos - v * item.sin; ray.origin.y = item.y + u * item.sin + v * item.cos - .01;
+      const hit = world.castRay(ray, FLAME, true, undefined, undefined, undefined, item.body), far = hit ? hit.timeOfImpact : FLAME, above = hit?.collider.parent().userData;
+      if (above) above.hot += power * (1 - .5 * far / FLAME) * Math.max(0, 1 - above.hot / HOTTEST) * dt / above.store;
+      flames.push({ x: ray.origin.x, y: ray.origin.y, height: far, free: hit ? 0 : 1, seed: item.seed * 7 + k * 1.37, item });
+    }
+  }
+  // Steam keeps its distances: each cell pushes towards the emptier ones.
+  function spread(dt) {
+    let left = 1e9, right = -1e9, top = 1e9, low = -1e9;
+    for (let i = 0; i < count; i++) { left = Math.min(left, x[i]); right = Math.max(right, x[i]); top = Math.min(top, y[i]); low = Math.max(low, y[i]); }
+    const x0 = left - 1.5 * CELL, y0 = top - 1.5 * CELL, wide = Math.ceil((right - x0) / CELL) + 3, high = Math.ceil((low - y0) / CELL) + 3;
+    if (crowd.length < wide * high) crowd = new Float32Array(2 * wide * high); else crowd.fill(0, 0, wide * high);
+    const cell = i => ((y[i] - y0) / CELL | 0) * wide + ((x[i] - x0) / CELL | 0);
+    for (let i = 0; i < count; i++) if (!bubble[i]) crowd[cell(i)]++;
+    const push = 1.1 * dt, most = 6;
+    for (let i = 0; i < count; i++) if (!bubble[i]) {
+      const c = cell(i), dx = crowd[c - 1] - crowd[c + 1], dy = crowd[c - wide] - crowd[c + wide];
+      vx[i] += push * Math.max(-most, Math.min(most, dx)); vy[i] += push * Math.max(-most, Math.min(most, dy));
+    }
+  }
+  // Gives true when the steam became a drop on the surface it touches.
+  function meet(i, dt) {
+    spot.x = x[i]; spot.y = y[i];
+    const near = world.projectPoint(spot, false); if (!near) return false;
+    let nx = x[i] - near.point.x, ny = y[i] - near.point.y; const far = Math.hypot(nx, ny);
+    if (!near.isInside && far > SKIN) return false;
+    if (far < 1e-6) { nx = 0; ny = -1; } else { const side = (near.isInside ? -1 : 1) / far; nx *= side; ny *= side; }
+    const body = near.collider.parent().userData;
+    if (!bubble[i] && (body?.hot ?? COLD) < DEW && Math.random() < 3 * dt && water.add(near.point.x + nx * .5 * SPACING, near.point.y + ny * .5 * SPACING, body?.vx ?? 0, body?.vy ?? 0, .5 * (hot[i] + COLD))) return true;
+    x[i] = near.point.x + nx * SKIN; y[i] = near.point.y + ny * SKIN;
+    const into = (vx[i] - (body?.vx ?? 0)) * nx + (vy[i] - (body?.vy ?? 0)) * ny;
+    if (into < 0) { vx[i] -= into * nx; vy[i] -= into * ny; }
+    return false;
+  }
+  function step(dt) {
+    time += dt; flames.length = 0;
+    let any = false;
+    for (const item of bodies) {
+      if (item.fire) burn(item, dt);
+      item.hot += (COLD - item.hot) * .08 * dt;
+      if (item.hot > COLD + 1) any = true;
+    }
+    water.warm = any || water.warm && water.hottest > COLD + 1;
+    if (water.warm) water.boil(BOIL + LATENT, add);
+    if (!count) return;
+    spread(dt); turn = (turn + 1) % TURNS;
+    for (let i = count - 1; i >= 0; i--) {
+      const inWater = water.stir(x[i], y[i], bubble[i] ? 5 * dt : 0) > SURFACE;
+      if (!inWater && bubble[i]) age[i] = 0;
+      bubble[i] = inWater ? 1 : 0; age[i] += dt;
+      const ease = Math.min(1, (inWater ? 10 : 2.5) * dt), s = 6.28 * seed[i];
+      if (inWater) { vx[i] += (.3 * Math.sin(9 * age[i] + s) - vx[i]) * ease; vy[i] += (-1 - vy[i]) * ease; }
+      else {
+        const lift = .3 + .9 * (hot[i] - COLD) / (BOIL - COLD);
+        vx[i] += (.32 * Math.sin(1.9 * y[i] + .7 * time) + .22 * Math.sin(4.1 * y[i] - 1.3 * time + 2 * x[i] + s) - vx[i]) * ease;
+        vy[i] += (.25 * Math.sin(2.3 * x[i] + .6 * time + s) - lift - vy[i]) * ease;
+        hot[i] += (COLD - hot[i]) * AIR * dt;
+      }
+      x[i] += vx[i] * dt; y[i] += vy[i] * dt;
+      if (y[i] < CEILING) { y[i] = CEILING; vy[i] = Math.max(0, vy[i]); }
+      if (i % TURNS === turn && meet(i, TURNS * dt) || !inWater && hot[i] < MIST && Math.random() < .6 * dt && water.add(x[i], y[i], vx[i], 0, hot[i])) removeAt(i);
+    }
+  }
+  function sweep(gone) { let n = 0; for (let i = count - 1; i >= 0; i--) if (gone(x[i], y[i])) { removeAt(i); n++; } return n; }
+  function push(px, py, r, sx, sy) { for (let i = 0; i < count; i++) if (Math.hypot(x[i] - px, y[i] - py) < r) { vx[i] += .1 * (sx - vx[i]); vy[i] += .1 * (sy - vy[i]); } }
+  return { x, y, vx, vy, hot, age, seed, bubble, flames, limit, add, step, sweep, push, clear() { count = 0; flames.length = 0; }, get count() { return count; } };
+}

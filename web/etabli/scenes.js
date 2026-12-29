@@ -8,6 +8,8 @@ const tints = [[.90, .22, .20], [.96, .52, .16], [.94, .80, .26], [.32, .74, .30
 const warm = [1, .74, .42], cold = [.42, .66, 1], red = [1, .24, .20], green = [.36, 1, .46];
 // Same scene at each opening.
 const dice = seed => () => { seed = seed + 0x6d2b79f5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+// Radius of one pinch of sand, in metres. The picture draws it as many small grains.
+export const grain = (r = Math.random) => .03 + .012 * r();
 const pick = (list, r) => list[Math.floor(r() * list.length)];
 
 export function tank(world, x, y, w, h, material = "glass", wall = .06) {
@@ -30,7 +32,7 @@ export const scenes = {
         const x = gap * (i + .5);
         if (m.key === "sand") {
           tank(world, x, y + .5, 2 * half, .85, "steel", .045);
-          for (let k = 0; k < 62; k++) world.add({ shape: "ball", size: [.055 + .02 * r()], material: "sand", x: x + (r() - .5) * 1.7 * half, y: y + .4 - .06 * (k / 8 | 0) - .02 * r() });
+          for (let k = 0; k < 150; k++) world.add({ shape: "ball", size: [grain(r)], material: "sand", x: x + (r() - .5) * 1.7 * half, y: y + .4 - .045 * (k / 14 | 0) - .02 * r() });
         } else if (m.key === "water") { tank(world, x, y + .8, 2 * half, 1.15); world.water.fill(x - half, y - .15, x + half, y + .8); }
         else world.add({ shape: "box", size: [half, .1], material: m.key, x, y, angle: .19, fixed: true });
       });
@@ -74,7 +76,7 @@ export const scenes = {
       // The ball hangs just beside the first tower, and weighs enough to go through it.
       const x = W - 11.5, y = 1.2;
       const ball = world.add({ shape: "ball", size: [.55], material: "steel", x, y: y + 4.2, density: 40, color: [.34, .36, .40] });
-      world.chain(x, y, x, y + 3.7, { to: ball });
+      world.chains.make({ x, y }, { x, y: y + 3.7, item: ball });
       for (const [lx, color] of [[.6, warm], [W - 7.35, warm], [W - 2.45, cold]]) world.add({ shape: "ball", size: [.2], material: "glass", x: lx, y: 9.6, color, glow: 6 });
     }
   },
@@ -102,6 +104,43 @@ export const scenes = {
       let next = 0;
       // The tap stops when the basin is full enough: the water is not endless.
       return { update(time) { if (time < next || world.water.count > 3900) return; next = time + SPACING / 2.4; for (let k = 0; k < 4; k++) world.water.add(x - 3.9, 1.72 + k * SPACING, 2.4, .7); } };
+    }
+  },
+  distillation: {
+    name: "Distillation", hint: "Le feu fait bouillir l’eau. La vapeur se condense sous la plaque froide, et l’eau coule dans le bol. L’outil Lampe éteint et rallume le feu.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const x = W * .5 - 1.6, top = 8.55, plate = .28, dark = [.24, .25, .29];
+      // A bench holds everything above the tools of the page.
+      world.add({ shape: "box", size: [4.3, .12], material: "wood", x: x + 1.55, y: top + .12, fixed: true });
+      for (const side of [-1, 1]) world.add({ shape: "box", size: [.3, .545], material: "brick", x: x + 1.55 + side * 3.6, y: 9.88 - .545, fixed: true });
+      world.add({ shape: "burner", size: [1.35, .45], material: "steel", x, y: top - .45, color: dark, fixed: true, fire: 1 });
+      world.add({ shape: "pan", size: [1.6, .7], material: "steel", x, y: top - 1.6, fixed: true });
+      world.water.fill(x - 1.5, top - 1.95, x + 1.5, top - 1);
+      // The cold plate leans towards the bowl, a little further than its end because the water leaves it with some speed; its skirt keeps the steam under it.
+      const half = 3, cx = x + .75, cy = 4.35, end = cx + half * Math.cos(plate) + .4;
+      world.add({ shape: "box", size: [half, .08], material: "glass", x: cx, y: cy, angle: plate, fixed: true });
+      world.add({ shape: "box", size: [.08, .95], material: "glass", x: cx - half * Math.cos(plate), y: cy - half * Math.sin(plate) + .93, fixed: true });
+      world.add({ shape: "pan", size: [1.15, .75], material: "ceramic", x: end, y: top - .75, fixed: true });
+      return { labels: [{ text: "Gamelle", x: x - 2.2, y: top - 1.6 }, { text: "Plaque froide", x: cx + .5, y: 3.7 }, { text: "Eau récupérée", x: end + 1.95, y: top - .8 }], pan: x, bowl: end };
+    }
+  },
+  loupe: {
+    name: "Loupe et prisme", hint: "Glisse la loupe le long du rayon : quand la tache est petite sur le brûleur, il s’allume. Attrape un objet de verre par un bout, ou tourne la molette, pour l’incliner.", light: 0,
+    build(world, W) {
+      world.setRoom(W, true);
+      const top = 8.55, mid = W * .5, x = mid + 1.2, y = top - .5, dark = [.24, .25, .29];
+      world.add({ shape: "box", size: [6.4, .12], material: "wood", x: mid - .6, y: top + .12, fixed: true });
+      for (const side of [-1, 1]) world.add({ shape: "box", size: [.3, .545], material: "brick", x: mid - .6 + side * 5.6, y: 9.88 - .545, fixed: true });
+      world.add({ shape: "projector", size: [.4, .42], material: "steel", x: mid - 6.2, y, color: dark, beam: 1 });
+      // Too close to the burner at the start: the light is still spread.
+      world.add({ shape: "lens", size: [.44], material: "glass", x: x - 1.6, y });
+      world.add({ shape: "burner", size: [.95, .45], material: "steel", x, y: top - .45, color: dark, fixed: true });
+      world.add({ shape: "pan", size: [1.15, .5], material: "steel", x, y: top - 1.4, fixed: true });
+      world.water.fill(x - 1.05, top - 1.55, x + 1.05, top - 1);
+      world.add({ shape: "projector", size: [.4, .3], material: "steel", x: mid - 6.4, y: 5.2, angle: -.42, color: dark, beam: 1 });
+      world.add({ shape: "prism", size: [.75], material: "glass", x: mid - 2.55, y: 3.45, angle: -1.57 });
+      return { labels: [{ text: "Loupe", x: x - 1.6, y: top - 1.25 }, { text: "Prisme", x: mid - 2.55, y: 4.1 }, { text: "Brûleur", x: x + 1.6, y: top - .5 }] };
     }
   },
   vide: { name: "Table vide", hint: "À toi de construire.", light: 1, build(world, W) { world.setRoom(W, true); } }

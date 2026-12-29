@@ -6,10 +6,21 @@ const turned = (points, a) => points.map(([x, y]) => [x * Math.cos(a) - y * Math
 const box = (w, h) => [[-w, -h], [w, -h], [w, h], [-w, h]];
 const disc = r => ({ ball: r });
 const hull = points => ({ points });
+const tub = (w, h, t) => [hull([[-w, h - 2 * t], [w, h - 2 * t], [w, h], [-w, h]]), ...[-1, 1].map(side => hull([[side * w, -h], [side * (w - 2 * t), -h], [side * (w - 2 * t), h], [side * w, h]]))];
 
 export const shapes = {
   // Half width and half height. A box says that it is one: Rapier piles its cuboids well, but a wall of convex outlines side by side bursts.
   box: (w, h = w) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [0, w, h, 0], reach: Math.hypot(w, h) }),
+  // One link of a chain, seen from the front or from the side.
+  link: (w, h, side = 0) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [7, w, side ? .55 * h : 1.35 * h, side], reach: Math.hypot(w, 1.35 * h) }),
+  // Half width, half height, half thickness: open at the top. A burner has the same outline: the fire sits at the bottom, and a pan rests on the two sides.
+  pan: (w, h, t = .05) => ({ parts: tub(w, h, t), look: [8, w, h, t], reach: Math.hypot(w, h) }),
+  burner: (w, h, t = .06) => ({ parts: tub(w, h, t), look: [9, w, h, t], reach: Math.hypot(w, h) }),
+  // Three things that stay in the air where the hand leaves them (`floats`). Half height of the lens: its focus is about three times that far.
+  lens: h => { const radius = 3.2 * h, rim = .02, deep = Math.sqrt(radius * radius - h * h), face = Array.from({ length: 13 }, (_, i) => { const y = h * (i / 6 - 1); return [rim + Math.sqrt(radius * radius - y * y) - deep, y]; });
+    return { parts: [hull([...face, ...face.map(([x, y]) => [-x, -y])])], look: [10, h, rim, radius], reach: h, floats: true }; },
+  prism: r => ({ ...shapes.polygon(r, 3), floats: true }),
+  projector: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [11, w, h, 0], reach: Math.hypot(w, h), floats: true }),
   ball: r => ({ parts: [disc(r)], look: [1, r, 0, 0], reach: r }),
   // Regular outline with n sides.
   polygon: (r, n = 3) => ({ parts: [hull(polygon(n, r))], look: [2, r, n, 0], reach: r }),
