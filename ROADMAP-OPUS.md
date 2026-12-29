@@ -248,7 +248,17 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 
 - **Eau.** Elle n'est plus peinte : la dernière passe (`throughWater`, `render.js`) reprend l'image de derrière, la déforme, la teinte selon la quantité d'eau (le rouge part d'abord), puis ajoute la lumière dansante, les rais, le reflet sous la surface et l'écume. Chaque goutte porte sa profondeur et son écume (`water.js`, `depth` et `whip`).
 - **Feu.** Les flammes d'un brûleur versent leur gaz dans une même image (`fsGas`), puis `burning` en dessine un seul feu : base bleue, coeur clair, pointes déchirées. Le feu s'arrête au premier objet au-dessus. L'air chaud fait trembler l'image.
-- **Limites.** La physique ne change pas. L'écume est un dessin, pas des bulles calculées. Les objets immergés ne sont ni teintés ni déformés.
+- **Limites.** La physique ne change pas. L'écume est un dessin, pas des bulles calculées.
+
+### 8a quinvicies. Sable, huile, colorant, et objets qui brûlent
+
+- **Sable.** Il coule, forme un tas et prend la place de l'eau : un bac plein déborde (`fillUp`, `water.js`). Un grain est plus petit qu'une goutte, donc `world.js` calcule sa poussée et sa résistance au lieu de laisser les gouttes le porter.
+- **Huile.** Même moteur que l'eau, avec des gouttes plus légères qui repoussent l'eau. Elle remonte et reste à part.
+- **Colorant.** Chaque goutte porte ce qu'elle retire au rouge, au vert et au bleu. Les gouttes voisines échangent leur colorant. Il n'entre pas dans l'huile, et l'eau qui bout le laisse dans la gamelle.
+- **Brûler.** [burning.js](web/etabli/burning.js) : le bois, le plastique et le caoutchouc prennent feu au-dessus d'une flamme, au contact d'un objet en feu ou sous la loupe. Ils noircissent, fument, puis finissent en cendres. L'eau les éteint, et un objet mouillé sèche d'abord. `safe` protège les plateaux en bois des scènes.
+- **Image.** Vapeur et fumée passent par une même image de nuages (`fsMist`). Les objets immergés sont teintés et bougent avec les vagues (`sunk`).
+- **Scènes.** « Sable, huile, colorant » et « Bois et plastique au feu ».
+- **Limites.** L'huile ne brûle pas et ne bout pas. Les objets gardent leur forme en brûlant. La lumière des projecteurs traverse l'huile et l'eau colorée comme de l'eau claire.
 
 ### 8b · Ensuite, dans l’ordre
 

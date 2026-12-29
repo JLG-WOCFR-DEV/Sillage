@@ -15,7 +15,7 @@ const split = COLOURS.map((c, i) => ({ rgb: c.map((v, k) => v / sums[k]), index:
 const WHOLE = white.rgb[0] + white.rgb[1] + white.rgb[2];
 export const MAX_LINES = 9000;
 
-export function makeOptics({ R, world, water, bodies }) {
+export function makeOptics({ R, world, water, bodies, light }) {
   const surface = makeSurface(water);
   const lines = new Float32Array(8 * MAX_LINES), spots = []; // from, to, colour, unused · { x, y, rgb }
   const ray = new R.Ray({ x: 0, y: 0 }, { x: 1, y: 0 });
@@ -97,18 +97,18 @@ export function makeOptics({ R, world, water, bodies }) {
       kindle(hits, part, dt);
     }
   }
-  // A burner that is off lights up when enough light meets on one small spot for long enough.
+  // A burner that is off, or a body that can burn, lights up when enough light meets on one small spot for long enough.
   function kindle(hits, part, dt) {
     const best = new Map();
     for (const a of hits) {
-      if (a.item?.shape !== "burner" || a.item.fire) continue;
+      if (!a.item || a.item.fire || a.item.burning || a.item.shape !== "burner" && (!a.item.material.burns || a.item.spec.safe || a.item.wet > .3)) continue;
       let sum = 0; for (const b of hits) if (b.item === a.item && Math.hypot(a.x - b.x, a.y - b.y) < SPOT) sum += b.share;
       const gain = sum * part / (2 * SPOT); if (gain > (best.get(a.item)?.gain ?? 0)) best.set(a.item, { gain, x: a.x, y: a.y });
     }
     for (const [item, { gain, x, y }] of best) {
       if (gain < GATHERED) continue;
       item.ember = (item.ember ?? 0) + dt * (.4 + Math.min(1, (gain - GATHERED) / 2 + .15) / WAIT); item.emberX = x; item.emberY = y;
-      if (item.ember >= 1) { item.ember = 0; item.fire = 1; item.hot = Math.max(item.hot, COLD + 100); }
+      if (item.ember >= 1) { item.ember = 0; if (item.shape !== "burner") light(item); else { item.fire = 1; item.hot = Math.max(item.hot, COLD + 100); } }
     }
   }
   return { lines, spots, step, clear() { count = 0; spots.length = 0; }, get count() { return count; } };

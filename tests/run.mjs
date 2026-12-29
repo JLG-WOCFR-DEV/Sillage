@@ -1224,6 +1224,8 @@ scenarios.etabli = async () => {
     await click(hx, hy, 0); await page.ev(`document.getElementById("imageButton").click();document.getElementById("light").value=2;document.getElementById("light").dispatchEvent(new Event("change"))`); await wait(200);
     const usual = await shine(); await slide("light", 0); await wait(200); const dim = await shine(); await slide("light", 1);
     t.check("établi : le panneau Image règle la lumière", dim < usual * .8, `${usual.toFixed(0)} → ${dim.toFixed(0)}`);
+    await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("dye")`); await page.ev(`document.querySelector('#inks [data-key="3"]').click()`); await click(800, 850, 300); await page.ev(`__etabli.pick("oil")`); await click(1100, 850, 300);
+    const inks = await read(`[w.water.oils,w.water.count,w.water.dye.map(d=>d.reduce((s,v)=>s+v,0)|0)]`); t.check("établi : Poser verse l’huile et le colorant choisi", inks[0] > 5 && inks[1] > inks[0] && inks[2][0] > inks[2][2], inks.join(" · "));
     await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("steel","burner")`); await click(500, 850); await wait(700);
     await page.ev(`__etabli.pick("steel","pan")`); await click(500, 750); await wait(700); await page.ev(`__etabli.pick("water")`); await click(500, 700, 900); await wait(500);
     const boiled = await read(`(()=>{while(w.time<25&&!w.heat.count)w.step();return w.heat.count})()`);

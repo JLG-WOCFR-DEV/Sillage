@@ -45,9 +45,12 @@ select {height:36px;border:0;border-radius:7px;background:#14151b;padding:0 6px;
 #chainBar button[aria-pressed=true] {background:none;color:inherit}
 #chainBar button:hover {background:#35353c}
 #chainBar #chainDelete::before {content:none}
-#materials,#shapes {display:flex;flex-wrap:wrap;gap:2px;justify-content:center}
-#shapes {border-left:1px solid var(--line);padding-left:4px}
-#materials i {width:13px;height:13px;border-radius:4px;border:1px solid #fff5}
+#materials,#shapes,#inks {display:flex;flex-wrap:wrap;gap:2px;justify-content:center}
+#shapes,#inks {border-left:1px solid var(--line);padding-left:4px}
+#materials button {padding:0 4px;font-size:12px}
+#materials {gap:0}
+#options #materials button {gap:4px}
+#materials i,#inks i {width:13px;height:13px;border-radius:4px;border:1px solid #fff5}
 #shapes svg {width:18px;height:18px;fill:currentColor}
 #shapes button {min-width:32px;padding:0 7px}
 #options button {gap:6px}
@@ -72,5 +75,5 @@ select {height:36px;border:0;border-radius:7px;background:#14151b;padding:0 6px;
 #stats {position:fixed;right:var(--pad);bottom:max(var(--pad),env(safe-area-inset-bottom));font:11px Consolas,monospace;color:var(--muted);text-shadow:0 1px 4px #000;pointer-events:none}
 #failure {position:fixed;inset:0;display:grid;place-content:center;gap:4px;padding:24px;text-align:center;background:#1b1c21}
 #failure h1 {margin:0;font-size:22px}#failure p {margin:0;color:var(--muted);max-width:52ch}
-@media (max-width:760px) {#chainBar {flex-wrap:wrap;justify-content:center}#chainBar .size input {width:110px}#image {top:calc(max(var(--pad),env(safe-area-inset-top)) + 106px);max-height:46%}.bar .word,#stats {display:none}#hint {top:auto;bottom:calc(max(var(--pad),env(safe-area-inset-bottom)) + 200px)}#labels {display:none}header .app-button b {display:none}header {flex-wrap:wrap}select {max-width:38vw}#materials button,#shapes button {min-width:34px;padding:0 6px}}
+@media (max-width:760px) {#chainBar {flex-wrap:wrap;justify-content:center}#chainBar .size input {width:110px}#image {top:calc(max(var(--pad),env(safe-area-inset-top)) + 106px);max-height:46%}.bar .word,#stats {display:none}#hint {top:auto;bottom:calc(max(var(--pad),env(safe-area-inset-bottom)) + 200px)}#labels {display:none}header .app-button b {display:none}header {flex-wrap:wrap}select {max-width:38vw}#materials button,#shapes button,#inks button {min-width:34px;padding:0 6px}}
 @media (prefers-reduced-motion:reduce) {#hint {transition:none}}

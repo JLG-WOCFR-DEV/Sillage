@@ -1,9 +1,9 @@
 // Scenes of the workbench. `build(world, W)` fills a scene W metres wide and 10 high; it may give labels and an `update`, called at every step.
-import { materials } from "./materials.js";
+import { materials as all, dyeOf } from "./materials.js";
 import { gearDistance, gearPhase } from "./shapes.js";
 import { SPACING } from "./water.js";
 
-const TAU = 2 * Math.PI;
+const TAU = 2 * Math.PI, materials = all.slice(0, 10);
 const tints = [[.90, .22, .20], [.96, .52, .16], [.94, .80, .26], [.32, .74, .30], [.16, .66, .62], [.20, .44, .86], [.52, .30, .82], [.88, .38, .62]];
 const warm = [1, .74, .42], cold = [.42, .66, 1], red = [1, .24, .20], green = [.36, 1, .46];
 // Same scene at each opening.
@@ -112,7 +112,7 @@ export const scenes = {
       world.setRoom(W, true);
       const x = W * .5 - 1.6, top = 8.55, plate = .28, dark = [.24, .25, .29];
       // A bench holds everything above the tools of the page.
-      world.add({ shape: "box", size: [4.3, .12], material: "wood", x: x + 1.55, y: top + .12, fixed: true });
+      world.add({ shape: "box", size: [4.3, .12], material: "wood", x: x + 1.55, y: top + .12, fixed: true, safe: true });
       for (const side of [-1, 1]) world.add({ shape: "box", size: [.3, .545], material: "brick", x: x + 1.55 + side * 3.6, y: 9.88 - .545, fixed: true });
       world.add({ shape: "burner", size: [1.35, .45], material: "steel", x, y: top - .45, color: dark, fixed: true, fire: 1 });
       world.add({ shape: "pan", size: [1.6, .7], material: "steel", x, y: top - 1.6, fixed: true });
@@ -130,7 +130,7 @@ export const scenes = {
     build(world, W) {
       world.setRoom(W, true);
       const top = 8.55, mid = W * .5, x = mid + 1.2, y = top - .5, dark = [.24, .25, .29];
-      world.add({ shape: "box", size: [6.4, .12], material: "wood", x: mid - .6, y: top + .12, fixed: true });
+      world.add({ shape: "box", size: [6.4, .12], material: "wood", x: mid - .6, y: top + .12, fixed: true, safe: true });
       for (const side of [-1, 1]) world.add({ shape: "box", size: [.3, .545], material: "brick", x: mid - .6 + side * 5.6, y: 9.88 - .545, fixed: true });
       world.add({ shape: "projector", size: [.4, .42], material: "steel", x: mid - 6.2, y, color: dark, beam: 1 });
       // Too close to the burner at the start: the light is still spread.
@@ -148,7 +148,7 @@ export const scenes = {
     build(world, W) {
       world.setRoom(W, true);
       const top = 8.55, mid = W * .5, dark = [.24, .25, .29], left = mid - 6.8, right = mid - 1.4, x = mid + 4.6;
-      world.add({ shape: "box", size: [7.5, .12], material: "wood", x: mid, y: top + .12, fixed: true });
+      world.add({ shape: "box", size: [7.5, .12], material: "wood", x: mid, y: top + .12, fixed: true, safe: true });
       for (const side of [-1, 1]) world.add({ shape: "box", size: [.3, .545], material: "brick", x: mid + side * 6.6, y: 9.88 - .545, fixed: true });
       // The wheel turns slowly at the surface: its waves make the light dance on the bottom.
       tank(world, (left + right) / 2, top - .12, right - left, 2.9);
@@ -161,6 +161,37 @@ export const scenes = {
       world.add({ shape: "lens", size: [.42], material: "glass", x, y: top - 1.4, angle: Math.PI / 2 });
       world.add({ shape: "burner", size: [.8, .36], material: "steel", x, y: top - .36, color: dark, fixed: true });
       return { labels: [{ text: "L’eau courbe la lumière", x: (left + right) / 2 + .8, y: top - 3.6 }, { text: "Miroir", x: x + 1.1, y: 1.7 }, { text: "Loupe", x: x + 1, y: top - 1.4 }, { text: "Brûleur", x: x + 1.5, y: top - .4 }] };
+    }
+  },
+  melanges: {
+    name: "Sable, huile, colorant", hint: "Le sable fait déborder le bac plein. L’huile remonte sur l’eau. Le colorant se répand : brasse avec la Main.", light: 2,
+    build(world, W) {
+      world.setRoom(W, true);
+      const top = 8.5, xs = [.18, .5, .82].map(k => W * k), wide = Math.min(2.4, W * .2);
+      world.add({ shape: "box", size: [W * .46, .12], material: "stone", x: W * .5, y: top + .12, fixed: true });
+      xs.forEach((x, i) => { tank(world, x, top - .12, wide, 2.6); world.water.fill(x - wide / 2, top - (i ? 1.9 : 2.68), x + wide / 2, top - .12); });
+      let next = 1.5, n = 0;
+      return { labels: ["Sable", "Huile", "Colorant"].map((text, i) => ({ text, x: xs[i], y: 3.9 })), update(time) {
+        if (time < next || n > 380) return;
+        next = time + .035; n++;
+        const j = () => Math.random() - .5;
+        if (n % 3) world.add({ shape: "ball", size: [grain()], material: "sand", x: xs[0] + .5 * j(), y: 4.6 });
+        if (n < 80) for (const k of [-1, 1]) world.water.add(xs[1] + .05 * k, 4.6, 0, 1.5, undefined, 1);
+        if (n % 16 === 0 && n < 290) { const k = n / 16 % 2; world.water.add(xs[2] + (k ? .6 : -.6), 4.6, 0, 1, undefined, 0, ...dyeOf(k ? [.06, .20, .92] : [.95, .10, .30]).map(v => 14 * v)); }
+      } };
+    }
+  },
+  fumee: {
+    name: "Bois et plastique au feu", hint: "Le bois fait une fumée claire, le plastique et le caoutchouc une fumée noire. Verse de l’eau pour éteindre.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const mid = W * .5, dark = [.24, .25, .29], y = 8.95;
+      for (const [x, material, color] of [[mid - 4.2, "wood", null], [mid, "plastic", tints[0]], [mid + 4.2, "rubber", null]]) {
+        world.add({ shape: "burner", size: [.95, .42], material: "steel", x, y, color: dark, fixed: true, fire: 1 });
+        world.add({ shape: "box", size: [1.1, .09], material, x, y: y - .54, color });
+        world.add({ shape: "box", size: [.3, .2], material, x: x - .4, y: y - .85, color }); world.add({ shape: "ball", size: [.24], material, x: x + .4, y: y - .9, color });
+      }
+      return { labels: [["Bois", -4.2], ["Plastique", 0], ["Caoutchouc", 4.2]].map(([text, dx]) => ({ text, x: mid + dx + 1.75, y: y - .3 })) };
     }
   },
   vide: { name: "Table vide", hint: "À toi de construire.", light: 1, build(world, W) { world.setRoom(W, true); } }

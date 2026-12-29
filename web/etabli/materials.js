@@ -1,17 +1,22 @@
-// The ten materials of the workbench. Solids: density (water = 1), friction, bounce.
+// The materials of the workbench: nine solids, then three liquids. Solids: density (water = 1), friction, bounce.
 // Water on them: pull (how strongly the surface draws a drop, or repels it when negative), drag (how much it slows the drop), splash (bounce of a drop),
 // soak (share of the touching drops swallowed each second) and room (drops held by one square metre before it is full).
+// burns: catches fire at `at` degrees, lasts `time` seconds for a middle-sized body, `soot`: from pale smoke (0) to black (1).
 // heat: share of the difference of temperature that a touching drop receives each second.
 export const materials = [
   { key: "steel", name: "Acier", density: 5, friction: .35, bounce: .2, pull: 40, drag: .05, splash: .12, soak: 0, room: 0, heat: 1.5, color: [.56, .62, .70] },
-  { key: "wood", name: "Bois", density: .6, friction: .5, bounce: .25, pull: 40, drag: .16, splash: .05, soak: .25, room: 26, heat: .05, color: [.62, .40, .20] },
-  { key: "plastic", name: "Plastique", density: .9, friction: .3, bounce: .45, pull: 8, drag: .03, splash: .22, soak: 0, room: 0, heat: .05, color: [.86, .20, .24] },
+  { key: "wood", name: "Bois", density: .6, friction: .5, bounce: .25, pull: 40, drag: .16, splash: .05, soak: .25, room: 26, heat: .05, burns: { at: 280, time: 24, soot: .22 }, color: [.62, .40, .20] },
+  { key: "plastic", name: "Plastique", density: .9, friction: .3, bounce: .45, pull: 8, drag: .03, splash: .22, soak: 0, room: 0, heat: .05, burns: { at: 340, time: 17, soot: 1 }, color: [.86, .20, .24] },
   { key: "glass", name: "Verre", density: 2.5, friction: .2, bounce: .3, pull: 140, drag: .03, splash: .04, soak: 0, room: 0, heat: .5, color: [.62, .84, .92] },
   { key: "ceramic", name: "Céramique", density: 2.3, friction: .35, bounce: .2, pull: 90, drag: .05, splash: .08, soak: 0, room: 0, heat: .6, color: [.92, .90, .85] },
-  { key: "rubber", name: "Caoutchouc", density: 1.15, friction: .95, bounce: .8, pull: -20, drag: .02, splash: .5, soak: 0, room: 0, heat: .04, color: [.16, .17, .20] },
+  { key: "rubber", name: "Caoutchouc", density: 1.15, friction: .95, bounce: .8, pull: -20, drag: .02, splash: .5, soak: 0, room: 0, heat: .04, burns: { at: 380, time: 26, soot: 1 }, color: [.16, .17, .20] },
   { key: "stone", name: "Pierre", density: 2.6, friction: .7, bounce: .08, pull: 40, drag: .22, splash: .05, soak: .3, room: 12, heat: .4, color: [.46, .47, .49] },
   { key: "brick", name: "Brique", density: 1.9, friction: .75, bounce: .08, pull: 45, drag: .3, splash: .02, soak: 2.2, room: 70, heat: .2, color: [.64, .27, .18] },
-  { key: "sand", name: "Sable", density: 1.6, friction: .85, bounce: 0, pull: 40, drag: .4, splash: 0, soak: 5, room: 90, heat: .3, color: [.78, .60, .32], poured: true },
-  { key: "water", name: "Eau", density: 1, friction: 0, bounce: 0, pull: 0, drag: 0, splash: 0, soak: 0, room: 0, heat: 0, color: [.20, .56, .74], poured: true }
+  { key: "sand", name: "Sable", density: 2.6, friction: .85, bounce: 0, pull: 40, drag: .12, splash: 0, soak: 5, room: 90, heat: .3, color: [.78, .60, .32], poured: true },
+  { key: "water", name: "Eau", density: 1, friction: 0, bounce: 0, pull: 0, drag: 0, splash: 0, soak: 0, room: 0, heat: 0, color: [.20, .56, .74], poured: true },
+  { key: "oil", name: "Huile", density: .8, friction: 0, bounce: 0, pull: 0, drag: 0, splash: 0, soak: 0, room: 0, heat: 0, color: [.88, .66, .16], poured: true },
+  { key: "dye", name: "Colorant", density: 1, friction: 0, bounce: 0, pull: 0, drag: 0, splash: 0, soak: 0, room: 0, heat: 0, color: [.80, .16, .52], poured: true }
 ];
+// What a dye takes from the light, for red, green and blue: 1 for the colour it stops best.
+export function dyeOf(color) { const stops = color.map(v => -Math.log(Math.max(.03, v))), most = Math.max(...stops); return stops.map(v => v / most); }
 export const materialIndex = Object.fromEntries(materials.map((m, i) => [m.key, i]));

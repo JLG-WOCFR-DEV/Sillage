@@ -17,7 +17,7 @@ export function makeSurface(water) {
     if (some.length < blocks) some = new Uint8Array(2 * blocks); else some.fill(0, 0, blocks);
     const reach = SPOT / CELL;
     for (let i = 0; i < water.count; i++) {
-      const cx = (water.x[i] - left) / CELL, cy = (water.y[i] + water.lift(i) - top) / CELL, strong = SPOT_TOP * (1 + .75 * water.alone[i]);
+      const cx = (water.x[i] - left) / CELL, cy = (water.y[i] + water.lift(i) - top) / CELL, strong = SPOT_TOP * (1 + .55 * water.alone[i]);
       const i0 = Math.ceil(cx - reach), i1 = Math.floor(cx + reach), j0 = Math.ceil(cy - reach), j1 = Math.floor(cy + reach);
       for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) { const w = 1 - ((k - cx) ** 2 + (j - cy) ** 2) / (reach * reach); if (w > 0) full[j * wide + k] += w * w * strong; }
       for (let j = (j0 - 1) / BLOCK | 0; j <= ((j1 + 1) / BLOCK | 0); j++) for (let k = (i0 - 1) / BLOCK | 0; k <= ((i1 + 1) / BLOCK | 0); k++) some[j * across + k] = 1;

@@ -5,12 +5,12 @@ import { MAX_BODIES } from "./world.js";
 import { SPOT, SPOT_TOP, SURFACE } from "./water.js";
 import { MAX_LINES } from "./optics.js";
 
-const CARDS = 2 * MAX_BODIES, FLOATS = 16, PUFFS = 3600;
+const CARDS = 2 * MAX_BODIES, FLOATS = 16, PUFFS = 4600, COLUMNS = 400;
 const shader = /* wgsl */ `
 // map: metres of the left top corner, metres seen across and down; room: pixels, floor (or 99), time. The rest are the choices of image.js:
 // light: glowing objects, opacity of the bodies, shadow on the wall, detail · water: relief, clearness, reflections, exposure · tone: contrast, saturation, dark corners
 struct View { map: vec4f, room: vec4f, light: vec4f, water: vec4f, tone: vec4f }
-struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet, seed + 2 × reach, mark
+struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet, seed + 2 × reach, mark (+ 4 when it burns, + share burnt)
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> cards: array<Card>;
 @group(0) @binding(2) var<storage, read> drops: array<Drop>;
@@ -25,6 +25,9 @@ struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f } // x y cos 
 @group(0) @binding(11) var beams: texture_2d<f32>;
 @group(0) @binding(12) var fire: texture_2d<f32>;
 @group(0) @binding(13) var solid: texture_2d<f32>; // 1 on a body
+@group(0) @binding(14) var stain: texture_2d<f32>; // dye of the water, share of oil
+@group(0) @binding(15) var mist: texture_2d<f32>; // steam and smoke, the dark part of it
+@group(0) @binding(16) var<storage, read> pools: array<vec4f>; // first column, width, number · then for each column: top, bottom · dye
 
 const TAU = 6.2831853; const SURFACE = ${SURFACE};
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -36,14 +39,15 @@ fn screen(p: vec2f) -> vec4f { let q = (p - view.map.xy) / view.map.zw; return v
 fn corner(n: u32) -> vec2f { return vec2f(f32(n & 1u), f32(n >> 1u)) * 2.0 - 1.0; }
 
 // ---- Water: soft spots that add up, with the depth and the foam of each drop.
-struct Drop { at: vec2f, speed: vec2f, strength: f32, depth: f32, foam: f32, alone: f32 }
-struct Spot { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) look: vec3f }
+struct Drop { at: vec2f, speed: vec2f, strength: f32, depth: f32, foam: f32, alone: f32, stain: vec4f }
+struct Spot { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) look: vec3f, @location(2) @interpolate(flat) stain: vec4f }
+struct Pool { @location(0) field: vec4f, @location(1) stain: vec4f }
 @vertex fn vsSpot(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Spot {
   // A drop alone in the air stretches along its way.
   let d = drops[i]; let c = corner(n); let speed = length(d.speed); let way = select(vec2f(0.0, 1.0), d.speed / max(speed, 1e-4), speed > 0.1); let long = 1.0 + d.alone * min(0.11 * speed, 0.9);
-  return Spot(screen(d.at + (way * c.y * long + vec2f(-way.y, way.x) * c.x / sqrt(long)) * ${SPOT.toFixed(4)}), c, vec3f(d.strength, d.depth, d.foam));
+  return Spot(screen(d.at + (way * c.y * long + vec2f(-way.y, way.x) * c.x / sqrt(long)) * ${SPOT.toFixed(4)}), c, vec3f(d.strength, d.depth, d.foam), d.stain);
 }
-@fragment fn fsSpot(s: Spot) -> @location(0) vec4f { let w = max(1.0 - dot(s.at, s.at), 0.0); return vec4f(1.0, s.look.y, s.look.z, 0.0) * w * w * s.look.x; }
+@fragment fn fsSpot(s: Spot) -> Pool { let w = max(1.0 - dot(s.at, s.at), 0.0); let k = w * w * s.look.x; return Pool(vec4f(1.0, s.look.y, s.look.z, 0.0) * k, s.stain * k); }
 
 // ---- Rays of the projectors, on half the size: soft lines that add up, so that the light is bright where they meet.
 struct Ray { ends: vec4f, tint: vec4f }
@@ -58,16 +62,11 @@ struct Beam { @builtin(position) pos: vec4f, @location(0) side: f32, @location(1
 }
 
 // ---- Fire, bubbles and steam: soft cards behind the bodies.
-struct Puff { place: vec4f, state: vec4f } // x, y, half width, half height · kind (0 flame, 1 steam, 2 bubble, 3 light on a surface, 4 ember: their colour follows), seed, strength (flame: free metres above), flame: 1 when nothing stops it
+struct Puff { place: vec4f, state: vec4f } // x, y, half width, half height · kind (0 flame, plus what its height lacks to that of a burner; 1 steam or smoke, with its darkness at the end; 2 bubble, 3 light on a surface, 4 ember: their colour follows), seed, strength (flame: free metres above), flame: 1 when nothing stops it
 struct Soft { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) i: u32 }
 @vertex fn vsPuff(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Soft { let c = corner(n); let p = puffs[i].place; return Soft(screen(p.xy + c * p.zw), c, i); }
 @fragment fn fsPuff(s: Soft) -> Two {
   let p = puffs[s.i]; let kind = u32(p.state.x); let seed = p.state.y; let t = view.room.w; let r = length(s.at);
-  if (kind == 1u) {
-    let q = p.place.xy + s.at * p.place.zw; let curl = noise(q * 2.6 + vec2f(seed * 6.0, t * 0.5)) * 0.6 + noise(q * 6.5 - vec2f(t * 0.3, seed * 9.0 - t * 0.5)) * 0.4;
-    let soft = max(1.0 - r * r, 0.0); let a = p.state.z * soft * soft * smoothstep(0.0, 0.8, curl);
-    return Two(vec4f(vec3f(0.90, 0.94, 0.98), a), vec4f(0.0));
-  }
   if (kind > 2u) { let soft = max(1.0 - r * r, 0.0); return Two(vec4f(p.state.yzw, select(0.0, soft * soft, kind == 4u)), vec4f(p.state.yzw * soft * soft * view.light.x, 0.0)); }
   if (kind == 2u) {
     let a = smoothstep(1.0, 0.86, r) * (0.18 + 0.72 * smoothstep(0.55, 0.85, r)) + 0.7 * smoothstep(0.30, 0.0, length(s.at - vec2f(-0.35, -0.40)));
@@ -82,10 +81,21 @@ struct Soft { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1
   return Soft(screen(vec2f(p.place.x + c.x * (p.place.z * 2.2 + 0.24), low - p.state.z * (0.5 - 0.5 * c.y))), c, i);
 }
 @fragment fn fsGas(s: Soft) -> @location(0) vec4f {
-  let p = puffs[s.i]; let share = 0.5 - 0.5 * s.at.y; let up = share * p.state.z;
+  let p = puffs[s.i]; let share = 0.5 - 0.5 * s.at.y; let small = fract(p.state.x);
+  // A body that burns has smaller flames, without the blue base of the gas.
+  let up = share * p.state.z / (1.0 - small) + min(small, 0.2);
   let across = s.at.x * (p.place.z * 2.2 + 0.24) / (p.place.z * mix(1.0 + 1.2 * smoothstep(0.55, 1.0, share), 1.47, p.state.w));
-  let w = max(1.0 - across * across, 0.0); let side = max(1.0 - s.at.x * s.at.x, 0.0); let air = side * side; let low = smoothstep(1.7, 1.2, up);
+  let w = max(1.0 - across * across, 0.0) * select(1.0, smoothstep(0.0, 0.28, share * p.state.z), small > 0.0); let side = max(1.0 - s.at.x * s.at.x, 0.0); let air = side * side; let low = smoothstep(1.7, 1.2, up);
   return vec4f(w * w * low, air * up, air, air * smoothstep(0.2, 0.7, up) * smoothstep(2.2, 1.0, up));
+}
+
+// Steam and smoke: each puff brings its own curls, turning slowly.
+@fragment fn fsMist(s: Soft) -> @location(0) vec4f {
+  let p = puffs[s.i]; let seed = p.state.y; let t = view.room.w; let turn = seed * TAU + t * (seed - 0.5) * 0.7; let r2 = dot(s.at, s.at);
+  let q = vec2f(s.at.x * cos(turn) - s.at.y * sin(turn), s.at.x * sin(turn) + s.at.y * cos(turn)) * p.place.z * 4.2 + seed * 57.0;
+  let bend = vec2f(noise(q * 0.9 + vec2f(0.0, 0.25 * t)), noise(q * 0.9 + vec2f(13.0, -0.2 * t))) - 0.5; let curl = 0.62 * noise(q + 1.6 * bend) + 0.38 * noise(q * 2.4 + 2.6 * bend);
+  let soft = max(1.0 - r2, 0.0); let d = p.state.z * soft * soft * smoothstep(0.22, 0.80, curl + 0.22 * soft);
+  return vec4f(d, d * p.state.w, 0.0, 0.0);
 }
 
 // ---- Bodies.
@@ -225,7 +235,7 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   if (u32(c.tint.w) == 8u) { far.x += 0.007 * hash(floor(b.at * 95.0) + fract(c.state.z) * 97.0) - 0.55 * c.look.y; }
   let d = far.x;
   let slope = vec2f(dpdx(d), dpdy(d)) / pixel; // towards the outside, in the scene
-  let mark = u32(c.state.w); let outline = select(0.0, 0.035, mark == 1u);
+  let mark = u32(c.state.w) & 3u; let burns = c.state.w >= 4.0; let char_ = fract(c.state.w); let outline = select(0.0, 0.035, mark == 1u);
   if (d > pixel + outline) { discard; }
   let cover = clamp(0.5 - d / pixel, 0.0, 1.0);
   let kind = u32(c.tint.w); let glow = c.state.x; let wet = c.state.y; let seed = fract(c.state.z);
@@ -241,6 +251,13 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   let sun = vec3f(-0.38, -0.62, 0.686); let g = gloss(kind);
   let hit = g.x * pow(max(dot(n, normalize(sun + vec3f(0.0, 0.0, 1.0))), 0.0), g.y) * min(view.water.x, 1.0);
   color = color * clamp(dot(n, sun) / sun.z, 0.30, 1.75) + hit * (1.0 + wet);
+  // Fire eats the surface from place to place: black first, with red cracks as long as it burns.
+  var ember = 0.0;
+  if (char_ > 0.0) {
+    let bite = fbm(b.at * 9.0 + seed * 31.0); let black = smoothstep(bite - 0.12, bite + 0.12, 1.5 * char_ + 0.10 * smoothstep(-0.10, 0.0, d));
+    color = mix(color, vec3f(0.055, 0.05, 0.05) * (0.7 + 0.9 * bite) + 0.4 * hit, black);
+    if (burns) { let crack = pow(1.0 - abs(2.0 * fbm(b.at * 11.0 + seed * 11.0) - 0.92), 14.0) * smoothstep(0.35, 0.75, noise(b.at * 5.0 + seed * 23.0)); ember = black * (crack + 0.5 * smoothstep(-0.05, 0.0, d)) * (0.55 + 0.45 * noise(b.at * 4.0 + vec2f(view.room.w * 1.7, 0.0))); }
+  }
   var alpha = cover; var dim = max(6.0 * pow(view.light.y, 2.5), 0.02); var emit = c.tint.rgb * glow * view.light.x;
   if (kind == 3u && glow <= 0.0) { // glass: a clear body with a bright edge, and two streaks of light
     let edge = smoothstep(0.045, 0.0, -d); let streak = smoothstep(0.80, 0.92, sin((turned.x + turned.y) * 9.0 + seed * 6.0)) * 0.22 * view.light.w;
@@ -257,9 +274,10 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   if (c.look.x == 11.0 && b.at.x > 0.84 * c.look.y && abs(b.at.y) < 0.88 * c.look.z) { color = mix(vec3f(0.30, 0.32, 0.36), vec3f(1.0, 0.98, 0.90), wet); emit = vec3f(1.0, 0.95, 0.86) * 1.6 * wet * view.light.x; }
   if (far.y < 0.0 && glow <= 0.0) { let deep = smoothstep(0.0, 0.05, -far.y); color *= mix(1.0, 0.16, deep); dim = mix(dim, 0.5, deep); }
   if (glow > 0.0) { color = mix(c.tint.rgb, vec3f(1.0), 0.45 + 0.35 * smoothstep(0.0, 0.14, -d)); emit *= select(1.0, 0.45, far.y < 0.0); }
+  color += vec3f(1.5, 0.42, 0.06) * ember; emit += vec3f(0.55, 0.14, 0.02) * ember * view.light.x;
   if (mark == 2u) { return Three(vec4f(mix(color, vec3f(1.0), 0.15), 0.5 * alpha), vec4f(0.0), vec4f(0.0)); }
   if (outline > 0.0) { let line = clamp((outline - d) / pixel, 0.0, 1.0); color = mix(vec3f(1.0, 0.95, 0.66), color, cover); alpha = max(alpha, line); }
-  return Three(vec4f(color, alpha), vec4f(emit, dim) * cover, vec4f(1.0, 1.0, 1.0, max(cover, step(0.001, outline) * alpha)));
+  return Three(vec4f(color, alpha), vec4f(emit, dim) * cover, vec4f(vec3f(select(1.0, 0.45, burns)), max(cover, step(0.001, outline) * alpha)));
 }
 
 // ---- Behind the bodies: the floor, and the water.
@@ -301,6 +319,25 @@ fn web(p: vec2f, t: f32) -> f32 {
   let a = 1.0 - abs(2.0 * noise(q * 2.3 + vec2f(0.6 * t, 0.2 * t)) - 1.0); let b = 1.0 - abs(2.0 * noise(q * 3.1 - vec2f(0.5 * t, 0.3 * t) + 20.0) - 1.0);
   return pow(a * b, 5.0) + 0.35 * pow(max(a, b), 14.0);
 }
+// What a thickness of water lets through, and the light it sends back by itself.
+fn drink(c: vec3f, light: f32, path: f32, dye: vec3f, oily: f32) -> vec3f {
+  let most = max(dye.r, max(dye.g, dye.b)); let ink = dye * min(1.0, 2.4 / max(most, 1e-4)); let murk = 1.0 - exp(-0.9 * most);
+  let water = exp(-vec3f(0.70, 0.17, 0.075) * path); let body = c * water + vec3f(0.06, 0.27, 0.38) * light * (1.0 - water.r);
+  let dyed = body * exp(-1.1 * ink) + light * exp(-1.6 * dye / max(most, 1e-4)) * murk * 0.55;
+  let gold = c * exp(-vec3f(0.10, 0.42, 1.9) * (0.35 + 0.55 * path)) + vec3f(0.30, 0.17, 0.02) * light * (1.0 - exp(-path));
+  return mix(mix(body, dyed, smoothstep(0.0, 0.05, most)), gold, oily);
+}
+fn poolAt(x: f32) -> array<vec4f, 2> {
+  let k = floor((x - pools[0].x) / pools[0].y); if (k < 0.0 || k >= pools[0].z) { return array<vec4f, 2>(vec4f(1e6, 0.0, 0.0, 0.0), vec4f(0.0)); }
+  let i = 1u + 2u * u32(k); return array<vec4f, 2>(pools[i], pools[i + 1u]);
+}
+// A body under water is seen through some of it: tinted, and moved by the waves.
+fn sunk(c: vec3f, uv: vec2f, p: vec2f) -> vec3f {
+  let pool = poolAt(p.x); let depth = p.y - pool[0].x; let cover = smoothstep(0.0, 0.05, depth) * step(p.y, pool[0].y); if (cover <= 0.0) { return c; }
+  let t = view.room.w; let seen = uv + 0.055 * smoothstep(0.0, 0.2, depth) * (vec2f(noise(p * vec2f(2.2, 4.0) + vec2f(0.5 * t, t)), noise(p * vec2f(3.0, 2.4) + vec2f(7.0 - 0.6 * t, 0.8 * t))) - 0.5) / view.map.zw;
+  let b = select(c, room(seen), solidAt(seen) > 0.95); let light = dot(c, vec3f(0.3, 0.5, 0.2));
+  return mix(c, drink(b, light, (0.22 + 0.45 * depth) * mix(1.5, 0.12, view.water.y), 0.6 * pool[1].rgb, 0.0) + light * view.water.z * exp(-0.55 * depth) * vec3f(0.55, 0.85, 0.90) * 0.35 * web(p * vec2f(0.8, 1.3), 0.40 * t), cover);
+}
 fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
   let size = view.map.zw; let t = view.room.w;
   // Drops stay a little away from a wall: the water is drawn up to it.
@@ -312,17 +349,19 @@ fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
   // Round where the water ends in the air, flat against a wall.
   let out = -grad / max(steep, 1e-4); let inner = clamp((f - SURFACE) / 0.46, 0.0, 1.0);
   let edge = (1.0 - inner) * smoothstep(0.5, 3.0, steep) * (1.0 - max(solidAt(uv + out * 0.07 / size), solidAt(uv + out * 0.13 / size)));
-  let depth = pool.g / pool.r; let foam = pool.b / pool.r; let deep = smoothstep(0.0, 0.30, depth);
+  let depth = pool.g / pool.r; let foam = pool.b / pool.r; let mixed = textureSampleLevel(stain, smooth_, uv, 0.0) / pool.r; let oily = smoothstep(0.38, 0.62, mixed.a); let deep = smoothstep(0.0, 0.30, depth);
   // What is behind, moved by the slope of the surface and by the waves.
   let wave = vec2f(noise(p * vec2f(2.2, 4.0) + vec2f(0.5 * t, t)), noise(p * vec2f(3.0, 2.4) + vec2f(7.0 - 0.6 * t, 0.8 * t))) - 0.5;
   let seen = uv + (0.10 * wave * inner - 0.16 * edge * out) / size;
   var c = select(room(seen), behind, solidAt(seen) > 0.05); let light = dot(c, vec3f(0.3, 0.5, 0.2));
   // Water drinks red first, then green: the more water, the bluer.
-  let clear = exp(-vec3f(0.70, 0.17, 0.075) * mix(0.35, 1.0, inner) * mix(0.16, 1.0, smoothstep(0.0, 0.12, depth)) * (1.3 + 1.1 * depth) * mix(1.9, 0.12, view.water.y));
-  c = c * clear + vec3f(0.06, 0.27, 0.38) * light * (1.0 - clear.r);
+  let path = mix(0.35, 1.0, inner) * mix(0.16, 1.0, smoothstep(0.0, 0.12, depth)) * (1.3 + 1.1 * depth) * mix(1.9, 0.12, view.water.y);
+  c = drink(c, light, select(path, max(path, 0.8 * inner), mixed.a > 0.3), mixed.rgb / max(1.0 - mixed.a, 0.25), oily);
+  // Where oil and water meet, a bright line over a dark one.
+  let seam = 1.0 - abs(2.0 * smoothstep(0.30, 0.70, mixed.a) - 1.0); c *= 1.0 - 0.25 * seam * inner * step(0.5, mixed.a); c += light * 0.22 * seam * inner * step(mixed.a, 0.5);
   // Under the surface: light dances, and falls in slanted shafts.
   let slant = p.x + 0.38 * depth; let shaft = noise(vec2f(slant * 2.4 + 0.25 * t, 0.3 * t)) * noise(vec2f(slant * 5.3 - 0.35 * t, 4.0 + 0.2 * t));
-  c += light * view.water.z * deep * exp(-0.55 * depth) * (vec3f(0.55, 0.85, 0.90) * 0.30 * web(p * vec2f(0.8, 1.3), 0.40 * t) + vec3f(0.35, 0.60, 0.65) * 0.9 * shaft);
+  c += light * view.water.z * deep * exp(-0.55 * depth) * (1.0 - 0.75 * oily) * exp(-0.8 * mixed.rgb) * (vec3f(0.55, 0.85, 0.90) * 0.30 * web(p * vec2f(0.8, 1.3), 0.40 * t) + vec3f(0.35, 0.60, 0.65) * 0.9 * shaft);
   // Seen from below, the surface is a mirror; seen from the side, a thin bright line over a dark one.
   let shine = view.water.z * light; let up = clamp(-out.y, 0.0, 1.0);
   c *= 1.0 + 0.55 * edge * out.y * (1.0 - 0.6 * deep) - 0.22 * edge * (1.0 - edge);
@@ -359,9 +398,18 @@ fn burning(p: vec2f, uv: vec2f) -> vec4f {
   let p = view.map.xy + s.uv * view.map.zw; let t = view.room.w; var uv = s.uv;
   let haze = textureSampleLevel(fire, smooth_, uv, 0.0).a;
   if (haze > 0.01) { uv += min(haze, 1.0) * 0.020 * (vec2f(noise(p * vec2f(7.0, 4.0) + vec2f(0.0, 5.0 * t)), noise(p * vec2f(6.0, 5.0) + vec2f(9.0, 5.6 * t))) - 0.5) / view.map.zw; }
-  var c = room(uv); let bare = 1.0 - solidAt(s.uv); let pool = textureSampleLevel(field, smooth_, s.uv, 0.0);
+  var c = room(uv); let hidden = solidAt(uv); if (hidden > 0.0 && p.y < view.room.z) { c = mix(c, sunk(c, uv, p), hidden); } let bare = 1.0 - solidAt(s.uv); let pool = textureSampleLevel(field, smooth_, s.uv, 0.0);
   if (bare > 0.0) {
     if (pool.r > 0.2 && p.y < view.room.z) { c = mix(c, throughWater(c, s.uv, p, pool), bare); }
+  }
+  // Steam and smoke: brighter on the side of the workshop light. A thin part of them passes before the bodies.
+  let cloud = textureSampleLevel(mist, smooth_, s.uv, 0.0);
+  if (cloud.r > 0.003) {
+    let lee = textureSampleLevel(mist, smooth_, s.uv - vec2f(0.09, 0.14) / view.map.zw, 0.0).r; let light = dot(c, vec3f(0.3, 0.5, 0.2)); let dark = cloud.g / cloud.r;
+    let tone = mix(vec3f(1.45, 1.50, 1.54), vec3f(0.16, 0.155, 0.15), smoothstep(0.0, 1.0, sqrt(dark))) * clamp(1.0 + 0.55 * (cloud.r - lee), 0.55, 1.35);
+    c = mix(c, tone * mix(vec3f(max(light, 0.10)), c, 0.45), (1.0 - exp(-1.5 * cloud.r)) * mix(0.45, 1.0, bare));
+  }
+  if (bare > 0.0) {
     let f = burning(p, s.uv); c = mix(c, f.rgb, f.a * bare);
   }
   c += textureSampleLevel(beams, smooth_, s.uv, 0.0).rgb * view.light.x;
@@ -381,14 +429,14 @@ export async function makeRenderer(device, canvas) {
   const pipeline = (vertex, fragment, targets, topology = "triangle-strip") => device.createRenderPipelineAsync({ label: "etabli:" + fragment, layout: "auto", vertex: { module, entryPoint: vertex }, fragment: { module, entryPoint: fragment, targets }, primitive: { topology } });
   const two = [{ format: "rgba16float", blend: over }, { format: "rgba16float" }], still = { format: "r8unorm", writeMask: 0 };
   // The ghost of the shape about to be placed gives no light and casts no shadow.
-  const [spots, gas, back, body, ghost, puff, rays, end, mask, across, down, radiance] = await Promise.all([
-    pipeline("vsSpot", "fsSpot", [{ format: "rgba16float", blend: plus }]), pipeline("vsGas", "fsGas", [{ format: "rgba16float", blend: plus }]), pipeline("vsFull", "fsBack", [...two, still], "triangle-list"), pipeline("vsBody", "fsBody", [...two, { format: "r8unorm", blend: over }]),
+  const [spots, gas, fog, back, body, ghost, puff, rays, end, mask, across, down, radiance] = await Promise.all([
+    pipeline("vsSpot", "fsSpot", [{ format: "rgba16float", blend: plus }, { format: "rgba16float", blend: plus }]), pipeline("vsGas", "fsGas", [{ format: "rgba16float", blend: plus }]), pipeline("vsPuff", "fsMist", [{ format: "rgba16float", blend: plus }]), pipeline("vsFull", "fsBack", [...two, still], "triangle-list"), pipeline("vsBody", "fsBody", [...two, { format: "r8unorm", blend: over }]),
     pipeline("vsBody", "fsBody", [two[0], { format: "rgba16float", writeMask: 0 }, still]), pipeline("vsPuff", "fsPuff", [two[0], { format: "rgba16float", blend: plus }, still]), pipeline("vsRay", "fsRay", [{ format: "rgba16float", blend: plus }]), pipeline("vsFull", "fsEnd", [{ format }], "triangle-list"),
     ...["fsMask", "fsAcross", "fsDown"].map(name => pipeline("vsFull", name, [{ format: "r8unorm" }], "triangle-list")), makeRadiance(device)
   ]);
   const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
-  const view = buffer(80, GPUBufferUsage.UNIFORM), cards = buffer(CARDS * FLOATS * 4, GPUBufferUsage.STORAGE), drops = buffer(5000 * 32, GPUBufferUsage.STORAGE), puffs = buffer(PUFFS * 32, GPUBufferUsage.STORAGE), lines = buffer(MAX_LINES * 32, GPUBufferUsage.STORAGE);
-  const viewData = new Float32Array(20), cardData = new Float32Array(CARDS * FLOATS), dropData = new Float32Array(5000 * 8), puffData = new Float32Array(PUFFS * 8);
+  const view = buffer(80, GPUBufferUsage.UNIFORM), cards = buffer(CARDS * FLOATS * 4, GPUBufferUsage.STORAGE), levels = buffer((1 + 2 * COLUMNS) * 16, GPUBufferUsage.STORAGE), drops = buffer(5000 * 48, GPUBufferUsage.STORAGE), puffs = buffer(PUFFS * 32, GPUBufferUsage.STORAGE), lines = buffer(MAX_LINES * 32, GPUBufferUsage.STORAGE);
+  const viewData = new Float32Array(20), cardData = new Float32Array(CARDS * FLOATS), dropData = new Float32Array(5000 * 12), poolData = new Float32Array(4 + 8 * COLUMNS), puffData = new Float32Array(PUFFS * 8);
   const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   const owned = new Map(); // view → texture, to free it at the next size
   const texture = (w, h, format_) => { const t = device.createTexture({ size: [w, h], format: format_, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), v = t.createView(); owned.set(v, t); return v; };
@@ -401,8 +449,8 @@ export async function makeRenderer(device, canvas) {
     if (targets?.w === w && targets.h === h) return;
     canvas.width = w; canvas.height = h;
     for (const v of targets?.views ?? []) { owned.get(v).destroy(); owned.delete(v); }
-    const scene = texture(w, h, "rgba16float"), medium = texture(w, h, "rgba16float"), solid = texture(w, h, "r8unorm"), [field, fire] = [0, 1].map(() => texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float")), beams = texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float"), [shadeA, shadeB] = [0, 1].map(() => texture(Math.ceil(w / 4), Math.ceil(h / 4), "r8unorm"));
-    targets = { w, h, scene, medium, solid, field, fire, beams, shadeA, shadeB, views: [scene, medium, solid, field, fire, beams, shadeA, shadeB], groups: { spots: group(spots, [[0, view], [2, drops]]), back: group(back, [[0, view], [3, field], [4, sampler]]), body: group(body, [[0, view], [1, cards]]), ghost: group(ghost, [[0, view], [1, cards]]), puff: group(puff, [[0, view], [9, puffs]]), gas: group(gas, [[0, view], [9, puffs]]), rays: group(rays, [[0, view], [10, lines]]), end: null,
+    const scene = texture(w, h, "rgba16float"), medium = texture(w, h, "rgba16float"), solid = texture(w, h, "r8unorm"), [field, stain, fire, mist] = [0, 1, 2, 3].map(() => texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float")), beams = texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float"), [shadeA, shadeB] = [0, 1].map(() => texture(Math.ceil(w / 4), Math.ceil(h / 4), "r8unorm"));
+    targets = { w, h, scene, medium, solid, field, stain, fire, mist, beams, shadeA, shadeB, views: [scene, medium, solid, field, stain, fire, mist, beams, shadeA, shadeB], groups: { spots: group(spots, [[0, view], [2, drops]]), back: group(back, [[0, view], [3, field], [4, sampler]]), body: group(body, [[0, view], [1, cards]]), ghost: group(ghost, [[0, view], [1, cards]]), puff: group(puff, [[0, view], [9, puffs]]), gas: group(gas, [[0, view], [9, puffs]]), fog: group(fog, [[0, view], [9, puffs]]), rays: group(rays, [[0, view], [10, lines]]), end: null,
       mask: group(mask, [[0, view], [4, sampler], [6, scene], [7, medium]]), across: group(across, [[0, view], [4, sampler], [8, shadeA]]), down: group(down, [[0, view], [4, sampler], [8, shadeB]]) }, lit: null };
   }
   function card(x, y, cos, sin, look, reach, color, kind, glow = 0, wet = 0, seed = 0, mark = 0) {
@@ -418,7 +466,7 @@ export async function makeRenderer(device, canvas) {
     count = 0;
     for (const b of world.bodies) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
-      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" ? b.beam : b.wet, b.seed, b === marked ? 1 : 0);
+      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" ? b.beam : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char));
     }
     for (const l of world.links) if (!l.b && l.a.look[0] > 3) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.
@@ -428,41 +476,57 @@ export async function makeRenderer(device, canvas) {
     device.queue.writeBuffer(cards, 0, cardData, 0, count * FLOATS);
     const water = world.water, n = water.count;
     // A drop on its own is drawn stronger: its spot alone would stay below the surface level, and a rain of single drops would not be seen.
-    for (let i = 0; i < n; i++) dropData.set([water.x[i] + water.vx[i] * ahead, water.y[i] + water.vy[i] * ahead + water.lift(i), water.vx[i], water.vy[i], SPOT_TOP * (1 + .55 * water.alone[i]), water.depth(i), water.foam[i], water.alone[i]], 8 * i);
-    if (n) device.queue.writeBuffer(drops, 0, dropData, 0, 8 * n);
+    for (let i = 0; i < n; i++) dropData.set([water.x[i] + water.vx[i] * ahead, water.y[i] + water.vy[i] * ahead + water.lift(i), water.vx[i], water.vy[i], SPOT_TOP * (1 + .55 * water.alone[i]), water.depth(i), water.foam[i], water.alone[i], water.dye[0][i], water.dye[1][i], water.dye[2][i], water.oil[i]], 12 * i);
+    if (n) device.queue.writeBuffer(drops, 0, dropData, 0, 12 * n);
+    const columns = water.pools(poolData.subarray(4), COLUMNS); poolData.set([water.poolStart, water.WIDE, columns, 0]);
+    // Water also fills the sand below it.
+    for (const b of world.bodies) if (b.kind === 8) { const at = 4 + 8 * Math.floor((b.x - water.poolStart) / water.WIDE); if (at >= 4 && at < 4 + 8 * columns && b.y > poolData[at] && b.y < poolData[at + 1] + 1.2) poolData[at + 1] = Math.max(poolData[at + 1], b.y + .06); }
+    device.queue.writeBuffer(levels, 0, poolData, 0, 4 + 8 * columns);
     const heat = world.heat; let soft = 0;
     const puffAt = (...numbers) => { if (soft < PUFFS) puffData.set(numbers, 8 * soft++); };
-    for (const f of heat.flames) if (f.item.fire) { const tall = f.height / 2 + .03; puffAt(f.x, f.y + .06 - tall, Math.max(.13, f.gap), tall, 0, f.seed, f.room + .06, f.free); }
+    for (const f of heat.flames) if (f.item.fire || f.item.burning) { const low = f.tall < 1 ? .3 : .06, tall = (f.height + low) / 2; puffAt(f.x, f.y + low - tall, Math.max(.13, f.gap), tall, Math.min(.99, 1 - f.tall), f.seed, f.room + low, f.free); }
     const flames = soft;
-    for (let i = 0; i < heat.count; i++) {
-      const px = heat.x[i] + heat.vx[i] * ahead, py = heat.y[i] + heat.vy[i] * ahead, old = heat.age[i];
-      if (heat.bubble[i]) { const r = .022 + .024 * heat.seed[i]; puffAt(px, py, r, r, 2, heat.seed[i], .8, 0); }
-      else { const r = .24 + .50 * (1 - Math.exp(-.7 * old)); puffAt(px, py, r, r, 1, heat.seed[i], .34 * Math.min(1, 2 * old) * Math.min(1, .35 + .02 * (heat.hot[i] - 45)), 0); }
+    // Steam, smoke, and the smoke of what is about to catch fire.
+    for (let i = 0; i < heat.count; i++) if (!heat.bubble[i]) {
+      const old = heat.age[i], r = .22 + .52 * (1 - Math.exp(-.7 * old));
+      puffAt(heat.x[i] + heat.vx[i] * ahead, heat.y[i] + heat.vy[i] * ahead, r, r, 1, heat.seed[i], .42 * Math.min(1, 2 * old) * Math.min(1, .35 + .02 * (heat.hot[i] - 45)), 0);
     }
+    const smoke = world.burning;
+    for (let i = 0; i < smoke.count; i++) { const old = smoke.age[i], r = .20 + .60 * (1 - Math.exp(-.45 * old)); puffAt(smoke.x[i] + smoke.vx[i] * ahead, smoke.y[i] + smoke.vy[i] * ahead, r, r, 1, smoke.seed[i], .95 * Math.min(1, 2.5 * old) * Math.pow(1 - Math.min(1, old / smoke.life[i]), 1.3) / (1 + 2 * r), smoke.soot[i]); }
+    for (const b of world.bodies) if (b.ember > .05) { const near = Math.min(1, b.ember); for (let k = 0; k < 6; k++) { const old = (.55 * time + k / 6) % 1; puffAt(b.emberX + .10 * Math.sin(5 * old + 2 * k + time) * old, b.emberY - .05 - .9 * old, .07 + .20 * old, .07 + .20 * old, 1, k / 6, 1.3 * near * (1 - old) * Math.min(1, 6 * old), .1); } }
+    const fogs = soft;
+    for (let i = 0; i < heat.count; i++) if (heat.bubble[i]) { const r = .022 + .024 * heat.seed[i]; puffAt(heat.x[i] + heat.vx[i] * ahead, heat.y[i] + heat.vy[i] * ahead, r, r, 2, heat.seed[i], .8, 0); }
     const behind = soft; // what follows is drawn over the bodies
-    // Each spot of light shines on its surroundings. Before the fire: a red point, and a little smoke.
+    // Each spot of light shines on its surroundings. Before the fire: a red point.
     const optics = world.optics;
     for (const s of optics.spots) puffAt(s.x, s.y, .07, .07, 3, ...s.rgb.map(v => .055 * v * s.power));
     for (const b of world.bodies) if (b.ember > .05) {
       const near = Math.min(1, b.ember); puffAt(b.emberX, b.emberY, .05 + .07 * near, .05 + .07 * near, 4, 1.5 * near, .42 * near * near, .05 * near);
-      for (let k = 0; k < 6; k++) { const old = (.55 * time + k / 6) % 1; puffAt(b.emberX + .10 * Math.sin(5 * old + 2 * k + time) * old, b.emberY - .05 - .9 * old, .07 + .20 * old, .07 + .20 * old, 1, k / 6, 1.3 * near * (1 - old) * Math.min(1, 6 * old), 0); }
+    }
+    // Sparks of the burning bodies: each one starts from the top, and lives one second.
+    for (const b of world.bodies) if (b.burning && b.char > .04) for (let k = 0; k < 4; k++) {
+      const clock_ = .9 * time + k / 4 + 7 * b.seed, old = clock_ % 1, turn = Math.floor(clock_), u = Math.sin(91.7 * turn + 37 * k) * .7, up = (1.1 + .5 * Math.cos(13 * turn + k)) * old;
+      const x = b.x + u * b.reach * .8 + .12 * Math.sin(6 * old + 5 * k + turn), y = b.y - .3 * b.reach - up, r = .016 * (1 - .5 * old); puffAt(x, y, r, r, 4, 1.6 * (1 - old), .62 * (1 - old), .10 * (1 - old));
     }
     if (optics.count) device.queue.writeBuffer(lines, 0, optics.lines, 0, 8 * optics.count);
     if (soft) device.queue.writeBuffer(puffs, 0, puffData, 0, 8 * soft);
 
     const encoder = device.createCommandEncoder(), g = targets.groups, timed = clock && !clock.busy;
-    const wet = encoder.beginRenderPass({ colorAttachments: [{ view: targets.field, loadOp: "clear", storeOp: "store" }], ...(timed ? { timestampWrites: { querySet: clock.set, beginningOfPassWriteIndex: 0 } } : {}) });
+    const wet = encoder.beginRenderPass({ colorAttachments: [{ view: targets.field, loadOp: "clear", storeOp: "store" }, { view: targets.stain, loadOp: "clear", storeOp: "store" }], ...(timed ? { timestampWrites: { querySet: clock.set, beginningOfPassWriteIndex: 0 } } : {}) });
     if (n) { wet.setPipeline(spots); wet.setBindGroup(0, g.spots); wet.draw(4, n); }
     wet.end();
     const smoking = encoder.beginRenderPass({ colorAttachments: [{ view: targets.fire, loadOp: "clear", storeOp: "store" }] });
     if (flames) { smoking.setPipeline(gas); smoking.setBindGroup(0, g.gas); smoking.draw(4, flames); }
     smoking.end();
+    const clouds = encoder.beginRenderPass({ colorAttachments: [{ view: targets.mist, loadOp: "clear", storeOp: "store" }] });
+    if (fogs > flames) { clouds.setPipeline(fog); clouds.setBindGroup(0, g.fog); clouds.draw(4, fogs - flames, 0, flames); }
+    clouds.end();
     const shining = encoder.beginRenderPass({ colorAttachments: [{ view: targets.beams, loadOp: "clear", storeOp: "store" }] });
     if (optics.count) { shining.setPipeline(rays); shining.setBindGroup(0, g.rays); shining.draw(4, optics.count); }
     shining.end();
     const pass = encoder.beginRenderPass({ colorAttachments: [{ view: targets.scene, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }, { view: targets.medium, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }, { view: targets.solid, loadOp: "clear", storeOp: "store" }] });
     pass.setPipeline(back); pass.setBindGroup(0, g.back); pass.draw(3);
-    if (behind) { pass.setPipeline(puff); pass.setBindGroup(0, g.puff); pass.draw(4, behind); }
+    for (const [from, to] of [[0, flames], [fogs, behind]]) if (to > from) { pass.setPipeline(puff); pass.setBindGroup(0, g.puff); pass.draw(4, to - from, 0, from); }
     if (solid) { pass.setPipeline(body); pass.setBindGroup(0, g.body); pass.draw(4, solid); }
     if (soft > behind) { pass.setPipeline(puff); pass.setBindGroup(0, g.puff); pass.draw(4, soft - behind, 0, behind); }
     if (count > solid) { pass.setPipeline(ghost); pass.setBindGroup(0, g.ghost); pass.draw(4, 1, 0, solid); }
@@ -472,7 +536,7 @@ export async function makeRenderer(device, canvas) {
     }
     const lit = radiance.apply(encoder, { sceneView: targets.scene, dyeView: nothing, solidView: nothing, wmMediumView: targets.medium, canvasW: w, canvasH: h, solidActive: false, time, quality: image.quality,
       config: { giEnabled: true, giStrength: light.strength * image.light, giBounce: image.bounce, giEmit: 1, giDensity: 1, giSoftMatter: true, giLamps: light.lamps, giBackdrop: 1, sunX: light.x, sunY: light.y, mode: 0, obstacleShader: 0, smokeVolumetric: false } });
-    if (targets.lit !== lit) { targets.lit = lit; g.end = group(end, [[0, view], [4, sampler], [5, lit], [6, targets.scene], [8, targets.shadeA], [11, targets.beams], [3, targets.field], [12, targets.fire], [13, targets.solid]]); }
+    if (targets.lit !== lit) { targets.lit = lit; g.end = group(end, [[0, view], [4, sampler], [5, lit], [6, targets.scene], [8, targets.shadeA], [11, targets.beams], [3, targets.field], [12, targets.fire], [13, targets.solid], [14, targets.stain], [15, targets.mist], [16, levels]]); }
     const last = encoder.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }], ...(timed ? { timestampWrites: { querySet: clock.set, endOfPassWriteIndex: 1 } } : {}) });
     last.setPipeline(end); last.setBindGroup(0, g.end); last.draw(3); last.end();
     if (timed) { encoder.resolveQuerySet(clock.set, 0, 2, clock.sum, 0); encoder.copyBufferToBuffer(clock.sum, 0, clock.read, 0, 16); }

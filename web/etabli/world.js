@@ -6,6 +6,7 @@ import { makeWater, DROP } from "./water.js";
 import { makeChains } from "./chains.js";
 import { makeHeat, COLD } from "./heat.js";
 import { makeOptics } from "./optics.js";
+import { makeBurning } from "./burning.js";
 
 export const HEIGHT = 10; // metres shown, from top to bottom
 const STEP = 1 / 120, WATER_STEPS = 2, GRAVITY = 9.81;
@@ -33,7 +34,7 @@ export function makeWorld(R, { width = 16 } = {}) {
   const walls = world.createRigidBody(R.RigidBodyDesc.fixed());
   let wallParts = [];
 
-  function add({ shape, size, material = "plastic", x, y, angle = 0, fixed = false, color = null, glow = 0, friction, density, group, hooks, fire = 0, hot = COLD, beam = 0 }) {
+  function add({ shape, size, material = "plastic", x, y, angle = 0, fixed = false, color = null, glow = 0, friction, density, group, hooks, fire = 0, hot = COLD, beam = 0, safe = false, burning = 0, char = 0 }) {
     if (bodies.length >= MAX_BODIES) return null;
     const m = materials[materialIndex[material]], form = shapes[shape](...[size].flat());
     const body = world.createRigidBody((fixed ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic()).setTranslation(x, y).setRotation(angle).setAngularDamping(.05));
@@ -49,9 +50,9 @@ export function makeWorld(R, { width = 16 } = {}) {
       const collider = world.createCollider(desc, body);
       area += collider.volume();
     }
-    // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
-    const item = { body, fire, beam, floats: !!form.floats, hot, store: Math.max(.002, area * m.density * (m.key === "steel" ? .11 : .2)), spec: { shape, size, material, fixed, friction, density, group }, shape, look: form.look, reach: form.reach, parts: form.parts.map(readPart), material: m, kind: materialIndex[material], color: color ?? m.color, glow, fixed,
-      x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, room: Math.max(1, m.room * area), seed: bodies.length * .618 % 1 };
+    // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines. `burning`: 1 while the body itself burns, `char`: share already burnt; `safe`: a scene needs it, it never burns. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
+    const item = { body, fire, beam, burning, char, area, doused: 0, floats: !!form.floats, hot, store: Math.max(.002, area * m.density * (m.key === "steel" ? .11 : .2)), spec: { shape, size, material, fixed, friction, density, group, safe }, shape, look: form.look, reach: form.reach, parts: form.parts.map(readPart), material: m, kind: materialIndex[material], color: color ?? m.color, glow, fixed,
+      x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, room: m.room * area, seed: bodies.length * .618 % 1 };
     bodies.push(item); body.userData = item;
     return item;
   }
@@ -60,7 +61,7 @@ export function makeWorld(R, { width = 16 } = {}) {
   function discard(item) {
     if (held?.item === item) held = null;
     for (const link of links.filter(l => l.a === item || l.b === item)) drop(link); // Rapier removes the joints with the body
-    item.fire = 0;
+    item.fire = item.burning = 0;
     world.removeRigidBody(item.body);
     bodies.splice(bodies.indexOf(item), 1);
   }
@@ -76,7 +77,8 @@ export function makeWorld(R, { width = 16 } = {}) {
   const events = new R.EventQueue(true); // Rapier asks which contacts to skip only when it has a queue
   const chains = makeChains({ R, world, walls, add, discard, step: STEP, ground: () => floor ? HEIGHT - .2 : Infinity, room: () => MAX_BODIES - bodies.length });
   const heat = makeHeat({ R, world, water, bodies });
-  const optics = makeOptics({ R, world, water, bodies });
+  const burning = makeBurning({ R, world, water, heat, bodies, add, remove });
+  const optics = makeOptics({ R, world, water, bodies, light: burning.light });
   const axleOf = item => links.find(l => l.a === item && !l.b);
   function motor(link, speed, strength = 400) { link.speed = speed; link.strength = strength; link.joint.configureMotorVelocity(speed, speed ? strength : 0); link.a.body.wakeUp(); }
   function unpin(link) { world.removeImpulseJoint(link.joint, true); drop(link); }
@@ -146,6 +148,11 @@ export function makeWorld(R, { width = 16 } = {}) {
       for (let k = 0; k < WATER_STEPS; k++) water.step(STEP / WATER_STEPS, GRAVITY, solids);
       room.jx = room.jy = room.jt = 0;
       for (const item of bodies) {
+        // A grain is smaller than a drop: drops would carry it. It gets what real water gives, its lift and its drag, and still pushes the drops away.
+        if (item.material.key === "sand" && item.touched && !item.fixed) {
+          const under = Math.min(1, item.touched / item.edge), m = item.body.mass(); item.jt = 0;
+          item.jx = -m * under * 6 * STEP * item.vx; item.jy = -m * under * STEP * (GRAVITY / item.material.density + 6 * item.vy);
+        }
         if (item.jx || item.jy || item.jt) {
           const mass = item.fixed ? 0 : item.body.mass(), most = 1.5 * mass, strong = Math.hypot(item.jx, item.jy), ease = strong > most ? most / strong : 1;
           // A trickle does not wake a body at rest.
@@ -156,10 +163,10 @@ export function makeWorld(R, { width = 16 } = {}) {
           }
           item.jx = item.jy = item.jt = 0;
         }
-        if (item.wet) item.wet = Math.max(0, item.wet - STEP / 60);
+        if (item.wet && !item.touched) item.wet = Math.max(0, item.wet - STEP / 60);
       }
     }
-    heat.step(STEP); optics.step(STEP);
+    heat.step(STEP); burning.step(STEP); optics.step(STEP);
     world.step(events, chains.hooks);
     for (const item of bodies) if (item.fixed || !item.body.isSleeping()) readBody(item);
     const out = (x, y) => y > HEIGHT + 1.5 || y < -20 || x < edges.left - 1.5 || x > edges.right + 1.5;
@@ -171,9 +178,9 @@ export function makeWorld(R, { width = 16 } = {}) {
     const own = bodies.filter(b => !b.chain);
     const short = v => Math.round(v * 1e5) / 1e5, list = (a, n) => Array.from(a.subarray(0, n), short);
     return {
-      floor, chains: chains.save(item => own.indexOf(item)), bodies: own.map(({ spec, body, color, glow, wet, drunk, fire, hot, beam }) => { const p = body.translation(), v = body.linvel(); return { ...spec, x: p.x, y: p.y, angle: body.rotation(), color, glow, wet, drunk, fire, hot, beam, vx: v.x, vy: v.y, spin: body.angvel(), damping: body.angularDamping() }; }),
+      floor, chains: chains.save(item => own.indexOf(item)), bodies: own.map(({ spec, body, color, glow, wet, drunk, fire, hot, beam, burning, char }) => { const p = body.translation(), v = body.linvel(); return { ...spec, x: p.x, y: p.y, angle: body.rotation(), color, glow, wet, drunk, fire, hot, beam, burning, char, vx: v.x, vy: v.y, spin: body.angvel(), damping: body.angularDamping() }; }),
       links: links.map(({ joint, a, b, speed, strength, touching }) => { const p = joint.anchor2(), at = a.body.translation(), c = Math.cos(a.body.rotation()), s = Math.sin(a.body.rotation()), q = b ? { x: at.x + p.x * c - p.y * s, y: at.y + p.x * s + p.y * c } : joint.anchor1(); return { a: own.indexOf(a), b: b ? own.indexOf(b) : -1, x: q.x, y: q.y, speed, strength, touching }; }),
-      water: [water.x, water.y, water.vx, water.vy, water.heat].map(a => list(a, water.count)), steam: [heat.x, heat.y, heat.vx, heat.vy, heat.hot, heat.age].map(a => list(a, heat.count))
+      water: [water.x, water.y, water.vx, water.vy, water.heat, water.oil, ...water.dye].map(a => list(a, water.count)), steam: [heat.x, heat.y, heat.vx, heat.vy, heat.hot, heat.age].map(a => list(a, heat.count))
     };
   }
   function load(data) {
@@ -189,10 +196,10 @@ export function makeWorld(R, { width = 16 } = {}) {
     for (const [to, lists] of [[water, data.water], [heat, data.steam]]) lists[0].forEach((_, i) => to.add(...lists.map(list => list[i])));
   }
   let lost = 0;
-  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); optics.clear(); lost = 0; time = 0; }
+  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); burning.clear(); optics.clear(); lost = 0; time = 0; }
   setRoom(width, true);
 
-  return { bodies, links, water, heat, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
+  return { bodies, links, water, heat, burning, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
     move(x, y) { if (held) { held.x = x; held.y = y; } }, release() { held = null; },
     get held() { return held; }, get time() { return time; }, get edges() { return edges; }, get floor() { return floor; }, get lost() { return lost; }, get asleep() { return bodies.filter(b => !b.fixed && b.body.isSleeping()).length; } };
 }

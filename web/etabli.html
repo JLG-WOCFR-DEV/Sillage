@@ -20,7 +20,7 @@
 <footer>
   <div class="bar" id="tools" role="toolbar" aria-label="Outils"></div>
   <div class="bar" id="chainBar" role="group" aria-label="Chaîne choisie" hidden><button id="chainStart" type="button"></button><label class="size">Longueur<input id="chainLength" type="range" step=".05"><output id="chainMetres"></output></label><button id="chainEnd" type="button"></button><button id="chainDelete" type="button" title="Supprimer la chaîne (Suppr)" aria-label="Supprimer la chaîne"><svg class="icon"><use href="#i-trash"/></svg></button></div>
-  <div class="bar" id="options" hidden><div id="materials" role="group" aria-label="Matériau"></div><div id="shapes" role="group" aria-label="Forme"></div><label class="size">Taille<input id="size" type="range" min=".12" max="1.2" step=".02" value=".36"></label><label class="fix"><input id="fixed" type="checkbox">Fixe</label></div>
+  <div class="bar" id="options" hidden><div id="materials" role="group" aria-label="Matériau"></div><div id="shapes" role="group" aria-label="Forme"></div><div id="inks" role="group" aria-label="Couleur du colorant" hidden></div><label class="size">Taille<input id="size" type="range" min=".12" max="1.2" step=".02" value=".36"></label><label class="fix"><input id="fixed" type="checkbox">Fixe</label></div>
 </footer>
 <output id="stats"></output>
 <section id="failure" role="alert" hidden><h1>L’Établi n’a pas pu démarrer</h1><p id="reason"></p></section>

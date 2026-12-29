@@ -5,13 +5,13 @@ import { makeRenderer } from "./render.js";
 import { scenes, grain } from "./scenes.js";
 import { shapes } from "./shapes.js";
 import { hanging, SHORTEST, LONGEST } from "./chains.js";
-import { materials } from "./materials.js";
+import { materials, dyeOf } from "./materials.js";
 import { image, buildPanel, qualities } from "./image.js";
 
 const el = id => document.getElementById(id), canvas = el("canvas");
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const tools = [
-  ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir et projecteur flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable et l’eau se versent."],
+  ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir et projecteur flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile et le colorant se versent."],
   ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler."], ["axle", "Axe", "center", "Clique sur un objet : axe, puis moteur, puis libre."],
   ["lamp", "Lampe", "sun", "Clique sur un objet, un feu ou un projecteur pour l’allumer ou l’éteindre."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
 ];
@@ -27,8 +27,9 @@ const forms = { // name, drawing in a 24 px square, size from the slider
 };
 const lights = [["Lampes de la scène", { lamps: 0, strength: .6 }], ["Chaud et froid", { lamps: 1, strength: .42 }], ["Plafond d’atelier", { lamps: 2, strength: .24 }], ["Lampe à la souris", { lamps: 3, strength: .7 }]];
 const tints = [[.90, .22, .20], [.96, .52, .16], [.94, .80, .26], [.32, .74, .30], [.16, .66, .62], [.20, .44, .86], [.52, .30, .82]];
+const inks = [["Rouge", [.95, .10, .12]], ["Jaune", [.98, .82, .06]], ["Vert", [.08, .74, .22]], ["Bleu", [.06, .20, .92]], ["Violet", [.55, .10, .85]], ["Noir", [.05, .05, .05]]];
 
-let world, renderer, live = {}, W = 16, eye = { x: 0, y: 0, scale: .0125 }, tool = "hand", material = "plastic", form = "box", tint = 0, sceneKey = "engrenages", paused = false, light = 0;
+let world, renderer, live = {}, W = 16, eye = { x: 0, y: 0, scale: .0125 }, tool = "hand", material = "plastic", form = "box", tint = 0, ink = 0, sceneKey = "engrenages", paused = false, light = 0;
 let pointer = { x: 0, y: 0, down: false, inside: false, from: null, oldX: 0, oldY: 0 }, shown = 0, pictures = 0, slow = 0, stepMs = 0;
 
 // The room is always 10 m high and at least 14 m wide; a tall screen shows more air above.
@@ -161,12 +162,13 @@ let pourClock = 0;
 // What a held button does over time, once per physics step.
 function hold() {
   const { x, y } = pointer, dx = x - pointer.oldX, dy = y - pointer.oldY;
-  if (tool === "hand" && !world.held) for (const w of [world.water, world.heat]) w.push(x, y, .5, dx / world.STEP * .5, dy / world.STEP * .5);
+  if (tool === "hand" && !world.held) for (const w of [world.water, world.heat, world.burning]) w.push(x, y, .5, dx / world.STEP * .5, dy / world.STEP * .5);
   if (tool === "erase") { const b = world.at(x, y, .04); if (b) world.remove(b); for (const w of [world.water, world.heat]) w.sweep((a, c) => Math.hypot(a - x, c - y) < .3); }
   if (tool === "place" && poured() && (pourClock += world.STEP) > .035) {
     pourClock = 0;
     const j = () => (Math.random() - .5) * .3;
-    if (material === "water") { for (let i = 0; i < 3; i++) world.water.add(x + (i - 1) * .08 + j() * .05, y, 0, 2); }
+    if (material === "dye") world.water.add(x + .2 * j(), y, 0, 1.5, undefined, 0, ...dyeOf(inks[ink][1]).map(v => 9 * v));
+    else if (material === "water" || material === "oil") { for (let i = 0; i < 3; i++) world.water.add(x + (i - 1) * .08 + j() * .05, y, 0, 2, undefined, material === "oil" ? 1 : 0); }
     else for (let i = 0; i < 3; i++) world.add({ shape: "ball", size: [grain()], material: "sand", x: x + j(), y: y + .5 * j() });
   }
   pointer.oldX = x; pointer.oldY = y;
@@ -205,7 +207,8 @@ function choose(name) {
 function refresh() {
   for (const b of el("materials").children) b.setAttribute("aria-pressed", String(b.dataset.key === material));
   for (const b of el("shapes").children) b.setAttribute("aria-pressed", String(b.dataset.key === form));
-  el("shapes").hidden = poured(); el("size").parentElement.hidden = poured(); el("fixed").parentElement.hidden = poured();
+  for (const b of el("inks").children) b.setAttribute("aria-pressed", String(b.dataset.key === String(ink)));
+  el("inks").hidden = material !== "dye"; el("shapes").hidden = poured(); el("size").parentElement.hidden = poured(); el("fixed").parentElement.hidden = poured();
 }
 function button(key, label, inside, title, act) { const b = document.createElement("button"); b.type = "button"; b.dataset.key = key; b.title = title; b.setAttribute("aria-label", label); b.innerHTML = inside; b.onclick = act; return b; }
 function pause(on = !paused) { paused = on; el("pause").setAttribute("aria-pressed", String(on)); el("pause").innerHTML = icon(on ? "play" : "pause"); el("pause").setAttribute("aria-label", on ? "Lecture" : "Pause"); }
@@ -216,6 +219,7 @@ function buildPage() {
   el("tools").append(...tools.map(([key, name, picture, hint], i) => button(key, name, `${icon(picture)}<span class="word">${name}</span>`, `${name} (${i + 1}) : ${hint}`, () => choose(key))));
   el("materials").append(...materials.map(m => button(m.key, m.name, `<i style="background:rgb(${m.color.map(v => Math.round(255 * v))})"></i><span class="word">${m.name}</span>`, m.name, () => { material = m.key; refresh(); })));
   el("shapes").append(...Object.entries(forms).map(([key, [name, path]]) => button(key, name, `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`, name, () => { form = key; refresh(); })));
+  el("inks").append(...inks.map(([name, color], i) => button(String(i), "Colorant " + name.toLowerCase(), `<i style="background:rgb(${color.map(v => Math.round(255 * v))})"></i><span class="word">${name}</span>`, name, () => { ink = i; refresh(); })));
   el("scene").append(...Object.entries(scenes).map(([key, s]) => new Option(s.name, key))); el("light").append(...lights.map(([name], i) => new Option(name, i)));
   el("scene").onchange = e => { open(e.target.value); canvas.focus(); }; el("light").onchange = e => { light = Number(e.target.value); canvas.focus(); };
   el("pause").onclick = () => pause(); el("step").onclick = oneStep; el("reset").onclick = () => open(sceneKey);
