@@ -184,8 +184,8 @@ export function makeWorld(R, { width = 16 } = {}) {
       water: [water.x, water.y, water.vx, water.vy, water.heat, water.oil, ...water.dye].map(a => list(a, water.count)), steam: [heat.x, heat.y, heat.vx, heat.vy, heat.hot, heat.age].map(a => list(a, heat.count))
     };
   }
-  function load(data) {
-    clear(); setRoom(edges.right, data.floor);
+  function load(data, at = 0) { // at: the time the clock shows then
+    clear(); time = at; setRoom(edges.right, data.floor);
     const made = data.bodies.map(d => {
       const item = add(d);
       item.wet = d.wet; item.drunk = d.drunk; item.body.setAngularDamping(d.damping);

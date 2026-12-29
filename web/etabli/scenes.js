@@ -206,10 +206,10 @@ export const scenes = {
       const log = () => { world.add({ shape: "box", size: [1.05, .1], material: "wood", x, y: y - .55 }); world.add({ shape: "box", size: [.34, .2], material: "plastic", x, y: y - .87, color: tints[0] }); };
       // Too far for the flames: only the sparks that fly with the wind light it.
       world.add({ shape: "box", size: [.42, .5], material: "stone", x: x + 2.6, y: 9.38, fixed: true });
-      const crate = () => world.add({ shape: "box", size: [.3, .3], material: "wood", x: x + 2.6, y: 8.57 });
-      log(); let far = crate(), next = 0;
+      const crate = () => world.add({ shape: "box", size: [.3, .3], material: "wood", x: x + 2.6, y: 8.57 }), isCrate = b => b.material.key === "wood" && b.spec.size[0] === .3;
+      log(); crate(); let next = 0;
       return { labels: [{ text: "Ventilateur", x: W * .13, y: 8.2 }], update(time) { // new fuel as soon as the old one is gone
-        if (time < next) return; next = time + 1; if (!world.bodies.includes(far)) far = crate(); if (!world.bodies.some(b => b.material.burns && b !== wheel && b !== far)) log(); } };
+        if (time < next) return; next = time + 1; if (!world.bodies.some(isCrate)) crate(); if (!world.bodies.some(b => b.material.burns && !b.spec.safe && !isCrate(b))) log(); } };
     }
   },
   vagues: {

@@ -1231,6 +1231,17 @@ scenarios.etabli = async () => {
     const boiled = await read(`(()=>{while(w.time<25&&!w.heat.count)w.step();return w.heat.count})()`);
     await page.ev(`__etabli.choose("lamp")`); await click(424, 950); const off = await read(`w.bodies[0].fire`); await click(424, 950);
     t.check("établi : un feu et une gamelle posés à la souris font bouillir l’eau, et Lampe commande le feu", boiled > 0 && off === 0 && await read(`w.bodies[0].fire`) === 1, `${boiled} en vapeur, ${await read(`w.water.count`)} gouttes`);
+    // Undo gives back what the last action took, and redo does it again.
+    const press = id => page.ev(`document.getElementById("${id}").click()`), able = id => page.ev(`!document.getElementById("${id}").disabled`), keys = (key, shift) => page.key(key, { keyCode: key.toUpperCase().charCodeAt(0), code: "Key" + key.toUpperCase(), modifiers: 2 + (shift ? 8 : 0) }), size = () => read(`w.bodies.length`);
+    await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("wood","box")`); await click(300, 700); await click(1350, 700); await wait(1300);
+    await page.ev(`__etabli.pick("water")`); await click(800, 500, 500); const some = await read(`w.water.count`); await press("undo"); const none = await read(`w.water.count`);
+    await page.ev(`__etabli.choose("erase")`); const waiting = await able("redo"); await click(300, 965, 120); const forgotten = !await able("redo"); const erased = await size(); await press("undo"); const back = await size();
+    await keys("z"); const one = await size(); await keys("z", true); const two = await size();
+    t.check("établi : Annuler et Rétablir, sur Poser, verser et la Gomme", some > 10 && none === 0 && waiting && forgotten && [erased, back, one, two].join() === "1,2,1,2", [some, none, erased, back, one, two].join(" · "));
+    await page.ev(`__etabli.choose("hand")`); await drag(1350, 965, 1100, 500); const thrown = await read(`w.bodies.some(b=>Math.hypot(b.x-13.5,b.y-9.6)<.4)`); await press("undo"); const again = await read(`w.bodies.some(b=>Math.hypot(b.x-13.5,b.y-9.6)<.4)`);
+    await press("reset"); const emptied = await size(); await press("undo"); const kept = await size();
+    await page.ev(`(()=>{const s=document.getElementById("scene");s.value="bassin";s.dispatchEvent(new Event("change"))})()`); await wait(300); await press("undo"); const home = [await size(), await page.ev(`document.getElementById("scene").value`)];
+    t.check("établi : Annuler, sur Main, Recommencer et le choix d’une scène", !thrown && again && emptied === 0 && kept === 2 && home.join() === "2,vide", [thrown, again, emptied, kept, ...home].join(" · "));
     await page.ev(`__etabli.open("loupe");__etabli.choose("hand")`); await wait(300); const [lx, ly] = await read(`(b=>[b.x*100,b.y*100])(w.bodies.find(b=>b.shape==="lens"))`), burning = `w.bodies.find(b=>b.shape==="burner").fire`;
     const early = await read(burning); await drag(lx, ly, lx - 70, ly, 3600);
     t.check("établi : la loupe, tirée à la souris jusqu’au foyer, allume le feu", !early && await read(burning) === 1, `${await read(`w.optics.count`)} segments de lumière`);

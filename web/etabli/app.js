@@ -61,6 +61,27 @@ function takeBack() {
   if (kept?.scene !== asked) return;
   try { world.load(kept); light = kept.light; el("light").value = light; } catch (error) { console.warn("Établi : la scène gardée est illisible.", error); open(asked); }
 }
+// ---- Undo. Each action first keeps the whole bench as it is; undoing puts it back as it was just before the action.
+const past = [], future = [], STEPS = 40;
+let before = null, touched = false, series = { kind: "", at: 0 }; // before: the bench when the button went down; touched: this press changed something
+const snap = () => ({ scene: sceneKey, ...world.save() });
+function showUndo() { el("undo").disabled = !past.length; el("redo").disabled = !future.length; }
+function remember(state = snap()) { past.push(state); if (past.length > STEPS) past.shift(); future.length = 0; series.kind = ""; showUndo(); }
+// A slider or a wheel makes many small changes: those that follow each other within a second are one action.
+function rememberSeries(kind) { const at = performance.now(); if (series.kind !== kind || at - series.at > 1000) remember(); series = { kind, at }; }
+function endPress() {
+  const { from, took } = pointer;
+  if (before && (touched || took && from && Math.hypot(pointer.x - from.x, pointer.y - from.y) > .05)) remember(before);
+  before = null; touched = pointer.took = false;
+}
+function travel(back) {
+  const [from, to] = back ? [past, future] : [future, past];
+  if (pointer.down || !from.length) return;
+  to.push(snap()); const state = from.pop();
+  if (state.scene !== sceneKey) open(state.scene); else dropDraft();
+  world.load(state, world.time); series.kind = ""; showUndo();
+}
+function change(key) { remember(); open(key); }
 let hintTimer = 0;
 function say(text) { el("hint").textContent = text; el("hint").classList.remove("gone"); clearTimeout(hintTimer); hintTimer = setTimeout(() => el("hint").classList.add("gone"), 6000); }
 
@@ -84,7 +105,8 @@ const turned = () => pointer.from && Math.hypot(pointer.x - pointer.from.x, poin
 function press() {
   // Lamps and axles are not for the links of a chain.
   pointer.from = { x: pointer.x, y: pointer.y, item: world.at(pointer.x, pointer.y, .1, notLink) };
-  if (tool === "hand") world.grab(pointer.x, pointer.y);
+  before = snap(); touched = tool === "lamp" && !!pointer.from.item || tool === "axle" && !!pointer.from.item && !pointer.from.item.fixed;
+  if (tool === "hand") { world.grab(pointer.x, pointer.y); pointer.took = !!world.held; }
   if (tool === "chain") pressChain();
   if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.shape === "burner") b.fire = b.fire ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
   if (tool === "axle" && pointer.from.item && !pointer.from.item.fixed) {
@@ -97,9 +119,9 @@ function press() {
 function release() {
   const { from } = pointer;
   if (!from) return;
-  if (tool === "place" && !poured()) { if (world.add({ ...shapeNow(), x: from.x, y: from.y, angle: turned() })) tint = (tint + 1) % tints.length; else say("L’établi est plein : retire des objets avec la gomme."); }
+  if (tool === "place" && !poured()) { if (world.add({ ...shapeNow(), x: from.x, y: from.y, angle: turned() })) { touched = true; tint = (tint + 1) % tints.length; } else say("L’établi est plein : retire des objets avec la gomme."); }
   if (tool === "chain") releaseChain();
-  world.release(); pointer.from = null;
+  endPress(); world.release(); pointer.from = null;
 }
 // ---- Chains. `draft`: the start of a chain that waits for its arrival. `chosen`: the chain shown in the bar. `moving`: the end that follows the pointer.
 const notLink = item => !item.chain;
@@ -124,16 +146,17 @@ function dragChain() {
 function releaseChain() {
   dragChain();
   const { x, y } = pointer;
-  if (moving) { if (moving.started) world.chains.dropEnd(moving.chain, moving.which, holderAt(x, y), x, y, paused); moving = null; return; }
+  if (moving) { if (moving.started) touched = true, world.chains.dropEnd(moving.chain, moving.which, holderAt(x, y), x, y, paused); moving = null; return; }
   if (!draft) return;
   const start = world.chains.place(draft), way = Math.hypot(x - start.x, y - start.y);
   if (way < SHORTEST) { if (draft.waits) draft = null; else { draft.waits = true; say("Clique maintenant le point d’arrivée. Échap annule."); } return; }
   const to = holderAt(x, y);
   chosen = world.chains.make({ ...start, item: draft.item }, { x, y, item: to === draft.item ? null : to }); draft = null;
-  if (!chosen) say("L’établi est plein : retire des objets avec la gomme.");
+  if (chosen) touched = true; else say("L’établi est plein : retire des objets avec la gomme.");
 }
+function dropChain() { remember(); world.chains.remove(chosen); }
 function toggleEnd(which) {
-  const end = chosen.ends[which], at = world.chains.endPlace(chosen, which);
+  const end = chosen.ends[which], at = world.chains.endPlace(chosen, which); remember();
   world.chains.setFree(chosen, which, !end.free, end.free ? holderAt(at.x, at.y) : null);
 }
 let marks = "", bar = "";
@@ -165,9 +188,9 @@ let pourClock = 0;
 function hold() {
   const { x, y } = pointer, dx = x - pointer.oldX, dy = y - pointer.oldY;
   if (tool === "hand" && !world.held) for (const w of [world.water, world.heat, world.burning]) w.push(x, y, .5, dx / world.STEP * .5, dy / world.STEP * .5);
-  if (tool === "erase") { const b = world.at(x, y, .04); if (b) world.remove(b); for (const w of [world.water, world.heat]) w.sweep((a, c) => Math.hypot(a - x, c - y) < .3); }
+  if (tool === "erase") { const b = world.at(x, y, .04); if (b) { world.remove(b); touched = true; } for (const w of [world.water, world.heat]) if (w.sweep((a, c) => Math.hypot(a - x, c - y) < .3)) touched = true; }
   if (tool === "place" && poured() && (pourClock += world.STEP) > .035) {
-    pourClock = 0;
+    pourClock = 0; touched = true;
     const j = () => (Math.random() - .5) * .3;
     if (material === "dye") world.water.add(x + .2 * j(), y, 0, 1.5, undefined, 0, ...dyeOf(inks[ink][1]).map(v => 9 * v));
     else if (material === "water" || material === "oil") { for (let i = 0; i < 3; i++) world.water.add(x + (i - 1) * .08 + j() * .05, y, 0, 2, undefined, material === "oil" ? 1 : 0); }
@@ -177,10 +200,10 @@ function hold() {
 }
 function tick() { live.update?.(world.time); if (pointer.from) hold(); world.step(); }
 
-let before = 0, owed = 0;
+let last = 0, owed = 0;
 function draw(now) {
   requestAnimationFrame(draw);
-  const passed = Math.min(.1, (now - before) / 1000 || 0); before = now;
+  const passed = Math.min(.1, (now - last) / 1000 || 0); last = now;
   if (!paused) {
     owed += passed;
     const from = performance.now(); let n = 0;
@@ -202,7 +225,7 @@ function paint(now) {
 }
 
 function choose(name) {
-  tool = name; world.release(); pointer.from = null; dropDraft();
+  endPress(); tool = name; world.release(); pointer.from = null; dropDraft();
   for (const b of el("tools").children) b.setAttribute("aria-pressed", String(b.dataset.key === name));
   el("options").hidden = name !== "place"; say(tools.find(t => t[0] === name)[3]);
 }
@@ -223,33 +246,34 @@ function buildPage() {
   el("shapes").append(...Object.entries(forms).map(([key, [name, path]]) => button(key, name, `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`, name, () => { form = key; refresh(); })));
   el("inks").append(...inks.map(([name, color], i) => button(String(i), "Colorant " + name.toLowerCase(), `<i style="background:rgb(${color.map(v => Math.round(255 * v))})"></i><span class="word">${name}</span>`, name, () => { ink = i; refresh(); })));
   el("scene").append(...Object.entries(scenes).map(([key, s]) => new Option(s.name, key))); el("light").append(...lights.map(([name], i) => new Option(name, i)));
-  el("scene").onchange = e => { open(e.target.value); canvas.focus(); }; el("light").onchange = e => { light = Number(e.target.value); canvas.focus(); };
-  el("pause").onclick = () => pause(); el("step").onclick = oneStep; el("reset").onclick = () => open(sceneKey);
+  el("scene").onchange = e => { change(e.target.value); canvas.focus(); }; el("light").onchange = e => { light = Number(e.target.value); canvas.focus(); };
+  el("pause").onclick = () => pause(); el("step").onclick = oneStep; el("reset").onclick = () => change(sceneKey); el("undo").onclick = () => travel(true); el("redo").onclick = () => travel(false);
   const read = e => { pointer.x = eye.x + e.clientX * eye.css; pointer.y = eye.y + e.clientY * eye.css; pointer.inside = true; world.move(pointer.x, pointer.y); if (pointer.down) dragChain(); };
   canvas.onpointerdown = e => { if (e.button || pointer.down) return; canvas.setPointerCapture(e.pointerId); read(e); pointer.id = e.pointerId; pointer.oldX = pointer.x; pointer.oldY = pointer.y; pointer.down = true; press(); };
   canvas.onpointermove = e => { if (!pointer.down || e.pointerId === pointer.id) read(e); };
   canvas.onpointerup = e => { if (e.pointerId !== pointer.id) return; read(e); release(); pointer.down = false; };
-  canvas.onpointercancel = () => { if (moving?.started) releaseChain(); dropDraft(); world.release(); pointer.from = null; pointer.down = false; };
+  canvas.onpointercancel = () => { if (moving?.started) releaseChain(); endPress(); dropDraft(); world.release(); pointer.from = null; pointer.down = false; };
   canvas.onpointerleave = () => { pointer.inside = false; };
   canvas.onwheel = e => {
     const over = tool === "hand" ? world.held?.item ?? world.at(pointer.x, pointer.y, .1) : null;
-    if (over?.floats) { e.preventDefault(); world.turn(over, Math.sign(e.deltaY) * .04); }
+    if (over?.floats) { e.preventDefault(); if (!pointer.down) rememberSeries("turn"); world.turn(over, Math.sign(e.deltaY) * .04); }
     if (tool !== "place") return; e.preventDefault(); const s = el("size"); s.value = Number(s.value) - Math.sign(e.deltaY) * .04; };
   canvas.oncontextmenu = e => e.preventDefault();
   addEventListener("keydown", e => {
     if (e.key === "Escape") { showImage(false); draft = null; }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && "zy".includes(e.key.toLowerCase())) { e.preventDefault(); travel(e.key.toLowerCase() === "z" && !e.shiftKey); return; }
     if (e.target.matches("input,select") || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === " " && !e.target.matches("button")) { e.preventDefault(); pause(); } else if (e.key === "ArrowRight") oneStep(); else if (e.key.toLowerCase() === "r") open(sceneKey);
-    else if ((e.key === "Delete" || e.key === "Backspace") && chosen) world.chains.remove(chosen);
+    if (e.key === " " && !e.target.matches("button")) { e.preventDefault(); pause(); } else if (e.key === "ArrowRight") oneStep(); else if (e.key.toLowerCase() === "r") change(sceneKey);
+    else if ((e.key === "Delete" || e.key === "Backspace") && chosen) dropChain();
     else if (tools[Number(e.key) - 1]) choose(tools[Number(e.key) - 1][0]);
   });
   // The scene keeps its content: only the sides move.
   addEventListener("resize", () => { W = fit(); world.setRoom(W); placeLabels(); });
-  el("chainStart").onclick = () => toggleEnd(0); el("chainEnd").onclick = () => toggleEnd(1); el("chainDelete").onclick = () => world.chains.remove(chosen);
-  el("chainLength").oninput = e => world.chains.setLength(chosen, Number(e.target.value), paused);
+  el("chainStart").onclick = () => toggleEnd(0); el("chainEnd").onclick = () => toggleEnd(1); el("chainDelete").onclick = dropChain;
+  el("chainLength").oninput = e => { rememberSeries("length"); world.chains.setLength(chosen, Number(e.target.value), paused); };
   buildPanel(el("image"), () => { W = fit(); }); el("imageButton").onclick = () => showImage(el("image").hidden);
   addEventListener("pagehide", keep);
-  choose("hand"); refresh();
+  choose("hand"); refresh(); showUndo();
 }
 function fail(reason) { el("reason").textContent = reason; el("failure").hidden = false; }
 

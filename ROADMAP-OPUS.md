@@ -269,6 +269,11 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scènes.** « Vent et vagues » : un radeau, des balles, une plage. « Fumée et ventilateur » : la caisse au loin ne s'allume que si le vent souffle. Le combustible revient dès qu'il est brûlé.
 - **Limites.** Le vent ne contourne pas les obstacles. Il n'arrache pas d'embruns. Un vent fort n'éteint pas une petite flamme.
 
+### 8a septvicies. Annuler
+
+- **Annuler et Rétablir.** Deux boutons, Ctrl+Z et Ctrl+Y, 40 étapes. Chaque action garde d'abord tout l'établi. Annuler le remet comme il était juste avant l'action : objets, attaches, chaînes, eau, vapeur. Cela marche aussi pour « Recommencer » et le choix d'une scène.
+- **Limites.** Le temps passé depuis l'action est annulé aussi. La fumée en l'air disparaît. Brasser l'eau avec la Main ne compte pas comme une action. L'historique ne survit pas au rechargement de la page.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
