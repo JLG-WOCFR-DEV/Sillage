@@ -1037,8 +1037,10 @@ fn layerBend(q: vec2f) -> vec2f {
   let fine = vec2f(fbm(a * vec2f(6.0, 1.9) + 5.1), fbm(a * vec2f(6.0, 1.9) + 83.7)) - 0.5;
   return wide * vec2f(0.62, 1.1) + fine * vec2f(0.13, 0.42);
 }
-fn layerAt(b: vec2f) -> f32 {
-  let body = fbm(vec2f(b.x * 3.4, b.y * 0.62) + 29.0);
+fn layerBody(b: vec2f) -> f32 {
+  return fbm(vec2f(b.x * 3.4, b.y * 0.62) + 29.0);
+}
+fn layerAtFine(b: vec2f, body: f32) -> f32 {
   let hairs = fbm(vec2f(b.x * 21.0, b.y * 1.9) + 61.0);
   let frayed = fbm(vec2f(b.x * 64.0, b.y * 9.0) + 17.0);
   // Black paint that seeps between the layers in thin torn threads.
@@ -1049,27 +1051,35 @@ fn layerAt(b: vec2f) -> f32 {
 // Nearest speck of a loose grid carried by the paint. xy: way to its centre on the canvas (heights), z: its number, w: its size.
 fn nearestSpeck(uv: vec2f, q: vec2f, inverse: mat2x2f, pitch: f32, share: f32, smallest: f32, largest: f32) -> vec4f {
   var best = vec4f(1.0, 1.0, 0.0, 0.0);
-  var closest = 1e3;
+  if (share <= 0.0) { return best; }
+  var closest2 = 1e6;
   let home = floor(q / pitch);
+  let maxShare = share * 1.85;
+  let minShare = share * 0.25;
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
       let c = home + vec2f(f32(x), f32(y));
-      let r = hash22(c + 3.7);
       let luck = hash21(c * 1.31 + 17.0);
+      if (luck > maxShare) { continue; }
       // Bubbles and flakes gather along a few streaks.
-      let crowd = smoothstep(0.42, 0.68, valueNoise(vec2f(c.x * pitch * 5.5, c.y * pitch * 1.1) + 7.0));
-      if (luck > share * (0.25 + 1.6 * crowd)) { continue; }
+      if (luck > minShare) {
+        let crowd = smoothstep(0.42, 0.68, valueNoise(vec2f(c.x * pitch * 5.5, c.y * pitch * 1.1) + 7.0));
+        if (luck > share * (0.25 + 1.6 * crowd)) { continue; }
+      }
+      let r = hash22(c + 3.7);
       let spot = (c + 0.5 + 0.7 * (r - 0.5)) * pitch;
       var way = inverse * (spot - q);
       // The paint around is bent: aim twice again, so that a bubble stays round.
       let size = mix(smallest, largest, pow(hash21(c + 91.0), 3.0));
+      let size2 = size * size;
       if (largest > 0.004) {
-        if (length(way) > 4.0 * size) { continue; }
+        if (dot(way, way) > 16.0 * size2) { continue; }
         for (var k = 0; k < 3; k++) { way += clamp(inverse * (spot - pouredAt(uv + way / ASPECT)), vec2f(-0.03), vec2f(0.03)); }
-        if (length(inverse * (spot - pouredAt(uv + way / ASPECT))) > 0.06 * size) { continue; }
+        let err = inverse * (spot - pouredAt(uv + way / ASPECT));
+        if (dot(err, err) > 0.0036 * size2) { continue; }
       }
-      let d = length(way) / size;
-      if (d < closest) { closest = d; best = vec4f(way, luck / max(share, 0.01), size); }
+      let d2 = dot(way, way) / size2;
+      if (d2 < closest2) { closest2 = d2; best = vec4f(way, luck / max(share, 0.01), size); }
     }
   }
   return best;
@@ -1083,19 +1093,6 @@ fn cellRandom(c: vec2f) -> vec2f {
   h.x += h.y * 1664525u; h.y += h.x * 1664525u;
   h = h ^ (h >> vec2u(16u));
   return vec2f(h & vec2u(65535u)) / 65535.0;
-}
-// Skin of a metallic paint (finish 1): it wrinkles in some zones, and wherever the flow packs it. Round folds, narrow valleys (a little round too: a sharp one shows as dots).
-fn paintFolds(q: vec2f, packed: f32, footprint: f32) -> f32 {
-  let zone = smoothstep(0.47, 0.62, fbm(q * vec2f(1.35, 0.95) + 211.0) + 0.10 * packed);
-  if (zone <= 0.0) { return 0.0; }
-  let bend = vec2f(fbm(q * vec2f(2.6, 2.2) + 7.0), fbm(q * vec2f(2.6, 2.2) + 57.0)) - 0.47;
-  let w = q + bend * vec2f(0.30, 0.24);
-  let waves = sin(vec2f(w.y * 44.0 + 9.0 * bend.x + 2.4 * sin(w.x * 5.0), w.y * 33.0 + w.x * 23.0 + 7.0 * bend.y));
-  // The valleys widen, then close, as the folds get too small for the pixels.
-  let soft = 0.018 + pow(footprint * 70.0, 2.0);
-  let ridges = sqrt(waves * waves + soft) - 0.75 * sqrt(soft);
-  let height = mix(ridges.x, ridges.y, smoothstep(0.40, 0.58, valueNoise(q * vec2f(3.7, 3.1) + 19.0)));
-  return zone * height * (0.55 + 0.6 * valueNoise(q * 9.0 + 3.0));
 }
 // Copper, bronze and slate in streaks, with veins of the two last colours of the palette.
 fn metalVeins(q: vec2f) -> vec2f {
@@ -1132,8 +1129,11 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
   // Air bubbles: glass beads that show the paint upside down.
   let gain = cfg.ebruCfg.y;
   let big = nearestSpeck(uv, q, inverse, 0.17, 0.36 * gain, 0.006, 0.027);
-  let small = nearestSpeck(uv, q, inverse, 0.042, 0.42 * gain, 0.0016, 0.0066);
-  let bead = select(small, big, length(big.xy) / max(big.w, 1e-4) < 1.35 && big.w > 0.0);
+  let useBig = big.w > 0.0 && dot(big.xy, big.xy) < 1.8225 * big.w * big.w;
+  var bead = big;
+  if (!useBig) {
+    bead = nearestSpeck(uv, q, inverse, 0.042, 0.42 * gain, 0.0016, 0.0066);
+  }
   let away = -bead.xy / max(bead.w, 1e-4);
   let radius = select(9.0, length(away), bead.w > 0.0);
   let inside = 1.0 - smoothstep(1.0 - 1.5 * pixel / max(bead.w, 1e-4), 1.0, radius);
@@ -1155,28 +1155,66 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
   var hairs: vec4f;
   var folds: vec4f;
   // What changes slowly is computed once, in the middle of the pixel, and prolonged in a straight line to the four places.
-  // Not across the rim of a bead, where the paint jumps. The folds are read in full: their relief would show steps.
+  // Not across the rim of a bead, where the paint jumps. High-frequency waves and threads stay at all four sub-pixel spots.
   let whole = select(0.0, 1.0, fwidth(inside) == 0.0);
   let packed = clamp(length(there[1]) - 1.0, 0.0, 2.0);
   let shape = select(vec4f(1.0, 1.0, 0.0, 0.0), vec4f(1.5, 1.25, 40.0, 40.0), metal);
   let middle = q + inside * (there * bead.xy) * (1.9 + 1.4 * radius * radius);
-  let layerWarp = layerBend(middle * shape.xy + shape.zw);
+  let middleLayer = middle * shape.xy + shape.zw;
+  let layerWarp = layerBend(middleLayer);
   let warpX = dpdx(layerWarp) * whole;
   let warpY = dpdy(layerWarp) * whole;
+  let bodyMid = layerBody(middleLayer + layerWarp);
+  let bodyX = dpdx(bodyMid) * whole;
+  let bodyY = dpdy(bodyMid) * whole;
   var veins = vec2f(0.0);
-  if (metal) { veins = metalVeins(middle); }
+  var foldZone = 0.0;
+  var foldBend = vec2f(0.0);
+  var foldMix = 0.0;
+  var foldAmp = 0.0;
+  if (metal) {
+    veins = metalVeins(middle);
+    foldZone = smoothstep(0.47, 0.62, fbm(middle * vec2f(1.35, 0.95) + 211.0) + 0.10 * packed);
+    if (foldZone > 0.0) {
+      foldBend = vec2f(fbm(middle * vec2f(2.6, 2.2) + 7.0), fbm(middle * vec2f(2.6, 2.2) + 57.0)) - 0.47;
+      foldMix = smoothstep(0.40, 0.58, valueNoise(middle * vec2f(3.7, 3.1) + 19.0));
+      foldAmp = 0.55 + 0.6 * valueNoise(middle * 9.0 + 3.0);
+    }
+  }
   let veinX = dpdx(veins) * whole;
   let veinY = dpdy(veins) * whole;
+  let foldZoneX = dpdx(foldZone) * whole;
+  let foldZoneY = dpdy(foldZone) * whole;
+  let foldWhole = whole * select(0.0, 1.0, fwidth(step(1e-5, foldZone)) == 0.0);
+  let foldBendX = dpdx(foldBend) * foldWhole;
+  let foldBendY = dpdy(foldBend) * foldWhole;
+  // Their own slope counts too: the relief is the change of the folds across the pixel.
+  let foldShape = vec2f(foldMix, foldAmp);
+  let foldShapeX = dpdx(foldShape) * foldWhole;
+  let foldShapeY = dpdy(foldShape) * foldWhole;
+  let foldSoft = 0.018 + pow(tight * 70.0, 2.0);
+  let foldSoftOff = 0.75 * sqrt(foldSoft);
   for (var k = 0; k < 4; k++) {
     at[k] = q + across * SPOTS[k];
     if (inside > 0.0) {
       let way = bead.xy - SPOTS[k] * pixel;
       at[k] += there * way * (1.9 + 1.4 * dot(way, way) / (bead.w * bead.w));
     }
-    layer[k] = layerAt(at[k] * shape.xy + shape.zw + layerWarp + SPOTS[k].x * warpX + SPOTS[k].y * warpY);
+    let bodyK = bodyMid + SPOTS[k].x * bodyX + SPOTS[k].y * bodyY;
+    layer[k] = layerAtFine(at[k] * shape.xy + shape.zw + layerWarp + SPOTS[k].x * warpX + SPOTS[k].y * warpY, bodyK);
     if (metal) {
       hairs[k] = valueNoise(at[k] * vec2f(170.0, 34.0));
-      folds[k] = paintFolds(at[k], packed, tight);
+      let fz = max(foldZone + SPOTS[k].x * foldZoneX + SPOTS[k].y * foldZoneY, 0.0);
+      if (fz > 0.0) {
+        let fb = foldBend + SPOTS[k].x * foldBendX + SPOTS[k].y * foldBendY;
+        let fw = at[k] + fb * vec2f(0.30, 0.24);
+        let waves = sin(vec2f(fw.y * 44.0 + 9.0 * fb.x + 2.4 * sin(fw.x * 5.0), fw.y * 33.0 + fw.x * 23.0 + 7.0 * fb.y));
+        let ridges = sqrt(waves * waves + foldSoft) - foldSoftOff;
+        let fs = foldShape + SPOTS[k].x * foldShapeX + SPOTS[k].y * foldShapeY;
+        folds[k] = fz * mix(ridges.x, ridges.y, fs.x) * fs.y;
+      } else {
+        folds[k] = 0.0;
+      }
     }
   }
   // The surface is wet and almost flat.
@@ -1224,15 +1262,18 @@ fn fragFlow(s: VSOut) -> @location(0) vec4f {
   }
 
   // Silver flakes, each turned its own way: they light up one after the other as the paint slides.
-  let dust = nearestSpeck(uv, q, inverse, 0.0105, 0.30, 0.0005, 0.0011);
-  let flake = nearestSpeck(uv, q, inverse, 0.034, 0.32, 0.0009, 0.0026);
-  let turn = pow(0.5 + 0.5 * cos(vec2f(dust.z, flake.z) * 40.0 + cfg.gridCfg.y * vec2f(0.9, 0.6) + uv.y * 9.0), vec2f(5.0));
-  // Where the flow crushes them, their edge widens and they fade, or they would show as dots.
-  let crushed = max(pixel, max(length(inverse * across[0]), length(inverse * across[1])));
-  let covers = vec2f(1.0) - smoothstep(vec2f(-crushed), vec2f(crushed), vec2f(length(dust.xy) - dust.w, length(flake.xy) - flake.w));
-  let drift = 0.55 + 1.3 * smoothstep(0.45, 0.7, valueNoise(q * vec2f(6.0, 1.4) + 31.0));
-  let glitter = drift * dot(covers * (vec2f(0.16, 0.34) + turn * vec2f(0.9, 1.5)), vec2f(1.0)) * (1.0 - inside) * cfg.optCfg.w * pixel / crushed;
-  col += vec3f(1.0, 0.93, 0.88) * glitter * seam * (1.0 - covered);
+  let glitterMask = (1.0 - inside) * cfg.optCfg.w * seam * (1.0 - covered);
+  if (glitterMask > 1e-4) {
+    let dust = nearestSpeck(uv, q, inverse, 0.0105, 0.30, 0.0005, 0.0011);
+    let flake = nearestSpeck(uv, q, inverse, 0.034, 0.32, 0.0009, 0.0026);
+    let turn = pow(0.5 + 0.5 * cos(vec2f(dust.z, flake.z) * 40.0 + cfg.gridCfg.y * vec2f(0.9, 0.6) + uv.y * 9.0), vec2f(5.0));
+    // Where the flow crushes them, their edge widens and they fade, or they would show as dots.
+    let crushed = max(pixel, max(length(inverse * across[0]), length(inverse * across[1])));
+    let covers = vec2f(1.0) - smoothstep(vec2f(-crushed), vec2f(crushed), vec2f(length(dust.xy) - dust.w, length(flake.xy) - flake.w));
+    let drift = 0.55 + 1.3 * smoothstep(0.45, 0.7, valueNoise(q * vec2f(6.0, 1.4) + 31.0));
+    let glitter = drift * dot(covers * (vec2f(0.16, 0.34) + turn * vec2f(0.9, 1.5)), vec2f(1.0)) * glitterMask * pixel / crushed;
+    col += vec3f(1.0, 0.93, 0.88) * glitter;
+  }
 
   if (bead.w > 0.0) {
     // Soft shadow on the paint, away from the light, then the bead itself.

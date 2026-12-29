@@ -175,11 +175,19 @@ Ajout de deux moteurs WebGPU chargés à la demande (zéro mémoire et zéro co�
 - **Suréchantillonnage bilatéral et ombres de contact haute résolution (`sampleGiBilateral`, `compositeGI` dans [radiance.js](web/radiance.js)).** Filtrage bilatéral à 9 points guidé par `mediumSrc` et test d’obstacle intermédiaire (`solidTex`, `wmMediumTex`) pour bloquer les fuites de lumière à travers les murs fins et les pales, complété par un micro-rayon d’ombre de contact à 4 pas le long du gradient d’irradiance local (sans assombrir les émetteurs néon ou flotteurs lumineux). Coût de `gi:compositeGI` : 0,052 ms (+0,02 ms).
 - **Couverture de tests ([run.mjs](tests/run.mjs), scénario `gi_et_moulin`).** Vérifie l’allocation paresseuse, l’animation de `watermill` et `giatelier`, l’inclusion de `giMs` dans le temps GPU, l’absence de fuite derrière un obstacle opaque et l’éclairage par des milliers de particules.
 
+### 8a quindecies · Coût de l’affichage : Lanternes, Patine et Laque (fait)
+
+Temps médian par image en Ultra, 2560 × 1440, RTX 4080, blocs alternés contre `a00de2a` (6 blocs gagnés sur 6) : Lanternes 4,24 → 2,22 ms (-48 %), Patine 4,34 → 3,44 (-21 %), Laque 2,80 → 2,52 (-10 %).
+
+- **Lanternes ([lanterns.js](web/lanterns.js)).** La position, la teinte et la flamme de chaque lampe sont calculées une fois par image (`DrawLamp`), et non plus à chaque pixel. Les neuf vagues du vent ont leurs constantes écrites en dur. Le lotus ne cherche ses pétales que dans la sphère qui les contient.
+- **Patine et Laque ([pour.js](web/pour.js)).** Ce qui varie lentement (corps des couches, zone, courbure et forme des plis) est calculé au milieu du pixel, puis prolongé en ligne droite vers les quatre lectures. Les ondes des plis restent lues quatre fois. Les petites bulles et les paillettes ne sont cherchées que là où elles peuvent se voir.
+- **Piège.** La forme des plis (`foldShape`) doit être prolongée elle aussi. Gardée constante dans le pixel, elle fausse le relief : 13,8 % des pixels s’écartaient de plus de 1/255, contre 0,5 % une fois corrigée.
+- **Écart avec l’ancienne image (part des pixels à plus de 1/255).** Lanternes 0,7 %, Patine 0,5 %, Laque 0,1 % en 2560 × 1440. En 1280 × 800 : 0,5 %, 1,8 % et 0,35 %. Aucune différence visible sur les blocs les plus touchés, agrandis quatre fois.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Coût de l’affichage.** Lanternes (4,2 ms), Patine (3,9) et Laque (2,5) sont les plus lourdes à dessiner. À reprendre si un écran 4K ou une petite carte le demande.
-3. **Bac à sable rigide complet + 10 matériaux de surface (piste future).** Engrenages, chaînes, empilement stable de centaines de blocs et matériaux mouillables : à tester plus tard comme application distincte (en réutilisant `radiance.js`) plutôt que de charger l'interface de Sillage, même si un moteur secondaire paresseux resterait neutre en temps GPU sur les scènes existantes.
+2. **Bac à sable rigide complet + 10 matériaux de surface (piste future).** Engrenages, chaînes, empilement stable de centaines de blocs et matériaux mouillables : à tester plus tard comme application distincte (en réutilisant `radiance.js`) plutôt que de charger l'interface de Sillage, même si un moteur secondaire paresseux resterait neutre en temps GPU sur les scènes existantes.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
 

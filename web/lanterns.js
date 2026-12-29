@@ -22,6 +22,10 @@ struct Lamp {
   life: vec4f, // 0 afloat or 1 in the air, seconds in this state, distance it likes, light
   more: vec4f, // clock
 }
+struct DrawLamp {
+  posSize: vec4f,    // live(l).xyz, size
+  glowAfloat: vec4f, // tintOf(l.look.y) * flame(l), l.life.x
+}
 @group(0) @binding(0) var<uniform> cfg: Params;
 @group(0) @binding(1) var smooth_: sampler;
 @group(0) @binding(2) var<storage, read> lamps: array<Lamp>;
@@ -32,6 +36,8 @@ struct Lamp {
 @group(0) @binding(7) var<storage, read_write> order: array<u32>;
 @group(0) @binding(8) var<storage, read> sorted: array<u32>;
 @group(0) @binding(9) var solid: texture_2d<f32>;
+@group(0) @binding(10) var<storage, read_write> drawLampsRW: array<DrawLamp>;
+@group(0) @binding(11) var<storage, read> drawLampsRO: array<DrawLamp>;
 
 const TAU = 6.2831853;
 const H = ${H};
@@ -57,24 +63,26 @@ fn ground(p: vec2f) -> vec2f { let z = 1.0 / (LENS * max(p.y - H, 0.02)); return
 fn stream(p: vec2f) -> vec2f { return textureSampleLevel(velocity, smooth_, clamp(p / vec2f(1.6, 1.0), vec2f(0.0), vec2f(1.0)), 0.0).xy / 200.0; }
 
 // ---- Small waves of the wind: slopes, and what a pixel of this size cannot show.
+fn chopOctave(g: vec2f, foot: vec2f, t: f32, bend: f32, tall: f32, way: vec2f, k: f32, omega: f32, phase: f32, bScale: f32) -> vec3f {
+  let blur = k * dot(abs(way), foot);
+  let seen = exp(-0.4 * blur * blur);
+  let s = way * tall * seen * cos(k * dot(way, g) - omega * t + bend * bScale + phase);
+  let lost = tall * tall * 0.5 * (1.0 - seen * seen);
+  return vec3f(s, lost);
+}
 fn chop(g: vec2f, foot: vec2f, t: f32) -> vec3f {
-  var slope = vec2f(0.0);
-  var lost = 0.0;
   let bend = 2.6 * noise(g * 0.55 + vec2f(0.05 * t, 0.0));
-  let gust = 0.55 + 0.9 * noise(g * vec2f(0.16, 0.30) + vec2f(-0.09 * t, 3.0));
-  var long = 1.25;
-  for (var i = 0u; i < 9u; i++) {
-    let a = 0.5 + 2.5 * (hash(i + 71u) - 0.5) + select(0.0, 1.2, (i & 1u) == 1u);
-    let way = vec2f(cos(a), sin(a));
-    let k = TAU / long;
-    let blur = k * dot(abs(way), foot);
-    let seen = exp(-0.4 * blur * blur);
-    let tall = 0.030 * gust;
-    slope += way * tall * seen * cos(k * dot(way, g) - 1.75 * sqrt(k) * t + bend * (1.0 + 0.5 * f32(i)) + 40.0 * hash(i));
-    lost += tall * tall * 0.5 * (1.0 - seen * seen);
-    long *= 0.68;
-  }
-  return vec3f(slope, lost);
+  let tall = 0.030 * (0.55 + 0.9 * noise(g * vec2f(0.16, 0.30) + vec2f(-0.09 * t, 3.0)));
+  var acc = chopOctave(g, foot, t, bend, tall, vec2f(0.8386705, 0.5446392), 5.026548, 3.923494, 0.000000, 1.0);
+  acc += chopOctave(g, foot, t, bend, tall, vec2f(0.3924451, 0.9197754), 7.391983, 4.757935, 9.635785, 1.5);
+  acc += chopOctave(g, foot, t, bend, tall, vec2f(0.9865417, 0.1635097), 10.870563, 5.769844, 24.834099, 2.0);
+  acc += chopOctave(g, foot, t, bend, tall, vec2f(-0.8804225, 0.4741901), 15.986122, 6.996963, 31.901932, 2.5);
+  acc += chopOctave(g, foot, t, bend, tall, vec2f(0.8367636, 0.5475643), 23.509003, 8.485065, 24.156272, 3.0);
+  acc += chopOctave(g, foot, t, bend, tall, vec2f(-0.7719866, 0.6356388), 34.572063, 10.289652, 23.358407, 3.5);
+  acc += chopOctave(g, foot, t, bend, tall, vec2f(0.9584379, 0.2853013), 50.841269, 12.478036, 0.776384, 4.0);
+  acc += chopOctave(g, foot, t, bend, tall, vec2f(0.6323809, 0.7746576), 74.766571, 15.131841, 1.246965, 4.5);
+  acc += chopOctave(g, foot, t, bend, tall, vec2f(0.8378742, 0.5458633), 109.950840, 18.350053, 39.728899, 5.0);
+  return acc;
 }
 fn rippleAt(g: vec2f) -> vec4f {
   let uv = (g - SPAN.xy) / SPAN.zw;
@@ -206,13 +214,15 @@ fn under(l: Lamp, p: vec2f) -> bool {
   }
   next[i] = l;
 }
-@compute @workgroup_size(16) fn sort_(@builtin(global_invocation_id) id: vec3u) { // the far ones first
+@compute @workgroup_size(16) fn sort_(@builtin(global_invocation_id) id: vec3u) { // the far ones first, plus per-frame lamp glow cache
   let count = u32(cfg.step.z);
   if (id.x >= count) { return; }
-  let z = lamps[id.x].at.z;
+  let l = lamps[id.x];
+  let z = l.at.z;
   var rank = 0u;
   for (var k = 0u; k < count; k++) { let o = lamps[k].at.z; if (o > z || (o == z && k < id.x)) { rank++; } }
   order[rank] = id.x;
+  drawLampsRW[id.x] = DrawLamp(vec4f(live(l), l.at.w), vec4f(tintOf(l.look.y) * flame(l), l.life.x));
 }
 // Ripples: the wave equation on the water, stirred by the fingers and by the lanterns.
 @compute @workgroup_size(8, 8) fn ripple(@builtin(global_invocation_id) id: vec3u) {
@@ -388,27 +398,31 @@ fn finish(c: vec3f, at_: vec2f) -> vec3f {
     var lights = vec3f(0.0);
     var pool = vec3f(0.0);
     var dark = 0.0;
-    let level = length(r.xz);
-    for (var k = 0u; k < u32(cfg.step.z); k++) {
-      let l = lamps[k];
-      let c = live(l);
+    let invLevel = 1.0 / length(r.xz);
+    let rDir = r.xz * invLevel;
+    let rSlopeY = r.y * invLevel;
+    let count = u32(cfg.step.z);
+    for (var k = 0u; k < count; k++) {
+      let dl = drawLampsRO[k];
+      let c = dl.posSize.xyz;
+      let size = dl.posSize.w;
       let to = c.xz - g;
-      let size = l.at.w;
-      let near = dot(to, to) / (size * size);
-      let glow = tintOf(l.look.y) * flame(l);
-      if (near < 60.0) {
+      let d2 = dot(to, to);
+      let size2 = size * size;
+      if (d2 < 60.0 * size2) {
+        let near = d2 / size2;
         let lift = 1.0 / (1.0 + pow(max(c.y, 0.0) / size, 2.0) * 0.6);
-        pool += glow * lift * (0.16 / (0.35 + near) - 0.0026);
-        if (l.life.x < 0.5) { dark = max(dark, exp(-near * 2.6)); }
+        pool += dl.glowAfloat.rgb * lift * (0.16 / (0.35 + near) - 0.0026);
+        if (dl.glowAfloat.w < 0.5) { dark = max(dark, exp(-near * 2.6)); }
       }
-      let far = dot(to, r.xz) / level;
+      let far = dot(to, rDir);
       if (far <= 0.0) { continue; }
-      let side = (to.x * r.z - to.y * r.x) / level;
+      let side = to.x * rDir.y - to.y * rDir.x;
       let bx = rough.x * far + 0.10 * size;
       if (abs(side) > 0.5 * size + bx) { continue; }
       let by = rough.y * far + 0.10 * size;
-      let y = r.y / level * far - c.y;
-      lights += glow * slab(side, 0.46 * size, bx) * slab(y - 0.72 * size, 0.60 * size, by) * (1.30 - 0.55 * smoothstep(0.0, 1.3 * size, y));
+      let y = rSlopeY * far - c.y;
+      lights += dl.glowAfloat.rgb * slab(side, 0.46 * size, bx) * slab(y - 0.72 * size, 0.60 * size, by) * (1.30 - 0.55 * smoothstep(0.0, 1.3 * size, y));
     }
     let deep = nightTint() * vec3f(0.012, 0.022, 0.026);
     col = deep + sky * (0.16 + 0.84 * mirror) + lights * (0.38 + 0.9 * mirror) + max(pool, vec3f(0.0)) * (0.55 + 5.0 * slope.y * slope.y + 1.2 * clamp(slope.x + slope.y, -0.3, 0.5));
@@ -422,16 +436,34 @@ fn finish(c: vec3f, at_: vec2f) -> vec3f {
 }
 
 // ---- One lantern, seen up close. Local space: the size is 1, y = 0 at the water.
-struct Card { @builtin(position) clipPos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) which: u32 }
+struct Card {
+  @builtin(position) clipPos: vec4f,
+  @location(0) at: vec2f,
+  @location(1) @interpolate(flat) which: u32,
+  @location(2) @interpolate(flat) origin: vec3f,
+  @location(3) @interpolate(flat) right: vec3f,
+  @location(4) @interpolate(flat) up: vec3f,
+  @location(5) @interpolate(flat) front: vec3f,
+  @location(6) @interpolate(flat) tintFire: vec4f,
+  @location(7) @interpolate(flat) posSize: vec4f,
+}
 const HALO = 3.4;
 @vertex fn vsLamp(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Card {
   let which = sorted[i];
   let l = lamps[which];
   let c = live(l);
+  let size = l.at.w;
   let corner = vec2f(f32(n & 1u), f32(n >> 1u)) * 2.0 - 1.0;
-  let q = screen(c + vec3f(0.0, 0.68 * l.at.w, 0.0)) + corner * max(HALO * l.at.w / (LENS * c.z), 0.006);
+  let q = screen(c + vec3f(0.0, 0.68 * size, 0.0)) + corner * max(HALO * size / (LENS * c.z), 0.006);
   let at_ = (q / vec2f(1.6, 1.0) - 0.5 - vec2f(0.0, cfg.view.w)) / cfg.view.yz + 0.5;
-  return Card(vec4f((at_ - 0.5) * vec2f(2.0, -2.0), 0.0, 1.0), at_, which);
+  let up = normalize(vec3f(l.tilt.x, 1.0, l.tilt.y));
+  let a = vec3f(cos(l.look.w), 0.0, sin(l.look.w));
+  let right = normalize(a - up * dot(a, up));
+  let front = cross(right, up);
+  let eye = vec3f(0.0, 1.0, 0.0) - c;
+  let o = vec3f(dot(eye, right), dot(eye, up), dot(eye, front)) / size;
+  let tintFire = vec4f(tintOf(l.look.y), flame(l));
+  return Card(vec4f((at_ - 0.5) * vec2f(2.0, -2.0), 0.0, 1.0), at_, which, o, right, up, front, tintFire, vec4f(c, size));
 }
 fn petal(q: vec3f, turn: f32, lean: f32, long: f32, wide: f32, from_: f32) -> f32 { // distance to the nearest leaf of a ring of eight
   let part = TAU / 8.0;
@@ -502,10 +534,8 @@ fn raft(o: vec3f, d: vec3f, half_: f32) -> vec4f { // the wooden float: colour, 
   let top = step(0.0745, p.y);
   return vec4f(vec3f(0.115, 0.055, 0.024) * (0.35 + 0.9 * top) * (0.75 + 0.4 * noise(vec2f(p.x * 5.0, p.z * 40.0 + p.y * 30.0))), near);
 }
-fn lantern(o: vec3f, d: vec3f, l: Lamp) -> vec4f { // colour, cover
+fn lantern(o: vec3f, d: vec3f, l: Lamp, tint: vec3f, fire: f32) -> vec4f { // colour, cover
   let kind = u32(l.look.x);
-  let tint = tintOf(l.look.y);
-  let fire = flame(l);
   let hot = mix(tint, vec3f(1.0, 0.80, 0.48), 0.55);
   let afloat = l.life.x < 0.5;
   var c = vec4f(0.0);
@@ -555,17 +585,25 @@ fn lantern(o: vec3f, d: vec3f, l: Lamp) -> vec4f { // colour, cover
     return vec4f(paper, 1.0);
   }
   // A lotus: two rings of leaves around the flame, on a round leaf.
-  let mid = dot(vec3f(0.0, 0.40, 0.0) - o, d) / dot(d, d);
-  let unit = length(d);
-  var s = mid - 1.05 / unit;
-  let end = mid + 1.05 / unit;
+  let toCenter = vec3f(0.0, 0.40, 0.0) - o;
+  let d2 = dot(d, d);
+  let mid = dot(toCenter, d) / d2;
+  let perp = o + d * mid - vec3f(0.0, 0.40, 0.0);
+  let perp2 = dot(perp, perp);
   var got = 1e9;
-  for (var k = 0; k < 44; k++) {
-    let p = o + d * s;
-    let near = min(petal(p, 0.0, 0.92, 0.66, 0.205, 0.10), petal(p, 0.3927, 0.42, 0.66, 0.175, 0.05));
-    if (near < 0.004) { got = s; break; }
-    s += near / unit;
-    if (s > end) { break; }
+  let boundR2 = 0.94 * 0.94;
+  if (perp2 < boundR2) {
+    let unit = sqrt(d2);
+    let halfChord = sqrt(boundR2 - perp2) / unit;
+    var s = mid - halfChord;
+    let end = mid + halfChord;
+    for (var k = 0; k < 44; k++) {
+      let p = o + d * s;
+      let near = min(petal(p, 0.0, 0.92, 0.66, 0.205, 0.10), petal(p, 0.3927, 0.42, 0.66, 0.175, 0.05));
+      if (near < 0.004) { got = s; break; }
+      s += near / unit;
+      if (s > end) { break; }
+    }
   }
   if (afloat) {
     let leaf = (0.055 - o.y) / d.y;
@@ -590,14 +628,14 @@ fn lantern(o: vec3f, d: vec3f, l: Lamp) -> vec4f { // colour, cover
 }
 @fragment fn fsLamp(f: Card) -> @location(0) vec4f {
   let l = lamps[f.which];
-  let c = live(l);
-  let size = l.at.w;
+  let c = f.posSize.xyz;
+  let size = f.posSize.w;
   let uv = (f.at - 0.5) * cfg.view.yz + 0.5 + vec2f(0.0, cfg.view.w);
   let p = uv * vec2f(1.6, 1.0);
   let px = cfg.view.z / cfg.look.z;
   let q = (p - screen(c + vec3f(0.0, 0.62 * size, 0.0))) * LENS * c.z / size; // from the middle, in sizes
-  let tint = tintOf(l.look.y);
-  let fire = flame(l);
+  let tint = f.tintFire.rgb;
+  let fire = f.tintFire.a;
   let pixel = px * LENS * c.z / size; // a pixel, in sizes
   var body = vec4f(0.0);
   if (pixel > 0.30) { // too small to have a shape
@@ -605,17 +643,15 @@ fn lantern(o: vec3f, d: vec3f, l: Lamp) -> vec4f { // colour, cover
     let a = exp(-dot(q / w, q / w) * 1.2) * min(0.66 / (w.x * w.y), 1.0);
     body = vec4f(tint * 1.25 * fire, 1.0) * a;
   } else if (abs(q.x) < 1.05 && abs(q.y) < 1.15) {
-    // Axes of the lantern: it leans, and it turns.
-    let up = normalize(vec3f(l.tilt.x, 1.0, l.tilt.y));
-    let a = vec3f(cos(l.look.w), 0.0, sin(l.look.w));
-    let right = normalize(a - up * dot(a, up));
-    let front = cross(right, up);
-    let eye = vec3f(0.0, 1.0, 0.0) - c;
-    let o = vec3f(dot(eye, right), dot(eye, up), dot(eye, front)) / size;
+    let o = f.origin;
+    let right = f.right;
+    let up = f.up;
+    let front = f.front;
+    var shakes = array<vec2f, 4>(vec2f(0.125, 0.375), vec2f(-0.375, 0.125), vec2f(0.375, -0.125), vec2f(-0.125, -0.375));
     for (var k = 0; k < 4; k++) {
-      let shake = (array<vec2f, 4>(vec2f(0.125, 0.375), vec2f(-0.375, 0.125), vec2f(0.375, -0.125), vec2f(-0.125, -0.375)))[k] * px;
+      let shake = shakes[k] * px;
       let ray = vec3f((p.x + shake.x - 0.8) * LENS, (H - p.y - shake.y) * LENS, 1.0);
-      let hit = lantern(o, vec3f(dot(ray, right), dot(ray, up), dot(ray, front)), l);
+      let hit = lantern(o, vec3f(dot(ray, right), dot(ray, up), dot(ray, front)), l, tint, fire);
       body += vec4f(hit.rgb * hit.a, hit.a) * 0.25;
     }
     // What is under the water line does not show.
@@ -644,6 +680,7 @@ export async function makeLanterns(device, format = "rgba16float") {
   const buffer = (label, size, usage) => device.createBuffer({ label: "lanterns " + label, size, usage: usage | GPUBufferUsage.COPY_DST });
   const data = new Float32Array(16 + (HANDS + TAPS + 8) * 4);
   const params = buffer("params", data.byteLength, GPUBufferUsage.UNIFORM), order = buffer("order", SLOTS * 4, GPUBufferUsage.STORAGE);
+  const drawLamps = buffer("drawLamps", SLOTS * 32, GPUBufferUsage.STORAGE);
   const lamps = [0, 1].map(i => buffer("lamps " + i, SLOTS * FLOATS * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC));
   const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   const bind = (pipeline, entries) => device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
@@ -729,7 +766,7 @@ export async function makeLanterns(device, format = "rgba16float") {
       run(ripple, [[0, params], [2, lamps[nowLamps]], [5, waters[nowWater].createView()], [6, waters[1 - nowWater].createView()]], Math.ceil(columns / 8), Math.ceil(columns * 5 / 64));
       nowWater = 1 - nowWater;
     }
-    run(sort, [[0, params], [2, lamps[nowLamps]], [7, order]], SLOTS / 16);
+    run(sort, [[0, params], [2, lamps[nowLamps]], [7, order], [10, drawLamps]], SLOTS / 16);
   }
   function prepareDraw(encoder) {
     if (!enabled || !wipe) return;
@@ -739,7 +776,7 @@ export async function makeLanterns(device, format = "rgba16float") {
   function draw(pass) {
     if (!enabled) return;
     pass.setPipeline(view);
-    pass.setBindGroup(0, bind(view, [[0, params], [1, sampler], [2, lamps[nowLamps]], [4, inputs.velocityView], [5, waters[nowWater].createView()], [9, inputs.solidView]]));
+    pass.setBindGroup(0, bind(view, [[0, params], [1, sampler], [4, inputs.velocityView], [5, waters[nowWater].createView()], [9, inputs.solidView], [11, drawLamps]]));
     pass.draw(3);
     pass.setPipeline(cards);
     pass.setBindGroup(0, bind(cards, [[0, params], [1, sampler], [2, lamps[nowLamps]], [8, order], [9, inputs.solidView]]));
