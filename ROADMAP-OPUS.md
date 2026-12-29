@@ -195,10 +195,17 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Mesures.** RTX 4080, 1600 × 1000 : 165 IPS, 1,0 à 1,9 ms de GPU selon la scène. Calcul le plus lourd dans Node : 6 ms par image (Bassin, 3 500 gouttes).
 - **Piège.** Un mur de boîtes décrites comme enveloppes convexes (`convexHull`) explose ; les mêmes en `cuboid` tiennent. `node tests/etabli.mjs` le vérifie, en quelques secondes et sans carte graphique.
 
+### 8a septdecies · L’Établi : eau plate, matières, réglages de l’image, aller-retour
+
+- **Eau plate.** Au repos, les gouttes se figeaient en rangées comme un cristal et gardaient 6 à 11 cm de relief. Gouttes plus souples et moins collantes, plus de film au-dessus des corps immergés : le relief baisse, sans disparaître. Le reste est corrigé **à l’image seulement** (`settle` et `lift` dans [water.js](web/etabli/water.js)) : chaque colonne calme est ramenée au niveau de son bassin. Vagues et filets d’eau ne sont pas touchés. Résultat : 0,8 cm d’écart sur 6 m, 1,2 à 1,6 cm dans le Bassin. Essayé sans succès : gouttes de tailles inégales, portée plus longue.
+- **Matières ([render.js](web/etabli/render.js)).** Une couleur et une hauteur par matière, éclairées depuis le haut à gauche : veines et nœuds du bois, joints et cuisson des briques, granit, émail, acier brossé. Ombre douce des corps sur le mur.
+- **Réglages de l’image ([image.js](web/etabli/image.js)).** Qualité, lumières, ombres, matières, eau, tons. Gardés dans le navigateur.
+- **Aller-retour.** Un bouton dans chaque page. L’Établi garde ses corps, ses attaches et son eau tant que l’onglet vit (`save` et `load` dans [world.js](web/etabli/world.js)).
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Établi, suite.** Pistes : enregistrer et rouvrir une création, annuler, image ou vidéo de la scène, lien depuis Sillage, poids de l’eau bue. À choisir après essai.
+2. **Établi, suite.** Pistes : enregistrer une création dans un fichier et la rouvrir (`save` et `load` existent déjà), annuler, image ou vidéo de la scène, poids de l’eau bue. À choisir après essai.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
 

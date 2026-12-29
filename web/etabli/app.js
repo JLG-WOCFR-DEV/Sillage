@@ -5,6 +5,7 @@ import { makeRenderer } from "./render.js";
 import { scenes } from "./scenes.js";
 import { shapes } from "./shapes.js";
 import { materials } from "./materials.js";
+import { image, buildPanel, qualities } from "./image.js";
 
 const el = id => document.getElementById(id), canvas = el("canvas");
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -28,7 +29,7 @@ let pointer = { x: 0, y: 0, down: false, inside: false, from: null, oldX: 0, old
 
 // The room is always 10 m high and at least 14 m wide; a tall screen shows more air above.
 function fit() {
-  const w = innerWidth, h = innerHeight, ratio = Math.min(devicePixelRatio || 1, 2), scale = Math.max(HEIGHT / h, 14 / w);
+  const w = innerWidth, h = innerHeight, ratio = Math.min(devicePixelRatio || 1, qualities.find(q => q[0] === image.quality)[2]), scale = Math.max(HEIGHT / h, 14 / w);
   renderer.resize(Math.max(1, Math.round(w * ratio)), Math.max(1, Math.round(h * ratio)));
   // On a tall screen the spare height goes first below the floor, behind the tools.
   const below = Math.min(h * scale - HEIGHT, 210 * scale);
@@ -44,6 +45,16 @@ function open(key) {
   try { history.replaceState(null, "", "#" + key); } catch {}
 }
 function placeLabels() { (live.labels ?? []).forEach((l, i) => { const s = el("labels").children[i]; s.style.left = (l.x - eye.x) / eye.css + "px"; s.style.top = (l.y - eye.y) / eye.css + "px"; }); }
+// The bench as it was left comes back after a visit to Sillage or a reload, for as long as the tab lives.
+const KEPT = "etabli.bench.v1";
+function keep() { try { sessionStorage.setItem(KEPT, JSON.stringify({ scene: sceneKey, light, ...world.save() })); } catch {} }
+function takeBack() {
+  let kept = null; try { kept = JSON.parse(sessionStorage.getItem(KEPT)); } catch {}
+  const asked = [location.hash.slice(1), kept?.scene, "engrenages"].find(key => Object.hasOwn(scenes, key ?? ""));
+  open(asked);
+  if (kept?.scene !== asked) return;
+  try { world.load(kept); light = kept.light; el("light").value = light; } catch (error) { console.warn("Établi : la scène gardée est illisible.", error); open(asked); }
+}
 let hintTimer = 0;
 function say(text) { el("hint").textContent = text; el("hint").classList.remove("gone"); clearTimeout(hintTimer); hintTimer = setTimeout(() => el("hint").classList.add("gone"), 6000); }
 
@@ -105,6 +116,7 @@ function draw(now) {
     if (owed >= world.STEP) owed = 0;
     stepMs += .05 * (performance.now() - from - stepMs);
   }
+  if (!paused) world.water.settle(passed);
   paint(now);
   pictures++;
   if (now - shown > 500) { el("stats").textContent = `${Math.round(1000 * pictures / (now - shown))} IPS · ${world.bodies.length} objets · ${world.water.count} gouttes · calcul ${stepMs.toFixed(1)} ms${renderer.gpuMs === null ? "" : ` · image ${renderer.gpuMs.toFixed(2)} ms`}`; shown = now; pictures = 0; }
@@ -112,7 +124,7 @@ function draw(now) {
 function paint(now) {
   const seen = pointer.inside || pointer.down, marked = seen && ["hand", "axle", "lamp", "erase", "chain"].includes(tool) ? world.held?.item ?? world.at(pointer.x, pointer.y, .1) : null;
   const l = lights[light][1], wide = canvas.width * eye.scale, high = canvas.height * eye.scale;
-  renderer.frame(world, { eye, light: { ...l, x: (pointer.x - eye.x) / wide, y: (pointer.y - eye.y) / high }, ghostOf: ghost(), marked, ahead: paused ? 0 : owed, quality: innerWidth < 760 ? "standard" : "ultra", time: now / 1000 });
+  renderer.frame(world, { eye, light: { ...l, x: (pointer.x - eye.x) / wide, y: (pointer.y - eye.y) / high }, ghostOf: ghost(), marked, ahead: paused ? 0 : owed, image, time: now / 1000 });
 }
 
 function choose(name) {
@@ -127,7 +139,8 @@ function refresh() {
 }
 function button(key, label, inside, title, act) { const b = document.createElement("button"); b.type = "button"; b.dataset.key = key; b.title = title; b.setAttribute("aria-label", label); b.innerHTML = inside; b.onclick = act; return b; }
 function pause(on = !paused) { paused = on; el("pause").setAttribute("aria-pressed", String(on)); el("pause").innerHTML = icon(on ? "play" : "pause"); el("pause").setAttribute("aria-label", on ? "Lecture" : "Pause"); }
-function oneStep() { pause(true); tick(); tick(); }
+function oneStep() { pause(true); tick(); tick(); world.water.settle(2 * world.STEP); }
+function showImage(on) { el("image").hidden = !on; el("imageButton").setAttribute("aria-expanded", String(on)); el("imageButton").setAttribute("aria-pressed", String(on)); }
 
 function buildPage() {
   el("tools").append(...tools.map(([key, name, picture, hint], i) => button(key, name, `${icon(picture)}<span class="word">${name}</span>`, `${name} (${i + 1}) : ${hint}`, () => choose(key))));
@@ -145,12 +158,15 @@ function buildPage() {
   canvas.onwheel = e => { if (tool !== "place") return; e.preventDefault(); const s = el("size"); s.value = Number(s.value) - Math.sign(e.deltaY) * .04; };
   canvas.oncontextmenu = e => e.preventDefault();
   addEventListener("keydown", e => {
+    if (e.key === "Escape") showImage(false);
     if (e.target.matches("input,select") || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === " " && !e.target.matches("button")) { e.preventDefault(); pause(); } else if (e.key === "ArrowRight") oneStep(); else if (e.key.toLowerCase() === "r") open(sceneKey);
     else if (tools[Number(e.key) - 1]) choose(tools[Number(e.key) - 1][0]);
   });
   // The scene keeps its content: only the sides move.
   addEventListener("resize", () => { W = fit(); world.setRoom(W); placeLabels(); });
+  buildPanel(el("image"), () => { W = fit(); }); el("imageButton").onclick = () => showImage(el("image").hidden);
+  addEventListener("pagehide", keep);
   choose("hand"); refresh();
 }
 function fail(reason) { el("reason").textContent = reason; el("failure").hidden = false; }
@@ -164,7 +180,7 @@ try {
   [renderer] = await Promise.all([makeRenderer(device, canvas), R.init()]);
   world = makeWorld(R);
   buildPage();
-  open(scenes[location.hash.slice(1)] ? location.hash.slice(1) : "engrenages");
-  window.__etabli = { world, renderer, open, choose, scenes, get gpuMs() { return renderer.gpuMs; }, get stepMs() { return stepMs; }, pick: (m, f) => { material = m; form = f ?? form; refresh(); }, pause };
+  takeBack();
+  window.__etabli = { world, image, get live() { return live; }, renderer, open, choose, scenes, get gpuMs() { return renderer.gpuMs; }, get stepMs() { return stepMs; }, pick: (m, f) => { material = m; form = f ?? form; refresh(); }, pause };
   requestAnimationFrame(draw);
 } catch (error) { console.error(error); fail(error.message); }

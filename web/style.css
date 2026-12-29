@@ -22,6 +22,7 @@ canvas:focus-visible {outline-offset:-3px}
 .monitor i {width:6px;height:6px;border-radius:50%;background:#a7eeb5}.paused .monitor i {background:#ffc188}
 #fps {color:var(--muted)}
 .glass,.light {justify-content:center;padding:0 14px;font-weight:550;font-size:13px}
+a.glass {color:inherit;text-decoration:none}
 .glass:hover,.glass[aria-expanded=true] {background:#35353cef}
 .light {background:#eeeee3;color:#17171b;border:1px solid #fff8}
 .light:hover {background:#fff}.light span,.square {font-size:21px}

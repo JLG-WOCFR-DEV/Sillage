@@ -3,6 +3,7 @@ import R from "../web/etabli/rapier.js";
 import { makeWorld } from "../web/etabli/world.js";
 import { scenes } from "../web/etabli/scenes.js";
 import { gearDistance, gearPhase } from "../web/etabli/shapes.js";
+import { SPOT, SPOT_TOP, SURFACE } from "../web/etabli/water.js";
 
 await R.init();
 let failed = 0, total = 0;
@@ -50,6 +51,24 @@ const floor = 9.88;
   check("eau : la pierre et l’acier coulent", bodies.slice(2).every(b => b.y > floor - .5), bodies.slice(2).map(b => b.y.toFixed(2)).join(" · "));
   const drunk = bodies.reduce((s, b) => s + b.drunk, 0);
   check("eau : gouttes restantes + bues = gouttes versées", w.water.count + drunk + w.lost === start && w.lost === 0, `${w.water.count} + ${drunk} = ${start}`);
+}
+{ // Half a tank of water falls, spreads and comes to rest: the surface, as drawn, is flat from one side to the other.
+  const w = makeWorld(R, { width: 6 }), W = w.water; W.fill(0, 6.9, 3, floor);
+  for (let i = 0; i < 1200; i++) { w.step(); if (i & 1) W.settle(1 / 60); }
+  const tops = [];
+  for (let k = 0, px; k < 117; k++) for (let y = 7; y < floor; y += .004) {
+    px = .1 + .05 * k; let sum = 0; for (let i = 0; i < W.count; i++) { const d = 1 - ((W.x[i] - px) ** 2 + (W.y[i] + W.lift(i) - y) ** 2) / SPOT ** 2; if (d > 0) sum += d * d * SPOT_TOP; }
+    if (sum > SURFACE) { tops.push(y); break; }
+  }
+  const relief = Math.max(...tops) - Math.min(...tops);
+  check("eau : au repos, la surface est plate", tops.length === 117 && relief < .03, `${(100 * relief).toFixed(1)} cm d’écart sur 6 m`);
+}
+{ // The bench survives a visit to Sillage: same bodies, same water, and the gears still turn.
+  const a = makeWorld(R), b = makeWorld(R); scenes.engrenages.build(a, 16); a.chain(2, 1, 4, 1); a.water.fill(6, 8.5, 10, floor); run(a, 2);
+  b.load(JSON.parse(JSON.stringify(a.save()))); b.step(); a.step();
+  const far = Math.max(...a.bodies.map((p, i) => Math.hypot(p.x - b.bodies[i].x, p.y - b.bodies[i].y))); run(b, 2);
+  check("établi gardé : objets, attaches et eau reviennent en place", b.bodies.length === a.bodies.length && b.links.length === a.links.length && b.water.count === a.water.count && far < .01, `${b.bodies.length} objets, écart ${(1000 * far).toFixed(1)} mm`);
+  check("établi gardé : le moteur tourne toujours", Math.abs(b.bodies[0].spin - .9) < .1, `${b.bodies[0].spin.toFixed(2)} rad/s`);
 }
 { // The same drop on flat plates: it spreads on glass, stays round on rubber, and brick drinks it.
   const seen = {};

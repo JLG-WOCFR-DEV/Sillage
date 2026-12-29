@@ -1212,6 +1212,14 @@ scenarios.etabli = async () => {
     await page.ev(`__etabli.choose("place");__etabli.pick("water")`); await click(1450, 700, 700); const poured = await read(`w.water.count`);
     await wait(500); await page.ev(`__etabli.choose("erase")`); await drag(1250, 975, 1590, 975, 300); await drag(1590, 960, 1100, 960, 100);
     t.check("établi : l’eau se verse et la Gomme l’enlève", poured > 25 && await read(`w.water.count`) < poured * .5, `${poured} → ${await read(`w.water.count`)} gouttes`);
+    const slide = (key, value) => page.ev(`(()=>{const i=document.getElementById("image-${key}");i.value=${value};i.dispatchEvent(new Event("input"))})()`);
+    await click(hx, hy, 0); await page.ev(`document.getElementById("imageButton").click();document.getElementById("light").value=2;document.getElementById("light").dispatchEvent(new Event("change"))`); await wait(200);
+    const usual = await shine(); await slide("light", 0); await wait(200); const dim = await shine(); await slide("light", 1);
+    t.check("établi : le panneau Image règle la lumière", dim < usual * .8, `${usual.toFixed(0)} → ${dim.toFixed(0)}`);
+    const before = await read(`w.bodies.length`), until = async what => { for (let i = 0; i < 100 && !await page.ev(what).catch(() => false); i++) await wait(150); };
+    await page.ev(`document.getElementById("sillage").click()`); await until(`!!window.__sillage`); const there = await page.ev(`!!window.__sillage`);
+    await page.ev(`document.getElementById("etabliLink").click()`); await until(`!!window.__etabli`);
+    t.check("établi : aller à Sillage et revenir garde la construction", there && await read(`w.bodies.length`) === before, `${before} objets`);
     t.check("établi : aucune erreur JavaScript ou WebGPU", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
   } finally { await page.close(); }
 };
