@@ -256,7 +256,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Huile.** Même moteur que l'eau, avec des gouttes plus légères qui repoussent l'eau. Elle remonte et reste à part.
 - **Colorant.** Chaque goutte porte ce qu'elle retire au rouge, au vert et au bleu. Les gouttes voisines échangent leur colorant. Il n'entre pas dans l'huile, et l'eau qui bout le laisse dans la gamelle.
 - **Brûler.** [burning.js](web/etabli/burning.js) : le bois, le plastique et le caoutchouc prennent feu au-dessus d'une flamme, au contact d'un objet en feu ou sous la loupe. Ils noircissent, fument, puis finissent en cendres. L'eau les éteint, et un objet mouillé sèche d'abord. `safe` protège les plateaux en bois des scènes.
-- **Image.** Vapeur et fumée passent par une même image de nuages (`fsMist`). Les objets immergés sont teintés et bougent avec les vagues (`sunk`).
+- **Image.** Vapeur et fumée passent par un même gaz (8a novovicies). Les objets immergés sont teintés et bougent avec les vagues (`sunk`).
 - **Scènes.** « Sable, huile, colorant » et « Bois et plastique au feu ».
 - **Limites.** L'huile ne brûle pas et ne bout pas. La lumière des projecteurs traverse l'huile et l'eau colorée comme de l'eau claire.
 
@@ -281,6 +281,14 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Dessin.** Une couche de texture de 48 × 48 par objet touché, 96 au plus. Au-delà, l'objet garde son contour entier à l'image.
 - **Scène.** « Le feu ronge le bois » : un pont chargé, un panneau, un anneau.
 - **Limites.** Une boule rongée roule mal : ses bords deviennent des marches de 5 cm. Le plastique ne fond pas, il se consume comme le bois. Un morceau ne casse que par le feu, jamais sous un poids.
+
+### 8a novovicies. La fumée qui coule
+
+- **Un vrai gaz.** [smoke.js](web/etabli/smoke.js) : la fumée et la vapeur coulent sur deux grilles, sur la carte graphique. Vitesse : 1 case pour 3 cm. Matière : 1 case pour 1,5 cm. Pas fixe de 1/60 s, 20 tours de pression.
+- **La physique ne change pas.** Les bouffées de `burning.js` et `heat.js` guident le gaz : où il naît, où il va, quand il finit. Vent, condensation, Annuler et tests restent donc les mêmes. Les volutes ne servent qu'à l'image.
+- **Lumière.** Clair du côté de la lampe, sombre derrière, lueur du feu à la base, couleur des lampes autour, ombre douce au mur. Un faisceau se voit mieux dans la fumée.
+- **Au repos.** Trois secondes sans bouffée, et le calcul s'arrête.
+- **Limites.** Un objet qui bouge vite ne brasse pas la fumée autour de lui. Une grille suit la taille de l'écran : changer la taille de la fenêtre efface la fumée.
 
 ### 8b · Ensuite, dans l’ordre
 
