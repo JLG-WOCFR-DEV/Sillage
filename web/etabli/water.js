@@ -6,6 +6,10 @@ const REACH = 2.1 * SPACING, RADIUS = .5 * SPACING, TOP_SPEED = 14;
 // Harder and stickier drops line up like a crystal, and a basin then keeps its slopes for ever.
 // Oil: weight of one drop (water = 1), how strongly it parts from water, how fast it rises in it, and how thick it is.
 const OIL = .65, APART = 4, RISE = 5, OILY = .12, MIX = 1.1; // MIX: share of a difference of dye that two close drops exchange each second
+// Kinds of drops: water, oil, melted wax, melted plastic. weight: water = 1; thick: viscosity; cools: share of its heat that the air takes each second; most: degrees; sets: degrees below which it turns solid, into `solid`, `dense` times water.
+// Water first gives FUSION degrees below zero, as it receives LATENT above 100 (heat.js).
+const FUSION = 80;
+export const KINDS = [{ weight: 1, thick: .06, cools: .008, sets: -FUSION, solid: "ice", dense: .95 }, { weight: OIL, thick: OILY, cools: .008, most: 100 }, { weight: .9, thick: .28, cools: .035, most: 110, sets: 50, solid: "wax", dense: 1 }, { weight: .9, thick: .4, cools: .25, most: 260, sets: 150, solid: "plastic", dense: 1 }];
 const SEEP = 1.5; // metres per second
 const STIFF = 260, NEAR = 500, REST = 3.5, THICK = .06, HOLD = .3;
 // The soft spot that draws one drop (render.js): its radius, its height, and the sum of spots where the drawn surface lies.
@@ -23,14 +27,15 @@ export function makeWater(limit = 5000, cold = 20) {
   const foam = new Float32Array(limit), shock = new Float32Array(limit); let met = 0;
   // `oil`: 1 for a drop of oil. `dye`: what the drop takes from red, green and blue. Dye goes from drop to drop, never into oil.
   const oil = new Uint8Array(limit), dye = [0, 1, 2].map(() => new Float32Array(limit)); let oils = 0, dyed = false, beat = 0;
-  let warm = false, hottest = cold; // nothing about heat is computed as long as everything is cold
+  let warm = false, hottest = cold, coldest = cold; // nothing about heat is computed as long as everything is cold
   let pairs = 1 << 16, pairA = new Int32Array(pairs), pairB = new Int32Array(pairs), pairQ = new Float32Array(pairs), pairX = new Float32Array(pairs), pairY = new Float32Array(pairs);
   let starts = new Int32Array(0), columns = 0, rows = 0, left = 0, top = 0, count = 0, seed = 1;
   const random = () => { seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9 | 0; return ((seed ^ (seed >>> 13)) >>> 0) / 4294967296; };
 
+  let enter = null; // heat that a drop gives to a body that melts, see melt.js
   function add(px, py, sx = 0, sy = 0, degrees = cold, oily = 0, red = 0, green = 0, blue = 0) {
     if (count >= limit) return false;
-    x[count] = px; y[count] = py; vx[count] = sx; vy[count] = sy; dead[count] = 0; heat[count] = degrees; alone[count] = foam[count] = 0; oil[count] = oily; if (oily) oils++; dye[0][count] = red; dye[1][count] = green; dye[2][count] = blue; if (red + green + blue > 0) dyed = true; if (degrees > cold + 1) { warm = true; hottest = Math.max(hottest, degrees); } count++;
+    x[count] = px; y[count] = py; vx[count] = sx; vy[count] = sy; dead[count] = 0; heat[count] = degrees; alone[count] = foam[count] = 0; oil[count] = oily; if (oily) oils++; dye[0][count] = red; dye[1][count] = green; dye[2][count] = blue; if (red + green + blue > 0) dyed = true; if (Math.abs(degrees - cold) > 1) { warm = true; hottest = Math.max(hottest, degrees); coldest = Math.min(coldest, degrees); } count++;
     return true;
   }
   // A filled rectangle, for tanks.
@@ -87,6 +92,8 @@ export function makeWater(limit = 5000, cold = 20) {
       const i = order[k], w = 1 - Math.hypot(x[i] - cx, y[i] - cy) / REACH; if (w > 0) { dense[i] += w * w; close[i] += w * w * w; if (w > .4) sandy[i] = 1; }
     }
   }
+  // Water that freezes or boils stays at 0 or 100 degrees meanwhile.
+  const degreesOf = i => oil[i] ? heat[i] : Math.min(100, Math.max(0, heat[i]));
   // `solids`: see world.js. Each one holds its place, its speed, its parts, and receives the push of the water in jx, jy, jt.
   function touch(solid, dt) {
     const m = solid.material, stick = RADIUS + 1.6 * SPACING;
@@ -96,7 +103,7 @@ export function makeWater(limit = 5000, cold = 20) {
     solid.edge ??= solid.parts.reduce((s, p) => s + (p.ball ? 6.283 : 4) * p.reach, 0) / SPACING;
     const hold = Math.min(1, Math.max(0, 2 - 4 * solid.touched / solid.edge));
     // Sand that falls in the water, or lies under it, drinks nothing: it takes the place of the water. Its small grains push the drops gently.
-    const grain = solid.room < 1 && m.soak > 0, thirsty = m.soak && !(grain && (solid.touched > .7 * solid.edge || Math.abs(solid.vy) > .4 || inPool(solid.x, solid.y))), most = grain ? 12 * dt : 1;
+    const grain = solid.room < 1 && m.soak > 0, thirsty = m.soak && !(grain && (solid.touched > .7 * solid.edge || Math.abs(solid.vy) > .4 || inPool(solid.x, solid.y))), most = grain ? 12 * dt : m.melts ? 2 * dt : 1; // ice that forms among the drops parts them gently
     solid.touched = solid.doused = 0; // doused: drops that can put a fire out
     for (const part of solid.parts) {
       const cx = solid.x + part.x * cos - part.y * sin, cy = solid.y + part.x * sin + part.y * cos, r = part.reach + stick;
@@ -111,7 +118,7 @@ export function makeWater(limit = 5000, cold = 20) {
         if (far > stick) continue;
         if (far < SPACING) {
           solid.touched++; if (!oil[i]) solid.doused++;
-          if (warm && solid.hot !== undefined) { const given = m.heat * dt * (solid.hot - Math.min(100, heat[i])); heat[i] += given; solid.hot -= given * DROP / solid.store; }
+          if (warm && solid.hot !== undefined) { const given = m.heat * dt * (solid.hot - degreesOf(i)); heat[i] += given; if (m.melts && enter) enter(solid, px, py, -given * DROP); else solid.hot -= given * DROP / solid.store; }
         }
         const wx = nx * cos - ny * sin, wy = nx * sin + ny * cos;
         let mx, my;
@@ -128,7 +135,7 @@ export function makeWater(limit = 5000, cold = 20) {
           if (thirsty && !oil[i] && solid.wet < 1 && random() < m.soak * dt * (1 - solid.wet)) { solid.wet = Math.min(1, solid.wet + 1 / Math.max(1, solid.room)); if (solid.room >= 1 || random() < solid.room) { dead[i] = 1; solid.drunk++; } }
         }
         x[i] += mx; y[i] += my;
-        const heavy = oil[i] ? OIL * away : away, jx = -mx * heavy, jy = -my * heavy;
+        const heavy = KINDS[oil[i]].weight * away, jx = -mx * heavy, jy = -my * heavy;
         solid.jx += jx; solid.jy += jy; solid.jt += rx * jy - ry * jx;
       }
     }
@@ -149,8 +156,8 @@ export function makeWater(limit = 5000, cold = 20) {
     for (let i = 0; i < count; i++) { alone[i] = Math.max(0, 1 - 2 * dense[i]); dense[i] = unit * STIFF * (dense[i] - REST) * (dense[i] < REST ? HOLD : 1); close[i] *= unit * NEAR; }
     for (let p = 0; p < n; p++) {
       const w = pairQ[p], a = pairA[p], b = pairB[p];
-      if (oils && oil[a] !== oil[b]) { kickY[oil[a] ? a : b] -= RISE * dt * w; // oil and water push each other away, and the lighter one moves more
-        const move = Math.min(Math.max(0, dense[a] + dense[b]) * w + (close[a] + close[b]) * w * w + APART * dt * dt * w, .25 * SPACING), ka = 2 * (oil[a] ? 1 : OIL) / (1 + OIL), kb = 2 - ka;
+      if (oils && oil[a] !== oil[b]) { const wa = KINDS[oil[a]].weight, wb = KINDS[oil[b]].weight; kickY[wa < wb ? a : b] -= RISE * dt * w * Math.min(1, 3 * Math.abs(wa - wb)); // oil and water push each other away, and the lighter one moves more
+        const move = Math.min(Math.max(0, dense[a] + dense[b]) * w + (close[a] + close[b]) * w * w + APART * dt * dt * w, .25 * SPACING), ka = 2 * wb / (wa + wb), kb = 2 - ka;
         x[a] -= ka * move * pairX[p]; y[a] -= ka * move * pairY[p]; x[b] += kb * move * pairX[p]; y[b] += kb * move * pairY[p];
         continue;
       }
@@ -164,7 +171,7 @@ export function makeWater(limit = 5000, cold = 20) {
       if (sandy[i]) { const speed = Math.hypot(vx[i], vy[i]); if (speed > SEEP) { vx[i] *= SEEP / speed; vy[i] *= SEEP / speed; } }
     }
     for (let p = 0; p < n; p++) {
-      const a = pairA[p], b = pairB[p], w = pairQ[p] * (oils && oil[a] && oil[b] ? OILY : THICK), mx = (vx[b] - vx[a]) * w, my = (vy[b] - vy[a]) * w;
+      const a = pairA[p], b = pairB[p], w = pairQ[p] * (oils && oil[a] && oil[a] === oil[b] ? KINDS[oil[a]].thick : THICK), mx = (vx[b] - vx[a]) * w, my = (vy[b] - vy[a]) * w;
       vx[a] += mx; vy[a] += my; vx[b] -= mx; vy[b] -= my;
     }
     if (warm) exchange(n, dt);
@@ -180,17 +187,20 @@ export function makeWater(limit = 5000, cold = 20) {
   }
   // Heat goes from drop to drop, and slowly to the air.
   function exchange(n, dt) {
-    hottest = cold;
+    hottest = coldest = cold;
     for (let p = 0; p < n; p++) {
       const a = pairA[p], b = pairB[p], ha = heat[a], hb = heat[b], w = dt * pairQ[p];
       // Above 100 the hotter drop takes from the other: bubbles start one here, one there, instead of everywhere at the same time.
-      const given = ha > 100 && hb > 100 ? 3 * w * (ha > hb ? hb - 100 : 100 - ha) : 4 * w * (Math.min(100, hb) - Math.min(100, ha));
+      const given = ha > 100 && hb > 100 && !oil[a] && !oil[b] ? 3 * w * (ha > hb ? hb - 100 : 100 - ha) : 4 * w * (degreesOf(b) - degreesOf(a));
       heat[a] += given; heat[b] -= given;
     }
-    for (let i = 0; i < count; i++) { heat[i] += (cold - Math.min(100, heat[i])) * .008 * dt; if (oil[i]) heat[i] = Math.min(100, heat[i]); hottest = Math.max(hottest, heat[i]); }
+    for (let i = 0; i < count; i++) { const k = KINDS[oil[i]]; heat[i] += (cold - degreesOf(i)) * k.cools * dt; if (heat[i] > k.most) heat[i] = k.most; hottest = Math.max(hottest, heat[i]); coldest = Math.min(coldest, heat[i]); }
   }
   // Drops that received enough heat leave the water, if `take(x, y, vx, vy)` has room for them. Their dye stays behind; oil never boils here.
   function boil(enough, take) { for (let i = count - 1; i >= 0; i--) if (heat[i] > enough && !oil[i] && take(x[i], y[i], .3 * vx[i], .3 * vy[i])) { if (dyed) leave(i); removeAt(i); } }
+  // Drops cold enough to be solid, and slow enough. `take` removes them once they are.
+  function setting() { const list = []; for (let i = 0; i < count; i++) if (heat[i] < KINDS[oil[i]].sets && vx[i] * vx[i] + vy[i] * vy[i] < 1) list.push(i); return list; }
+  function take(list) { for (const i of list.sort((a, b) => b - a)) removeAt(i); }
   function leave(i) {
     let best = -1, near = 1e9; const c = ((x[i] - left) / REACH | 0), r = ((y[i] - top) / REACH | 0);
     for (let j = Math.max(0, r - 1); j <= Math.min(rows - 1, r + 1); j++) for (let k = starts[j * columns + Math.max(0, c - 1)], end = starts[j * columns + Math.min(columns - 1, c + 1) + 1]; k < end; k++) { const o = order[k], d = (x[o] - x[i]) ** 2 + (y[o] - y[i]) ** 2; if (o !== i && o < count && !oil[o] && d < near) { near = d; best = o; } }
@@ -223,7 +233,7 @@ export function makeWater(limit = 5000, cold = 20) {
     const before = rise, shift = begin - first, held = across, speed = new Float32Array(n), weight = new Float32Array(n);
     if (filled.length < n * high) filled = new Uint8Array(n * high); else filled.fill(0);
     heads = new Float32Array(n).fill(NaN); feet = new Float32Array(n); rise = new Float32Array(n); above = new Float32Array(n).fill(NaN); under = new Float32Array(n); first = begin; across = n;
-    const columnOf = i => Math.min(n - 1, Math.max(0, Math.floor(x[i] / WIDE) - begin));
+    const strip = [], columnOf = i => Math.min(n - 1, Math.max(0, Math.floor(x[i] / WIDE) - begin));
     for (let i = 0; i < count; i++) filled[columnOf(i) * high + Math.min(high - 1, Math.max(0, (y[i] - top) / TALL | 0))] = 1;
     // Three columns side by side hold every row of drops: together they tell where water stands without a gap.
     const wet = (c, r) => filled[c * high + r] || c > 0 && filled[(c - 1) * high + r] || c < n - 1 && filled[(c + 1) * high + r];
@@ -249,6 +259,12 @@ export function makeWater(limit = 5000, cold = 20) {
       if (e - c > 11) for (let k = c; k < e; k++) for (let far = waves ? 3 : 14, j = Math.max(c, k - far); j <= Math.min(e - 1, k + far); j++) { if (!(above[k] <= heads[j])) above[k] = heads[j]; under[k] = Math.max(under[k], feet[j]); }
       c = e;
     }
+    // Between a floating body and a wall, a narrow strip of water belongs to the pool beside it when both stand on the same bottom.
+    for (let c = 0; c < n; c++) if (above[c] !== above[c] && heads[c] === heads[c]) for (let far = 1; far < 14; far++) {
+      const k = [c - far, c + far].find(k => k >= 0 && k < n && above[k] === above[k] && under[k] - feet[k] < 1 && Math.abs(feet[k] - feet[c]) < .25 && heads[c] > above[k] - .3); if (k === undefined) continue;
+      strip.push([c, above[k], feet[c]]); break;
+    }
+    for (const [c, a, u] of strip) { above[c] = a; under[c] = u; }
     // Mean dye of each column, for the bodies seen through the water.
     stain = new Float32Array(3 * n); if (dyed) { weight.fill(0); for (let i = 0; i < count; i++) if (!oil[i]) { const c = columnOf(i); weight[c]++; for (let k = 0; k < 3; k++) stain[3 * c + k] += dye[k][i]; } for (let c = 0; c < n; c++) for (let k = 0; k < 3; k++) stain[3 * c + k] /= Math.max(1, weight[c]); }
     // Where a body leaves no clear column of water, the pool goes on if it is as high on both sides.
@@ -321,5 +337,5 @@ export function makeWater(limit = 5000, cold = 20) {
   function sweep(gone) { let n = 0; for (let i = count - 1; i >= 0; i--) if (gone(x[i], y[i])) { removeAt(i); n++; } return n; }
   function push(px, py, r, sx, sy) { for (let i = 0; i < count; i++) if (Math.hypot(x[i] - px, y[i] - py) < r) { vx[i] += .3 * (sx - vx[i]); vy[i] += .3 * (sy - vy[i]); } }
 
-  return { x, y, vx, vy, heat, alone, foam, oil, dye, limit, pools, WIDE, get poolStart() { return first * WIDE; }, get oils() { return oils; }, add, boil, stir, fill, drop, step, sweep, push, settle, blow, lift, depth, clear() { count = oils = gale = 0; warm = dyed = false; }, get hottest() { return count ? hottest : cold; }, get warm() { return warm; }, set warm(on) { warm = on; }, get count() { return count; } };
+  return { x, y, vx, vy, heat, alone, foam, oil, dye, limit, pools, WIDE, get poolStart() { return first * WIDE; }, get oils() { return oils; }, add, boil, setting, take, set enter(f) { enter = f; }, stir, fill, drop, step, sweep, push, settle, blow, lift, depth, clear() { count = oils = gale = 0; warm = dyed = false; hottest = coldest = cold; }, get hottest() { return count ? hottest : cold; }, get coldest() { return count ? coldest : cold; }, get warm() { return warm; }, set warm(on) { warm = on; }, get count() { return count; } };
 }

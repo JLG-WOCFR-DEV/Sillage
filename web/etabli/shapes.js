@@ -12,6 +12,9 @@ export const shapes = {
   // Half width and half height. A box says that it is one: Rapier piles its cuboids well, but a wall of convex outlines side by side bursts.
   box: (w, h = w) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [0, w, h, 0], reach: Math.hypot(w, h) }),
   // One link of a chain, seen from the front or from the side.
+  // What drops make when they set: only its cells count (melt.js). A cold plate freezes what it touches.
+  lump: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [0, w, h, 0], reach: Math.hypot(w, h) }),
+  cooler: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [14, w, h, 0], reach: Math.hypot(w, h) }),
   link: (w, h, side = 0) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [7, w, side ? .55 * h : 1.35 * h, side], reach: Math.hypot(w, 1.35 * h) }),
   // Half width, half height, half thickness: open at the top. A burner has the same outline: the fire sits at the bottom, and a pan rests on the two sides.
   pan: (w, h, t = .05) => ({ parts: tub(w, h, t), look: [8, w, h, t], reach: Math.hypot(w, h) }),

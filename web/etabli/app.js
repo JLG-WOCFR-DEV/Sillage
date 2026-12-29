@@ -13,7 +13,7 @@ const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}
 const tools = [
   ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir, projecteur et ventilateur flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile et le colorant se versent."],
   ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler."], ["axle", "Axe", "center", "Clique sur un objet : axe, puis moteur, puis libre."],
-  ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, un projecteur ou un ventilateur pour l’allumer ou l’éteindre."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
+  ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, une plaque froide, un projecteur ou un ventilateur pour l’allumer ou l’éteindre."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
 ];
 const forms = { // name, drawing in a 24 px square, size from the slider
   box: ["Bloc", '<rect x="4" y="6" width="16" height="12"/>', s => [s, s * .62]], ball: ["Boule", '<circle cx="12" cy="12" r="8"/>', s => [s]],
@@ -21,6 +21,7 @@ const forms = { // name, drawing in a 24 px square, size from the slider
   ring: ["Anneau", '<path fill-rule="evenodd" d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 5a4 4 0 1 1 0 8 4 4 0 0 1 0-8z"/>', s => [s * 1.2]], plank: ["Planche", '<rect x="1" y="10" width="22" height="4"/>', s => [s * 3, .08], "box"],
   wheel: ["Roue à pales", '<path d="M11 2h2v7.600l5.400-5.400 1.400 1.400L14.400 11H22v2h-7.600l5.400 5.400-1.400 1.400L13 14.400V22h-2v-7.600l-5.400 5.400-1.400-1.400L9.600 13H2v-2h7.600L4.200 5.600l1.400-1.400L11 9.600z"/>', s => [s * 2.6, 8]],
   pan: ["Gamelle", '<path d="M2 6h3v10h14V6h3v13H2z"/>', s => [s * 2.6, s * 1.3]], burner: ["Feu", '<path d="M12 2c.8 3.600 5 5.600 5 10a5 5 0 0 1-10 0c0-1.900.900-3.200 2-4.200.300 1.300.900 2 1.600 2.300C10.300 7.200 10.800 4.200 12 2zM3 19h18v3H3z"/>', s => [s * 2.2, s]],
+  cooler: ["Plaque froide", '<path d="M11 2h2v3l2-1.500 1 1.600-3 2.200V11l3.300-1.900.300-3.600 1.900.200-.300 2.400 2.600-1.500 1 1.700-2.600 1.500 2.200 1-.8 1.700L16.300 11 13 13v3.700l3 2.200-1 1.600-2-1.500v3h-2v-3l-2 1.500-1-1.600 3-2.200V13l-3.300-2-3.300 1.500-.8-1.700 2.200-1L3.200 8.300l1-1.700 2.600 1.500-.300-2.400 1.900-.200.300 3.600L11 11V7.300L8 5.100l1-1.600L11 5z"/>', s => [s * 2.2, .12]],
   projector: ["Projecteur", '<path d="M2 8h9l4-3v14l-4-3H2zM17 6l5-2v2l-5 2zM17 11h6v2h-6zM17 16l5 2v2l-5-2z"/>', s => [s * 1.1, s * 1.15]], lens: ["Loupe", '<path d="M12 2c4.500 6 4.500 14 0 20-4.500-6-4.500-14 0-20z"/>', s => [s * 1.25]], prism: ["Prisme", '<path fill-rule="evenodd" d="M12 3l10 18H2zm0 4.200L5.400 19h13.200z"/>', s => [s * 2]],
   fan: ["Ventilateur", '<path d="M10 2h5v20h-5zM3 9h6v6H3zM17 6h5v1.500h-5zM17 11.200h6v1.500h-6zM17 16.500h5V18h-5z"/>', s => [s * .5, s * 1.4]],
   mirror: ["Miroir", '<path d="M3.500 18.700L17.700 4.500l1.800 1.800L5.300 20.500zM9 21l1.500-1.500 1.200 1.200-1.500 1.500zM13 17l1.500-1.500 1.200 1.200-1.500 1.500zM17 13l1.500-1.500 1.200 1.200-1.500 1.500z"/>', s => [s * 1.4], "mirror"],
@@ -52,7 +53,7 @@ function open(key) {
 }
 function placeLabels() { (live.labels ?? []).forEach((l, i) => { const s = el("labels").children[i]; s.style.left = (l.x - eye.x) / eye.css + "px"; s.style.top = (l.y - eye.y) / eye.css + "px"; }); }
 // The bench as it was left comes back after a visit to Sillage or a reload, for as long as the tab lives.
-const KEPT = "etabli.bench.v4";
+const KEPT = "etabli.bench.v5";
 function keep() { try { sessionStorage.setItem(KEPT, JSON.stringify({ scene: sceneKey, light, ...world.save() })); } catch {} }
 function takeBack() {
   let kept = null; try { kept = JSON.parse(sessionStorage.getItem(KEPT)); } catch {}
@@ -87,11 +88,12 @@ function say(text) { el("hint").textContent = text; el("hint").classList.remove(
 
 const poured = () => materials.find(m => m.key === material).poured;
 function shapeNow() {
-  const [, , size, real] = forms[form], shape = real ?? form, s = Number(el("size").value), dims = size(s), coloured = ["plastic", "ceramic", "rubber"].includes(material);
+  const [, , size, real] = forms[form], shape = real ?? form, s = Number(el("size").value), dims = size(s), coloured = ["plastic", "ceramic", "rubber", "wax"].includes(material);
   if (form === "projector") return { shape, size: dims, material: "steel", color: [.24, .25, .29], fixed: el("fixed").checked, beam: 1 };
   if (form === "fan") return { shape, size: dims, material: "steel", color: [.52, .56, .62], fixed: el("fixed").checked, beam: 1 };
   if (form === "mirror") return { shape, size: dims, material: "steel", fixed: el("fixed").checked };
   if (form === "lens" || form === "prism") return { shape, size: dims, material: "glass", fixed: el("fixed").checked };
+  if (form === "cooler") return { shape, size: dims, material: "steel", color: [.60, .68, .76], fixed: el("fixed").checked, chill: 1 };
   if (form === "burner") return { shape, size: dims, material: "steel", color: [.24, .25, .29], fixed: el("fixed").checked, fire: 1 };
   return { shape, size: dims, material, color: coloured && material !== "rubber" ? tints[tint] : null, fixed: el("fixed").checked, ...(form === "gear" ? { friction: .08 } : {}) };
 }
@@ -108,7 +110,7 @@ function press() {
   before = snap(); touched = tool === "lamp" && !!pointer.from.item || tool === "axle" && !!pointer.from.item && !pointer.from.item.fixed;
   if (tool === "hand") { world.grab(pointer.x, pointer.y); pointer.took = !!world.held; }
   if (tool === "chain") pressChain();
-  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.shape === "burner") b.fire = b.fire ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
+  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.shape === "burner") b.fire = b.fire ? 0 : 1; else if (b.shape === "cooler") b.chill = b.chill ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
   if (tool === "axle" && pointer.from.item && !pointer.from.item.fixed) {
     const b = pointer.from.item, axle = world.axleOf(b), middle = b.body.translation();
     // Round things turn on their middle; the others on the clicked point.
@@ -242,7 +244,7 @@ function showImage(on) { el("image").hidden = !on; el("imageButton").setAttribut
 
 function buildPage() {
   el("tools").append(...tools.map(([key, name, picture, hint], i) => button(key, name, `${icon(picture)}<span class="word">${name}</span>`, `${name} (${i + 1}) : ${hint}`, () => choose(key))));
-  el("materials").append(...materials.map(m => button(m.key, m.name, `<i style="background:rgb(${m.color.map(v => Math.round(255 * v))})"></i><span class="word">${m.name}</span>`, m.name, () => { material = m.key; refresh(); })));
+  el("materials").append(...[...materials].sort((a, b) => !!a.poured - !!b.poured).map(m => button(m.key, m.name, `<i style="background:rgb(${m.color.map(v => Math.round(255 * v))})"></i><span class="word">${m.name}</span>`, m.name, () => { material = m.key; refresh(); })));
   el("shapes").append(...Object.entries(forms).map(([key, [name, path]]) => button(key, name, `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`, name, () => { form = key; refresh(); })));
   el("inks").append(...inks.map(([name, color], i) => button(String(i), "Colorant " + name.toLowerCase(), `<i style="background:rgb(${color.map(v => Math.round(255 * v))})"></i><span class="word">${name}</span>`, name, () => { ink = i; refresh(); })));
   el("scene").append(...Object.entries(scenes).map(([key, s]) => new Option(s.name, key))); el("light").append(...lights.map(([name], i) => new Option(name, i)));

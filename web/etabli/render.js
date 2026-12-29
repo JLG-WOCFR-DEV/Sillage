@@ -45,7 +45,8 @@ fn screen(p: vec2f) -> vec4f { let q = (p - view.map.xy) / view.map.zw; return v
 fn corner(n: u32) -> vec2f { return vec2f(f32(n & 1u), f32(n >> 1u)) * 2.0 - 1.0; }
 
 // ---- Water: soft spots that add up, with the depth and the foam of each drop.
-struct Drop { at: vec2f, speed: vec2f, strength: f32, depth: f32, foam: f32, alone: f32, stain: vec4f }
+struct Drop { // stain: dye and 1 for oil, or colour and 2 for melted wax
+  at: vec2f, speed: vec2f, strength: f32, depth: f32, foam: f32, alone: f32, stain: vec4f }
 struct Spot { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) look: vec3f, @location(2) @interpolate(flat) stain: vec4f }
 struct Pool { @location(0) field: vec4f, @location(1) stain: vec4f }
 @vertex fn vsSpot(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Spot {
@@ -53,7 +54,7 @@ struct Pool { @location(0) field: vec4f, @location(1) stain: vec4f }
   let d = drops[i]; let c = corner(n); let speed = length(d.speed); let way = select(vec2f(0.0, 1.0), d.speed / max(speed, 1e-4), speed > 0.1); let long = 1.0 + d.alone * min(0.11 * speed, 0.9);
   return Spot(screen(d.at + (way * c.y * long + vec2f(-way.y, way.x) * c.x / sqrt(long)) * ${SPOT.toFixed(4)}), c, vec3f(d.strength, d.depth, d.foam), d.stain);
 }
-@fragment fn fsSpot(s: Spot) -> Pool { let w = max(1.0 - dot(s.at, s.at), 0.0); let k = w * w * s.look.x; return Pool(vec4f(1.0, s.look.y, s.look.z, 0.0) * k, s.stain * k); }
+@fragment fn fsSpot(s: Spot) -> Pool { let w = max(1.0 - dot(s.at, s.at), 0.0); let k = w * w * s.look.x; let melted = step(1.5, s.stain.a); return Pool(vec4f(1.0, s.look.y, s.look.z, melted) * k, vec4f(s.stain.rgb, s.stain.a * (1.0 - melted)) * k); }
 
 // ---- Rays of the projectors, on half the size: soft lines that add up, so that the light is bright where they meet.
 struct Ray { ends: vec4f, tint: vec4f }
@@ -108,7 +109,7 @@ fn sector(p: vec2f, n: f32, shift: f32) -> vec2f { let part = TAU / n; let a = (
 fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
   let r = length(p);
   switch u32(look.x) {
-    case 0u, 12u: { let q = abs(p) - look.yz; return vec2f(length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0), 9.0); }
+    case 0u, 12u, 14u: { let q = abs(p) - look.yz; return vec2f(length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0), 9.0); }
     case 1u: { return vec2f(r - look.y, 9.0); }
     case 2u: { return vec2f(sector(p, look.z, 0.0).x - look.y * cos(0.5 * TAU / look.z), 9.0); }
     case 3u: {
@@ -183,6 +184,8 @@ fn height(kind: u32, p: vec2f, look: vec4f, seed: f32) -> f32 {
     case 5u: { let g = abs(fract(vec2f(p.x + p.y, p.x - p.y) * 8.0) - 0.5); return 0.0025 * smoothstep(0.02, 0.14, min(g.x, g.y)) + 0.0012 * noise(q * 30.0) * fine(30.0); }
     case 6u: { return 0.022 * fbm(q * 7.0) + 0.004 * noise(q * 40.0) * fine(40.0); }
     case 7u: { let b = bricks(p, look, seed); return 0.016 * smoothstep(0.0, 0.022, b.x) + 0.005 * fbm(q * 17.0) - 0.004 * smoothstep(0.70, 0.86, noise(q * 27.0)); }
+    case 12u: { return 0.006 * noise(q * 5.0) + 0.0016 * noise(q * 19.0) * fine(19.0); }
+    case 13u: { return 0.005 * noise(q * 3.5); }
     default: { return 0.0; }
   }
 }
@@ -224,12 +227,18 @@ fn matter(kind: u32, p: vec2f, at: vec2f, look: vec4f, tint: vec3f, seed: f32) -
       let grain_ = hash(floor(p * 95.0) + seed * 211.0);
       return tint * (0.95 + 0.12 * hash(vec2f(seed, 7.0))) * (1.0 + (0.62 * grain_ - 0.31 - 0.25 * step(0.94, grain_)) * fine(48.0));
     }
+    case 12u: { // ice: clear at the edge, milky inside, with cracks and small bubbles
+      let milk = smoothstep(0.35, 0.75, fbm(q * 2.6)); let crack = pow(1.0 - abs(2.0 * noise(q * vec2f(3.1, 4.3) + 1.7 * noise(q * 2.0)) - 1.0), 22.0) + 0.6 * pow(1.0 - abs(2.0 * noise(q * 7.0 + 9.0) - 1.0), 26.0);
+      let cell = floor(q * 26.0); let air_ = smoothstep(0.30, 0.16, length(fract(q * 26.0) - 0.5)) * step(0.90, hash(cell)) * fine(26.0);
+      return mix(tint * vec3f(0.80, 0.92, 1.0), vec3f(0.93, 0.98, 1.0), 0.55 * milk) + 0.32 * crack + 0.25 * air_;
+    }
+    case 13u: { return tint * (0.95 + 0.14 * fbm(q * 2.5)); } // wax: even, soft
     default: { return tint; }
   }
 }
 // Strength and sharpness of the reflection of the workshop light.
 fn gloss(kind: u32) -> vec2f {
-  switch kind { case 0u: { return vec2f(0.34, 26.0); } case 1u: { return vec2f(0.07, 14.0); } case 2u: { return vec2f(0.42, 48.0); } case 3u: { return vec2f(0.80, 60.0); } case 4u: { return vec2f(0.55, 70.0); } case 5u: { return vec2f(0.10, 12.0); } default: { return vec2f(0.02, 8.0); } }
+  switch kind { case 0u: { return vec2f(0.34, 26.0); } case 1u: { return vec2f(0.07, 14.0); } case 2u: { return vec2f(0.42, 48.0); } case 3u: { return vec2f(0.80, 60.0); } case 4u: { return vec2f(0.55, 70.0); } case 5u: { return vec2f(0.10, 12.0); } case 12u: { return vec2f(0.75, 46.0); } case 13u: { return vec2f(0.22, 16.0); } default: { return vec2f(0.02, 8.0); } }
 }
 struct Two { @location(0) scene: vec4f, @location(1) medium: vec4f }
 struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(2) solid: vec4f }
@@ -242,7 +251,9 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   if (eaten) {
     let rough = 0.35 * c.grid.zw * (vec2f(noise(b.at * 31.0), noise(b.at * 31.0 + 40.0)) + 0.6 * vec2f(noise(b.at * 73.0), noise(b.at * 73.0 + 40.0)) - 0.8);
     ate = textureSampleLevel(cells, smooth_, clamp((b.at + rough - c.grid.xy) / c.grid.zw, vec2f(0.5), c.eaten.yz - 0.5) / ${GRID}.0, i32(c.eaten.x) - 1, 0.0);
-    far.x = max(far.x, (0.16 + 0.22 * noise(b.at * 47.0) - ate.r) * 1.3 * min(c.grid.z, c.grid.w));
+    // What melts keeps a smooth edge.
+    if (c.tint.w >= 12.0) { ate = textureSampleLevel(cells, smooth_, clamp((b.at - c.grid.xy) / c.grid.zw, vec2f(0.5), c.eaten.yz - 0.5) / ${GRID}.0, i32(c.eaten.x) - 1, 0.0); }
+    far.x = max(far.x, (select(0.16 + 0.22 * noise(b.at * 47.0), 0.42, c.tint.w >= 12.0) - ate.r) * 1.3 * min(c.grid.z, c.grid.w));
   }
   let d = far.x;
   let slope = vec2f(dpdx(d), dpdy(d)) / pixel; // towards the outside, in the scene
@@ -253,7 +264,7 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   let turned = vec2f(b.at.x * c.place.z - b.at.y * c.place.w, b.at.x * c.place.w + b.at.y * c.place.z);
   var color = mix(c.tint.rgb, matter(kind, b.at, c.place.xy + turned, c.look, c.tint.rgb, seed), view.light.w);
   // Water darkens what drinks it.
-  color = mix(color, color * color * 0.85, select(0.75 * wet, 0.0, c.look.x == 11.0 || c.look.x == 13.0));
+  color = mix(color, color * color * 0.85, select(0.75 * wet, 0.0, c.look.x == 11.0 || c.look.x >= 13.0));
   // The workshop light comes from the top left: it catches rounded edges, grain and joints.
   let e = max(pixel, 0.004); let h = height(kind, b.at, c.look, seed);
   let dh = vec2f(height(kind, b.at + vec2f(e, 0.0), c.look, seed) - h, height(kind, b.at + vec2f(0.0, e), c.look, seed) - h) / e * view.light.w;
@@ -264,7 +275,7 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   color = color * clamp(dot(n, sun) / sun.z, 0.30, 1.75) + hit * (1.0 + wet);
   // Fire eats the surface from place to place: black first, with red cracks as long as it burns.
   var ember = 0.0;
-  if (char_ > 0.0 || eaten) {
+  if ((char_ > 0.0 || eaten) && kind < 12u) {
     let bite = fbm(b.at * 9.0 + seed * 31.0); let black = select(smoothstep(bite - 0.12, bite + 0.12, 1.5 * char_ + 0.10 * smoothstep(-0.10, 0.0, d)), smoothstep(bite - 0.25, bite + 0.10, 1.15 * ate.g), eaten);
     color = mix(color, vec3f(0.055, 0.05, 0.05) * (0.7 + 0.9 * bite) + 0.4 * hit, black);
     if (burns) { let crack = pow(1.0 - abs(2.0 * fbm(b.at * 11.0 + seed * 11.0) - 0.92), 14.0) * smoothstep(0.35, 0.75, noise(b.at * 5.0 + seed * 23.0)); ember = black * select(1.0, ate.b, eaten) * (crack + 0.5 * smoothstep(-0.05, 0.0, d)) * (0.55 + 0.45 * noise(b.at * 4.0 + vec2f(view.room.w * mix(1.7, 5.0, step(0.3, fed)), 0.0))) * (1.0 + 1.8 * fed); }
@@ -274,8 +285,15 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
     let edge = smoothstep(0.045, 0.0, -d); let streak = smoothstep(0.80, 0.92, sin((turned.x + turned.y) * 9.0 + seed * 6.0)) * 0.22 * view.light.w;
     color = mix(c.tint.rgb * 0.75 + streak, vec3f(0.92, 0.98, 1.0), edge) + hit; alpha *= mix(0.30 + streak, 0.95, edge); dim = 0.12;
   }
+  // Ice lets some of the room through, and shines at its edge. Wax lets a little light in.
+  if (kind == 12u) { let edge = smoothstep(0.09, 0.0, -d); color += 0.10 * edge; alpha *= mix(0.74, 0.92, edge); dim = 0.10; }
+  if (kind == 13u) { color *= 1.0 + 0.16 * smoothstep(0.12, 0.0, -d); }
+  if (c.look.x == 14.0) { // cold plate: ribs, a blue line when it runs, and frost on its skin
+    let rib = smoothstep(0.30, 0.42, abs(fract(b.at.x / 0.11) - 0.5)); color = mix(color * (0.80 + 0.25 * rib), vec3f(0.25, 0.62, 1.0) * (0.35 + 0.95 * wet), smoothstep(0.022, 0.014, abs(b.at.y)) * step(abs(b.at.x), c.look.y - 0.08)); emit = vec3f(0.10, 0.32, 0.60) * 0.30 * wet * smoothstep(0.022, 0.014, abs(b.at.y)) * view.light.x;
+    color = mix(color, vec3f(0.90, 0.96, 1.0), wet * smoothstep(0.05, 0.0, -d) * smoothstep(0.30, 0.62, noise(b.at * 34.0) + 0.3 * noise(b.at * 80.0)));
+  }
   // The light of the fire goes out between the feet of the burner.
-  if (c.look.x > 8.5 && b.at.y < c.look.z - 2.0 * c.look.w) { dim *= 0.04; }
+  if (c.look.x == 9.0 && b.at.y < c.look.z - 2.0 * c.look.w) { dim *= 0.04; }
   if (c.look.x == 10.0) { color = mix(color, vec3f(0.62, 0.50, 0.30) * (0.7 + 0.6 * n.x), smoothstep(-0.05, -0.04, abs(b.at.y) - c.look.y)); alpha = max(alpha, cover * step(c.look.y - 0.045, abs(b.at.y))); }
   if (c.look.x == 12.0) { // mirror: silver between two dark ends, with reflections that stay in place while it moves
     let sky = 0.5 + 0.5 * sin((c.place.x + turned.x) * 5.0 - (c.place.y + turned.y) * 7.0); color = mix(vec3f(0.66, 0.76, 0.84), vec3f(0.97, 0.99, 1.0), sky) * (0.75 + 0.25 * clamp(dot(n, sun) / sun.z, 0.3, 1.5));
@@ -371,7 +389,7 @@ fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
   // Round where the water ends in the air, flat against a wall.
   let out = -grad / max(steep, 1e-4); let inner = clamp((f - SURFACE) / 0.46, 0.0, 1.0);
   let edge = (1.0 - inner) * smoothstep(0.5, 3.0, steep) * (1.0 - max(solidAt(uv + out * 0.07 / size), solidAt(uv + out * 0.13 / size)));
-  let depth = pool.g / pool.r; let foam = pool.b / pool.r; let mixed = textureSampleLevel(stain, smooth_, uv, 0.0) / pool.r; let oily = smoothstep(0.38, 0.62, mixed.a); let deep = smoothstep(0.0, 0.30, depth);
+  let depth = pool.g / pool.r; let foam = pool.b / pool.r; let melted = pool.a / pool.r; let mixed = textureSampleLevel(stain, smooth_, uv, 0.0) / pool.r * vec4f(vec3f(1.0 - melted), 1.0); let oily = smoothstep(0.38, 0.62, mixed.a); let deep = smoothstep(0.0, 0.30, depth);
   // What is behind, moved by the slope of the surface and by the waves.
   let wave = vec2f(noise(p * vec2f(2.2, 4.0) + vec2f(0.5 * t, t)), noise(p * vec2f(3.0, 2.4) + vec2f(7.0 - 0.6 * t, 0.8 * t))) - 0.5;
   let seen = uv + (0.10 * wave * inner - 0.16 * edge * out) / size;
@@ -395,6 +413,8 @@ fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
   // Foam: many small bubbles, white because they send all the light back.
   let bubbles = 0.6 * noise(p * 15.0 + vec2f(0.0, 0.8 * t)) + 0.4 * noise(p * 38.0 - vec2f(0.5 * t, 0.0)); let white = smoothstep(0.95 - 0.9 * foam, 1.30 - 0.9 * foam, bubbles + 0.25) * smoothstep(0.03, 0.25, foam);
   c = mix(c, light * vec3f(1.42, 1.52, 1.56) * (0.78 + 0.40 * bubbles), 0.90 * white);
+  // Melted wax lets no light through: its own colour, thick and shiny.
+  if (melted > 0.05) { let wax = textureSampleLevel(stain, smooth_, uv, 0.0).rgb / max(pool.a, 1e-3); let lightness = max(light, 0.25) * (1.25 + 0.30 * edge * -out.y); c = mix(c, wax * lightness + shine * (0.30 * pow(edge, 3.0) * up + 0.5 * glint), smoothstep(0.35, 0.62, melted)); }
   return mix(behind, c, cover);
 }
 // All the flames of a burner are one fire: torn by the same rising noise, coloured by its heat.
@@ -489,14 +509,14 @@ export async function makeRenderer(device, canvas) {
       mask: group(mask, [[0, view], [4, sampler], [6, scene], [7, medium]]), across: group(across, [[0, view], [4, sampler], [8, shadeA]]), down: group(down, [[0, view], [4, sampler], [8, shadeB]]) }, lit: null };
   }
   // Layer of the picture of these cells, 0 when all are taken.
-  function layerOf(cells) {
+  function layerOf(cells, soft) {
     let at = slots.indexOf(cells); if (at < 0) { at = slots.indexOf(null); if (at < 0) return 0; slots[at] = cells; drawn[at] = -1; }
-    if (drawn[at] !== cells.version) { drawn[at] = cells.version; drawCells(cells, eatenData); device.queue.writeTexture({ texture: eaten, origin: [0, 0, at] }, eatenData, { bytesPerRow: 4 * GRID, rowsPerImage: GRID }, [GRID, GRID]); }
+    if (drawn[at] !== cells.version) { drawn[at] = cells.version; drawCells(cells, eatenData, soft); device.queue.writeTexture({ texture: eaten, origin: [0, 0, at] }, eatenData, { bytesPerRow: 4 * GRID, rowsPerImage: GRID }, [GRID, GRID]); }
     return at + 1;
   }
-  function card(x, y, cos, sin, look, reach, color, kind, glow = 0, wet = 0, seed = 0, mark = 0, cells = null) {
+  function card(x, y, cos, sin, look, reach, color, kind, glow = 0, wet = 0, seed = 0, mark = 0, cells = null, soft = false) {
     if (count >= CARDS) return;
-    cardData.set([x, y, cos, sin, look[0], look[1], look[2], look[3], color[0], color[1], color[2], kind, glow, wet, Math.ceil(reach * 100) + Math.min(seed, .99), mark, cells?.x0 ?? 0, cells?.y0 ?? 0, cells?.sx ?? 1, cells?.sy ?? 1, cells ? layerOf(cells) : 0, cells?.nx ?? 1, cells?.ny ?? 1, 0], FLOATS * count++);
+    cardData.set([x, y, cos, sin, look[0], look[1], look[2], look[3], color[0], color[1], color[2], kind, glow, wet, Math.ceil(reach * 100) + Math.min(seed, .99), mark, cells?.x0 ?? 0, cells?.y0 ?? 0, cells?.sx ?? 1, cells?.sy ?? 1, cells ? layerOf(cells, soft) : 0, cells?.nx ?? 1, cells?.ny ?? 1, 0], FLOATS * count++);
   }
   // `eye`: metres of the left top corner and metres per pixel. `ahead`: seconds since the last step, so that motion stays even on any screen.
   function frame(world, { eye, light, ghostOf = null, marked = null, ahead = 0, image, time = 0 }) {
@@ -507,7 +527,7 @@ export async function makeRenderer(device, canvas) {
     count = 0; for (let i = 0; i < SLOTS; i++) if (slots[i] && !world.bodies.some(b => b.cells === slots[i])) slots[i] = null;
     for (const b of world.bodies) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
-      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells);
+      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump");
     }
     for (const l of world.links) if (!l.b && l.a.look[0] > 3) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.
@@ -517,7 +537,7 @@ export async function makeRenderer(device, canvas) {
     device.queue.writeBuffer(cards, 0, cardData, 0, count * FLOATS);
     const water = world.water, n = water.count;
     // A drop on its own is drawn stronger: its spot alone would stay below the surface level, and a rain of single drops would not be seen.
-    for (let i = 0; i < n; i++) dropData.set([water.x[i] + water.vx[i] * ahead, water.y[i] + water.vy[i] * ahead + water.lift(i), water.vx[i], water.vy[i], SPOT_TOP * (1 + .55 * water.alone[i]), water.depth(i), water.foam[i], water.alone[i], water.dye[0][i], water.dye[1][i], water.dye[2][i], water.oil[i]], 12 * i);
+    for (let i = 0; i < n; i++) dropData.set([water.x[i] + water.vx[i] * ahead, water.y[i] + water.vy[i] * ahead + water.lift(i), water.vx[i], water.vy[i], SPOT_TOP * (1 + .55 * water.alone[i]), water.depth(i), water.foam[i], water.alone[i], water.dye[0][i], water.dye[1][i], water.dye[2][i], Math.min(2, water.oil[i])], 12 * i);
     if (n) device.queue.writeBuffer(drops, 0, dropData, 0, 12 * n);
     const columns = water.pools(poolData.subarray(4), COLUMNS); poolData.set([water.poolStart, water.WIDE, columns, 0]);
     // Water also fills the sand below it.

@@ -10,12 +10,13 @@ export const LATENT = 400;
 export const SPOT_STORE = .05;
 const FLAME = 1, PLUME = 2.2, FIRE = 18, HOTTEST = 700; // metres (the hot air goes on up to PLUME), degrees of water per second for one metre of fire, degrees
 const DEW = 70, MIST = 45, AIR = .045; // steam condenses on a surface colder than DEW, and by itself below MIST; AIR: share of its heat lost each second
+const ICE = .25; // share of the heat of a flame that enters a body that melts
 const COLUMNS = 7, CELL = .2, TURNS = 3, SKIN = .05, CEILING = .25;
 
 export function makeHeat({ R, world, water, bodies, wind, limit = 3000 }) {
   const x = new Float32Array(limit), y = new Float32Array(limit), vx = new Float32Array(limit), vy = new Float32Array(limit), hot = new Float32Array(limit), age = new Float32Array(limit), seed = new Float32Array(limit), bubble = new Uint8Array(limit);
   const flames = []; // { x, y, height, free, seed, gap, item }: gap: metres to the next one; room: free metres above it; tall: see blaze; lean: metres sideways for one metre along the flame; free is 1 when nothing stops the flame
-  let count = 0, turn = 0, time = 0, crowd = new Float32Array(0);
+  let melting = null, count = 0, turn = 0, time = 0, crowd = new Float32Array(0);
   const ray = new R.Ray({ x: 0, y: 0 }, { x: 0, y: -1 }), spot = { x: 0, y: 0 };
 
   function add(px, py, sx = 0, sy = 0, heat = BOIL, since = 0) {
@@ -45,7 +46,8 @@ export function makeHeat({ R, world, water, bodies, wind, limit = 3000 }) {
     ray.origin.x = px; ray.origin.y = py; ray.dir.x = lean / long; ray.dir.y = -1 / long;
     const reach = FLAME * tall, hit = world.castRay(ray, PLUME, true, undefined, undefined, undefined, item.body), room = hit ? hit.timeOfImpact : PLUME, far = Math.min(reach, room), above = room < reach ? hit.collider.parent().userData : null;
     if (above?.material.burns) struck(above, px + far * ray.dir.x, py + far * ray.dir.y);
-    if (above) above.hot += power * (1 - .5 * far / reach) * Math.max(0, 1 - above.hot / HOTTEST) * dt / (above.material.burns ? 3.5 * Math.min(above.store, SPOT_STORE) : above.store); // wood and plastic keep the heat out for a while, and keep it where it came
+    if (above?.material.melts && !above.burning) melting?.give(above, px + far * ray.dir.x, py + far * ray.dir.y, power * (1 - .5 * far / reach) * ICE * dt);
+    else if (above) above.hot += power * (1 - .5 * far / reach) * Math.max(0, 1 - above.hot / HOTTEST) * dt / (above.material.burns ? 3.5 * Math.min(above.store, SPOT_STORE) : above.store); // wood and plastic keep the heat out for a while, and keep it where it came
     flames.push({ x: px, y: py, height: far, free: room < reach ? 0 : 1, room, seed: item.seed * 7 + k * 1.37, gap, tall, lean, item });
   }
   // Steam keeps its distances: each cell pushes towards the emptier ones.
@@ -81,10 +83,10 @@ export function makeHeat({ R, world, water, bodies, wind, limit = 3000 }) {
     let any = false;
     for (const item of bodies) {
       if (item.fire) burn(item, dt);
-      item.hot += (COLD - item.hot) * .08 * dt;
-      if (item.hot > COLD + 1) any = true;
+      if (!item.material.melts || item.burning) item.hot += (COLD - item.hot) * .08 * dt;
+      if (Math.abs(item.hot - COLD) > 1) any = true;
     }
-    water.warm = any || water.warm && water.hottest > COLD + 1;
+    water.warm = any || water.warm && (water.hottest > COLD + 1 || water.coldest < COLD - 1);
     if (water.warm) water.boil(BOIL + LATENT, add);
     if (!count) return;
     spread(dt); turn = (turn + 1) % TURNS;
@@ -103,10 +105,12 @@ export function makeHeat({ R, world, water, bodies, wind, limit = 3000 }) {
       }
       x[i] += vx[i] * dt; y[i] += vy[i] * dt;
       if (y[i] < CEILING) { y[i] = CEILING; vy[i] = Math.max(0, vy[i]); }
+      // A bubble that finds no way out, under a film of water for example, ends as a drop.
+      if (inWater && age[i] > 1.5 && Math.random() < 3 * dt && water.add(x[i], y[i], vx[i], 0, .5 * (hot[i] + COLD))) { removeAt(i); continue; }
       if (i % TURNS === turn && meet(i, TURNS * dt) || !inWater && hot[i] < MIST && Math.random() < .6 * dt && water.add(x[i], y[i], vx[i], 0, hot[i])) removeAt(i);
     }
   }
   function sweep(gone) { let n = 0; for (let i = count - 1; i >= 0; i--) if (gone(x[i], y[i])) { removeAt(i); n++; } return n; }
   function push(px, py, r, sx, sy) { for (let i = 0; i < count; i++) if (Math.hypot(x[i] - px, y[i] - py) < r) { vx[i] += .1 * (sx - vx[i]); vy[i] += .1 * (sy - vy[i]); } }
-  return { x, y, vx, vy, hot, age, seed, bubble, flames, limit, blaze, struck, add, step, sweep, push, clear() { count = 0; flames.length = 0; }, get count() { return count; } };
+  return { x, y, vx, vy, hot, age, seed, bubble, flames, limit, blaze, struck, set melting(m) { melting = m; }, add, step, sweep, push, clear() { count = 0; flames.length = 0; }, get count() { return count; } };
 }

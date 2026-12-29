@@ -2,13 +2,13 @@
 // The wind feeds the fire: hotter, taller, sooner finished, and its sparks light what stands further on.
 // Water puts it out, and a wet body must dry first: the water it drank leaves as steam.
 import { BOIL, SPOT_STORE } from "./heat.js";
-import { makeCells, spread, pieces, nearestCell } from "./cells.js";
+import { makeCells, spread, nearestCell } from "./cells.js";
 import { shapes } from "./shapes.js";
 
 const LASTS = .40, CRUMB = .006; // LASTS: share of the time of the material that one cell takes; CRUMB: square metres
-const LIMIT = 1100, TURNS = 3, SKIN = .05, NEAR = .12, HEAT = 9, FULL = 3, SPARKS = 3, ASHES = 60, TICK = .1, BIN = .2; // TICK: seconds between two steps of the cells; BIN: metres from one flame to the next; FULL: metres per second that feed a fire fully; SPARKS: metres they fly then; HEAT: same unit as FIRE in heat.js, for one metre of body
+const LIMIT = 1100, TURNS = 3, SKIN = .05, NEAR = .12, HEAT = 9, FULL = 3, SPARKS = 3, ASHES = 60, TICK = .1, BIN = .2, DRIP = .16; // DRIP: share of the burnt cells of plastic that fall as melted drops; TICK: seconds between two steps of the cells; BIN: metres from one flame to the next; FULL: metres per second that feed a fire fully; SPARKS: metres they fly then; HEAT: same unit as FIRE in heat.js, for one metre of body
 
-export function makeBurning({ R, world, heat, wind, bodies, add, remove, reshape, holds }) {
+export function makeBurning({ R, world, heat, wind, water, bodies, add, remove, divide }) {
   const x = new Float32Array(LIMIT), y = new Float32Array(LIMIT), vx = new Float32Array(LIMIT), vy = new Float32Array(LIMIT), age = new Float32Array(LIMIT), life = new Float32Array(LIMIT), seed = new Float32Array(LIMIT), soot = new Float32Array(LIMIT);
   const ashes = [], lists = [x, y, vx, vy, age, life, seed, soot], spot = { x: 0, y: 0 }, ray = new R.Ray({ x: 0, y: 0 }, { x: 1, y: 0 });
   let count = 0, turn = 0, time = 0;
@@ -60,7 +60,7 @@ export function makeBurning({ R, world, heat, wind, bodies, add, remove, reshape
     const c = item.cells, { cos, sin } = item; let lost = 0;
     for (const [x, y] of item.struck ?? []) { const { cell } = nearestCell(c, x, y); if (cell >= 0) c.heat[cell] = Math.max(c.heat[cell], Math.min(1, c.heat[cell] + 2 * TICK)); }
     if (item.struck) item.struck.length = 0;
-    const { lit, sum } = spread(c, TICK, LASTS * item.material.burns.time, { x: -sin, y: -cos }, { x: ax * cos + ay * sin, y: ay * cos - ax * sin }, item.fed, i => { lost++; if (Math.random() < .10) ash(...placeOf(item, i)); });
+    const { lit, sum } = spread(c, TICK, LASTS * item.material.burns.time, { x: -sin, y: -cos }, { x: ax * cos + ay * sin, y: ay * cos - ax * sin }, item.fed, i => { lost++; if (item.material.drips && Math.random() < DRIP) { const [px, py] = placeOf(item, i); water.add(px, py, item.vx, item.vy, 240, item.material.drips, ...item.color); } else if (Math.random() < .10) ash(...placeOf(item, i)); });
     item.char = 1 - sum / c.all;
     if (lost && !fall(item)) return false;
     if (!lit) { item.burning = 0; return true; }
@@ -76,18 +76,10 @@ export function makeBurning({ R, world, heat, wind, bodies, add, remove, reshape
   const placeOf = (item, i) => { const c = item.cells, x = c.x0 + (i % c.nx + .5) * c.sx, y = c.y0 + ((i / c.nx | 0) + .5) * c.sy; return [item.x + x * item.cos - y * item.sin, item.y + x * item.sin + y * item.cos]; };
   // The body without its burnt cells: smaller, or in pieces. Crumbs end as ashes.
   function fall(item) {
-    const c = item.cells, list = pieces(c), cell = c.sx * c.sy, big = list.filter(p => p.length * cell > CRUMB && p.length > 3), at = holds(item)[0], v = { x: item.vx, y: item.vy };
-    for (const p of list) if (!big.includes(p)) for (const i of p) { if (Math.random() < .25) ash(...placeOf(item, i)); c.left[i] = c.heat[i] = 0; }
-    if (!big.length) { puff(item.x, item.y, item.material.burns.soot); remove(item); return false; }
-    const held = at && nearestCell(c, at.x, at.y).cell, own = big.find(p => p.includes(held)) ?? big.reduce((a, b) => b.length > a.length ? b : a);
-    const others = big.filter(p => p !== own).map(p => { const left = new Float32Array(c.left.length); for (const i of p) { left[i] = c.left[i]; } return { left, heat: c.heat.slice(), black: c.black }; });
-    for (const o of others) for (let i = 0; i < c.left.length; i++) if (o.left[i] > 0) c.left[i] = 0;
-    for (const o of others) {
-      const piece = add({ ...item.spec, fixed: false, x: item.x, y: item.y, angle: Math.atan2(item.sin, item.cos), color: item.color, glow: item.glow, hot: item.hot, burning: 1, char: item.char, seed: item.seed, cells: o });
-      if (!piece) continue;
-      const m = piece.body.worldCom(), w = item.spin; piece.body.setAngvel(w, true); piece.body.setLinvel({ x: v.x - w * (m.y - item.y), y: v.y + w * (m.x - item.x) }, true); piece.fires = []; piece.clock = TICK; piece.fed = item.fed;
-    }
-    reshape(item); return true;
+    const c = item.cells, made = divide(item, Math.max(3, CRUMB / (c.sx * c.sy)), i => { if (Math.random() < .25) ash(...placeOf(item, i)); });
+    if (!made) { puff(item.x, item.y, item.material.burns.soot); return false; }
+    for (const piece of made) { piece.fires = []; piece.clock = TICK; piece.fed = item.fed; }
+    return true;
   }
   // Nearest point of a body to a place.
   function nearest(item, p) { let best = p, near = 1e9; for (let k = item.body.numColliders() - 1; k >= 0; k--) { const q = item.body.collider(k).projectPoint(p, true)?.point; if (q) { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < near) { near = d; best = q; } } } return best; }

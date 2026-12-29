@@ -82,11 +82,17 @@ export function spread(c, dt, lasts, up, wind, fed, each) {
   return { lit, sum };
 }
 // What the picture needs: matter, black and embers of each cell. Around the outline, the picture goes on with what is beside.
-export function drawCells(c, to) {
+// `soft`: what melts has round edges; what burns keeps its cells.
+export function drawCells(c, to, soft = false) {
   to.fill(0);
   for (let j = 0; j < c.ny; j++) for (let i = 0; i < c.nx; i++) {
     const k = j * c.nx + i, at = 4 * (j * GRID + i); let l = c.left[k], b = c.black[k], e = c.heat[k] >= 1 ? 1 : 0;
     if (!c.was[k]) { let n = 0; l = b = e = 0; for (let v = Math.max(0, j - 1); v <= Math.min(c.ny - 1, j + 1); v++) for (let u = Math.max(0, i - 1); u <= Math.min(c.nx - 1, i + 1); u++) { const q = v * c.nx + u; if (c.was[q]) { n++; l += c.left[q]; b += c.black[q]; e += c.heat[q] >= 1 ? 1 : 0; } } if (n) { l /= n; b /= n; e /= n; } }
     to[at] = 255 * l; to[at + 1] = 255 * b; to[at + 2] = 255 * e; to[at + 3] = 255;
+  }
+  if (!soft) return;
+  for (const [step, across] of [[4, true], [4 * GRID, false]]) for (let u = 0; u < (across ? c.ny : c.nx); u++) {
+    const start = u * (across ? 4 * GRID : 4), n = across ? c.nx : c.ny; let before = to[start];
+    for (let k = 0; k < n; k++) { const at = start + k * step, own = to[at], next = k < n - 1 ? to[at + step] : own; to[at] = (before + 2 * own + next) / 4; before = own; }
   }
 }

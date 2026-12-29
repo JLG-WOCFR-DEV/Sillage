@@ -8,7 +8,8 @@ import { makeHeat, COLD } from "./heat.js";
 import { makeOptics } from "./optics.js";
 import { makeBurning } from "./burning.js";
 import { makeWind } from "./wind.js";
-import { makeCells, packCells, cellParts, outline, nearestCell } from "./cells.js";
+import { makeMelt } from "./melt.js";
+import { makeCells, packCells, cellParts, outline, nearestCell, pieces } from "./cells.js";
 
 export const HEIGHT = 10; // metres shown, from top to bottom
 const STEP = 1 / 120, WATER_STEPS = 2, GRAVITY = 9.81;
@@ -61,9 +62,25 @@ export function makeWorld(R, { width = 16 } = {}) {
     if (chains.list.some(c => c.ends.some(e => e.item === item && gone(e)))) chains.forget(item);
     if (held?.item === item && gone(held.point)) held = null;
   }
+  // After a loss of cells, by fire or by melting: the body gets smaller, or falls into pieces. Pieces of `least` cells or fewer are lost, `lose(cell, share)` says where.
+  // Gives the new bodies, or null when nothing is left.
+  function divide(item, least, lose) {
+    const c = item.cells, list = pieces(c), big = list.filter(p => p.length > least), hook = holds(item)[0], v = { x: item.vx, y: item.vy }, sum = p => p.reduce((s, i) => s + c.left[i], 0), total = sum(list.flat());
+    for (const p of list) if (!big.includes(p)) for (const i of p) { lose(i, c.left[i]); if (item.stock) item.stock *= 1 - c.left[i] / total; c.left[i] = c.heat[i] = 0; }
+    c.sum = undefined; if (!big.length) { remove(item); return null; }
+    const held_ = hook && nearestCell(c, hook.x, hook.y).cell, own = big.find(p => p.includes(held_)) ?? big.reduce((a, b) => b.length > a.length ? b : a), rest = big.reduce((s, p) => s + sum(p), 0), stock = item.stock;
+    const others = big.filter(p => p !== own).map(p => { const left = new Float32Array(c.left.length); for (const i of p) left[i] = c.left[i]; return { left, heat: c.heat.slice(), black: c.black, share: sum(p) / rest }; }), made = [];
+    for (const o of others) for (let i = 0; i < c.left.length; i++) if (o.left[i] > 0) c.left[i] = 0;
+    for (const o of others) {
+      const piece = add({ ...item.spec, fixed: false, x: item.x, y: item.y, angle: Math.atan2(item.sin, item.cos), color: item.color, glow: item.glow, hot: item.hot, burning: item.burning, char: item.char, seed: item.seed, cells: o, stock: stock * o.share });
+      if (!piece) continue;
+      const m = piece.body.worldCom(), w = item.spin; piece.body.setAngvel(w, true); piece.body.setLinvel({ x: v.x - w * (m.y - item.y), y: v.y + w * (m.x - item.x) }, true); if (stock) item.stock -= stock * o.share; made.push(piece);
+    }
+    reshape(item); return made;
+  }
   // Where joints and chains hold a body: the piece with that place stays the body itself.
   function holds(item) { return [...links.flatMap(l => l.a === item ? [l.joint.anchor2()] : l.b === item ? [l.joint.anchor1()] : []), ...chains.list.flatMap(c => c.ends.filter(e => e.item === item)), ...(held?.item === item ? [held.point] : [])]; }
-  function add({ shape, size, material = "plastic", x, y, angle = 0, fixed = false, color = null, glow = 0, friction, density, group, hooks, fire = 0, hot = COLD, beam = 0, safe = false, burning = 0, char = 0, seed = bodies.length * .618 % 1, cells = null }) {
+  function add({ shape, size, material = "plastic", x, y, angle = 0, fixed = false, color = null, glow = 0, friction, density, group, hooks, fire = 0, hot = COLD, beam = 0, safe = false, burning = 0, char = 0, seed = bodies.length * .618 % 1, cells = null, chill = 0, stock = 0 }) {
     if (bodies.length >= MAX_BODIES) return null;
     const m = materials[materialIndex[material]], form = shapes[shape](...[size].flat());
     const body = world.createRigidBody((fixed ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic()).setTranslation(x, y).setRotation(angle).setAngularDamping(.05));
@@ -73,7 +90,8 @@ export function makeWorld(R, { width = 16 } = {}) {
     // `cells`: what fire has left of it, see cells.js.
     const whole = form.parts.map(readPart), rest = cells ? makeCells(whole, form.parts, seed, cells) : null, solid = rest ? cellParts(rest) : form.parts, area = fill(body, solid, { density, friction, group, hooks }, m);
     // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines or a fan that blows. `burning`: 1 while the body itself burns, `char`: share already burnt; `fed`: 0 to 1, how much the wind feeds its fire; `safe`: a scene needs it, it never burns. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
-    const item = { body, fire, beam, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe }, shape, look: form.look, reach: rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[material], color: color ?? m.color, glow, fixed,
+    // `chill`: 1 for a cold plate that runs. `stock`: drops that a body gives when it melts.
+    const item = { body, fire, beam, chill, stock: m.melts ? stock || area * m.density / DROP : 0, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe }, shape, look: form.look, reach: rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[m.key], color: color ?? m.color, glow, fixed,
       x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, room: m.room * area, seed };
     bodies.push(item); body.userData = item;
     return item;
@@ -83,7 +101,7 @@ export function makeWorld(R, { width = 16 } = {}) {
   function discard(item) {
     if (held?.item === item) held = null;
     for (const link of links.filter(l => l.a === item || l.b === item)) drop(link); // Rapier removes the joints with the body
-    item.fire = item.burning = 0;
+    item.fire = item.burning = 0; item.gone = true;
     world.removeRigidBody(item.body);
     bodies.splice(bodies.indexOf(item), 1);
   }
@@ -99,7 +117,8 @@ export function makeWorld(R, { width = 16 } = {}) {
   const events = new R.EventQueue(true); // Rapier asks which contacts to skip only when it has a queue
   const chains = makeChains({ R, world, walls, add, discard, step: STEP, ground: () => floor ? HEIGHT - .2 : Infinity, room: () => MAX_BODIES - bodies.length });
   const wind = makeWind({ R, world, bodies }), heat = makeHeat({ R, world, water, bodies, wind });
-  const burning = makeBurning({ R, world, heat, wind, bodies, add, remove, reshape, holds });
+  const burning = makeBurning({ R, world, heat, wind, water, bodies, add, remove, divide });
+  const melting = makeMelt({ world, water, bodies, add, remove, reshape, divide, at }); water.enter = melting.enter; heat.melting = melting;
   const optics = makeOptics({ R, world, water, bodies, light: burning.light });
   const axleOf = item => links.find(l => l.a === item && !l.b);
   function motor(link, speed, strength = 400) { link.speed = speed; link.strength = strength; link.joint.configureMotorVelocity(speed, speed ? strength : 0); link.a.body.wakeUp(); }
@@ -188,7 +207,7 @@ export function makeWorld(R, { width = 16 } = {}) {
         if (item.wet && !item.touched) item.wet = Math.max(0, item.wet - STEP / 60);
       }
     }
-    wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); burning.step(STEP); optics.step(STEP);
+    wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); burning.step(STEP); melting.step(STEP); optics.step(STEP);
     world.step(events, chains.hooks);
     for (const item of bodies) if (item.fixed || !item.body.isSleeping()) readBody(item);
     const out = (x, y) => y > HEIGHT + 1.5 || y < -20 || x < edges.left - 1.5 || x > edges.right + 1.5;
@@ -200,7 +219,7 @@ export function makeWorld(R, { width = 16 } = {}) {
     const own = bodies.filter(b => !b.chain);
     const short = v => Math.round(v * 1e5) / 1e5, list = (a, n) => Array.from(a.subarray(0, n), short);
     return {
-      floor, chains: chains.save(item => own.indexOf(item)), bodies: own.map(({ spec, body, color, glow, wet, drunk, fire, hot, beam, burning, char, seed, cells }) => { const p = body.translation(), v = body.linvel(); return { ...spec, x: p.x, y: p.y, angle: body.rotation(), color, glow, wet, drunk, fire, hot, beam, burning, char, seed, cells: cells && packCells(cells), vx: v.x, vy: v.y, spin: body.angvel(), damping: body.angularDamping() }; }),
+      floor, chains: chains.save(item => own.indexOf(item)), bodies: own.map(({ spec, body, color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells }) => { const p = body.translation(), v = body.linvel(); return { ...spec, x: p.x, y: p.y, angle: body.rotation(), color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells: cells && packCells(cells), vx: v.x, vy: v.y, spin: body.angvel(), damping: body.angularDamping() }; }),
       links: links.map(({ joint, a, b, speed, strength, touching }) => { const p = joint.anchor2(), at = a.body.translation(), c = Math.cos(a.body.rotation()), s = Math.sin(a.body.rotation()), q = b ? { x: at.x + p.x * c - p.y * s, y: at.y + p.x * s + p.y * c } : joint.anchor1(); return { a: own.indexOf(a), b: b ? own.indexOf(b) : -1, x: q.x, y: q.y, speed, strength, touching }; }),
       water: [water.x, water.y, water.vx, water.vy, water.heat, water.oil, ...water.dye].map(a => list(a, water.count)), steam: [heat.x, heat.y, heat.vx, heat.vy, heat.hot, heat.age].map(a => list(a, heat.count))
     };
@@ -218,7 +237,7 @@ export function makeWorld(R, { width = 16 } = {}) {
     for (const [to, lists] of [[water, data.water], [heat, data.steam]]) lists[0].forEach((_, i) => to.add(...lists.map(list => list[i])));
   }
   let lost = 0;
-  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); burning.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
+  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); burning.clear(); melting.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
   setRoom(width, true);
 
   return { bodies, links, water, heat, burning, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,

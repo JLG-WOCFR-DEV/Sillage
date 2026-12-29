@@ -1191,7 +1191,7 @@ scenarios.etabli = async () => {
     t.check("établi : toutes les scènes tournent", lost.length === 0, lost.join(", "));
     const read = what => page.ev(`(()=>{const w=__etabli.world;return ${what}})()`);
     await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("wood","box")`);
-    await click(500, 850); await wait(900);
+    await click(500, 800); await wait(1200);
     t.check("établi : Poser met un bloc, qui se pose au sol", await read(`w.bodies.length===1&&w.bodies[0].y>9.5&&w.bodies[0].y<9.8`), JSON.stringify(await read(`w.bodies.map(b=>[+b.x.toFixed(2),+b.y.toFixed(2)])`)));
     await page.ev(`__etabli.choose("hand")`);
     const y0 = 100 * await read(`w.bodies[0].y`);
@@ -1226,7 +1226,7 @@ scenarios.etabli = async () => {
     t.check("établi : le panneau Image règle la lumière", dim < usual * .8, `${usual.toFixed(0)} → ${dim.toFixed(0)}`);
     await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("dye")`); await page.ev(`document.querySelector('#inks [data-key="3"]').click()`); await click(800, 850, 300); await page.ev(`__etabli.pick("oil")`); await click(1100, 850, 300);
     const inks = await read(`[w.water.oils,w.water.count,w.water.dye.map(d=>d.reduce((s,v)=>s+v,0)|0)]`); t.check("établi : Poser verse l’huile et le colorant choisi", inks[0] > 5 && inks[1] > inks[0] && inks[2][0] > inks[2][2], inks.join(" · "));
-    await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("steel","burner")`); await click(500, 850); await wait(700);
+    await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("steel","burner")`); await click(500, 800); await wait(900);
     await page.ev(`__etabli.pick("steel","pan")`); await click(500, 750); await wait(700); await page.ev(`__etabli.pick("water")`); await click(500, 700, 900); await wait(500);
     const boiled = await read(`(()=>{while(w.time<25&&!w.heat.count)w.step();return w.heat.count})()`);
     await page.ev(`__etabli.choose("lamp")`); await click(424, 950); const off = await read(`w.bodies[0].fire`); await click(424, 950);

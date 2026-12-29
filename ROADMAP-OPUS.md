@@ -280,7 +280,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Vraie perte de matière.** Une case consumée quitte la physique et le dessin. L'objet s'allège, se troue, casse. Chaque morceau devient un objet. Un axe ou une chaîne lâche quand son point d'attache a brûlé. L'eau arrête le feu, les trous restent.
 - **Dessin.** Une couche de texture de 48 × 48 par objet touché, 96 au plus. Au-delà, l'objet garde son contour entier à l'image.
 - **Scène.** « Le feu ronge le bois » : un pont chargé, un panneau, un anneau.
-- **Limites.** Une boule rongée roule mal : ses bords deviennent des marches de 5 cm. Le plastique ne fond pas, il se consume comme le bois. Un morceau ne casse que par le feu, jamais sous un poids.
+- **Limites.** Une boule rongée roule mal : ses bords deviennent des marches de 5 cm. Le plastique goutte un peu, mais se consume comme le bois. Un morceau ne casse que par le feu, jamais sous un poids.
 
 ### 8a novovicies. La fumée qui coule
 
@@ -289,6 +289,15 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Lumière.** Clair du côté de la lampe, sombre derrière, lueur du feu à la base, couleur des lampes autour, ombre douce au mur. Un faisceau se voit mieux dans la fumée.
 - **Au repos.** Trois secondes sans bouffée, et le calcul s'arrête.
 - **Limites.** Un objet qui bouge vite ne brasse pas la fumée autour de lui. Une grille suit la taille de l'écran : changer la taille de la fenêtre efface la fumée.
+
+### 8a tricies. Glace et cire
+
+- **Fondre.** [melt.js](web/etabli/melt.js) : la glace et la cire ont les mêmes cases qu'un objet qui brûle. La chaleur ronge l'endroit où elle entre : flamme, eau, contact, air. Chaque part perdue part en gouttes.
+- **Geler.** Une goutte assez froide prend avec ses voisines. Elles forment un objet (`lump`), ou l'objet touché grandit, jusqu'à 2,3 m. Une goutte prise rend une goutte : rien ne se perd.
+- **Plaque froide.** Un nouvel objet à −60 °C. Il refroidit ce qui le touche. L'outil Lampe l'arrête.
+- **Gouttes.** Quatre sortes dans [water.js](web/etabli/water.js) (`KINDS`) : eau, huile, cire fondue, plastique fondu. Le plastique qui brûle goutte et reprend au sol.
+- **Scène.** « Glace et cire ».
+- **Limites.** La cire ne brûle pas. Des cires de couleurs différentes donnent une couleur moyenne en reprenant. La glace n'adhère pas aux objets. Un faisceau traverse le verre, pas la glace.
 
 ### 8b · Ensuite, dans l’ordre
 

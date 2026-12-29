@@ -125,6 +125,26 @@ export const scenes = {
       return { labels: [{ text: "Gamelle", x: x - 2.2, y: top - 1.6 }, { text: "Plaque froide", x: cx + .5, y: 3.7 }, { text: "Eau récupérée", x: end + 1.95, y: top - .8 }], pan: x, bowl: end };
     }
   },
+  glace: {
+    name: "Glace et cire", hint: "La glace flotte et fond. À droite, l’eau gèle. À gauche, la cire fond. L’outil Lampe éteint le feu et la plaque froide : tout s’inverse.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const top = 8.55, mid = W / 2, side = Math.min(5.2, W * .345), dark = [.24, .25, .29];
+      world.add({ shape: "box", size: [side + 1.6, .12], material: "wood", x: mid, y: top + .12, fixed: true, safe: true });
+      for (const s of [-1, 1]) world.add({ shape: "box", size: [.3, .545], material: "brick", x: mid + s * (side + .6), y: 9.88 - .545, fixed: true });
+      // Wax over a fire.
+      world.add({ shape: "burner", size: [1.05, .4], material: "steel", x: mid - side, y: top - .4, color: dark, fixed: true, fire: 1 });
+      world.add({ shape: "pan", size: [1.3, .65], material: "steel", x: mid - side, y: top - 1.45, fixed: true });
+      [[-.7, .3], [0, .3], [.7, .3], [-.35, .9], [.35, .9]].forEach(([u, v], i) => world.add({ shape: "box", size: [.3, .24], material: "wax", x: mid - side + u, y: top - 1.1 - v, angle: .1 * (i - 2), color: [[.86, .16, .16], [.95, .78, .34], [.18, .38, .82], [.95, .90, .78], [.20, .62, .40]][i] }));
+      // Ice in water.
+      tank(world, mid, top - .12, 3, 1.75); world.water.fill(mid - 1.5, top - 1.35, mid + 1.5, top - .12);
+      world.add({ shape: "box", size: [.5, .34], material: "ice", x: mid - .7, y: top - 1.9 }); world.add({ shape: "ball", size: [.3], material: "ice", x: mid + .35, y: top - 1.9 }); world.add({ shape: "star", size: [.36], material: "ice", x: mid + 1.05, y: top - 2 });
+      // Water on a cold plate.
+      world.add({ shape: "cooler", size: [1.3, .12], material: "steel", x: mid + side, y: top - .12, color: [.60, .68, .76], fixed: true, chill: 1 });
+      world.add({ shape: "pan", size: [1.3, .65], material: "steel", x: mid + side, y: top - .89, fixed: true }); world.water.fill(mid + side - 1.2, top - 1.15, mid + side + 1.2, top - .4);
+      return { labels: [{ text: "Cire", x: mid - side, y: top - 2.75 }, { text: "Glace", x: mid, y: top - 2.75 }, { text: "Plaque froide", x: mid + side, y: top - 2.75 }] };
+    }
+  },
   loupe: {
     name: "Loupe et prisme", hint: "Glisse la loupe le long du rayon : quand la tache est petite sur le brûleur, il s’allume. Attrape un objet de verre par un bout, ou tourne la molette, pour l’incliner.", light: 0,
     build(world, W) {
