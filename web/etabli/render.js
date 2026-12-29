@@ -4,13 +4,14 @@ import { makeRadiance } from "../radiance.js";
 import { MAX_BODIES } from "./world.js";
 import { SPOT, SPOT_TOP, SURFACE } from "./water.js";
 import { MAX_LINES } from "./optics.js";
+import { GRID, drawCells } from "./cells.js";
 
-const CARDS = 2 * MAX_BODIES, FLOATS = 16, PUFFS = 4600, COLUMNS = 400;
+const CARDS = 2 * MAX_BODIES, FLOATS = 24, SLOTS = 96, PUFFS = 4600, COLUMNS = 400;
 const shader = /* wgsl */ `
 // map: metres of the left top corner, metres seen across and down; room: pixels, floor (or 99), time. The rest are the choices of image.js:
 // light: glowing objects, opacity of the bodies, shadow on the wall, detail · water: relief, clearness, reflections, exposure · tone: contrast, saturation, dark corners
 struct View { map: vec4f, room: vec4f, light: vec4f, water: vec4f, tone: vec4f }
-struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet (how much the wind feeds it when it burns), seed + 2 × reach, mark (+ 4 when it burns, + share burnt)
+struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f, eaten: vec4f } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet (how much the wind feeds it when it burns), seed + 2 × reach, mark (+ 4 when it burns, + share burnt) · grid of cells.js: left top corner, size of a cell · its layer + 1 or 0, cells across and down
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> cards: array<Card>;
 @group(0) @binding(2) var<storage, read> drops: array<Drop>;
@@ -28,6 +29,8 @@ struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f } // x y cos 
 @group(0) @binding(14) var stain: texture_2d<f32>; // dye of the water, share of oil
 @group(0) @binding(15) var mist: texture_2d<f32>; // steam and smoke, the dark part of it
 @group(0) @binding(16) var<storage, read> pools: array<vec4f>; // first column, width, number · then for each column: top, bottom · dye
+
+@group(0) @binding(17) var cells: texture_2d_array<f32>; // of the bodies that burn or have burnt: matter, black, embers
 
 const TAU = 6.2831853; const SURFACE = ${SURFACE};
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -240,6 +243,13 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   let c = cards[b.i]; let pixel = view.map.w / view.room.y; var far = distanceTo(b.at, c.look);
   // Pinches of sand run into each other, with a rough edge.
   if (u32(c.tint.w) == 8u) { far.x += 0.007 * hash(floor(b.at * 95.0) + fract(c.state.z) * 97.0) - 0.55 * c.look.y; }
+  // Where fire has eaten the body, a rough edge takes the place of its outline.
+  var ate = vec4f(1.0, 0.0, 0.0, 0.0); let eaten = c.eaten.x > 0.0;
+  if (eaten) {
+    let rough = 0.35 * c.grid.zw * (vec2f(noise(b.at * 31.0), noise(b.at * 31.0 + 40.0)) + 0.6 * vec2f(noise(b.at * 73.0), noise(b.at * 73.0 + 40.0)) - 0.8);
+    ate = textureSampleLevel(cells, smooth_, clamp((b.at + rough - c.grid.xy) / c.grid.zw, vec2f(0.5), c.eaten.yz - 0.5) / ${GRID}.0, i32(c.eaten.x) - 1, 0.0);
+    far.x = max(far.x, (0.16 + 0.22 * noise(b.at * 47.0) - ate.r) * 1.3 * min(c.grid.z, c.grid.w));
+  }
   let d = far.x;
   let slope = vec2f(dpdx(d), dpdy(d)) / pixel; // towards the outside, in the scene
   let mark = u32(c.state.w) & 3u; let burns = c.state.w >= 4.0; let char_ = fract(c.state.w); let outline = select(0.0, 0.035, mark == 1u);
@@ -260,10 +270,10 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   color = color * clamp(dot(n, sun) / sun.z, 0.30, 1.75) + hit * (1.0 + wet);
   // Fire eats the surface from place to place: black first, with red cracks as long as it burns.
   var ember = 0.0;
-  if (char_ > 0.0) {
-    let bite = fbm(b.at * 9.0 + seed * 31.0); let black = smoothstep(bite - 0.12, bite + 0.12, 1.5 * char_ + 0.10 * smoothstep(-0.10, 0.0, d));
+  if (char_ > 0.0 || eaten) {
+    let bite = fbm(b.at * 9.0 + seed * 31.0); let black = select(smoothstep(bite - 0.12, bite + 0.12, 1.5 * char_ + 0.10 * smoothstep(-0.10, 0.0, d)), smoothstep(bite - 0.25, bite + 0.10, 1.15 * ate.g), eaten);
     color = mix(color, vec3f(0.055, 0.05, 0.05) * (0.7 + 0.9 * bite) + 0.4 * hit, black);
-    if (burns) { let crack = pow(1.0 - abs(2.0 * fbm(b.at * 11.0 + seed * 11.0) - 0.92), 14.0) * smoothstep(0.35, 0.75, noise(b.at * 5.0 + seed * 23.0)); ember = black * (crack + 0.5 * smoothstep(-0.05, 0.0, d)) * (0.55 + 0.45 * noise(b.at * 4.0 + vec2f(view.room.w * mix(1.7, 5.0, step(0.3, fed)), 0.0))) * (1.0 + 1.8 * fed); }
+    if (burns) { let crack = pow(1.0 - abs(2.0 * fbm(b.at * 11.0 + seed * 11.0) - 0.92), 14.0) * smoothstep(0.35, 0.75, noise(b.at * 5.0 + seed * 23.0)); ember = black * select(1.0, ate.b, eaten) * (crack + 0.5 * smoothstep(-0.05, 0.0, d)) * (0.55 + 0.45 * noise(b.at * 4.0 + vec2f(view.room.w * mix(1.7, 5.0, step(0.3, fed)), 0.0))) * (1.0 + 1.8 * fed); }
   }
   var alpha = cover; var dim = max(6.0 * pow(view.light.y, 2.5), 0.02); var emit = c.tint.rgb * glow * view.light.x;
   if (kind == 3u && glow <= 0.0) { // glass: a clear body with a bright edge, and two streaks of light
@@ -455,6 +465,8 @@ export async function makeRenderer(device, canvas) {
   const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
   const view = buffer(80, GPUBufferUsage.UNIFORM), cards = buffer(CARDS * FLOATS * 4, GPUBufferUsage.STORAGE), levels = buffer((1 + 2 * COLUMNS) * 16, GPUBufferUsage.STORAGE), drops = buffer(5000 * 48, GPUBufferUsage.STORAGE), puffs = buffer(PUFFS * 32, GPUBufferUsage.STORAGE), lines = buffer(MAX_LINES * 32, GPUBufferUsage.STORAGE);
   const viewData = new Float32Array(20), cardData = new Float32Array(CARDS * FLOATS), dropData = new Float32Array(5000 * 12), poolData = new Float32Array(4 + 8 * COLUMNS), puffData = new Float32Array(PUFFS * 8);
+  const eaten = device.createTexture({ size: [GRID, GRID, SLOTS], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), eatenView = eaten.createView({ dimension: "2d-array" }), eatenData = new Uint8Array(4 * GRID * GRID);
+  const slots = Array(SLOTS).fill(null), drawn = new Int32Array(SLOTS); // which cells each layer shows, and at which version
   const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   const owned = new Map(); // view → texture, to free it at the next size
   const texture = (w, h, format_) => { const t = device.createTexture({ size: [w, h], format: format_, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), v = t.createView(); owned.set(v, t); return v; };
@@ -468,12 +480,18 @@ export async function makeRenderer(device, canvas) {
     canvas.width = w; canvas.height = h;
     for (const v of targets?.views ?? []) { owned.get(v).destroy(); owned.delete(v); }
     const scene = texture(w, h, "rgba16float"), medium = texture(w, h, "rgba16float"), solid = texture(w, h, "r8unorm"), [field, stain, fire, mist] = [0, 1, 2, 3].map(() => texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float")), beams = texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float"), [shadeA, shadeB] = [0, 1].map(() => texture(Math.ceil(w / 4), Math.ceil(h / 4), "r8unorm"));
-    targets = { w, h, scene, medium, solid, field, stain, fire, mist, beams, shadeA, shadeB, views: [scene, medium, solid, field, stain, fire, mist, beams, shadeA, shadeB], groups: { spots: group(spots, [[0, view], [2, drops]]), back: group(back, [[0, view], [3, field], [4, sampler]]), body: group(body, [[0, view], [1, cards]]), ghost: group(ghost, [[0, view], [1, cards]]), puff: group(puff, [[0, view], [9, puffs]]), gas: group(gas, [[0, view], [9, puffs]]), fog: group(fog, [[0, view], [9, puffs]]), rays: group(rays, [[0, view], [10, lines]]), end: null,
+    targets = { w, h, scene, medium, solid, field, stain, fire, mist, beams, shadeA, shadeB, views: [scene, medium, solid, field, stain, fire, mist, beams, shadeA, shadeB], groups: { spots: group(spots, [[0, view], [2, drops]]), back: group(back, [[0, view], [3, field], [4, sampler]]), body: group(body, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), ghost: group(ghost, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), puff: group(puff, [[0, view], [9, puffs]]), gas: group(gas, [[0, view], [9, puffs]]), fog: group(fog, [[0, view], [9, puffs]]), rays: group(rays, [[0, view], [10, lines]]), end: null,
       mask: group(mask, [[0, view], [4, sampler], [6, scene], [7, medium]]), across: group(across, [[0, view], [4, sampler], [8, shadeA]]), down: group(down, [[0, view], [4, sampler], [8, shadeB]]) }, lit: null };
   }
-  function card(x, y, cos, sin, look, reach, color, kind, glow = 0, wet = 0, seed = 0, mark = 0) {
+  // Layer of the picture of these cells, 0 when all are taken.
+  function layerOf(cells) {
+    let at = slots.indexOf(cells); if (at < 0) { at = slots.indexOf(null); if (at < 0) return 0; slots[at] = cells; drawn[at] = -1; }
+    if (drawn[at] !== cells.version) { drawn[at] = cells.version; drawCells(cells, eatenData); device.queue.writeTexture({ texture: eaten, origin: [0, 0, at] }, eatenData, { bytesPerRow: 4 * GRID, rowsPerImage: GRID }, [GRID, GRID]); }
+    return at + 1;
+  }
+  function card(x, y, cos, sin, look, reach, color, kind, glow = 0, wet = 0, seed = 0, mark = 0, cells = null) {
     if (count >= CARDS) return;
-    cardData.set([x, y, cos, sin, look[0], look[1], look[2], look[3], color[0], color[1], color[2], kind, glow, wet, Math.ceil(reach * 100) + Math.min(seed, .99), mark], FLOATS * count++);
+    cardData.set([x, y, cos, sin, look[0], look[1], look[2], look[3], color[0], color[1], color[2], kind, glow, wet, Math.ceil(reach * 100) + Math.min(seed, .99), mark, cells?.x0 ?? 0, cells?.y0 ?? 0, cells?.sx ?? 1, cells?.sy ?? 1, cells ? layerOf(cells) : 0, cells?.nx ?? 1, cells?.ny ?? 1, 0], FLOATS * count++);
   }
   // `eye`: metres of the left top corner and metres per pixel. `ahead`: seconds since the last step, so that motion stays even on any screen.
   function frame(world, { eye, light, ghostOf = null, marked = null, ahead = 0, image, time = 0 }) {
@@ -481,10 +499,10 @@ export async function makeRenderer(device, canvas) {
     viewData.set([eye.x, eye.y, w * eye.scale, h * eye.scale, w, h, world.floor ? 9.88 : 99, time,
       image.lamps, image.shadow, image.wall, image.detail, image.relief, image.clear, image.shine, image.exposure, image.contrast, image.colour, image.corners, 0]);
     device.queue.writeBuffer(view, 0, viewData);
-    count = 0;
+    count = 0; for (let i = 0; i < SLOTS; i++) if (slots[i] && !world.bodies.some(b => b.cells === slots[i])) slots[i] = null;
     for (const b of world.bodies) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
-      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char));
+      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells);
     }
     for (const l of world.links) if (!l.b && l.a.look[0] > 3) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.
@@ -502,7 +520,7 @@ export async function makeRenderer(device, canvas) {
     device.queue.writeBuffer(levels, 0, poolData, 0, 4 + 8 * columns);
     const heat = world.heat; let soft = 0;
     const puffAt = (...numbers) => { if (soft < PUFFS) puffData.set(numbers, 8 * soft++); };
-    for (const f of heat.flames) if (f.item.fire || f.item.burning) { const low = f.tall < 1 ? .3 : .06, tall = (f.height + low) / 2; puffAt(f.x, f.y + low - tall, Math.max(.13, f.gap), tall, Math.min(.99, 1 - f.tall), f.lean, f.room + low, f.free); }
+    for (const f of heat.flames) if (f.item.fire || f.item.burning) { const low = f.tall < 1 ? .1 : .06, tall = (f.height + low) / 2; puffAt(f.x, f.y + low - tall, Math.max(.13, f.gap), tall, Math.min(.99, 1 - f.tall), f.lean, f.room + low, f.free); }
     const flames = soft;
     // Steam, smoke, and the smoke of what is about to catch fire.
     for (let i = 0; i < heat.count; i++) if (!heat.bubble[i]) {
@@ -522,13 +540,13 @@ export async function makeRenderer(device, canvas) {
       const near = Math.min(1, b.ember); puffAt(b.emberX, b.emberY, .05 + .07 * near, .05 + .07 * near, 4, 1.5 * near, .42 * near * near, .05 * near);
     }
     // Sparks of the burning bodies: each one starts from the top, shrinks, and lives one second. In the wind they are more, and leave a trail.
-    for (const b of world.bodies) if (b.burning && b.char > .04) {
-      const wind = world.wind.blows ? 1.3 * world.wind.at(b.x, b.y - .5 * b.reach - .3).x : 0, trail = b.fed > .15 ? 6 : 1;
+    for (const b of world.bodies) if (b.burning && b.char > .04 && b.fires?.length) {
+      const trail = b.fed > .15 ? 6 : 1;
       for (let k = 0, all = 4 + Math.round(8 * b.fed); k < all; k++) {
-        const clock_ = .9 * time + .618 * k + 7 * b.seed, turn = Math.floor(clock_), u = Math.sin(91.7 * turn + 37 * k) * .7, up = (1.1 + .5 * Math.cos(13 * turn + k)) * (1 - .75 * b.fed);
+        const clock_ = .9 * time + .618 * k + 7 * b.seed, turn = Math.floor(clock_), f = b.fires[Math.floor(Math.abs(Math.sin(91.7 * turn + 37 * k)) * b.fires.length) % b.fires.length], wind = world.wind.blows ? 1.3 * world.wind.at(f.wx, f.wy - .3).x : 0, up = (1.1 + .5 * Math.cos(13 * turn + k)) * (1 - .75 * b.fed);
         for (let j = 0; j < trail; j++) {
           const old = clock_ - turn - .005 * j; if (old < 0) break;
-          const r = (.018 + .010 * b.fed) * (1 - .8 * old) * (1 - .13 * j); puffAt(b.x + u * b.reach * .8 + wind * old + .12 * Math.sin(6 * old + 5 * k + turn), b.y - .3 * b.reach - up * old, r, r, 4, 1.7, .75 - .35 * old, .16 * (1 - old));
+          const r = (.018 + .010 * b.fed) * (1 - .8 * old) * (1 - .13 * j); puffAt(f.wx + wind * old + .12 * Math.sin(6 * old + 5 * k + turn), f.wy - .1 - up * old, r, r, 4, 1.7, .75 - .35 * old, .16 * (1 - old));
         }
       }
     }

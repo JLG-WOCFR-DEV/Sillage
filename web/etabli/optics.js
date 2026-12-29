@@ -108,7 +108,7 @@ export function makeOptics({ R, world, water, bodies, light }) {
     for (const [item, { gain, x, y }] of best) {
       if (gain < GATHERED) continue;
       item.ember = (item.ember ?? 0) + dt * (.4 + Math.min(1, (gain - GATHERED) / 2 + .15) / WAIT); item.emberX = x; item.emberY = y;
-      if (item.ember >= 1) { item.ember = 0; if (item.shape !== "burner") light(item); else { item.fire = 1; item.hot = Math.max(item.hot, COLD + 100); } }
+      if (item.ember >= 1) { item.ember = 0; if (item.shape !== "burner") light(item, item.emberX, item.emberY); else { item.fire = 1; item.hot = Math.max(item.hot, COLD + 100); } }
     }
   }
   return { lines, spots, step, clear() { count = 0; spots.length = 0; }, get count() { return count; } };

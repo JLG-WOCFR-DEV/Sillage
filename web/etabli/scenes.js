@@ -194,6 +194,20 @@ export const scenes = {
       return { labels: [["Bois", -4.2], ["Plastique", 0], ["Caoutchouc", 4.2]].map(([text, dx]) => ({ text, x: mid + dx + 1.75, y: y - .3 })) };
     }
   },
+  ronge: {
+    name: "Le feu ronge le bois", hint: "Le feu part d’un point et avance. Le pont se troue, casse et lâche sa charge. Verse de l’eau : il s’arrête là où il en est.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const mid = W * .33, top = 7.1, right = W * .76;
+      for (const side of [-1, 1]) world.add({ shape: "box", size: [.28, (9.88 - top) / 2], material: "stone", x: mid + 2.3 * side, y: (9.88 + top) / 2, fixed: true });
+      world.add({ shape: "box", size: [2.55, .16], material: "wood", x: mid, y: top - .16 });
+      for (let i = -1; i <= 1; i++) world.add({ shape: "ball", size: [.26], material: "steel", x: mid + .54 * i, y: top - .58 });
+      world.add({ shape: "burner", size: [.4, .3], material: "steel", x: mid, y: top + .78, color: [.24, .25, .29], fixed: true, fire: 1 });
+      // A panel and a frame, lit at one corner.
+      const panel = world.add({ shape: "box", size: [1.15, .85], material: "wood", x: right, y: 9.02 }), ring = world.add({ shape: "ring", size: [.75], material: "wood", x: right, y: 7.4 });
+      world.burning.light(panel, right - 1.15, 9.86); world.burning.light(ring, right + .75, 7.4);
+    }
+  },
   ventilateur: {
     name: "Fumée et ventilateur", hint: "Le vent couche les flammes, attise le feu et emporte la fumée. Ses étincelles allument la caisse plus loin. Prends le ventilateur par un bout, ou tourne la molette, pour l’orienter. L’outil Lampe l’arrête.", light: 1,
     build(world, W) {

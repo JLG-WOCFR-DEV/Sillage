@@ -258,7 +258,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Brûler.** [burning.js](web/etabli/burning.js) : le bois, le plastique et le caoutchouc prennent feu au-dessus d'une flamme, au contact d'un objet en feu ou sous la loupe. Ils noircissent, fument, puis finissent en cendres. L'eau les éteint, et un objet mouillé sèche d'abord. `safe` protège les plateaux en bois des scènes.
 - **Image.** Vapeur et fumée passent par une même image de nuages (`fsMist`). Les objets immergés sont teintés et bougent avec les vagues (`sunk`).
 - **Scènes.** « Sable, huile, colorant » et « Bois et plastique au feu ».
-- **Limites.** L'huile ne brûle pas et ne bout pas. Les objets gardent leur forme en brûlant. La lumière des projecteurs traverse l'huile et l'eau colorée comme de l'eau claire.
+- **Limites.** L'huile ne brûle pas et ne bout pas. La lumière des projecteurs traverse l'huile et l'eau colorée comme de l'eau claire.
 
 ### 8a sexvicies. Ventilateur
 
@@ -273,6 +273,14 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 
 - **Annuler et Rétablir.** Deux boutons, Ctrl+Z et Ctrl+Y, 40 étapes. Chaque action garde d'abord tout l'établi. Annuler le remet comme il était juste avant l'action : objets, attaches, chaînes, eau, vapeur. Cela marche aussi pour « Recommencer » et le choix d'une scène.
 - **Limites.** Le temps passé depuis l'action est annulé aussi. La fumée en l'air disparaît. Brasser l'eau avec la Main ne compte pas comme une action. L'historique ne survit pas au rechargement de la page.
+
+### 8a octovicies. Le feu qui ronge
+
+- **Cases.** [cells.js](web/etabli/cells.js) : un objet qui prend feu reçoit une grille de cases de 5 cm (48 de côté au plus). Le feu part du point chauffé, passe de case en case, plus vite vers le haut, au bord et dans le sens du vent. Le bois a des zones plus tendres : le front n'est jamais droit.
+- **Vraie perte de matière.** Une case consumée quitte la physique et le dessin. L'objet s'allège, se troue, casse. Chaque morceau devient un objet. Un axe ou une chaîne lâche quand son point d'attache a brûlé. L'eau arrête le feu, les trous restent.
+- **Dessin.** Une couche de texture de 48 × 48 par objet touché, 96 au plus. Au-delà, l'objet garde son contour entier à l'image.
+- **Scène.** « Le feu ronge le bois » : un pont chargé, un panneau, un anneau.
+- **Limites.** Une boule rongée roule mal : ses bords deviennent des marches de 5 cm. Le plastique ne fond pas, il se consume comme le bois. Un morceau ne casse que par le feu, jamais sous un poids.
 
 ### 8b · Ensuite, dans l’ordre
 

@@ -2,12 +2,13 @@
 // Metres, seconds, y towards the bottom like the screen.
 import { materials, materialIndex } from "./materials.js";
 import { shapes } from "./shapes.js";
-import { makeWater, DROP } from "./water.js";
+import { makeWater, DROP, SPACING as DROP_SIDE } from "./water.js";
 import { makeChains } from "./chains.js";
 import { makeHeat, COLD } from "./heat.js";
 import { makeOptics } from "./optics.js";
 import { makeBurning } from "./burning.js";
 import { makeWind } from "./wind.js";
+import { makeCells, packCells, cellParts, outline, nearestCell } from "./cells.js";
 
 export const HEIGHT = 10; // metres shown, from top to bottom
 const STEP = 1 / 120, WATER_STEPS = 2, GRAVITY = 9.81;
@@ -35,25 +36,45 @@ export function makeWorld(R, { width = 16 } = {}) {
   const walls = world.createRigidBody(R.RigidBodyDesc.fixed());
   let wallParts = [];
 
-  function add({ shape, size, material = "plastic", x, y, angle = 0, fixed = false, color = null, glow = 0, friction, density, group, hooks, fire = 0, hot = COLD, beam = 0, safe = false, burning = 0, char = 0 }) {
-    if (bodies.length >= MAX_BODIES) return null;
-    const m = materials[materialIndex[material]], form = shapes[shape](...[size].flat());
-    const body = world.createRigidBody((fixed ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic()).setTranslation(x, y).setRotation(angle).setAngularDamping(.05));
-    if (form.floats) { body.setGravityScale(0, false); body.setLinearDamping(6); body.setAngularDamping(6); }
-    // A thin fast body must not cross another one.
-    if (!fixed && form.reach < .25) body.enableCcd(true);
+  function fill(body, parts, { density, friction, group, hooks }, m) {
     let area = 0;
-    for (const part of form.parts) {
+    for (const part of parts) {
       const desc = part.ball ? R.ColliderDesc.ball(part.ball) : part.half ? R.ColliderDesc.cuboid(...part.half) : R.ColliderDesc.convexHull(new Float32Array(part.points.flat()));
+      if (part.at) desc.setTranslation(...part.at);
       desc.setDensity(density ?? m.density).setFriction(friction ?? m.friction).setRestitution(m.bounce);
       if (group) desc.setCollisionGroups(group);
       if (hooks) desc.setActiveHooks(R.ActiveHooks.FILTER_CONTACT_PAIRS);
       const collider = world.createCollider(desc, body);
       area += collider.volume();
     }
+    return area;
+  }
+  const storeOf = (area, m) => Math.max(.002, area * m.density * (m.key === "steel" ? .11 : .2));
+  // Fire took a part of the body away.
+  function reshape(item) {
+    const { body, spec, cells, material: m } = item, parts = cellParts(cells), size = outline(cells);
+    while (body.numColliders()) world.removeCollider(body.collider(0), true);
+    item.area = fill(body, parts, spec, m); item.parts = parts.map(readPart); item.store = storeOf(item.area, m); item.room = m.room * item.area; item.reach = size.reach; item.edge = size.round / DROP_SIDE;
+    // What was fixed to the lost part comes off.
+    const gone = p => nearestCell(cells, p.x, p.y).far > 1.5 * Math.max(cells.sx, cells.sy);
+    for (const l of links.filter(l => l.a === item && gone(l.joint.anchor2()) || l.b === item && gone(l.joint.anchor1()))) unpin(l);
+    if (chains.list.some(c => c.ends.some(e => e.item === item && gone(e)))) chains.forget(item);
+    if (held?.item === item && gone(held.point)) held = null;
+  }
+  // Where joints and chains hold a body: the piece with that place stays the body itself.
+  function holds(item) { return [...links.flatMap(l => l.a === item ? [l.joint.anchor2()] : l.b === item ? [l.joint.anchor1()] : []), ...chains.list.flatMap(c => c.ends.filter(e => e.item === item)), ...(held?.item === item ? [held.point] : [])]; }
+  function add({ shape, size, material = "plastic", x, y, angle = 0, fixed = false, color = null, glow = 0, friction, density, group, hooks, fire = 0, hot = COLD, beam = 0, safe = false, burning = 0, char = 0, seed = bodies.length * .618 % 1, cells = null }) {
+    if (bodies.length >= MAX_BODIES) return null;
+    const m = materials[materialIndex[material]], form = shapes[shape](...[size].flat());
+    const body = world.createRigidBody((fixed ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic()).setTranslation(x, y).setRotation(angle).setAngularDamping(.05));
+    if (form.floats) { body.setGravityScale(0, false); body.setLinearDamping(6); body.setAngularDamping(6); }
+    // A thin fast body must not cross another one.
+    if (!fixed && form.reach < .25) body.enableCcd(true);
+    // `cells`: what fire has left of it, see cells.js.
+    const whole = form.parts.map(readPart), rest = cells ? makeCells(whole, form.parts, seed, cells) : null, solid = rest ? cellParts(rest) : form.parts, area = fill(body, solid, { density, friction, group, hooks }, m);
     // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines or a fan that blows. `burning`: 1 while the body itself burns, `char`: share already burnt; `fed`: 0 to 1, how much the wind feeds its fire; `safe`: a scene needs it, it never burns. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
-    const item = { body, fire, beam, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: Math.max(.002, area * m.density * (m.key === "steel" ? .11 : .2)), spec: { shape, size, material, fixed, friction, density, group, safe }, shape, look: form.look, reach: form.reach, parts: form.parts.map(readPart), material: m, kind: materialIndex[material], color: color ?? m.color, glow, fixed,
-      x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, room: m.room * area, seed: bodies.length * .618 % 1 };
+    const item = { body, fire, beam, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe }, shape, look: form.look, reach: rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[material], color: color ?? m.color, glow, fixed,
+      x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, room: m.room * area, seed };
     bodies.push(item); body.userData = item;
     return item;
   }
@@ -78,7 +99,7 @@ export function makeWorld(R, { width = 16 } = {}) {
   const events = new R.EventQueue(true); // Rapier asks which contacts to skip only when it has a queue
   const chains = makeChains({ R, world, walls, add, discard, step: STEP, ground: () => floor ? HEIGHT - .2 : Infinity, room: () => MAX_BODIES - bodies.length });
   const wind = makeWind({ R, world, bodies }), heat = makeHeat({ R, world, water, bodies, wind });
-  const burning = makeBurning({ R, world, heat, wind, bodies, add, remove });
+  const burning = makeBurning({ R, world, heat, wind, bodies, add, remove, reshape, holds });
   const optics = makeOptics({ R, world, water, bodies, light: burning.light });
   const axleOf = item => links.find(l => l.a === item && !l.b);
   function motor(link, speed, strength = 400) { link.speed = speed; link.strength = strength; link.joint.configureMotorVelocity(speed, speed ? strength : 0); link.a.body.wakeUp(); }
@@ -179,7 +200,7 @@ export function makeWorld(R, { width = 16 } = {}) {
     const own = bodies.filter(b => !b.chain);
     const short = v => Math.round(v * 1e5) / 1e5, list = (a, n) => Array.from(a.subarray(0, n), short);
     return {
-      floor, chains: chains.save(item => own.indexOf(item)), bodies: own.map(({ spec, body, color, glow, wet, drunk, fire, hot, beam, burning, char }) => { const p = body.translation(), v = body.linvel(); return { ...spec, x: p.x, y: p.y, angle: body.rotation(), color, glow, wet, drunk, fire, hot, beam, burning, char, vx: v.x, vy: v.y, spin: body.angvel(), damping: body.angularDamping() }; }),
+      floor, chains: chains.save(item => own.indexOf(item)), bodies: own.map(({ spec, body, color, glow, wet, drunk, fire, hot, beam, burning, char, seed, cells }) => { const p = body.translation(), v = body.linvel(); return { ...spec, x: p.x, y: p.y, angle: body.rotation(), color, glow, wet, drunk, fire, hot, beam, burning, char, seed, cells: cells && packCells(cells), vx: v.x, vy: v.y, spin: body.angvel(), damping: body.angularDamping() }; }),
       links: links.map(({ joint, a, b, speed, strength, touching }) => { const p = joint.anchor2(), at = a.body.translation(), c = Math.cos(a.body.rotation()), s = Math.sin(a.body.rotation()), q = b ? { x: at.x + p.x * c - p.y * s, y: at.y + p.x * s + p.y * c } : joint.anchor1(); return { a: own.indexOf(a), b: b ? own.indexOf(b) : -1, x: q.x, y: q.y, speed, strength, touching }; }),
       water: [water.x, water.y, water.vx, water.vy, water.heat, water.oil, ...water.dye].map(a => list(a, water.count)), steam: [heat.x, heat.y, heat.vx, heat.vy, heat.hot, heat.age].map(a => list(a, heat.count))
     };
