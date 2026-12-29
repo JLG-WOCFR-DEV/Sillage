@@ -9,7 +9,8 @@ import { makeOptics } from "./optics.js";
 import { makeBurning } from "./burning.js";
 import { makeWind } from "./wind.js";
 import { makeMelt } from "./melt.js";
-import { makeCells, packCells, cellParts, outline, nearestCell, pieces } from "./cells.js";
+import { makeBreaking, cutParts, solidOf, within } from "./breaking.js";
+import { makeCells, packCells, outline, nearestCell, pieces } from "./cells.js";
 
 export const HEIGHT = 10; // metres shown, from top to bottom
 const STEP = 1 / 120, WATER_STEPS = 2, GRAVITY = 9.81;
@@ -51,13 +52,15 @@ export function makeWorld(R, { width = 16 } = {}) {
     return area;
   }
   const storeOf = (area, m) => Math.max(.002, area * m.density * (m.key === "steel" ? .11 : .2));
-  // Fire took a part of the body away.
+  // Farthest point of a body from the origin of its frame.
+  const reachOf = parts => Math.max(...parts.map(p => p.ball ?? Math.max(...p.points.map(q => Math.hypot(q[0], q[1])))));
+  // Fire or a shock took a part of the body away.
   function reshape(item) {
-    const { body, spec, cells, material: m } = item, parts = cellParts(cells), size = outline(cells);
+    const { body, spec, cells, material: m } = item, parts = solidOf(spec, cells), size = cells && outline(cells); if (!parts.length) return remove(item);
     while (body.numColliders()) world.removeCollider(body.collider(0), true);
-    item.area = fill(body, parts, spec, m); item.parts = parts.map(readPart); item.store = storeOf(item.area, m); item.room = m.room * item.area; item.reach = size.reach; item.edge = size.round / DROP_SIDE;
+    item.area = fill(body, parts, spec, m); item.parts = parts.map(readPart); item.store = storeOf(item.area, m); item.room = m.room * item.area; item.reach = spec.cut || !size ? reachOf(parts) : size.reach; item.edge = size ? size.round / DROP_SIDE : undefined;
     // What was fixed to the lost part comes off.
-    const gone = p => nearestCell(cells, p.x, p.y).far > 1.5 * Math.max(cells.sx, cells.sy);
+    const gone = p => cells && nearestCell(cells, p.x, p.y).far > 1.5 * Math.max(cells.sx, cells.sy) || spec.cut && !within(spec.cut, p.x, p.y, .06);
     for (const l of links.filter(l => l.a === item && gone(l.joint.anchor2()) || l.b === item && gone(l.joint.anchor1()))) unpin(l);
     if (chains.list.some(c => c.ends.some(e => e.item === item && gone(e)))) chains.forget(item);
     if (held?.item === item && gone(held.point)) held = null;
@@ -71,28 +74,41 @@ export function makeWorld(R, { width = 16 } = {}) {
     const held_ = hook && nearestCell(c, hook.x, hook.y).cell, own = big.find(p => p.includes(held_)) ?? big.reduce((a, b) => b.length > a.length ? b : a), rest = big.reduce((s, p) => s + sum(p), 0), stock = item.stock;
     const others = big.filter(p => p !== own).map(p => { const left = new Float32Array(c.left.length); for (const i of p) left[i] = c.left[i]; return { left, heat: c.heat.slice(), black: c.black, share: sum(p) / rest }; }), made = [];
     for (const o of others) for (let i = 0; i < c.left.length; i++) if (o.left[i] > 0) c.left[i] = 0;
-    for (const o of others) {
-      const piece = add({ ...item.spec, fixed: false, x: item.x, y: item.y, angle: Math.atan2(item.sin, item.cos), color: item.color, glow: item.glow, hot: item.hot, burning: item.burning, char: item.char, seed: item.seed, cells: o, stock: stock * o.share });
-      if (!piece) continue;
-      const m = piece.body.worldCom(), w = item.spin; piece.body.setAngvel(w, true); piece.body.setLinvel({ x: v.x - w * (m.y - item.y), y: v.y + w * (m.x - item.x) }, true); if (stock) item.stock -= stock * o.share; made.push(piece);
-    }
+    for (const o of others) { const piece = part(item, { cells: o, stock: stock * o.share }, v); if (piece) { if (stock) item.stock -= stock * o.share; made.push(piece); } }
+    reshape(item); return made;
+  }
+  // A new body, part of another one: same place, same speed, same state.
+  function part(item, own, v) {
+    const piece = add({ ...item.spec, fixed: false, x: item.x, y: item.y, angle: Math.atan2(item.sin, item.cos), color: item.color, glow: item.glow, hot: item.hot, burning: item.burning, char: item.char, seed: item.seed, ...own }); if (!piece) return null;
+    const m = piece.body.worldCom(), w = item.spin; piece.body.setAngvel(w, true); piece.body.setLinvel({ x: v.x - w * (m.y - item.y), y: v.y + w * (m.x - item.x) }, true); readBody(piece); piece.wet = item.wet;
+    return piece;
+  }
+  // A shock breaks a body along lines: each of `list` is { cut, area }. The part that something holds, or else the largest one, stays the body itself. Gives all the pieces.
+  function split(item, list) {
+    const all = list.reduce((s, p) => s + p.area, 0), hook = holds(item)[0], own = hook && list.find(p => within(p.cut, hook.x, hook.y, .01)) || list.reduce((a, b) => b.area > a.area ? b : a), c = item.cells, { stock, drunk } = item, made = [item], v = { x: item.vx, y: item.vy };
+    const inside = cut => { if (!c) return null; const left = c.left.slice(); for (let i = 0; i < left.length; i++) if (!within(cut, c.x0 + (i % c.nx + .5) * c.sx, c.y0 + ((i / c.nx | 0) + .5) * c.sy, .6 * Math.max(c.sx, c.sy))) left[i] = 0; return { left, heat: c.heat.map((h, i) => left[i] > 0 ? h : 0), black: c.black.slice() }; };
+    if (item.fixed) { item.fixed = item.spec.fixed = false; item.body.setBodyType(R.RigidBodyType.Dynamic, true); item.body.enableCcd(true); }
+    const mine = inside(own.cut);
+    for (const p of list) if (p !== own) { const share = p.area / all, piece = part(item, { cut: p.cut, cells: inside(p.cut), stock: stock * share }, v); if (!piece) continue; if (stock) item.stock -= stock * share; piece.drunk = drunk * share; item.drunk -= drunk * share; made.push(piece); }
+    item.spec.cut = own.cut; if (c) { c.left = mine.left; c.heat = mine.heat; c.sum = undefined; c.gain?.fill(0); c.version++; }
+    if (item.burning) for (const p of made) { p.fires = []; p.clock = 1; p.fed = item.fed; }
     reshape(item); return made;
   }
   // Where joints and chains hold a body: the piece with that place stays the body itself.
   function holds(item) { return [...links.flatMap(l => l.a === item ? [l.joint.anchor2()] : l.b === item ? [l.joint.anchor1()] : []), ...chains.list.flatMap(c => c.ends.filter(e => e.item === item)), ...(held?.item === item ? [held.point] : [])]; }
-  function add({ shape, size, material = "plastic", x, y, angle = 0, fixed = false, color = null, glow = 0, friction, density, group, hooks, fire = 0, hot = COLD, beam = 0, safe = false, burning = 0, char = 0, seed = bodies.length * .618 % 1, cells = null, chill = 0, stock = 0 }) {
+  function add({ shape, size, material = "plastic", x, y, angle = 0, fixed = false, color = null, glow = 0, friction, density, group, hooks, fire = 0, hot = COLD, beam = 0, safe = false, burning = 0, char = 0, seed = bodies.length * .618 % 1, cells = null, cut = null, chill = 0, stock = 0 }) {
     if (bodies.length >= MAX_BODIES) return null;
     const m = materials[materialIndex[material]], form = shapes[shape](...[size].flat());
     const body = world.createRigidBody((fixed ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic()).setTranslation(x, y).setRotation(angle).setAngularDamping(.05));
     if (form.floats) { body.setGravityScale(0, false); body.setLinearDamping(6); body.setAngularDamping(6); }
     // A thin fast body must not cross another one.
-    if (!fixed && form.reach < .25) body.enableCcd(true);
-    // `cells`: what fire has left of it, see cells.js.
-    const whole = form.parts.map(readPart), rest = cells ? makeCells(whole, form.parts, seed, cells) : null, solid = rest ? cellParts(rest) : form.parts, area = fill(body, solid, { density, friction, group, hooks }, m);
+    if (!fixed && (form.reach < .25 || cut)) body.enableCcd(true);
+    // `cells`: what fire has left of it, see cells.js. `cut`: what a shock has left of it, see breaking.js.
+    const base = cutParts(form.parts, cut), whole = base.map(readPart), rest = cells ? makeCells(whole, form.parts, seed, cells) : null, solid = rest ? solidOf({ cut }, rest) : base, area = fill(body, solid, { density, friction, group, hooks }, m);
     // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines or a fan that blows. `burning`: 1 while the body itself burns, `char`: share already burnt; `fed`: 0 to 1, how much the wind feeds its fire; `safe`: a scene needs it, it never burns. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
     // `chill`: 1 for a cold plate that runs. `stock`: drops that a body gives when it melts.
-    const item = { body, fire, beam, chill, stock: m.melts ? stock || area * m.density / DROP : 0, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe }, shape, look: form.look, reach: rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[m.key], color: color ?? m.color, glow, fixed,
-      x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, room: m.room * area, seed };
+    const item = { body, fire, beam, chill, stock: m.melts ? stock || area * m.density / DROP : 0, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe, cut }, shape, look: form.look, reach: cut ? reachOf(solid) : rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[m.key], color: color ?? m.color, glow, fixed,
+      x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, ux: 0, uy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, room: m.room * area, seed };
     bodies.push(item); body.userData = item;
     return item;
   }
@@ -119,6 +135,7 @@ export function makeWorld(R, { width = 16 } = {}) {
   const wind = makeWind({ R, world, bodies }), heat = makeHeat({ R, world, water, bodies, wind });
   const burning = makeBurning({ R, world, heat, wind, water, bodies, add, remove, divide });
   const melting = makeMelt({ world, water, bodies, add, remove, reshape, divide, at }); water.enter = melting.enter; heat.melting = melting;
+  const breaking = makeBreaking({ world, bodies, split, now: () => time }), struck = [];
   const optics = makeOptics({ R, world, water, bodies, light: burning.light });
   const axleOf = item => links.find(l => l.a === item && !l.b);
   function motor(link, speed, strength = 400) { link.speed = speed; link.strength = strength; link.joint.configureMotorVelocity(speed, speed ? strength : 0); link.a.body.wakeUp(); }
@@ -179,6 +196,8 @@ export function makeWorld(R, { width = 16 } = {}) {
     if (item.fixed) return;
     const v = item.body.linvel(); item.vx = v.x; item.vy = v.y; item.spin = item.body.angvel();
   }
+  // A thin piece squeezed between two others can jump out like a pip: it never goes faster than a real fall. A jammed chain that comes free can also throw what it holds: nothing on a bench of ten metres needs more than 35 metres per second.
+  function calm(item) { const fast = Math.hypot(item.vx, item.vy), most = item.spec.cut ? 14 : 35; if (fast > most) { item.vx *= most / fast; item.vy *= most / fast; item.body.setLinvel({ x: item.vx, y: item.vy }, true); } if (item.spec.cut && Math.abs(item.spin) > 40) item.body.setAngvel(item.spin = 40 * Math.sign(item.spin), true); }
   const spot = { x: 0, y: 0 };
   function step() {
     time += STEP;
@@ -209,7 +228,10 @@ export function makeWorld(R, { width = 16 } = {}) {
     }
     wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); burning.step(STEP); melting.step(STEP); optics.step(STEP);
     world.step(events, chains.hooks);
-    for (const item of bodies) if (item.fixed || !item.body.isSleeping()) readBody(item);
+    // `ux`, `uy`: speed before this step. A body that loses much of it at once has met something hard.
+    struck.length = 0;
+    for (const item of bodies) { item.ux = item.vx; item.uy = item.vy; if (item.fixed || !item.body.isSleeping()) { readBody(item); if (!item.fixed) calm(item); if (!item.fixed && Math.hypot(item.vx - item.ux, item.vy - item.uy - GRAVITY * STEP) > breaking.SHOCK) struck.push(item); } }
+    if (struck.length) breaking.step(struck);
     const out = (x, y) => y > HEIGHT + 1.5 || y < -20 || x < edges.left - 1.5 || x > edges.right + 1.5;
     lost += water.sweep(out);
     for (let i = bodies.length - 1; i >= 0; i--) { const b = bodies[i]; if (!b.fixed && out(b.x, b.y - b.reach)) remove(b); }
@@ -229,7 +251,7 @@ export function makeWorld(R, { width = 16 } = {}) {
     const made = data.bodies.map(d => {
       const item = add(d);
       item.wet = d.wet; item.drunk = d.drunk; item.body.setAngularDamping(d.damping);
-      if (!d.fixed) { item.body.setLinvel({ x: d.vx, y: d.vy }, true); item.body.setAngvel(d.spin, true); }
+      if (!d.fixed) { item.body.setLinvel({ x: d.vx, y: d.vy }, true); item.body.setAngvel(d.spin, true); readBody(item); }
       return item;
     });
     for (const l of data.links) { const link = hinge(made[l.a], made[l.b] ?? null, l.x, l.y, l.touching); if (l.speed) motor(link, l.speed, l.strength); }
@@ -237,10 +259,10 @@ export function makeWorld(R, { width = 16 } = {}) {
     for (const [to, lists] of [[water, data.water], [heat, data.steam]]) lists[0].forEach((_, i) => to.add(...lists.map(list => list[i])));
   }
   let lost = 0;
-  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); burning.clear(); melting.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
+  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); burning.clear(); melting.clear(); breaking.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
   setRoom(width, true);
 
-  return { bodies, links, water, heat, burning, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
+  return { bodies, links, water, heat, burning, breaking, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
     move(x, y) { if (held) { held.x = x; held.y = y; } }, release() { held = null; },
     get held() { return held; }, get time() { return time; }, get edges() { return edges; }, get floor() { return floor; }, get lost() { return lost; }, get asleep() { return bodies.filter(b => !b.fixed && b.body.isSleeping()).length; } };
 }

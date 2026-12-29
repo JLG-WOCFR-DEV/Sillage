@@ -5,14 +5,15 @@ import { MAX_BODIES } from "./world.js";
 import { SPOT, SPOT_TOP, SURFACE } from "./water.js";
 import { MAX_LINES } from "./optics.js";
 import { GRID, drawCells } from "./cells.js";
+import { CUTS } from "./breaking.js";
 import { makeSmoke } from "./smoke.js";
 
-const CARDS = 2 * MAX_BODIES, FLOATS = 24, SLOTS = 96, PUFFS = 4600, COLUMNS = 400;
+const CARDS = 2 * MAX_BODIES, FLOATS = 40, SLOTS = 96, PUFFS = 4600, COLUMNS = 400;
 const shader = /* wgsl */ `
 // map: metres of the left top corner, metres seen across and down; room: pixels, floor (or 99), time. The rest are the choices of image.js:
 // light: glowing objects, opacity of the bodies, shadow on the wall, detail · water: relief, clearness, reflections, exposure · tone: contrast, saturation, dark corners
 struct View { map: vec4f, room: vec4f, light: vec4f, water: vec4f, tone: vec4f } // tone.w: seconds the smoke is late
-struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f, eaten: vec4f } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet (how much the wind feeds it when it burns), seed + 2 × reach, mark (+ 4 when it burns, + share burnt) · grid of cells.js: left top corner, size of a cell · its layer + 1 or 0, cells across and down
+struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f, eaten: vec4f, cut: array<vec4f, ${CUTS / 2}> } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet (how much the wind feeds it when it burns), seed + 2 × reach, mark (+ 4 when it burns, + share burnt) · grid of cells.js: left top corner, size of a cell · its layer + 1 or 0, cells across and down, number of cuts · for each cut of breaking.js: angle, distance
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> cards: array<Card>;
 @group(0) @binding(2) var<storage, read> drops: array<Drop>;
@@ -246,6 +247,14 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   let c = cards[b.i]; let pixel = view.map.w / view.room.y; var far = distanceTo(b.at, c.look);
   // Pinches of sand run into each other, with a rough edge.
   if (u32(c.tint.w) == 8u) { far.x += 0.007 * hash(floor(b.at * 95.0) + fract(c.state.z) * 97.0) - 0.55 * c.look.y; }
+  // Where a shock has cut the body: a clean line in glass, a rough one in clay and stone, splinters in wood. Two neighbours keep the same line.
+  for (var k = 0u; k < u32(c.eaten.w); k++) {
+    let pair = cards[b.i].cut[k / 2u]; let line = select(pair.xy, pair.zw, (k & 1u) == 1u); let n = vec2f(cos(line.x), sin(line.x)); let way = select(-1.0, 1.0, n.x + 0.001 * n.y > 0.0);
+    var rough = 0.0; let m = u32(c.tint.w);
+    if (m == 4u || m == 6u || m == 7u) { rough = 0.022 * (fbm(b.at * 14.0) - 0.5); }
+    if (m == 1u) { let g = alongGrain(b.at, c.look); let across = abs(select(n.x, n.y, c.look.x < 0.5 && c.look.z > c.look.y)); rough = (0.10 * across + 0.006) * (noise(vec2f(g.x * 3.0, g.y * 55.0)) - 0.5); }
+    far.x = max(far.x, dot(b.at, n) - line.y + way * rough);
+  }
   // Where fire has eaten the body, a rough edge takes the place of its outline.
   var ate = vec4f(1.0, 0.0, 0.0, 0.0); let eaten = c.eaten.x > 0.0;
   if (eaten) {
@@ -282,7 +291,7 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   }
   var alpha = cover; var dim = max(6.0 * pow(view.light.y, 2.5), 0.02); var emit = c.tint.rgb * glow * view.light.x;
   if (kind == 3u && glow <= 0.0) { // glass: a clear body with a bright edge, and two streaks of light
-    let edge = smoothstep(0.045, 0.0, -d); let streak = smoothstep(0.80, 0.92, sin((turned.x + turned.y) * 9.0 + seed * 6.0)) * 0.22 * view.light.w;
+    let edge = smoothstep(0.045, 0.0, -d) * select(1.0, 0.6 * smoothstep(0.018, 0.0, -d) + 0.2, c.eaten.w > 0.0); let streak = smoothstep(0.80, 0.92, sin((turned.x + turned.y) * 9.0 + seed * 6.0)) * 0.22 * view.light.w;
     color = mix(c.tint.rgb * 0.75 + streak, vec3f(0.92, 0.98, 1.0), edge) + hit; alpha *= mix(0.30 + streak, 0.95, edge); dim = 0.12;
   }
   // Ice lets some of the room through, and shines at its edge. Wax lets a little light in.
@@ -514,9 +523,10 @@ export async function makeRenderer(device, canvas) {
     if (drawn[at] !== cells.version) { drawn[at] = cells.version; drawCells(cells, eatenData, soft); device.queue.writeTexture({ texture: eaten, origin: [0, 0, at] }, eatenData, { bytesPerRow: 4 * GRID, rowsPerImage: GRID }, [GRID, GRID]); }
     return at + 1;
   }
-  function card(x, y, cos, sin, look, reach, color, kind, glow = 0, wet = 0, seed = 0, mark = 0, cells = null, soft = false) {
+  function card(x, y, cos, sin, look, reach, color, kind, glow = 0, wet = 0, seed = 0, mark = 0, cells = null, soft = false, cut = null) {
     if (count >= CARDS) return;
-    cardData.set([x, y, cos, sin, look[0], look[1], look[2], look[3], color[0], color[1], color[2], kind, glow, wet, Math.ceil(reach * 100) + Math.min(seed, .99), mark, cells?.x0 ?? 0, cells?.y0 ?? 0, cells?.sx ?? 1, cells?.sy ?? 1, cells ? layerOf(cells, soft) : 0, cells?.nx ?? 1, cells?.ny ?? 1, 0], FLOATS * count++);
+    if (cut) cut.forEach(([nx, ny, far], i) => { const at = FLOATS * count + 24 + 2 * i; cardData[at] = Math.atan2(ny, nx); cardData[at + 1] = far; });
+    cardData.set([x, y, cos, sin, look[0], look[1], look[2], look[3], color[0], color[1], color[2], kind, glow, wet, Math.ceil(reach * 100) + Math.min(seed, .99), mark, cells?.x0 ?? 0, cells?.y0 ?? 0, cells?.sx ?? 1, cells?.sy ?? 1, cells ? layerOf(cells, soft) : 0, cells?.nx ?? 1, cells?.ny ?? 1, cut?.length ?? 0], FLOATS * count++);
   }
   // `eye`: metres of the left top corner and metres per pixel. `ahead`: seconds since the last step, so that motion stays even on any screen.
   function frame(world, { eye, light, ghostOf = null, marked = null, ahead = 0, image, time = 0 }) {
@@ -527,7 +537,7 @@ export async function makeRenderer(device, canvas) {
     count = 0; for (let i = 0; i < SLOTS; i++) if (slots[i] && !world.bodies.some(b => b.cells === slots[i])) slots[i] = null;
     for (const b of world.bodies) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
-      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump");
+      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
     }
     for (const l of world.links) if (!l.b && l.a.look[0] > 3) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.

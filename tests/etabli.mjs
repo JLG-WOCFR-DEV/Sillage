@@ -174,6 +174,18 @@ const floor = 9.88;
   const w = makeWorld(R, { width: 10 }), b = w.add({ shape: "box", size: [.5, .2], material: "wood", x: 5, y: 9.6 }); w.burning.light(b); run(w, 2); const on = b.burning, kept = makeWorld(R); kept.load(JSON.parse(JSON.stringify(w.save()))); w.water.fill(3.5, 7, 6.5, 8); const start = w.water.count; run(w, 4);
   check("brûler : l’eau l’éteint, sans perdre une goutte", on && !b.burning && w.water.count + w.heat.count + b.drunk + w.lost === start && kept.bodies[0].burning === 1 && kept.bodies[0].char > 0, `${Math.round(100 * b.char)} % brûlé`);
 }
+{ // A shock breaks brittle bodies: the matter is kept, a light shock does nothing, and a kept bench gives the same pieces.
+  const area = w => w.bodies.reduce((s, b) => s + b.area, 0), fall = (material, height) => { const w = makeWorld(R), b = w.add({ shape: "box", size: [.3, .2], material, x: 8, y: 9.68 - height, angle: .2 }), all = b.area; run(w, 3); return { n: w.bodies.length, kept: area(w) / all, w }; };
+  const [low, high, brick, steel] = [fall("glass", .3), fall("glass", 5), fall("brick", 8), fall("steel", 9)];
+  check("casse : le verre éclate, la brique se fend, l’acier tient, un petit choc ne fait rien", low.n === 1 && high.n > 8 && brick.n > 1 && brick.n < 9 && steel.n === 1 && high.kept > .94 && high.kept < 1.001, `${low.n} · ${high.n} · ${brick.n} · ${steel.n} morceaux, matière ${high.kept.toFixed(3)}`);
+  const kept = makeWorld(R); kept.load(JSON.parse(JSON.stringify(high.w.save()))); run(kept, 1);
+  check("casse : l’établi gardé retrouve les éclats", kept.bodies.length === high.n && Math.abs(area(kept) / area(high.w) - 1) < 1e-3 && !kept.breaking.broken);
+  const w = makeWorld(R), pane = w.add({ shape: "box", size: [.06, .9], material: "glass", x: 8, y: 5, fixed: true }), ball = w.add({ shape: "ball", size: [.2], material: "steel", x: 6.5, y: 4.8 }); ball.body.setLinvel({ x: 9, y: -1 }, true); run(w, .6);
+  check("casse : une boule traverse une vitre fixe", ball.x > 8.6 && !pane.fixed && w.bodies.length > 6, `boule à ${ball.x.toFixed(1)} m, ${w.bodies.length - 1} éclats`);
+  const pan = makeWorld(R); pan.add({ shape: "pan", size: [.8, .7, .05], material: "glass", x: 8, y: 9.18 }); pan.water.fill(7.3, 8.7, 8.7, 9.7); run(pan, 2); const calm = pan.breaking.broken; pan.add({ shape: "ball", size: [.25], material: "steel", x: 8.75, y: 3 }); run(pan, 5);
+  let out = 0; for (let i = 0; i < pan.water.count; i++) if (Math.abs(pan.water.x[i] - 8) > .85) out++;
+  check("casse : un bol plein tient, puis un choc le vide", !calm && pan.breaking.broken > 0 && out > .2 * pan.water.count, `${out} gouttes dehors sur ${pan.water.count}`);
+}
 { // What melts gives its drops back, what freezes takes them: no matter is lost either way.
   const of = (w, key) => w.bodies.filter(b => b.material.key === key), stock = (w, key) => of(w, key).reduce((s, b) => s + b.stock, 0), all = w => w.water.count + w.heat.count + stock(w, "ice");
   const w = makeWorld(R, { width: 10 }); w.add({ shape: "pan", size: [1.6, .9], material: "glass", x: 5, y: 8.98, fixed: true }); w.water.fill(3.5, 8.6, 6.5, 9.76); const b = w.add({ shape: "box", size: [.45, .3], material: "ice", x: 5, y: 8 }), first = all(w); run(w, 4); const high = b.y; run(w, 36);

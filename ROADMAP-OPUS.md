@@ -280,7 +280,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Vraie perte de matière.** Une case consumée quitte la physique et le dessin. L'objet s'allège, se troue, casse. Chaque morceau devient un objet. Un axe ou une chaîne lâche quand son point d'attache a brûlé. L'eau arrête le feu, les trous restent.
 - **Dessin.** Une couche de texture de 48 × 48 par objet touché, 96 au plus. Au-delà, l'objet garde son contour entier à l'image.
 - **Scène.** « Le feu ronge le bois » : un pont chargé, un panneau, un anneau.
-- **Limites.** Une boule rongée roule mal : ses bords deviennent des marches de 5 cm. Le plastique goutte un peu, mais se consume comme le bois. Un morceau ne casse que par le feu, jamais sous un poids.
+- **Limites.** Une boule rongée roule mal : ses bords deviennent des marches de 5 cm. Le plastique goutte un peu, mais se consume comme le bois. Un morceau ne casse pas sous un poids posé.
 
 ### 8a novovicies. La fumée qui coule
 
@@ -298,6 +298,16 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Gouttes.** Quatre sortes dans [water.js](web/etabli/water.js) (`KINDS`) : eau, huile, cire fondue, plastique fondu. Le plastique qui brûle goutte et reprend au sol.
 - **Scène.** « Glace et cire ».
 - **Limites.** La cire ne brûle pas. Des cires de couleurs différentes donnent une couleur moyenne en reprenant. La glace n'adhère pas aux objets. Un faisceau traverse le verre, pas la glace.
+
+### 8a untricies. Casse sous le choc
+
+- **Quand.** [breaking.js](web/etabli/breaking.js) : un corps qui perd beaucoup de vitesse d’un coup a reçu un choc. L’énergie du choc se compare à ce que tient la matière (`breaks` dans [materials.js](web/etabli/materials.js)). Un objet mince cède plus vite. Un poids posé ne casse rien.
+- **Comment.** Les fissures suivent un découpage de Voronoï, plus serré là où l’objet est frappé. Le bois se fend dans le sens des fibres. Un morceau garde la forme de départ, coupée par 8 droites au plus (`cut`). Son bord reste net, et il peut casser encore.
+- **Matières.** Verre, glace et céramique éclatent. Brique, pierre, bois et cire se fendent. Acier, plastique et caoutchouc tiennent.
+- **Après.** Ce qui frappe continue avec l’énergie qui reste. Un objet fixe se détache quand il casse. Un bol plein se vide. Annuler recolle tout.
+- **Vitesse limite.** Aucun corps ne dépasse 35 m/s, un éclat 14 m/s. Une chaîne coincée qui se libérait lançait sa charge à 400 m/s.
+- **Scène.** « Casse sous le choc ».
+- **Limites.** Les lampes, les outils d’optique et les chaînes ne cassent pas. Une fissure traverse toujours : pas de fêlure visible avant la casse. Un poids posé, même énorme, n’écrase rien. Les plus petites miettes disparaissent, environ 3 % de la matière.
 
 ### 8b · Ensuite, dans l’ordre
 

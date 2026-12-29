@@ -128,7 +128,7 @@ export function makeMelt({ world, water, bodies, add, remove, reshape, divide, a
     if (!main) return !!add({ shape: "lump", size: half, material: key, x: frame.x, y: frame.y, cells: saved, stock, color, hot: kind ? KINDS[kind].sets : 0 });
     const heat = [main, ...more].reduce((s, b) => s + b.hot * b.store, 0) / [main, ...more].reduce((s, b) => s + b.store, 0);
     for (const b of more) remove(b);
-    main.cells = makeCells([{ edges: [[1, 0, half[0]], [-1, 0, half[0]], [0, 1, half[1]], [0, -1, half[1]]] }], shape.parts, main.seed, saved); main.shape = main.spec.shape = "lump"; main.spec.size = half; main.look = shape.look; main.stock = stock; main.debt = Math.max(-60, Math.min(20, room - put)); if (color) main.color = color; main.hot = heat; reshape(main);
+    main.cells = makeCells([{ edges: [[1, 0, half[0]], [-1, 0, half[0]], [0, 1, half[1]], [0, -1, half[1]]] }], shape.parts, main.seed, saved); main.spec.cut = null; main.shape = main.spec.shape = "lump"; main.spec.size = half; main.look = shape.look; main.stock = stock; main.debt = Math.max(-60, Math.min(20, room - put)); if (color) main.color = color; main.hot = heat; reshape(main);
     return true;
   }
   function each(item, visit) { const c = cellsOf(item); for (let i = 0; i < c.left.length; i++) if (c.left[i] > 0) { const x = c.x0 + (i % c.nx + .5) * c.sx, y = c.y0 + ((i / c.nx | 0) + .5) * c.sy; visit(item.x + x * item.cos - y * item.sin, item.y + x * item.sin + y * item.cos); } }

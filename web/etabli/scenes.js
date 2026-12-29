@@ -84,6 +84,7 @@ export const scenes = {
     name: "Bric-à-brac", hint: "Cent soixante objets, quelques lampes. Remue le tas : la lumière passe entre les pièces.", light: 0,
     build(world, W) {
       world.setRoom(W, true);
+      world.breaking.from = 5; // the heap falls first
       const r = dice(21), lamps = [warm, warm, green, cold, red];
       for (const [x, h] of [[.20, 1.5], [.40, 1.0], [.60, 1.0], [.80, 1.5]]) world.add({ shape: "box", size: [.12, h], material: "stone", x: W * x, y: 9.88 - h, fixed: true });
       for (const [x, color] of [[.10, warm], [.90, cold]]) { world.add({ shape: "box", size: [.7, .07], material: "stone", x: W * x, y: 4.6, fixed: true }); world.add({ shape: "ball", size: [.22], material: "glass", x: W * x, y: 4.3, color, glow: 6 }); }
@@ -143,6 +144,21 @@ export const scenes = {
       world.add({ shape: "cooler", size: [1.3, .12], material: "steel", x: mid + side, y: top - .12, color: [.60, .68, .76], fixed: true, chill: 1 });
       world.add({ shape: "pan", size: [1.3, .65], material: "steel", x: mid + side, y: top - .89, fixed: true }); world.water.fill(mid + side - 1.2, top - 1.15, mid + side + 1.2, top - .4);
       return { labels: [{ text: "Cire", x: mid - side, y: top - 2.75 }, { text: "Glace", x: mid, y: top - 2.75 }, { text: "Plaque froide", x: mid + side, y: top - 2.75 }] };
+    }
+  },
+  casse: {
+    name: "Casse sous le choc", hint: "Des boules d’acier tombent sur sept matières. Reprends une boule avec la Main et frappe, ou lance un objet contre un autre. Annuler recolle tout.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const gap = W / 7, half = Math.min(.85, .40 * gap), top = 7.6, list = ["ice", "glass", "ceramic", "brick", "wood", "steel"], xs = [0, 1, 2, 3, 4, 5, 6].map(i => gap * (i + .5));
+      list.forEach((material, i) => {
+        for (const side of [-1, 1]) world.add({ shape: "box", size: [.07, (9.88 - top) / 2], material: "steel", x: xs[i] + side * (half - .1), y: (9.88 + top) / 2, fixed: true, color: [.30, .32, .37] });
+        world.add({ shape: "box", size: [half, .11], material, x: xs[i], y: top - .11 });
+      });
+      // A bowl of glass, full of water.
+      world.add({ shape: "pan", size: [half, .75, .045], material: "glass", x: xs[6], y: 9.13 }); world.water.fill(xs[6] - half + .1, 8.65, xs[6] + half - .1, 9.76);
+      let n = 0, next = .2; // ice first: it melts, and slides off
+      return { labels: [...list, "bowl"].map((key, i) => ({ text: all.find(m => m.key === key)?.name ?? "Bol plein", x: xs[i], y: top - 1.1 })), update(time) { if (n > 6 || time < next) return; next = time + .8; world.add({ shape: "ball", size: [n === 6 ? .3 : .22], material: "steel", x: xs[n] + .06, y: -.3 }); n++; } };
     }
   },
   loupe: {
