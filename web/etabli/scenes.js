@@ -143,5 +143,25 @@ export const scenes = {
       return { labels: [{ text: "Loupe", x: x - 1.6, y: top - 1.25 }, { text: "Prisme", x: mid - 2.55, y: 4.1 }, { text: "Brûleur", x: x + 1.6, y: top - .5 }] };
     }
   },
+  miroirs: {
+    name: "Miroir et eau", hint: "Tourne le miroir (molette, ou prends-le par un bout) pour envoyer le rayon dans la loupe : le feu s’allume. À gauche, l’eau courbe la lumière.", light: 0,
+    build(world, W) {
+      world.setRoom(W, true);
+      const top = 8.55, mid = W * .5, dark = [.24, .25, .29], left = mid - 6.8, right = mid - 1.4, x = mid + 4.6;
+      world.add({ shape: "box", size: [7.5, .12], material: "wood", x: mid, y: top + .12, fixed: true });
+      for (const side of [-1, 1]) world.add({ shape: "box", size: [.3, .545], material: "brick", x: mid + side * 6.6, y: 9.88 - .545, fixed: true });
+      // The wheel turns slowly at the surface: its waves make the light dance on the bottom.
+      tank(world, (left + right) / 2, top - .12, right - left, 2.9);
+      world.water.fill(left, top - 2.1, right, top - .12);
+      const wheel = world.add({ shape: "wheel", size: [.5, 6], material: "plastic", x: right - .75, y: top - 2.3, color: tints[4] });
+      world.motor(world.hinge(wheel, null, wheel.x, wheel.y), .9, 60);
+      world.add({ shape: "projector", size: [.4, .42], material: "steel", x: left + .4, y: 3.5, angle: .82, color: dark, beam: 1 });
+      world.add({ shape: "projector", size: [.4, .32], material: "steel", x: mid - .6, y: 2.4, color: dark, beam: 1 });
+      world.add({ shape: "mirror", size: [.55], material: "steel", x, y: 2.4, angle: .35 });
+      world.add({ shape: "lens", size: [.42], material: "glass", x, y: top - 1.4, angle: Math.PI / 2 });
+      world.add({ shape: "burner", size: [.8, .36], material: "steel", x, y: top - .36, color: dark, fixed: true });
+      return { labels: [{ text: "L’eau courbe la lumière", x: (left + right) / 2 + .8, y: top - 3.6 }, { text: "Miroir", x: x + 1.1, y: 1.7 }, { text: "Loupe", x: x + 1, y: top - 1.4 }, { text: "Brûleur", x: x + 1.5, y: top - .4 }] };
+    }
+  },
   vide: { name: "Table vide", hint: "À toi de construire.", light: 1, build(world, W) { world.setRoom(W, true); } }
 };

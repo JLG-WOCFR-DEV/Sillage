@@ -230,12 +230,19 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Allumer le feu.** Il faut 5,5 fois plus de lumière que le rayon nu, sur 8 cm, pendant 1 à 3 secondes. Le point rougit et fume, puis le feu prend.
 - **Prisme.** Quatorze couleurs, séparées plus que dans la nature pour que l’arc-en-ciel tienne sur l’établi.
 - **Main.** Loupe, prisme et projecteur flottent. On les déplace par le milieu, on les incline par un bout ou à la molette.
-- **Limites.** La lumière traverse l’eau sans dévier. L’acier ne fait pas miroir. Seul un brûleur s’allume.
+- **Limite.** Seul un brûleur s’allume.
 
 ### 8a duovicies · Changer d’application par le logo
 
 - Le logo ouvre un menu, le même sur les deux pages : Sillage ou Établi. Il remplace le bouton Établi et le lien Sillage.
 - L’Établi a son logo : un rouage (`i-gear`).
+
+### 8a trevicies · L’Établi : miroirs, et l’eau courbe la lumière
+
+- **Miroir.** Une plaque qui flotte et renvoie 96 % de la lumière. Tout objet d’acier en renvoie 80 %, sauf le brûleur, la gamelle, le projecteur et les chaînes, trop sombres.
+- **Eau.** [surface.js](web/etabli/surface.js) pose les gouttes sur une grille de 4 cm, avec la même somme que le dessin. Un rayon à 45° descend à 32,1° dans l’eau calme, comme dans la nature. Les vagues font danser la lumière au fond. Une loupe sous l’eau concentre moins.
+- **Scène Miroir et eau.** Une roue fait des vagues dans un bac ; à droite, un miroir à tourner pour allumer le feu à travers la loupe.
+- **Limites.** L’eau ne sépare pas les couleurs, et la lumière ne la chauffe pas directement.
 
 ### 8b · Ensuite, dans l’ordre
 

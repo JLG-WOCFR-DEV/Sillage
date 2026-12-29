@@ -1234,6 +1234,9 @@ scenarios.etabli = async () => {
     t.check("établi : la loupe, tirée à la souris jusqu’au foyer, allume le feu", !early && await read(burning) === 1, `${await read(`w.optics.count`)} segments de lumière`);
     await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: lx - 70, y: ly, deltaX: 0, deltaY: 100 }); await wait(200);
     t.check("établi : la molette incline la loupe", Math.abs(await read(`w.bodies.find(b=>b.shape==="lens").body.rotation()`) - .04) < .03);
+    await page.ev(`__etabli.open("miroirs")`); await wait(400); const [mx, my] = await read(`(b=>[b.x*100,b.y*100])(w.bodies.find(b=>b.shape==="mirror"))`); await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: mx, y: my });
+    const dark_ = await read(burning); for (let i = 0; i < 11; i++) { await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: mx, y: my, deltaX: 0, deltaY: 100 }); await wait(30); } await wait(3600);
+    t.check("établi : le miroir, tourné à la molette, envoie la lumière allumer le feu", !dark_ && await read(burning) === 1);
     const before = await read(`w.bodies.length`), until = async what => { for (let i = 0; i < 100 && !await page.ev(what).catch(() => false); i++) await wait(150); };
     await page.ev(`document.getElementById("sillage").click()`); await until(`!!window.__sillage`); const there = await page.ev(`!!window.__sillage`);
     await page.ev(`document.getElementById("etabliLink").click()`); await until(`!!window.__etabli`);

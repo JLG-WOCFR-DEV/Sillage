@@ -120,6 +120,18 @@ const floor = 9.88;
   check("prisme : l’arc-en-ciel va du rouge au bleu", mean(2) - mean(0) > .5, `rouge à ${mean(0).toFixed(2)} m, bleu à ${mean(2).toFixed(2)} m`);
   const sum = w.optics.spots.reduce((s, p) => s + p.share, 0); check("prisme : aucune lumière en trop", sum > 20 && sum <= 56.01, `${sum.toFixed(1)} rayons arrivés sur 56`);
 }
+{ // Still water bends light as real water does: 45° in the air, 32.1° under the surface.
+  const w = makeWorld(R, { width: 8 }), W = w.water; W.fill(0, 7.4, 8, floor); w.add({ shape: "projector", size: [.4, .4], material: "steel", x: 1.5, y: 4.5, angle: Math.PI / 4, fixed: true, beam: 1 });
+  for (let i = 0; i < 1200; i++) { w.step(); if (i & 1) W.settle(1 / 60); }
+  const slopes = []; for (let i = 0; i < w.optics.count; i++) { const [x0, y0, x1, y1] = w.optics.lines.subarray(8 * i, 8 * i + 4); if (y0 < 8.2 && y1 > 9.8) slopes.push(Math.atan2(x1 - x0, y1 - y0) * 180 / Math.PI); }
+  const mean = slopes.reduce((s, v) => s + v, 0) / slopes.length;
+  check("eau : elle courbe la lumière (loi de Snell)", slopes.length > 50 && Math.abs(mean - 32.1) < 1, `${mean.toFixed(1)}° pour 32.1°, ${slopes.length} rayons au fond`);
+}
+{ // The mirror sends the beam into the lens only when it is well turned.
+  const w = makeWorld(R); scenes.miroirs.build(w, 16); const [mirror, burner] = ["mirror", "burner"].map(shape => w.bodies.find(b => b.shape === shape));
+  run(w, 4); const early = burner.fire; w.turn(mirror, Math.PI / 4 - mirror.body.rotation()); run(w, 4);
+  check("miroir : tourné à 45°, il guide le rayon et allume le feu", !early && burner.fire === 1);
+}
 { // A burner put under water goes out.
   const w = makeWorld(R, { width: 4 }), fire = w.add({ shape: "burner", size: [.6, .3], material: "steel", x: 2, y: 9.55, fire: 1 }); w.water.fill(0, 7.6, 4, 9.2); run(w, 4);
   check("feu : l’eau l’éteint", fire.fire === 0, `${w.water.count} gouttes, ${w.heat.count} en vapeur`);

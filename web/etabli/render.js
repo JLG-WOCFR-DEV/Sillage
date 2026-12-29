@@ -92,7 +92,7 @@ fn sector(p: vec2f, n: f32, shift: f32) -> vec2f { let part = TAU / n; let a = (
 fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
   let r = length(p);
   switch u32(look.x) {
-    case 0u: { let q = abs(p) - look.yz; return vec2f(length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0), 9.0); }
+    case 0u, 12u: { let q = abs(p) - look.yz; return vec2f(length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0), 9.0); }
     case 1u: { return vec2f(r - look.y, 9.0); }
     case 2u: { return vec2f(sector(p, look.z, 0.0).x - look.y * cos(0.5 * TAU / look.z), 9.0); }
     case 3u: {
@@ -241,6 +241,10 @@ struct Two { @location(0) scene: vec4f, @location(1) medium: vec4f }
   // The light of the fire goes out between the feet of the burner.
   if (c.look.x > 8.5 && b.at.y < c.look.z - 2.0 * c.look.w) { dim *= 0.04; }
   if (c.look.x == 10.0) { color = mix(color, vec3f(0.62, 0.50, 0.30) * (0.7 + 0.6 * n.x), smoothstep(-0.05, -0.04, abs(b.at.y) - c.look.y)); alpha = max(alpha, cover * step(c.look.y - 0.045, abs(b.at.y))); }
+  if (c.look.x == 12.0) { // mirror: silver between two dark ends, with reflections that stay in place while it moves
+    let sky = 0.5 + 0.5 * sin((c.place.x + turned.x) * 5.0 - (c.place.y + turned.y) * 7.0); color = mix(vec3f(0.66, 0.76, 0.84), vec3f(0.97, 0.99, 1.0), sky) * (0.75 + 0.25 * clamp(dot(n, sun) / sun.z, 0.3, 1.5));
+    color = mix(color, vec3f(0.13, 0.14, 0.17), smoothstep(-0.07, -0.06, abs(b.at.x) - c.look.y));
+  }
   // For a projector, wet says that it shines: see frame().
   if (c.look.x == 11.0 && b.at.x > 0.84 * c.look.y && abs(b.at.y) < 0.88 * c.look.z) { color = mix(vec3f(0.30, 0.32, 0.36), vec3f(1.0, 0.98, 0.90), wet); emit = vec3f(1.0, 0.95, 0.86) * 1.6 * wet * view.light.x; }
   if (far.y < 0.0 && glow <= 0.0) { let deep = smoothstep(0.0, 0.05, -far.y); color *= mix(1.0, 0.16, deep); dim = mix(dim, 0.5, deep); }

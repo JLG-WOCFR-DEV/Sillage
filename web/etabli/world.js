@@ -76,7 +76,7 @@ export function makeWorld(R, { width = 16 } = {}) {
   const events = new R.EventQueue(true); // Rapier asks which contacts to skip only when it has a queue
   const chains = makeChains({ R, world, walls, add, discard, step: STEP, ground: () => floor ? HEIGHT - .2 : Infinity, room: () => MAX_BODIES - bodies.length });
   const heat = makeHeat({ R, world, water, bodies });
-  const optics = makeOptics({ R, world, bodies });
+  const optics = makeOptics({ R, world, water, bodies });
   const axleOf = item => links.find(l => l.a === item && !l.b);
   function motor(link, speed, strength = 400) { link.speed = speed; link.strength = strength; link.joint.configureMotorVelocity(speed, speed ? strength : 0); link.a.body.wakeUp(); }
   function unpin(link) { world.removeImpulseJoint(link.joint, true); drop(link); }
