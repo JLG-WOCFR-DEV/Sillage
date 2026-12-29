@@ -6,13 +6,13 @@ import { DROP, SURFACE, SPACING } from "./water.js";
 export const COLD = 20, BOIL = 100;
 // What a drop at 100 °C still has to receive before it leaves, in degrees of water. Real water asks 540.
 export const LATENT = 400;
-const FLAME = 1, FIRE = 18, HOTTEST = 700; // metres, degrees of water per second for one metre of fire, degrees
+const FLAME = 1, PLUME = 2.2, FIRE = 18, HOTTEST = 700; // metres (the hot air goes on up to PLUME), degrees of water per second for one metre of fire, degrees
 const DEW = 70, MIST = 45, AIR = .045; // steam condenses on a surface colder than DEW, and by itself below MIST; AIR: share of its heat lost each second
 const COLUMNS = 7, CELL = .2, TURNS = 3, SKIN = .05, CEILING = .25;
 
 export function makeHeat({ R, world, water, bodies, limit = 3000 }) {
   const x = new Float32Array(limit), y = new Float32Array(limit), vx = new Float32Array(limit), vy = new Float32Array(limit), hot = new Float32Array(limit), age = new Float32Array(limit), seed = new Float32Array(limit), bubble = new Uint8Array(limit);
-  const flames = []; // { x, y, height, free, seed, item }: free is 1 when nothing stops the flame
+  const flames = []; // { x, y, height, free, seed, gap, item }: gap: metres to the next one; room: free metres above it; free is 1 when nothing stops the flame
   let count = 0, turn = 0, time = 0, crowd = new Float32Array(0);
   const ray = new R.Ray({ x: 0, y: 0 }, { x: 0, y: -1 }), spot = { x: 0, y: 0 };
 
@@ -27,13 +27,13 @@ export function makeHeat({ R, world, water, bodies, limit = 3000 }) {
     // A fire under water goes out.
     if (item.edge && item.touched > .5 * item.edge) { item.fire = 0; return; }
     item.hot += (400 - item.hot) * Math.min(1, dt);
-    const [w, h, wall] = item.look.slice(1), inside = w - 2 * wall, v = h - 2 * wall, power = FIRE * 2 * w / COLUMNS;
+    const [w, h, wall] = item.look.slice(1), inside = w - 2 * wall, gap = 2 * .82 * inside / (COLUMNS - 1), v = h - 2 * wall, power = FIRE * 2 * w / COLUMNS;
     for (let k = 0; k < COLUMNS; k++) {
       const u = (2 * k / (COLUMNS - 1) - 1) * .82 * inside;
       ray.origin.x = item.x + u * item.cos - v * item.sin; ray.origin.y = item.y + u * item.sin + v * item.cos - .01;
-      const hit = world.castRay(ray, FLAME, true, undefined, undefined, undefined, item.body), far = hit ? hit.timeOfImpact : FLAME, above = hit?.collider.parent().userData;
+      const hit = world.castRay(ray, PLUME, true, undefined, undefined, undefined, item.body), room = hit ? hit.timeOfImpact : PLUME, far = Math.min(FLAME, room), above = room < FLAME ? hit.collider.parent().userData : null;
       if (above) above.hot += power * (1 - .5 * far / FLAME) * Math.max(0, 1 - above.hot / HOTTEST) * dt / above.store;
-      flames.push({ x: ray.origin.x, y: ray.origin.y, height: far, free: hit ? 0 : 1, seed: item.seed * 7 + k * 1.37, item });
+      flames.push({ x: ray.origin.x, y: ray.origin.y, height: far, free: room < FLAME ? 0 : 1, room, seed: item.seed * 7 + k * 1.37, gap, item });
     }
   }
   // Steam keeps its distances: each cell pushes towards the emptier ones.

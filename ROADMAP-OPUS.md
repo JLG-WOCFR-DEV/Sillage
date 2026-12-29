@@ -244,6 +244,12 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scène Miroir et eau.** Une roue fait des vagues dans un bac ; à droite, un miroir à tourner pour allumer le feu à travers la loupe.
 - **Limites.** L’eau ne sépare pas les couleurs, et la lumière ne la chauffe pas directement.
 
+### 8a quatervicies. Eau et flammes plus réalistes
+
+- **Eau.** Elle n'est plus peinte : la dernière passe (`throughWater`, `render.js`) reprend l'image de derrière, la déforme, la teinte selon la quantité d'eau (le rouge part d'abord), puis ajoute la lumière dansante, les rais, le reflet sous la surface et l'écume. Chaque goutte porte sa profondeur et son écume (`water.js`, `depth` et `whip`).
+- **Feu.** Les flammes d'un brûleur versent leur gaz dans une même image (`fsGas`), puis `burning` en dessine un seul feu : base bleue, coeur clair, pointes déchirées. Le feu s'arrête au premier objet au-dessus. L'air chaud fait trembler l'image.
+- **Limites.** La physique ne change pas. L'écume est un dessin, pas des bulles calculées. Les objets immergés ne sont ni teintés ni déformés.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
