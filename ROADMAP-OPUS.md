@@ -184,10 +184,21 @@ Temps médian par image en Ultra, 2560 × 1440, RTX 4080, blocs alternés contre
 - **Piège.** La forme des plis (`foldShape`) doit être prolongée elle aussi. Gardée constante dans le pixel, elle fausse le relief : 13,8 % des pixels s’écartaient de plus de 1/255, contre 0,5 % une fois corrigée.
 - **Écart avec l’ancienne image (part des pixels à plus de 1/255).** Lanternes 0,7 %, Patine 0,5 %, Laque 0,1 % en 2560 × 1440. En 1280 × 800 : 0,5 %, 1,8 % et 0,35 %. Aucune différence visible sur les blocs les plus touchés, agrandis quatre fois.
 
+### 8a sexdecies · L’Établi : corps rigides et dix matériaux (première version)
+
+Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/etabli). Sillage ne la charge pas et n’a pas changé.
+
+- **Corps rigides ([world.js](web/etabli/world.js)).** Rapier 0.21 (Apache-2.0, 3,4 Mo, copié dans le dépôt), 120 pas par seconde. Blocs, boules, triangles, étoiles, anneaux, planches, roues à pales, engrenages, chaînes, axes et moteurs.
+- **Eau ([water.js](web/etabli/water.js)).** Jusqu’à 5 000 gouttes sur le processeur, 240 pas par seconde. L’eau pousse les corps : le bois flotte, l’acier coule, la roue tourne.
+- **Dix matériaux ([materials.js](web/etabli/materials.js)).** Densité, frottement et rebond des solides ; attirance, freinage, rebond et absorption des gouttes. Une même goutte s’étale sur 1,59 m de verre et sur 0,79 m de caoutchouc. La brique en boit 91 %.
+- **Lumière.** `radiance.js` sans aucune modification : [render.js](web/etabli/render.js) lui donne l’image et une texture « lumière + opacité ».
+- **Mesures.** RTX 4080, 1600 × 1000 : 165 IPS, 1,0 à 1,9 ms de GPU selon la scène. Calcul le plus lourd dans Node : 6 ms par image (Bassin, 3 500 gouttes).
+- **Piège.** Un mur de boîtes décrites comme enveloppes convexes (`convexHull`) explose ; les mêmes en `cuboid` tiennent. `node tests/etabli.mjs` le vérifie, en quelques secondes et sans carte graphique.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Bac à sable rigide complet + 10 matériaux de surface (piste future).** Engrenages, chaînes, empilement stable de centaines de blocs et matériaux mouillables : à tester plus tard comme application distincte (en réutilisant `radiance.js`) plutôt que de charger l'interface de Sillage, même si un moteur secondaire paresseux resterait neutre en temps GPU sur les scènes existantes.
+2. **Établi, suite.** Pistes : enregistrer et rouvrir une création, annuler, image ou vidéo de la scène, lien depuis Sillage, poids de l’eau bue. À choisir après essai.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
 

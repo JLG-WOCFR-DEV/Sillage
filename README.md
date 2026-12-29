@@ -7,6 +7,7 @@ Démo interactive de fluides 2D inspirée de [l’article de Volodymyr Shcherbiu
 | Version | Sous Windows | Exécution |
 | --- | --- | --- |
 | WebGPU seule | Double-cliquer sur `Lancer-WebGPU.cmd` | Le navigateur ouvre http://127.0.0.1:8731/ |
+| Établi | Ouvrir http://127.0.0.1:8731/etabli quand le serveur tourne | Bac à sable : objets, engrenages, chaînes, eau et dix matériaux |
 | Fenêtre native | Double-cliquer sur `Lancer-Natif.cmd` | Native Shell 0.7.2, backend GPUI Fast, barre de titre propre à Sillage et surface WebGPU dans WebView2 |
 
 Les deux lanceurs utilisent Node.js et partagent le serveur local. Le lanceur natif cible Windows x64 et télécharge, si nécessaire, les deux archives officielles de [Native Shell](https://github.com/longbridge/nsh/releases/tag/v0.7.2). Il vérifie leurs empreintes SHA-256 avant extraction. WebView2 et un pilote graphique prenant en charge WebGPU sont requis pour la fenêtre native.

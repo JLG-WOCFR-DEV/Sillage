@@ -105,7 +105,7 @@ export async function launch({ width = 1280, height = 800, mobile = false, touch
       const start = Date.now();
       while (Date.now() - start < timeout) {
         await wait(150);
-        const ready = await page.ev(`!!window.__sillage || document.getElementById("failure")?.hidden === false`).catch(() => false);
+        const ready = await page.ev(`!!window.__sillage || !!window.__etabli || document.getElementById("failure")?.hidden === false`).catch(() => false);
         if (ready) break;
       }
       await show();

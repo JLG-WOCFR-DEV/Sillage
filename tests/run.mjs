@@ -1179,6 +1179,43 @@ scenarios.gi_et_moulin = async () => {
   } finally { await page.close(); }
 };
 
+// The workbench (/etabli) is a page of its own: every scene lives, and each tool does its work with a real mouse.
+scenarios.etabli = async () => {
+  const page = await launch({ width: 1600, height: 1000 }); // 100 px for one metre
+  try {
+    await page.open("etabli.html", 300);
+    const mouse = (type, x, y) => page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+    const drag = async (x0, y0, x1, y1, held = 0) => { await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x0, y: y0 }); await mouse("mousePressed", x0, y0); for (let i = 1; i <= 8; i++) { await mouse("mouseMoved", x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8); await wait(16); } await wait(held); await mouse("mouseReleased", x1, y1); await wait(60); };
+    const click = (x, y, held) => drag(x, y, x, y, held);
+    const lost = await page.ev(`(async()=>{const bad=[];for(const key of Object.keys(__etabli.scenes)){__etabli.open(key);const t=__etabli.world.time;await new Promise(r=>setTimeout(r,900));if(!(__etabli.world.time>t))bad.push(key)}return bad})()`);
+    t.check("établi : toutes les scènes tournent", lost.length === 0, lost.join(", "));
+    const read = what => page.ev(`(()=>{const w=__etabli.world;return ${what}})()`);
+    await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("wood","box")`);
+    await click(500, 850); await wait(900);
+    t.check("établi : Poser met un bloc, qui se pose au sol", await read(`w.bodies.length===1&&w.bodies[0].y>9.5&&w.bodies[0].y<9.8`), JSON.stringify(await read(`w.bodies.map(b=>[+b.x.toFixed(2),+b.y.toFixed(2)])`)));
+    await page.ev(`__etabli.choose("hand")`);
+    const y0 = 100 * await read(`w.bodies[0].y`);
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 500, y: y0 }); await mouse("mousePressed", 500, y0); for (let i = 1; i <= 20; i++) { await mouse("mouseMoved", 500 + 10 * i, y0 - 25 * i); await wait(16); } await wait(700);
+    t.check("établi : Main porte le bloc", await read(`Math.hypot(w.bodies[0].x-7,w.bodies[0].y-(${y0 / 100}-5))<.6`), JSON.stringify(await read(`[w.bodies[0].x.toFixed(2),w.bodies[0].y.toFixed(2)]`)));
+    await mouse("mouseReleased", 700, y0 - 500); await wait(1300);
+    await page.ev(`__etabli.choose("place");__etabli.pick("plastic","gear")`); await click(1100, 500); await page.ev(`__etabli.choose("axle")`);
+    const [gx, gy] = await read(`[w.bodies.at(-1).x*100,w.bodies.at(-1).y*100]`); await click(gx, gy); await wait(400);
+    const held = await read(`Math.hypot(w.bodies.at(-1).vx,w.bodies.at(-1).vy)<.2&&w.links.length===1`), [hx, hy] = await read(`[w.bodies.at(-1).x*100,w.bodies.at(-1).y*100]`); await click(hx, hy); await wait(900);
+    const spin = await read(`w.bodies.at(-1).spin`);
+    t.check("établi : Axe tient l’engrenage, puis le fait tourner", held && Math.abs(spin - 1.6) < .2, `${spin.toFixed(2)} rad/s`);
+    const shine = async () => page.ev(`(async()=>{await new Promise(r=>requestAnimationFrame(r));const c=document.getElementById("canvas"),o=new OffscreenCanvas(160,100),g=o.getContext("2d");g.drawImage(c,0,0,160,100);const d=g.getImageData(0,0,160,100).data;let s=0;for(let i=0;i<d.length;i+=4)s+=d[i]+d[i+1]+d[i+2];return s/d.length})()`);
+    await page.ev(`document.getElementById("light").value=0;document.getElementById("light").dispatchEvent(new Event("change"));__etabli.choose("lamp")`); await wait(200);
+    const dark = await shine(); await click(hx, hy); await wait(200); const bright = await shine();
+    t.check("établi : Lampe éclaire la scène", bright > dark * 1.3, `${dark.toFixed(0)} → ${bright.toFixed(0)}`);
+    await page.ev(`__etabli.choose("chain")`); await drag(300, 200, 300, 600);
+    t.check("établi : Chaîne accroche ses maillons", await read(`w.links.length>=15`), `${await read(`w.links.length`)} attaches`);
+    await page.ev(`__etabli.choose("place");__etabli.pick("water")`); await click(1450, 700, 700); const poured = await read(`w.water.count`);
+    await wait(500); await page.ev(`__etabli.choose("erase")`); await drag(1250, 975, 1590, 975, 300); await drag(1590, 960, 1100, 960, 100);
+    t.check("établi : l’eau se verse et la Gomme l’enlève", poured > 25 && await read(`w.water.count`) < poured * .5, `${poured} → ${await read(`w.water.count`)} gouttes`);
+    t.check("établi : aucune erreur JavaScript ou WebGPU", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
 const alone = ["soufflerie", "soufflerie_lente", "labo_memoire"];
 if (only) {
   for (const [name, run] of Object.entries(scenarios)) {

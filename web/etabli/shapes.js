@@ -1,0 +1,34 @@
+// Shapes of the workbench. Each one gives its solid parts (balls and convex outlines, for the physics and the water)
+// and four numbers for the picture (kind, p0, p1, p2: see `distanceTo` in render.js, which draws the same outline).
+const TAU = 2 * Math.PI;
+const polygon = (n, r, turn = 0) => Array.from({ length: n }, (_, i) => [r * Math.cos(turn + i * TAU / n), r * Math.sin(turn + i * TAU / n)]);
+const turned = (points, a) => points.map(([x, y]) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]);
+const box = (w, h) => [[-w, -h], [w, -h], [w, h], [-w, h]];
+const disc = r => ({ ball: r });
+const hull = points => ({ points });
+
+export const shapes = {
+  // Half width and half height. A box says that it is one: Rapier piles its cuboids well, but a wall of convex outlines side by side bursts.
+  box: (w, h = w) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [0, w, h, 0], reach: Math.hypot(w, h) }),
+  ball: r => ({ parts: [disc(r)], look: [1, r, 0, 0], reach: r }),
+  // Regular outline with n sides.
+  polygon: (r, n = 3) => ({ parts: [hull(polygon(n, r))], look: [2, r, n, 0], reach: r }),
+  star: r => ({ parts: Array.from({ length: 5 }, (_, i) => hull(turned([[0, 0], [r * .5 * Math.cos(TAU / 10), -r * .5 * Math.sin(TAU / 10)], [r, 0], [r * .5 * Math.cos(TAU / 10), r * .5 * Math.sin(TAU / 10)]], i * TAU / 5))), look: [3, r, .5 * r, 0], reach: r }),
+  // Outer and inner radius. The hole is a real one.
+  ring: (r, inside = .6 * r) => ({ parts: Array.from({ length: 16 }, (_, i) => { const a = i * TAU / 16, b = (i + 1) * TAU / 16; return hull([[inside * Math.cos(a), inside * Math.sin(a)], [r * Math.cos(a), r * Math.sin(a)], [r * Math.cos(b), r * Math.sin(b)], [inside * Math.cos(b), inside * Math.sin(b)]]); }), look: [4, r, inside, 0], reach: r }),
+  // Hub with n straight blades.
+  wheel: (r, n = 4, half = .055 * r) => ({ parts: [disc(.16 * r), ...Array.from({ length: n }, (_, i) => hull(turned([[0, -half], [r, -half], [r, half], [0, half]], i * TAU / n)))], look: [5, r, n, half], reach: Math.hypot(r, half) }),
+  // Gears with the same module fit together at gearDistance(module, n1, n2).
+  gear: (module, teeth) => {
+    const { root, tip, atRoot, atTip } = gearSizes(module, teeth), foot = .9 * root;
+    return { parts: [disc(root), ...Array.from({ length: teeth }, (_, i) => hull(turned([[foot, -atRoot], [root, -atRoot], [tip, -atTip], [tip, atTip], [root, atRoot], [foot, atRoot]], i * TAU / teeth)))], look: [6, module, teeth, 0], reach: tip };
+  }
+};
+export function gearSizes(module, teeth) {
+  const pitch = module * teeth / 2, root = pitch - 1.15 * module, tip = pitch + .85 * module;
+  const middle = Math.PI * module / 4 - .07 * module, slope = Math.tan(20 * Math.PI / 180);
+  return { pitch, root, tip, atRoot: middle + slope * 1.15 * module, atTip: middle - slope * .85 * module };
+}
+export const gearDistance = (module, a, b) => module * (a + b) / 2 * 1.002;
+// Angle of the second gear, seen from the first in the direction `way`, so that its gaps receive the teeth.
+export const gearPhase = (way, angle, a, b) => way + Math.PI + (way - angle) * a / b + Math.PI / b;

@@ -3,6 +3,9 @@ import {readFile} from "node:fs/promises";
 const files = new Map([
   ["/",["index.html","text/html"]],["/output",["output.html","text/html"]],["/output.html",["output.html","text/html"]],
   ["/style.css",["style.css","text/css"]],
+  // The workbench (web/etabli): a second page with its own modules; it shares radiance.js.
+  ["/etabli",["etabli.html","text/html"]],["/etabli.html",["etabli.html","text/html"]],["/etabli/style.css",["etabli/style.css","text/css"]],
+  ...["app","world","water","shapes","materials","scenes","render","rapier"].map(name=>["/etabli/"+name+".js",["etabli/"+name+".js","text/javascript"]]),
   ["/settings.js",["settings.js","text/javascript"]],["/app.js",["app.js","text/javascript"]],["/solver.js",["solver.js","text/javascript"]],
   ...["experiments.js","contracts.js","engines.js","gallery.js","timeline.js","scene-menu.js","object-menu.js","borrow.js","mp4.js","webm.js","orb.js","export-menu.js","output-link.js","relay.js","trials.js","lab-curve.js","project-io.js","particles.js","foam.js","bomb.js","inkdrop.js","lava.js","sumi.js","glass.js","frost.js","fireworks.js","jellies.js","icefield.js","lanterns.js","swarm.js","swarm-shapes.js","obstacles.js","pressure.js","strokes.js","studio.js","bridge.js","camera-hud.js","reaction-diffusion.js","physarum.js","mpm.js","petals.js","pour.js","rigids.js","ribbons.js","waves.js","lightning.js","aurora.js","satin.js","radiance.js","watermill.js","autovj.js","output.js","loop-export.js","gif-encoder.js"].map(name=>["/"+name,[name,"text/javascript"]]),
   ["/fluid.wgsl",["fluid.wgsl","text/plain"]],
