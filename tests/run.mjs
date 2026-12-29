@@ -1120,6 +1120,65 @@ scenarios.moteurs_perte = async () => {
   } finally { await page.close(); }
 };
 
+scenarios.gi_et_moulin = async () => {
+  const page = await launch();
+  try {
+    await page.open();
+    const cold = await page.ev(`({alloc:__sillage.solver.isGiAllocated(),giMs:__sillage.solver.getGpuTiming().giMs})`);
+    t.check("GI paresseuse : aucune allocation tant que désactivée", !cold.alloc && cold.giMs === 0, JSON.stringify(cold));
+
+    await choose(page, "watermill");
+    await until(page, `__sillage.config.watermillEnabled&&__sillage.config.giEnabled&&__sillage.solver.isReady(__sillage.config)&&__sillage.simClock>.15`);
+    await wait(500);
+    let s = await state(page);
+    const wmGpu = await page.ev(`({alloc:__sillage.solver.isGiAllocated(),gpu:__sillage.solver.getGpuTiming()})`);
+    t.check("Moulin à eau · GI : démarre et s’anime", !s.failed && !s.notice && wmGpu.alloc && await frameDiffers(page), s.notice ?? s.fps);
+    t.check("GI : le temps GPU inclut le passe Radiance Sweeping", !wmGpu.gpu.supported || (wmGpu.gpu.giMs > 0.05 && wmGpu.gpu.postMs >= wmGpu.gpu.giMs * 0.9), `gi=${wmGpu.gpu.giMs.toFixed(2)} ms · post=${wmGpu.gpu.postMs.toFixed(2)} ms · total=${wmGpu.gpu.frameMs.toFixed(2)} ms`);
+
+    await choose(page, "giatelier");
+    await until(page, `__sillage.config.watermillEnabled&&__sillage.config.watermillMode===1&&__sillage.simClock>.15`);
+    await wait(400);
+    s = await state(page);
+    t.check("Atelier lumière & fumée : démarre et s’anime", !s.failed && !s.notice && await frameDiffers(page), s.notice ?? s.fps);
+
+    // Helper: capture clean canvas and return mean luma [0..255] inside a normalized UV box.
+    const boxLuma = async (x0, y0, x1, y1) => {
+      await page.ev(`document.head.insertAdjacentHTML("beforeend","<style id=bareGi>body *{visibility:hidden!important}canvas{visibility:visible!important}</style>")`);
+      await wait(120);
+      const shot = await page.send("Page.captureScreenshot", { format: "png" });
+      await page.ev(`document.getElementById("bareGi")?.remove()`);
+      return page.ev(`(async()=>{const img=new Image();img.src="data:image/png;base64,${shot.data}";await img.decode();
+        const c=new OffscreenCanvas(img.width,img.height),g=c.getContext("2d");g.drawImage(img,0,0);
+        const ax=Math.floor(img.width*${x0}),ay=Math.floor(img.height*${y0}),bx=Math.max(ax+1,Math.floor(img.width*${x1})),by=Math.max(ay+1,Math.floor(img.height*${y1}));
+        const d=g.getImageData(ax,ay,bx-ax,by-ay).data;let sum=0;for(let i=0;i<d.length;i+=4)sum+=0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2];
+        return sum/(d.length/4);})()`);
+    };
+
+    // Contact shadow & anti-light-leak check: movable lamp on the left, solid cylinder in the center.
+    await choose(page, "silk");
+    await until(page, `!__sillage.config.watermillEnabled&&__sillage.solver.isReady(__sillage.config)`);
+    await page.ev(`if(!__sillage.paused)pause.click()`); await wait(150);
+    await page.ev(`(async()=>{const c=__sillage.config;Object.assign(c,{initial:2,auto:false,deposit:0,particles:0,mode:0,bloomEnabled:false,raysEnabled:false,
+      obstacle:"cylinder",obstacleX:0.5,obstacleY:0.5,obstacleSize:0.26,obstacleShader:0,
+      giEnabled:true,giLamps:3,sunX:0.22,sunY:0.5,giStrength:1.4,giBounce:0,giEmit:0,giDensity:1.0,giBackdrop:1.0});
+      await __sillage.solver.prepare(c);__sillage.solver.frame(c,0,true);__sillage.solver.frame(c,1/60,false);await __sillage.solver.ready();})()`);
+    const litLuma = await boxLuma(0.28, 0.44, 0.35, 0.56);
+    const shadowLuma = await boxLuma(0.65, 0.44, 0.72, 0.56);
+    t.check("GI : l’obstacle bloque la lumière sans fuite côté ombre", litLuma > shadowLuma * 1.5 && litLuma - shadowLuma > 35, `éclairé ${litLuma.toFixed(1)} · ombre ${shadowLuma.toFixed(1)}`);
+
+    // Emissive particle injection check: zero ceiling lamps, verify sparse (2k) particles light GI without dropout or whiteout.
+    await page.ev(`(async()=>{const c=__sillage.config;Object.assign(c,{obstacle:"none",giEnabled:true,giLamps:0,giStrength:1.3,giBounce:0.4,giEmit:1.0,giDensity:1.0,giBackdrop:1.0,
+      particles:0,particleColor:1,particleSize:1.0,particleOpacity:1.0,particleInk:0});
+      await __sillage.solver.prepare(c);__sillage.solver.frame(c,0,true);__sillage.solver.frame(c,1/60,false);await __sillage.solver.ready();})()`);
+    const darkBase = await boxLuma(0.2, 0.2, 0.8, 0.8);
+    await page.ev(`(async()=>{const c=__sillage.config;Object.assign(c,{particles:2000});
+      await __sillage.solver.prepare(c);__sillage.solver.frame(c,0,true);for(let i=0;i<3;i++)__sillage.solver.frame(c,1/60,false);await __sillage.solver.ready();})()`);
+    const withSparks = await boxLuma(0.2, 0.2, 0.8, 0.8);
+    t.check("GI : des milliers de particules émissives éclairent le champ sans saturation", withSparks > darkBase + 20 && withSparks < 245, `sans grains ${darkBase.toFixed(1)} · 2k grains ${withSparks.toFixed(1)}`);
+    t.check("GI et moulin : aucune erreur JavaScript ou WebGPU", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
+  } finally { await page.close(); }
+};
+
 const alone = ["soufflerie", "soufflerie_lente", "labo_memoire"];
 if (only) {
   for (const [name, run] of Object.entries(scenarios)) {

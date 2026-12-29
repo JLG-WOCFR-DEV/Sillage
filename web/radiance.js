@@ -94,20 +94,51 @@ fn studioLamp(uv: vec2f) -> vec4f {
 
 // Pass 1: Build 2D optical medium (rgb = emission, a = extinction per GI texel)
 // and surface diffuse albedo (rgb = bounce color, a = coverage/scatter mask).
+// Uses exact integer-partition pixel reduction over sceneHDR so thousands of 1-px emissive
+// particles (sparks, embers, tracers, plasma arcs) conserve flux with zero sub-texel dropout.
 @compute @workgroup_size(8, 8)
 fn buildMedium(@builtin(global_invocation_id) id: vec3u) {
   let w = u32(cfg.grid.x);
   let h = u32(cfg.grid.y);
   if (id.x >= w || id.y >= h) { return; }
 
+  let cw = max(u32(cfg.view.z), 1u);
+  let ch = max(u32(cfg.view.w), 1u);
   let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(w), f32(h));
-  let stepUv = 0.35 / vec2f(f32(w), f32(h));
-  // 4-tap box sample from sceneHDR prevents sub-pixel light flicker.
-  let s0 = textureSampleLevel(sceneTex, linSampler, uv + vec2f(-stepUv.x, -stepUv.y), 0.0);
-  let s1 = textureSampleLevel(sceneTex, linSampler, uv + vec2f( stepUv.x, -stepUv.y), 0.0);
-  let s2 = textureSampleLevel(sceneTex, linSampler, uv + vec2f(-stepUv.x,  stepUv.y), 0.0);
-  let s3 = textureSampleLevel(sceneTex, linSampler, uv + vec2f( stepUv.x,  stepUv.y), 0.0);
-  let scene = 0.25 * (s0 + s1 + s2 + s3);
+
+  let px0 = (id.x * cw) / w;
+  let px1 = max(px0 + 1u, ((id.x + 1u) * cw) / w);
+  let py0 = (id.y * ch) / h;
+  let py1 = max(py0 + 1u, ((id.y + 1u) * ch) / h);
+  let stepX = max(1u, (px1 - px0 + 5u) / 6u);
+  let stepY = max(1u, (py1 - py0 + 5u) / 6u);
+
+  var sumScene = vec3f(0.0);
+  var sumEmit = vec3f(0.0);
+  var peakEmit = vec3f(0.0);
+  var sampCount = 0.0;
+
+  for (var py = py0; py < py1; py += stepY) {
+    let cy = min(py, ch - 1u);
+    for (var px = px0; px < px1; px += stepX) {
+      let cx = min(px, cw - 1u);
+      let s = max(textureLoad(sceneTex, vec2u(cx, cy), 0).rgb, vec3f(0.0));
+      sumScene += s;
+      let pLum = luma(s);
+      let pBright = smoothstep(0.22, 1.15, pLum);
+      let pEmit = s * pBright;
+      sumEmit += pEmit;
+      peakEmit = max(peakEmit, pEmit);
+      sampCount += 1.0;
+    }
+  }
+  let invCount = 1.0 / max(sampCount, 1.0);
+  let scene = vec4f(sumScene * invCount, 1.0);
+  let avgEmit = sumEmit * invCount;
+  // Energy-preserving average plus subtle isolated-spark assist, softly compressed so
+  // both sparse sparks (2k) and dense particle clouds (65k-300k) illuminate without whiteout.
+  let sparkAssist = max(peakEmit - avgEmit, vec3f(0.0)) * 0.028;
+  let sceneEmit = (avgEmit + sparkAssist) / (vec3f(1.0) + (avgEmit + sparkAssist) * 1.6);
 
   let dye = textureSampleLevel(dyeTex, linSampler, uv, 0.0);
   let solid = textureSampleLevel(solidTex, linSampler, uv, 0.0);
@@ -159,13 +190,17 @@ fn buildMedium(@builtin(global_invocation_id) id: vec3u) {
     }
     albedo = clamp(scene.rgb * 0.85 + vec3f(0.18), vec3f(0.12), vec3f(0.85));
     cover = 1.0;
-  } else if (emitGain > 0.001 && cfg.scene.w < 0.5) {
-    // Extract emissive energy from bright fluid / fire / plasma / sparks.
-    let bright = smoothstep(0.22, 1.15, sceneLum);
-    let fluidEmit = max(scene.rgb, vec3f(0.0)) * bright * emitGain * 0.24;
-    emit += fluidEmit;
-    if (sceneLum > 0.02) {
-      albedo = mix(albedo, clamp(scene.rgb, vec3f(0.0), vec3f(1.0)) * 0.65, clamp(sceneLum * 0.7, 0.0, 0.85));
+  } else if (emitGain > 0.001) {
+    if (cfg.scene.w < 0.5) {
+      // Extract emissive energy from bright fluid, fire, plasma, fireworks, and thousands of sparks.
+      emit += sceneEmit * emitGain * 0.24;
+      if (sceneLum > 0.02) {
+        albedo = mix(albedo, clamp(scene.rgb, vec3f(0.0), vec3f(1.0)) * 0.65, clamp(sceneLum * 0.7, 0.0, 0.85));
+      }
+    } else if (wm.a < 0.005) {
+      // Allow extra tracers or painted sparks strictly in open air outside watermill water/sand/walls.
+      let extraSpark = max(sceneEmit - vec3f(0.22), vec3f(0.0));
+      emit += extraSpark * emitGain * 0.18;
     }
   }
 
@@ -384,24 +419,98 @@ fn resolveIrr(@builtin(global_invocation_id) id: vec3u) {
   textureStore(giDst, id.xy, vec4f(rad, 1.0));
 }
 
-// Smooth 9-tap Gaussian-tent sample of irradiance to remove discrete angular spokes
-// while preserving crisp contact shadows near walls and obstacles.
-fn sampleGiSmooth(uv: vec2f) -> vec3f {
-  let t = 1.15 / cfg.grid.xy;
-  let c0 = textureSampleLevel(giSrc, linSampler, uv, 0.0).rgb * 0.25;
-  let c1 = (
-    textureSampleLevel(giSrc, linSampler, uv + vec2f( t.x, 0.0), 0.0).rgb +
-    textureSampleLevel(giSrc, linSampler, uv + vec2f(-t.x, 0.0), 0.0).rgb +
-    textureSampleLevel(giSrc, linSampler, uv + vec2f(0.0,  t.y), 0.0).rgb +
-    textureSampleLevel(giSrc, linSampler, uv + vec2f(0.0, -t.y), 0.0).rgb
-  ) * 0.125;
-  let c2 = (
-    textureSampleLevel(giSrc, linSampler, uv + vec2f( t.x,  t.y), 0.0).rgb +
-    textureSampleLevel(giSrc, linSampler, uv + vec2f(-t.x,  t.y), 0.0).rgb +
-    textureSampleLevel(giSrc, linSampler, uv + vec2f( t.x, -t.y), 0.0).rgb +
-    textureSampleLevel(giSrc, linSampler, uv + vec2f(-t.x, -t.y), 0.0).rgb
-  ) * 0.0625;
-  return c0 + c1 + c2;
+// High-resolution opaque occluder mask at UV (0 = open air/water, 1 = opaque wall/obstacle/blade/sand).
+fn occluderAt(pUv: vec2f) -> f32 {
+  var occ = 0.0;
+  if (cfg.scene.z > 0.5) {
+    let sd = textureSampleLevel(solidTex, linSampler, pUv, 0.0).g;
+    occ = max(occ, 1.0 - smoothstep(-0.002, 0.0025, sd));
+  }
+  if (cfg.scene.w > 0.5) {
+    let wma = textureSampleLevel(wmMediumTex, linSampler, pUv, 0.0).a;
+    occ = max(occ, smoothstep(1.6, 3.8, wma));
+  }
+  return occ;
+}
+
+// High-resolution shadow-casting mask (excludes self-luminous floaters, glowing wheel, and neon obstacles).
+fn darkOccluderAt(pUv: vec2f, solidShadowMask: f32) -> f32 {
+  var occ = 0.0;
+  if (cfg.scene.z > 0.5 && solidShadowMask > 0.5) {
+    let sd = textureSampleLevel(solidTex, linSampler, pUv, 0.0).g;
+    occ = max(occ, 1.0 - smoothstep(-0.002, 0.0025, sd));
+  }
+  if (cfg.scene.w > 0.5) {
+    let wmSample = textureSampleLevel(wmMediumTex, linSampler, pUv, 0.0);
+    let hit = smoothstep(1.6, 3.8, wmSample.a);
+    let hitEmit = luma(max(wmSample.rgb, vec3f(0.0)));
+    occ = max(occ, hit * (1.0 - smoothstep(0.15, 0.85, hitEmit)));
+  }
+  return occ;
+}
+
+struct GiSample {
+  irr: vec3f,
+  grad: vec2f,
+  avgLum: f32,
+}
+
+// Occlusion-aware bilateral 9-tap upsampling of irradiance:
+// prevents light stored on wall faces from leaking across thin walls, obstacles, or wheel blades,
+// and computes the unbiased local irradiance gradient from the same 9 taps for contact shadows.
+fn sampleGiBilateral(uv: vec2f, pixOpaque: bool, hasOcc: bool) -> GiSample {
+  let w = i32(cfg.grid.x);
+  let h = i32(cfg.grid.y);
+  let gPos = uv * cfg.grid.xy;
+  let gCenter = vec2i(floor(gPos));
+
+  var sumGi = vec3f(0.0);
+  var sumW = 0.0;
+  var sumPos = vec2f(0.0);
+  var sumPosL = vec2f(0.0);
+  var sumL = 0.0;
+
+  for (var dy = -1; dy <= 1; dy++) {
+    let ty = clamp(gCenter.y + dy, 0, h - 1);
+    for (var dx = -1; dx <= 1; dx++) {
+      let tx = clamp(gCenter.x + dx, 0, w - 1);
+      let tapCoord = vec2u(u32(tx), u32(ty));
+      let tapCenter = vec2f(f32(tx) + 0.5, f32(ty) + 0.5);
+      let delta = tapCenter - gPos;
+      let wSpatial = exp(-0.72 * dot(delta, delta));
+
+      let tapGi = textureLoad(giSrc, tapCoord, 0).rgb;
+      var wOcc = 1.0;
+      if (hasOcc) {
+        let tapMed = textureLoad(mediumSrc, tapCoord, 0);
+        let tapOpaque = tapMed.a > 2.5;
+        if (!pixOpaque) {
+          if (tapOpaque) {
+            wOcc = 0.015;
+          } else if (dx != 0 || dy != 0) {
+            let tapUv = tapCenter / cfg.grid.xy;
+            let wallBetween = occluderAt(0.5 * (uv + tapUv));
+            wOcc = mix(1.0, 0.015, wallBetween);
+          }
+        } else {
+          wOcc = select(0.45, 1.0, tapOpaque);
+        }
+      }
+
+      let wt = wSpatial * wOcc;
+      let lum = luma(tapGi);
+      sumGi += tapGi * wt;
+      sumW += wt;
+      sumPos += delta * wt;
+      sumPosL += delta * (lum * wt);
+      sumL += lum * wt;
+    }
+  }
+
+  let invW = 1.0 / max(sumW, 1e-5);
+  let avgLum = sumL * invW;
+  let grad = (sumPosL - avgLum * sumPos) * invW;
+  return GiSample(sumGi * invW, grad, avgLum);
 }
 
 // Final full-resolution composite of Radiance Sweeping GI onto sceneHDR.
@@ -415,11 +524,36 @@ fn compositeGI(@builtin(global_invocation_id) id: vec3u) {
 
   let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(cw), f32(ch));
   let scene = textureLoad(sceneTex, id.xy, 0);
-  let gi = sampleGiSmooth(uv) * cfg.optics.x;
   let dye = textureSampleLevel(dyeTex, linSampler, uv, 0.0);
   let solid = textureSampleLevel(solidTex, linSampler, uv, 0.0);
   let isSolid = cfg.scene.z > 0.5 && solid.g <= 0.0;
   let wm = select(vec4f(0.0), textureSampleLevel(wmMediumTex, linSampler, uv, 0.0), cfg.scene.w > 0.5);
+  let hasOcc = cfg.scene.z > 0.5 || cfg.scene.w > 0.5;
+  let pixOpaque = isSolid || (cfg.scene.w > 0.5 && wm.a > 2.5);
+
+  let giSample = sampleGiBilateral(uv, pixOpaque, hasOcc);
+  var gi = giSample.irr * cfg.optics.x;
+
+  // High-resolution short-range contact shadow micro-ray along local irradiance gradient.
+  if (hasOcc && !pixOpaque && giSample.avgLum > 0.004) {
+    let gradPix = giSample.grad * vec2f(f32(cw) / cfg.grid.x, f32(ch) / cfg.grid.y);
+    let gradLen = length(gradPix);
+    if (gradLen > 1e-4) {
+      let stepUvPerPix = (gradPix / gradLen) / vec2f(f32(cw), f32(ch));
+      let solidShadowMask = select(1.0, 0.0, u32(cfg.extra.y + 0.5) == 3u);
+      var dists = array<f32, 4>(1.5, 3.5, 6.0, 9.0);
+      var shadowHit = 0.0;
+      for (var s = 0u; s < 4u; s++) {
+        let sampleUv = uv + stepUvPerPix * dists[s];
+        if (sampleUv.x < 0.0 || sampleUv.x > 1.0 || sampleUv.y < 0.0 || sampleUv.y > 1.0) { break; }
+        let hit = darkOccluderAt(sampleUv, solidShadowMask);
+        shadowHit = max(shadowHit, hit * (1.0 - f32(s) * 0.16));
+      }
+      let dirConf = smoothstep(0.02, 0.22, length(giSample.grad) / max(giSample.avgLum, 0.05));
+      gi *= 1.0 - shadowHit * 0.56 * dirConf;
+    }
+  }
+
   let lamp = studioLamp(uv);
 
   let backdrop = cfg.scene.y;
@@ -564,7 +698,7 @@ export async function makeRadiance(device) {
     });
   }
 
-  function apply(encoder, { sceneView, dyeView, solidView, wmMediumView, canvasW, canvasH, config, solidActive, time, quality }) {
+  function apply(encoder, { sceneView, dyeView, solidView, wmMediumView, canvasW, canvasH, config, solidActive, time, quality, timestampWrites }) {
     active = !!config.giEnabled;
     if (!active || !sceneView || canvasW < 1 || canvasH < 1) return null;
 
@@ -597,7 +731,7 @@ export async function makeRadiance(device) {
       groups.set("resolveIrr2", makeGroup(resolveIrrPipe, { 0: paramBounceBuf, 11: irrBuf, 12: giView }));
 
       groups.set("composite", makeGroup(compositePipe, {
-        0: paramBuf, 1: sceneView, 2: dyeView, 3: solidView, 4: effWm, 5: linSampler, 10: giView, 13: outView
+        0: paramBuf, 1: sceneView, 2: dyeView, 3: solidView, 4: effWm, 5: linSampler, 8: mediumView, 10: giView, 13: outView
       }));
     }
 
@@ -626,7 +760,10 @@ export async function makeRadiance(device) {
       device.queue.writeBuffer(paramBounceBuf, 0, paramBounceData);
     }
 
-    const pass = encoder.beginComputePass({ label: "gi:radianceSweeping" });
+    const pass = encoder.beginComputePass({
+      label: "gi:radianceSweeping",
+      ...(timestampWrites ? { timestampWrites } : {})
+    });
     const wgX = Math.ceil(w / 8), wgY = Math.ceil(h / 8);
     const totalIrrWG = Math.ceil((w * h * 3) / 256);
 
@@ -685,8 +822,9 @@ export async function makeRadiance(device) {
   }
 
   function isActive() { return active && !!outTex; }
+  function isAllocated() { return !!mediumTex; }
   function getOutputView() { return active ? outView : null; }
   function getGiView() { return active ? giView : null; }
 
-  return { apply, isActive, getOutputView, getGiView };
+  return { apply, isActive, isAllocated, getOutputView, getGiView };
 }

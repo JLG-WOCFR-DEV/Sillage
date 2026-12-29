@@ -313,16 +313,17 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
 
   // Hardware GPU timestamp-query instrumentation (6 timestamps: pre-pressure, pressure, post-pressure/dye).
   let querySet = null, resolveBuf = null, readBuf = null, readPending = false;
-  // Five measured ranges: pre-pressure, pressure, post-pressure (simulation), scene render, post-processing
-  // (halo and rays, then the final pass). totalMs keeps its meaning (simulation incl. pressure);
+  // Six measured ranges: pre-pressure, pressure, post-pressure (simulation), scene render,
+  // 2D global illumination (when active), and post-processing (halo, rays, final pass).
+  // totalMs keeps its meaning (simulation incl. pressure); postMs includes GI, halo, rays and finish;
   // frameMs adds rendering so the readout covers every GPU pass of a frame.
-  const gpuTiming = { supported: hasTimestamps, simMs: 0, pressureMs: 0, totalMs: 0, renderMs: 0, postMs: 0, frameMs: 0, samples: 0, droppedQueries: 0 };
+  const gpuTiming = { supported: hasTimestamps, simMs: 0, pressureMs: 0, totalMs: 0, renderMs: 0, giMs: 0, postMs: 0, frameMs: 0, samples: 0, droppedQueries: 0 };
   const rawGpuRing = [];
   const MAX_RAW_GPU = 240;
   if (hasTimestamps) {
-    querySet = device.createQuerySet({ type: "timestamp", count: 12 });
-    resolveBuf = device.createBuffer({ size: 12 * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
-    readBuf = device.createBuffer({ size: 12 * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    querySet = device.createQuerySet({ type: "timestamp", count: 14 });
+    resolveBuf = device.createBuffer({ size: 14 * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+    readBuf = device.createBuffer({ size: 14 * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   }
 
   const resources = {
@@ -951,7 +952,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     lightning.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,resources.strokes.buffer,strokeCount,config,dt,time,reset,canvas,paletteSlice,solidActive);
     compute.end();
 
-    let halo="empty",shafts="empty",opticsTimed=false,finishGround=null;
+    let halo="empty",shafts="empty",opticsTimed=false,giTimed=false,finishGround=null;
     if (render) {
     fitTexture("sceneHDR",[canvas.width,canvas.height]);
     const overlays = showsOverlay(config), display = displayFor(config);
@@ -1013,6 +1014,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
 
     let litScene = "sceneHDR";
     if (config.giEnabled) {
+      const giTs = recordTs ? { querySet, beginningOfPassWriteIndex: 12, endOfPassWriteIndex: 13 } : undefined;
       const giOut = radiance.apply(encoder, {
         sceneView: resources.sceneHDR,
         dyeView: resources["d" + ink],
@@ -1023,9 +1025,11 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
         config,
         solidActive,
         time,
-        quality
+        quality,
+        timestampWrites: giTs
       });
       if (giOut) {
+        giTimed = !!giTs;
         borrow("sceneGI", giOut);
         litScene = "sceneGI";
       }
@@ -1079,8 +1083,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     if (groundAsk && !groundAsk.taken) finishGround = copyGround(encoder, shown);
     }
     if (recordTs) {
-      encoder.resolveQuerySet(querySet, 0, 12, resolveBuf, 0);
-      encoder.copyBufferToBuffer(resolveBuf, 0, readBuf, 0, 12 * 8);
+      encoder.resolveQuerySet(querySet, 0, 14, resolveBuf, 0);
+      encoder.copyBufferToBuffer(resolveBuf, 0, readBuf, 0, 14 * 8);
     }
     device.queue.submit([encoder.finish()]);
     finishGround?.();
@@ -1088,28 +1092,31 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     if (recordTs) {
       readPending = true;
       const timedOptics = opticsTimed;
+      const timedGi = giTimed;
       readBuf.mapAsync(GPUMapMode.READ).then(() => {
         const ts = new BigInt64Array(readBuf.getMappedRange());
         const preMs = Number(ts[1] - ts[0]) / 1e6;
         const pMs = Number(ts[3] - ts[2]) / 1e6;
         const postMs = Number(ts[5] - ts[4]) / 1e6;
         const renderMs = Number(ts[7] - ts[6]) / 1e6;
-        const effectsMs = (timedOptics ? Number(ts[9] - ts[8]) / 1e6 : 0) + Number(ts[11] - ts[10]) / 1e6;
+        const giMs = timedGi ? Number(ts[13] - ts[12]) / 1e6 : 0;
+        const effectsMs = giMs + (timedOptics ? Number(ts[9] - ts[8]) / 1e6 : 0) + Number(ts[11] - ts[10]) / 1e6;
         readBuf.unmap();
         readPending = false;
         const tot = preMs + pMs + postMs;
-        if (tot >= 0 && tot < 500 && renderMs >= 0 && effectsMs >= 0 && renderMs + effectsMs < 500) {
+        if (tot >= 0 && tot < 500 && renderMs >= 0 && giMs >= 0 && effectsMs >= 0 && renderMs + effectsMs < 500) {
           const alpha = gpuTiming.samples < 8 ? 1 / (gpuTiming.samples + 1) : 0.12;
           const ease = (old, v) => gpuTiming.samples ? old * (1 - alpha) + v * alpha : v;
           gpuTiming.simMs = ease(gpuTiming.simMs, preMs + postMs);
           gpuTiming.pressureMs = ease(gpuTiming.pressureMs, pMs);
           gpuTiming.renderMs = ease(gpuTiming.renderMs, renderMs);
+          gpuTiming.giMs = ease(gpuTiming.giMs, giMs);
           gpuTiming.postMs = ease(gpuTiming.postMs, effectsMs);
           gpuTiming.totalMs = gpuTiming.simMs + gpuTiming.pressureMs;
           gpuTiming.frameMs = gpuTiming.totalMs + gpuTiming.renderMs + gpuTiming.postMs;
           gpuTiming.samples++;
           const rawSim = preMs + postMs;
-          rawGpuRing.push({ simMs: rawSim, pressureMs: pMs, renderMs, postMs: effectsMs, frameMs: rawSim + pMs + renderMs + effectsMs });
+          rawGpuRing.push({ simMs: rawSim, pressureMs: pMs, renderMs, giMs, postMs: effectsMs, frameMs: rawSim + pMs + renderMs + effectsMs });
           if (rawGpuRing.length > MAX_RAW_GPU) rawGpuRing.shift();
         }
       }).catch(() => { readPending = false; });
@@ -1413,8 +1420,10 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       sim: computePercentiles(rawGpuRing.map(r => r.simMs)),
       pressure: computePercentiles(rawGpuRing.map(r => r.pressureMs)),
       render: computePercentiles(rawGpuRing.map(r => r.renderMs)),
+      gi: computePercentiles(rawGpuRing.map(r => r.giMs)),
       post: computePercentiles(rawGpuRing.map(r => r.postMs))
     }),
+    isGiAllocated: () => !!radiance.isAllocated?.(),
     getStrokeStats: () => strokeList.stats(),
     isFluidStill: () => fluidStill,
     ready: () => device.queue.onSubmittedWorkDone(),
