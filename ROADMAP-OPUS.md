@@ -260,6 +260,13 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scènes.** « Sable, huile, colorant » et « Bois et plastique au feu ».
 - **Limites.** L'huile ne brûle pas et ne bout pas. Les objets gardent leur forme en brûlant. La lumière des projecteurs traverse l'huile et l'eau colorée comme de l'eau claire.
 
+### 8a sexvicies. Ventilateur
+
+- **Vent.** [wind.js](web/etabli/wind.js) : un jet de 11 rayons qui s'élargit et ralentit. Le premier objet touché l'arrête et reçoit la poussée : les boules roulent, les roues tournent.
+- **Fumée, vapeur, flammes.** Elles suivent l'air. Une flamme couchée chauffe ce qui se trouve dans sa nouvelle direction.
+- **Scène.** « Fumée et ventilateur » : le combustible revient dès qu'il est brûlé.
+- **Limites.** Le vent ne contourne pas les obstacles, ne pousse pas l'eau et n'attise pas le feu.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.

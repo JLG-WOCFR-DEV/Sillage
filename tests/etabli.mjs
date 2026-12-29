@@ -174,6 +174,12 @@ const floor = 9.88;
   const w = makeWorld(R, { width: 10 }), b = w.add({ shape: "box", size: [.5, .2], material: "wood", x: 5, y: 9.6 }); w.burning.light(b); run(w, 2); const on = b.burning, kept = makeWorld(R); kept.load(JSON.parse(JSON.stringify(w.save()))); w.water.fill(3.5, 7, 6.5, 8); const start = w.water.count; run(w, 4);
   check("brûler : l’eau l’éteint, sans perdre une goutte", on && !b.burning && w.water.count + w.heat.count + b.drunk + w.lost === start && kept.bodies[0].burning === 1 && kept.bodies[0].char > 0, `${Math.round(100 * b.char)} % brûlé`);
 }
+{ // The fan carries the smoke away, lays the flames down and turns the wheel. A wall stops its wind.
+  const seen = [0, 1].map(on => { const w = makeWorld(R), { update } = scenes.ventilateur.build(w, 16), s = w.burning; w.bodies.find(b => b.shape === "fan").beam = on; run(w, 15, update); return { x: s.x.subarray(0, s.count).reduce((a, v) => a + v / s.count, 0), lean: Math.max(...w.heat.flames.map(f => f.lean)), spin: Math.abs(w.bodies.find(b => b.shape === "wheel").spin) }; });
+  check("ventilateur : il emporte la fumée, couche les flammes et fait tourner la roue", seen[1].x > seen[0].x + 2 && seen[0].lean === 0 && seen[1].lean > .3 && seen[1].spin > .5 && seen[0].spin < .01, `fumée à ${seen[0].x.toFixed(1)} puis ${seen[1].x.toFixed(1)} m, roue ${seen[1].spin.toFixed(2)} rad/s`);
+  const w = makeWorld(R); w.add({ shape: "fan", size: [.2, .6], material: "steel", x: 2, y: 5, beam: 1 }); w.step(); const open = w.wind.at(8, 5).x; w.add({ shape: "box", size: [.1, 1.5], material: "stone", x: 5, y: 5, fixed: true }); run(w, .1);
+  check("ventilateur : un mur arrête le vent", open > 1 && w.wind.at(8, 5).x === 0 && w.wind.at(4, 5).x > 1, `${open.toFixed(1)} m/s à 6 m sans le mur`);
+}
 for (const [key, scene] of Object.entries(scenes)) { // Every scene, at two widths: finite, inside, and fast enough for 60 pictures a second.
   for (const W of [16, 21]) {
     const w = makeWorld(R, { width: W }), made = scene.build(w, W) ?? {}, start = w.bodies.length, from = performance.now();

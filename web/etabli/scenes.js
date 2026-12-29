@@ -194,5 +194,20 @@ export const scenes = {
       return { labels: [["Bois", -4.2], ["Plastique", 0], ["Caoutchouc", 4.2]].map(([text, dx]) => ({ text, x: mid + dx + 1.75, y: y - .3 })) };
     }
   },
+  ventilateur: {
+    name: "Fumée et ventilateur", hint: "Le ventilateur couche les flammes et emporte la fumée. Prends-le par un bout, ou tourne la molette, pour l’orienter. L’outil Lampe l’arrête.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const dark = [.24, .25, .29], x = W * .36, y = 8.95;
+      world.add({ shape: "burner", size: [.95, .42], material: "steel", x, y, color: dark, fixed: true, fire: 1 });
+      world.add({ shape: "fan", size: [.3, .95], material: "steel", x: W * .13, y: 7, color: [.52, .56, .62], beam: 1 });
+      // The wind must catch only the bottom of the wheel: in the middle of the jet, both halves are pushed the same and it stops.
+      const wheel = world.add({ shape: "wheel", size: [1.05, 6], material: "wood", x: W * .76, y: 4.5, color: tints[4], safe: true }); world.hinge(wheel, null, wheel.x, wheel.y);
+      const log = () => { world.add({ shape: "box", size: [1.05, .1], material: "wood", x, y: y - .55 }); world.add({ shape: "box", size: [.34, .2], material: "plastic", x, y: y - .87, color: tints[0] }); };
+      log(); let next = 0;
+      return { labels: [{ text: "Ventilateur", x: W * .13, y: 8.2 }], update(time) { // new fuel as soon as the old one is gone
+        if (time < next) return; next = time + 1; if (!world.bodies.some(b => b.material.burns && b !== wheel)) log(); } };
+    }
+  },
   vide: { name: "Table vide", hint: "À toi de construire.", light: 1, build(world, W) { world.setRoom(W, true); } }
 };

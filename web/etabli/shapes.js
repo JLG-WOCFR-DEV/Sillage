@@ -16,12 +16,14 @@ export const shapes = {
   // Half width, half height, half thickness: open at the top. A burner has the same outline: the fire sits at the bottom, and a pan rests on the two sides.
   pan: (w, h, t = .05) => ({ parts: tub(w, h, t), look: [8, w, h, t], reach: Math.hypot(w, h) }),
   burner: (w, h, t = .06) => ({ parts: tub(w, h, t), look: [9, w, h, t], reach: Math.hypot(w, h) }),
-  // Three things that stay in the air where the hand leaves them (`floats`). Half height of the lens: its focus is about three times that far.
+  // Five things that stay in the air where the hand leaves them (`floats`). Half height of the lens: its focus is about three times that far.
   lens: h => { const radius = 3.2 * h, rim = .02, deep = Math.sqrt(radius * radius - h * h), face = Array.from({ length: 13 }, (_, i) => { const y = h * (i / 6 - 1); return [rim + Math.sqrt(radius * radius - y * y) - deep, y]; });
     return { parts: [hull([...face, ...face.map(([x, y]) => [-x, -y])])], look: [10, h, rim, radius], reach: h, floats: true }; },
   prism: r => ({ ...shapes.polygon(r, 3), floats: true }),
   mirror: (w, h = .045) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [12, w, h, 0], reach: Math.hypot(w, h), floats: true }),
   projector: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [11, w, h, 0], reach: Math.hypot(w, h), floats: true }),
+  // Seen from the side: a motor behind, blades in a thin cage in front.
+  fan: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [13, w, h, 0], reach: Math.hypot(w, h), floats: true }),
   ball: r => ({ parts: [disc(r)], look: [1, r, 0, 0], reach: r }),
   // Regular outline with n sides.
   polygon: (r, n = 3) => ({ parts: [hull(polygon(n, r))], look: [2, r, n, 0], reach: r }),

@@ -11,9 +11,9 @@ import { image, buildPanel, qualities } from "./image.js";
 const el = id => document.getElementById(id), canvas = el("canvas");
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const tools = [
-  ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir et projecteur flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile et le colorant se versent."],
+  ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir, projecteur et ventilateur flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile et le colorant se versent."],
   ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler."], ["axle", "Axe", "center", "Clique sur un objet : axe, puis moteur, puis libre."],
-  ["lamp", "Lampe", "sun", "Clique sur un objet, un feu ou un projecteur pour l’allumer ou l’éteindre."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
+  ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, un projecteur ou un ventilateur pour l’allumer ou l’éteindre."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
 ];
 const forms = { // name, drawing in a 24 px square, size from the slider
   box: ["Bloc", '<rect x="4" y="6" width="16" height="12"/>', s => [s, s * .62]], ball: ["Boule", '<circle cx="12" cy="12" r="8"/>', s => [s]],
@@ -22,6 +22,7 @@ const forms = { // name, drawing in a 24 px square, size from the slider
   wheel: ["Roue à pales", '<path d="M11 2h2v7.600l5.400-5.400 1.400 1.400L14.400 11H22v2h-7.600l5.400 5.400-1.400 1.400L13 14.400V22h-2v-7.600l-5.400 5.400-1.400-1.400L9.600 13H2v-2h7.600L4.200 5.600l1.400-1.400L11 9.600z"/>', s => [s * 2.6, 8]],
   pan: ["Gamelle", '<path d="M2 6h3v10h14V6h3v13H2z"/>', s => [s * 2.6, s * 1.3]], burner: ["Feu", '<path d="M12 2c.8 3.600 5 5.600 5 10a5 5 0 0 1-10 0c0-1.900.900-3.200 2-4.200.300 1.300.900 2 1.600 2.300C10.300 7.200 10.800 4.200 12 2zM3 19h18v3H3z"/>', s => [s * 2.2, s]],
   projector: ["Projecteur", '<path d="M2 8h9l4-3v14l-4-3H2zM17 6l5-2v2l-5 2zM17 11h6v2h-6zM17 16l5 2v2l-5-2z"/>', s => [s * 1.1, s * 1.15]], lens: ["Loupe", '<path d="M12 2c4.500 6 4.500 14 0 20-4.500-6-4.500-14 0-20z"/>', s => [s * 1.25]], prism: ["Prisme", '<path fill-rule="evenodd" d="M12 3l10 18H2zm0 4.200L5.400 19h13.200z"/>', s => [s * 2]],
+  fan: ["Ventilateur", '<path d="M10 2h5v20h-5zM3 9h6v6H3zM17 6h5v1.500h-5zM17 11.200h6v1.500h-6zM17 16.500h5V18h-5z"/>', s => [s * .5, s * 1.4]],
   mirror: ["Miroir", '<path d="M3.500 18.700L17.700 4.500l1.800 1.800L5.300 20.500zM9 21l1.500-1.500 1.200 1.200-1.500 1.500zM13 17l1.500-1.500 1.200 1.200-1.500 1.500zM17 13l1.500-1.500 1.200 1.200-1.500 1.500z"/>', s => [s * 1.4], "mirror"],
   gear: ["Engrenage", '<path d="M10 2h4l.6 3 2.500 1 2.600-1.700 2 3.500-2 2.200v3.900l2 2.300-2 3.500-2.600-1.700-2.500 1-.6 3h-4l-.6-3-2.500-1-2.600 1.700-2-3.500 2-2.300V10l-2-2.200 2-3.500L6.900 6l2.500-1z"/>', s => [.2, Math.max(7, Math.round(s * 30))]]
 };
@@ -67,6 +68,7 @@ const poured = () => materials.find(m => m.key === material).poured;
 function shapeNow() {
   const [, , size, real] = forms[form], shape = real ?? form, s = Number(el("size").value), dims = size(s), coloured = ["plastic", "ceramic", "rubber"].includes(material);
   if (form === "projector") return { shape, size: dims, material: "steel", color: [.24, .25, .29], fixed: el("fixed").checked, beam: 1 };
+  if (form === "fan") return { shape, size: dims, material: "steel", color: [.52, .56, .62], fixed: el("fixed").checked, beam: 1 };
   if (form === "mirror") return { shape, size: dims, material: "steel", fixed: el("fixed").checked };
   if (form === "lens" || form === "prism") return { shape, size: dims, material: "glass", fixed: el("fixed").checked };
   if (form === "burner") return { shape, size: dims, material: "steel", color: [.24, .25, .29], fixed: el("fixed").checked, fire: 1 };
@@ -84,7 +86,7 @@ function press() {
   pointer.from = { x: pointer.x, y: pointer.y, item: world.at(pointer.x, pointer.y, .1, notLink) };
   if (tool === "hand") world.grab(pointer.x, pointer.y);
   if (tool === "chain") pressChain();
-  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.shape === "burner") b.fire = b.fire ? 0 : 1; else if (b.shape === "projector") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
+  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.shape === "burner") b.fire = b.fire ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
   if (tool === "axle" && pointer.from.item && !pointer.from.item.fixed) {
     const b = pointer.from.item, axle = world.axleOf(b), middle = b.body.translation();
     // Round things turn on their middle; the others on the clicked point.

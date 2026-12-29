@@ -10,9 +10,9 @@ const FLAME = 1, PLUME = 2.2, FIRE = 18, HOTTEST = 700; // metres (the hot air g
 const DEW = 70, MIST = 45, AIR = .045; // steam condenses on a surface colder than DEW, and by itself below MIST; AIR: share of its heat lost each second
 const COLUMNS = 7, CELL = .2, TURNS = 3, SKIN = .05, CEILING = .25;
 
-export function makeHeat({ R, world, water, bodies, limit = 3000 }) {
+export function makeHeat({ R, world, water, bodies, wind, limit = 3000 }) {
   const x = new Float32Array(limit), y = new Float32Array(limit), vx = new Float32Array(limit), vy = new Float32Array(limit), hot = new Float32Array(limit), age = new Float32Array(limit), seed = new Float32Array(limit), bubble = new Uint8Array(limit);
-  const flames = []; // { x, y, height, free, seed, gap, item }: gap: metres to the next one; room: free metres above it; tall: see blaze; free is 1 when nothing stops the flame
+  const flames = []; // { x, y, height, free, seed, gap, item }: gap: metres to the next one; room: free metres above it; tall: see blaze; lean: metres sideways for one metre along the flame; free is 1 when nothing stops the flame
   let count = 0, turn = 0, time = 0, crowd = new Float32Array(0);
   const ray = new R.Ray({ x: 0, y: 0 }, { x: 0, y: -1 }), spot = { x: 0, y: 0 };
 
@@ -36,10 +36,12 @@ export function makeHeat({ R, world, water, bodies, limit = 3000 }) {
   }
   // One flame that starts from a point and warms what is above it. `tall`: 1 for a burner, less for a body that burns.
   function blaze(item, px, py, gap, power, tall, k, dt) {
-    ray.origin.x = px; ray.origin.y = py;
+    // The wind lays the flame down.
+    const push = wind.blows ? wind.at(px, py - .3).x : 0, lean = Math.max(-1.2, Math.min(1.2, .35 * push)), long = Math.hypot(1, lean);
+    ray.origin.x = px; ray.origin.y = py; ray.dir.x = lean / long; ray.dir.y = -1 / long;
     const reach = FLAME * tall, hit = world.castRay(ray, PLUME, true, undefined, undefined, undefined, item.body), room = hit ? hit.timeOfImpact : PLUME, far = Math.min(reach, room), above = room < reach ? hit.collider.parent().userData : null;
     if (above) above.hot += power * (1 - .5 * far / reach) * Math.max(0, 1 - above.hot / HOTTEST) * dt / (above.store * (above.material.burns ? 3.5 : 1)); // wood and plastic keep the heat out for a while
-    flames.push({ x: px, y: py, height: far, free: room < reach ? 0 : 1, room, seed: item.seed * 7 + k * 1.37, gap, tall, item });
+    flames.push({ x: px, y: py, height: far, free: room < reach ? 0 : 1, room, seed: item.seed * 7 + k * 1.37, gap, tall, lean, item });
   }
   // Steam keeps its distances: each cell pushes towards the emptier ones.
   function spread(dt) {
@@ -91,6 +93,7 @@ export function makeHeat({ R, world, water, bodies, limit = 3000 }) {
         const lift = .3 + .9 * (hot[i] - COLD) / (BOIL - COLD);
         vx[i] += (.32 * Math.sin(1.9 * y[i] + .7 * time) + .22 * Math.sin(4.1 * y[i] - 1.3 * time + 2 * x[i] + s) - vx[i]) * ease;
         vy[i] += (.25 * Math.sin(2.3 * x[i] + .6 * time + s) - lift - vy[i]) * ease;
+        if (wind.blows) { const air = wind.at(x[i], y[i]); if (air.x || air.y) { const take = Math.min(1, 6 * dt); vx[i] += (air.x - vx[i]) * take; vy[i] += (air.y - vy[i]) * take; } }
         hot[i] += (COLD - hot[i]) * AIR * dt;
       }
       x[i] += vx[i] * dt; y[i] += vy[i] * dt;

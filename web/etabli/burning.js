@@ -4,7 +4,7 @@ import { BOIL } from "./heat.js";
 
 const LIMIT = 1100, TURNS = 3, SKIN = .05, NEAR = .12, HEAT = 9; // HEAT: same unit as FIRE in heat.js, for one metre of body
 
-export function makeBurning({ R, world, water, heat, bodies, add, remove }) {
+export function makeBurning({ R, world, heat, wind, bodies, add, remove }) {
   const x = new Float32Array(LIMIT), y = new Float32Array(LIMIT), vx = new Float32Array(LIMIT), vy = new Float32Array(LIMIT), age = new Float32Array(LIMIT), life = new Float32Array(LIMIT), seed = new Float32Array(LIMIT), soot = new Float32Array(LIMIT);
   const lists = [x, y, vx, vy, age, life, seed, soot], spot = { x: 0, y: 0 };
   let count = 0, turn = 0, time = 0;
@@ -71,6 +71,8 @@ export function makeBurning({ R, world, water, heat, bodies, add, remove }) {
       age[i] += dt; const ease = Math.min(1, 2 * dt), s = 6.28 * seed[i], young = Math.exp(-.5 * age[i]);
       vx[i] += ((.15 + .35 * (1 - young)) * Math.sin(1.4 * y[i] + .8 * time + .3 * s) + .22 * Math.sin(3.1 * y[i] - 1.1 * time + 1.7 * x[i] + s) + .12 - vx[i]) * ease;
       vy[i] += (.18 * Math.sin(2.1 * x[i] + .7 * time + s) - .55 - .9 * young - vy[i]) * ease;
+      // The wind carries it away, and thins it.
+      if (wind.blows) { const air = wind.at(x[i], y[i]), fast = Math.hypot(air.x, air.y); if (fast > .1) { const take = Math.min(1, 6 * dt); const swirl = .28 * fast; vx[i] += (air.x + swirl * Math.sin(2.3 * y[i] + 3.1 * time + s) - vx[i]) * take; vy[i] += (air.y + swirl * Math.sin(1.7 * x[i] - 4.3 * time + 2 * s) - vy[i]) * take; age[i] += .10 * fast * dt; } }
       x[i] += vx[i] * dt; y[i] += vy[i] * dt;
       if (i % TURNS === turn) slide(i);
       if (age[i] > life[i] || y[i] < -1.5) { const last = --count; for (const list of lists) list[i] = list[last]; }

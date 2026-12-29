@@ -62,7 +62,7 @@ struct Beam { @builtin(position) pos: vec4f, @location(0) side: f32, @location(1
 }
 
 // ---- Fire, bubbles and steam: soft cards behind the bodies.
-struct Puff { place: vec4f, state: vec4f } // x, y, half width, half height · kind (0 flame, plus what its height lacks to that of a burner; 1 steam or smoke, with its darkness at the end; 2 bubble, 3 light on a surface, 4 ember: their colour follows), seed, strength (flame: free metres above), flame: 1 when nothing stops it
+struct Puff { place: vec4f, state: vec4f } // x, y, half width, half height · kind (0 flame, plus what its height lacks to that of a burner, and how much it leans in place of the seed; 1 steam or smoke, with its darkness at the end; 2 bubble, 3 light on a surface, 4 ember: their colour follows), seed, strength (flame: free metres above), flame: 1 when nothing stops it
 struct Soft { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) i: u32 }
 @vertex fn vsPuff(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Soft { let c = corner(n); let p = puffs[i].place; return Soft(screen(p.xy + c * p.zw), c, i); }
 @fragment fn fsPuff(s: Soft) -> Two {
@@ -73,12 +73,14 @@ struct Soft { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1
     return Two(vec4f(vec3f(0.86, 0.97, 1.0), min(a, 1.0) * p.state.z), vec4f(0.0));
   }
   // A flame here only gives its light: burning() draws it.
-  let soft = max(1.0 - r * r, 0.0); return Two(vec4f(0.0), vec4f(vec3f(1.0, 0.33, 0.07) * 0.085 * soft * (0.7 + 0.6 * noise(vec2f(seed * 13.0, t * 4.0))) * view.light.x, 0.0));
+  let soft = max(1.0 - r * r, 0.0); return Two(vec4f(0.0), vec4f(vec3f(1.0, 0.33, 0.07) * 0.085 * soft * (0.7 + 0.6 * noise(vec2f(p.place.x * 13.0, t * 4.0))) * view.light.x, 0.0));
 }
-// The gas of each flame: how much, its height above the burner (green over blue), and the hot air above. Under a pan it spreads along the metal.
+// The gas of each flame: how much, and, over blue, its height above the burner (green) and how much it leans (alpha). Hot air goes on above. Under a pan it spreads along the metal.
 @vertex fn vsGas(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Soft {
   let p = puffs[i]; let c = corner(n); let low = p.place.y + p.place.w;
-  return Soft(screen(vec2f(p.place.x + c.x * (p.place.z * 2.2 + 0.24), low - p.state.z * (0.5 - 0.5 * c.y))), c, i);
+  // p.state.z is measured along the flame, which leans with the wind.
+  let along = p.state.z * (0.5 - 0.5 * c.y) / length(vec2f(1.0, p.state.y));
+  return Soft(screen(vec2f(p.place.x + c.x * (p.place.z * 2.2 + 0.24) + along * p.state.y, low - along)), c, i);
 }
 @fragment fn fsGas(s: Soft) -> @location(0) vec4f {
   let p = puffs[s.i]; let share = 0.5 - 0.5 * s.at.y; let small = fract(p.state.x);
@@ -86,7 +88,7 @@ struct Soft { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1
   let up = share * p.state.z / (1.0 - small) + min(small, 0.2);
   let across = s.at.x * (p.place.z * 2.2 + 0.24) / (p.place.z * mix(1.0 + 1.2 * smoothstep(0.55, 1.0, share), 1.47, p.state.w));
   let w = max(1.0 - across * across, 0.0) * select(1.0, smoothstep(0.0, 0.28, share * p.state.z), small > 0.0); let side = max(1.0 - s.at.x * s.at.x, 0.0); let air = side * side; let low = smoothstep(1.7, 1.2, up);
-  return vec4f(w * w * low, air * up, air, air * smoothstep(0.2, 0.7, up) * smoothstep(2.2, 1.0, up));
+  return vec4f(w * w * low, air * up, air, air * p.state.y);
 }
 
 // Steam and smoke: each puff brings its own curls, turning slowly.
@@ -131,6 +133,11 @@ fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
       let mouth = abs(p - vec2f(0.72 * look.y, 0.0)) - vec2f(0.28 * look.y, look.z); let back = abs(p + vec2f(0.22 * look.y, 0.0)) - vec2f(0.72 * look.y, 0.74 * look.z);
       let fin = max(abs(fract(p.x / 0.09) - 0.5) * 0.09 - 0.018, p.x + 0.25 * look.y);
       return vec2f(min(max(mouth.x, mouth.y), max(max(back.x, back.y), -max(fin, 0.52 * look.z - abs(p.y)))), 9.0);
+    }
+    case 13u: { // fan: motor, then a cage with a rim
+      let motor = length(max(abs(p + vec2f(0.45 * look.y, 0.0)) - vec2f(0.50 * look.y, 0.26 * look.z), vec2f(0.0))) - 0.05 * look.y;
+      let cage = length(max(abs(p - vec2f(0.45 * look.y, 0.0)) - vec2f(0.30 * look.y, look.z - 0.25 * look.y), vec2f(0.0))) - 0.25 * look.y;
+      return vec2f(min(motor, cage), 9.0);
     }
     case 8u, 9u: { // pan or burner: a bottom and two sides
       let t = look.w; let q = vec2f(abs(p.x), p.y);
@@ -242,7 +249,7 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   let turned = vec2f(b.at.x * c.place.z - b.at.y * c.place.w, b.at.x * c.place.w + b.at.y * c.place.z);
   var color = mix(c.tint.rgb, matter(kind, b.at, c.place.xy + turned, c.look, c.tint.rgb, seed), view.light.w);
   // Water darkens what drinks it.
-  color = mix(color, color * color * 0.85, select(0.75 * wet, 0.0, c.look.x == 11.0));
+  color = mix(color, color * color * 0.85, select(0.75 * wet, 0.0, c.look.x == 11.0 || c.look.x == 13.0));
   // The workshop light comes from the top left: it catches rounded edges, grain and joints.
   let e = max(pixel, 0.004); let h = height(kind, b.at, c.look, seed);
   let dh = vec2f(height(kind, b.at + vec2f(e, 0.0), c.look, seed) - h, height(kind, b.at + vec2f(0.0, e), c.look, seed) - h) / e * view.light.w;
@@ -269,6 +276,16 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   if (c.look.x == 12.0) { // mirror: silver between two dark ends, with reflections that stay in place while it moves
     let sky = 0.5 + 0.5 * sin((c.place.x + turned.x) * 5.0 - (c.place.y + turned.y) * 7.0); color = mix(vec3f(0.66, 0.76, 0.84), vec3f(0.97, 0.99, 1.0), sky) * (0.75 + 0.25 * clamp(dot(n, sun) / sun.z, 0.3, 1.5));
     color = mix(color, vec3f(0.13, 0.14, 0.17), smoothstep(-0.07, -0.06, abs(b.at.x) - c.look.y));
+  }
+  if (c.look.x == 13.0 && b.at.x > -0.08 * c.look.y) { // blades seen from the side, behind the wires of the cage; wet says that they turn
+    let h = b.at.y / c.look.z; let t = view.room.w * 23.0 * wet; var blade = 0.0; var lightness = 0.0;
+    for (var k = 0; k < 3; k++) { let a = t + 0.6 + f32(k) * TAU / 3.0; let tip = sin(a) * 0.88; let on = step(0.0, h * tip) * step(abs(h), abs(tip)); if (on > 0.0) { blade = 1.0; lightness = max(lightness, 0.45 + 0.55 * abs(cos(a))); } }
+    // Turning fast, the blades melt into a pale disc.
+    blade = mix(blade, 0.85, 0.75 * wet) * step(abs(h), 0.88); lightness = mix(lightness, 0.80 + 0.15 * sin(h * 9.0 + t * 0.13), 0.75 * wet);
+    let hub = 1.0 - smoothstep(0.13, 0.15, abs(h));
+    let wire = max(smoothstep(0.30, 0.12, abs(fract(b.at.y / 0.095) - 0.5)) * 0.8, smoothstep(0.86, 0.90, abs(h)));
+    color = mix(vec3f(0.08, 0.09, 0.11), vec3f(0.36, 0.74, 0.84) * lightness, blade); color = mix(color, vec3f(0.92, 0.55, 0.20), hub);
+    color = mix(color, vec3f(0.80, 0.83, 0.87) * (0.75 + 0.25 * n.x), wire) + 0.5 * hit; alpha *= mix(0.80, 1.0, max(wire, max(hub, blade * 0.8))); dim = 0.4;
   }
   // For a projector, wet says that it shines: see frame().
   if (c.look.x == 11.0 && b.at.x > 0.84 * c.look.y && abs(b.at.y) < 0.88 * c.look.z) { color = mix(vec3f(0.30, 0.32, 0.36), vec3f(1.0, 0.98, 0.90), wet); emit = vec3f(1.0, 0.95, 0.86) * 1.6 * wet * view.light.x; }
@@ -378,11 +395,12 @@ fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
 // All the flames of a burner are one fire: torn by the same rising noise, coloured by its heat.
 fn burning(p: vec2f, uv: vec2f) -> vec4f {
   let t = view.room.w; let near = textureSampleLevel(fire, smooth_, uv, 0.0); if (near.b < 0.002) { return vec4f(0.0); }
-  let high = near.g / near.b; let climb = 2.1 * pow(high + 0.05, 0.72);
-  let sway = vec2f(noise(vec2f(p.x * 1.3, climb * 1.1 - 1.7 * t)), noise(vec2f(p.x * 3.1 + 9.0, climb * 2.3 - 3.1 * t))) - 0.5;
+  let high = near.g / near.b; let lean = near.a / near.b; let foot = p.x - lean * high / length(vec2f(1.0, lean)); // where this gas left the burner
+  let climb = 2.1 * pow(high + 0.05, 0.72);
+  let sway = vec2f(noise(vec2f(foot * 1.3, climb * 1.1 - 1.7 * t)), noise(vec2f(foot * 3.1 + 9.0, climb * 2.3 - 3.1 * t))) - 0.5;
   let gas = textureSampleLevel(fire, smooth_, uv + vec2f((0.34 * sway.x + 0.16 * sway.y) * min(high, 0.8), 0.0) / view.map.zw, 0.0);
   let fuel = min(gas.r, 1.0); if (fuel < 0.004) { return vec4f(0.0); }
-  let x = p.x + (0.42 * sway.x + 0.20 * sway.y) * high; let grow = min(high, 0.75);
+  let x = foot + (0.42 * sway.x + 0.20 * sway.y) * high; let grow = min(high, 0.75);
   let tongues = noise(vec2f(x * 5.6, climb * 0.95 - 2.0 * t)); let torn = noise(vec2f(x * 12.0 + 3.0, climb * 2.2 - 4.2 * t)); let wisps = noise(vec2f(x * 27.0, climb * 4.6 - 7.0 * t));
   let puff = 0.84 + 0.26 * noise(vec2f(p.x * 0.7, 1.9 * t)); // the whole fire breathes
   let body = fuel * (0.98 - 1.05 * high / puff) + (tongues - 0.50) * (0.30 + 1.45 * grow) + (torn - 0.5) * (0.16 + 0.62 * grow) + (wisps - 0.5) * (0.08 + 0.24 * grow) - 0.06 - 1.1 * max(high - 0.95, 0.0);
@@ -396,7 +414,7 @@ fn burning(p: vec2f, uv: vec2f) -> vec4f {
 }
 @fragment fn fsEnd(s: Full) -> @location(0) vec4f {
   let p = view.map.xy + s.uv * view.map.zw; let t = view.room.w; var uv = s.uv;
-  let haze = textureSampleLevel(fire, smooth_, uv, 0.0).a;
+  let gas = textureSampleLevel(fire, smooth_, uv, 0.0); let rise = gas.g / max(gas.b, 1e-4); let haze = gas.b * smoothstep(0.2, 0.7, rise) * smoothstep(2.2, 1.0, rise);
   if (haze > 0.01) { uv += min(haze, 1.0) * 0.020 * (vec2f(noise(p * vec2f(7.0, 4.0) + vec2f(0.0, 5.0 * t)), noise(p * vec2f(6.0, 5.0) + vec2f(9.0, 5.6 * t))) - 0.5) / view.map.zw; }
   var c = room(uv); let hidden = solidAt(uv); if (hidden > 0.0 && p.y < view.room.z) { c = mix(c, sunk(c, uv, p), hidden); } let bare = 1.0 - solidAt(s.uv); let pool = textureSampleLevel(field, smooth_, s.uv, 0.0);
   if (bare > 0.0) {
@@ -466,7 +484,7 @@ export async function makeRenderer(device, canvas) {
     count = 0;
     for (const b of world.bodies) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
-      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" ? b.beam : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char));
+      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char));
     }
     for (const l of world.links) if (!l.b && l.a.look[0] > 3) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.
@@ -484,7 +502,7 @@ export async function makeRenderer(device, canvas) {
     device.queue.writeBuffer(levels, 0, poolData, 0, 4 + 8 * columns);
     const heat = world.heat; let soft = 0;
     const puffAt = (...numbers) => { if (soft < PUFFS) puffData.set(numbers, 8 * soft++); };
-    for (const f of heat.flames) if (f.item.fire || f.item.burning) { const low = f.tall < 1 ? .3 : .06, tall = (f.height + low) / 2; puffAt(f.x, f.y + low - tall, Math.max(.13, f.gap), tall, Math.min(.99, 1 - f.tall), f.seed, f.room + low, f.free); }
+    for (const f of heat.flames) if (f.item.fire || f.item.burning) { const low = f.tall < 1 ? .3 : .06, tall = (f.height + low) / 2; puffAt(f.x, f.y + low - tall, Math.max(.13, f.gap), tall, Math.min(.99, 1 - f.tall), f.lean, f.room + low, f.free); }
     const flames = soft;
     // Steam, smoke, and the smoke of what is about to catch fire.
     for (let i = 0; i < heat.count; i++) if (!heat.bubble[i]) {
@@ -506,7 +524,7 @@ export async function makeRenderer(device, canvas) {
     // Sparks of the burning bodies: each one starts from the top, and lives one second.
     for (const b of world.bodies) if (b.burning && b.char > .04) for (let k = 0; k < 4; k++) {
       const clock_ = .9 * time + k / 4 + 7 * b.seed, old = clock_ % 1, turn = Math.floor(clock_), u = Math.sin(91.7 * turn + 37 * k) * .7, up = (1.1 + .5 * Math.cos(13 * turn + k)) * old;
-      const x = b.x + u * b.reach * .8 + .12 * Math.sin(6 * old + 5 * k + turn), y = b.y - .3 * b.reach - up, r = .016 * (1 - .5 * old); puffAt(x, y, r, r, 4, 1.6 * (1 - old), .62 * (1 - old), .10 * (1 - old));
+      const x = b.x + u * b.reach * .8 + (world.wind.blows ? .8 * world.wind.at(b.x, b.y - .5 * b.reach - .3).x * old : 0) + .12 * Math.sin(6 * old + 5 * k + turn), y = b.y - .3 * b.reach - up, r = .016 * (1 - .5 * old); puffAt(x, y, r, r, 4, 1.6 * (1 - old), .62 * (1 - old), .10 * (1 - old));
     }
     if (optics.count) device.queue.writeBuffer(lines, 0, optics.lines, 0, 8 * optics.count);
     if (soft) device.queue.writeBuffer(puffs, 0, puffData, 0, 8 * soft);

@@ -5,7 +5,7 @@ import { COLD } from "./heat.js";
 import { makeSurface } from "./surface.js";
 
 const RAYS = 56, BOUNCES = 20, FAR = 40, LIGHT = 9; // rays of one projector, faces met by one ray, metres, heat per metre of beam (same unit as FIRE in heat.js)
-const WATER = 1.33, DULL = new Set(["burner", "pan", "projector", "link"]); // how much water bends light; steel too dark or too rough to be a mirror
+const WATER = 1.33, DULL = new Set(["burner", "pan", "projector", "fan", "link"]); // how much water bends light; steel too dark or too rough to be a mirror
 const SPOT = .04, GATHERED = 5.5, WAIT = 1.6; // half width of the spot that starts a fire, how many times the plain beam it needs, seconds at a perfect focus
 // White is the sum of these colours. `index`: how much ordinary glass bends each one, wider apart than in nature so that a rainbow fits on the bench.
 const hill = (at, middle, wide) => Math.max(0, 1 - ((at - middle) / wide) ** 2), TONES = 14;
@@ -83,7 +83,7 @@ export function makeOptics({ R, world, water, bodies, light }) {
     count = 0; spots.length = 0; dt *= 2;
     for (const item of bodies) if (item.ember) item.ember = Math.max(0, item.ember - .4 * dt);
     // Two projectors have all their rays; more of them share the same number.
-    const shining = bodies.filter(b => b.beam), rays = Math.max(14, Math.round(RAYS * Math.min(1, 2 / shining.length)));
+    const shining = bodies.filter(b => b.beam && b.shape === "projector"), rays = Math.max(14, Math.round(RAYS * Math.min(1, 2 / shining.length)));
     if (shining.length) surface.build();
     for (const item of shining) {
       const [, w, h] = item.look, half = .86 * h, hits = [], part = 2 * half / rays;
