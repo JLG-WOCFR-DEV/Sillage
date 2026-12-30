@@ -458,7 +458,7 @@ export const scenes = {
       const a = W * .74, b = W * .90; world.add({ shape: "box", size: [.85, .42], material: "stone", x: b, y: 9.46, fixed: true }); soft("box", [.85, .42], a, 9.44, tints[2], "foam");
       const glass = x => world.add({ shape: "box", size: [.27, .27], material: "glass", x, y: 3.6 }); let next = 1, last = [];
       return { labels: [{ text: "Gelée", x: mid, y: 7.6 }, { text: "Mousse", x: a, y: 8.3 }, { text: "Pierre", x: b, y: 8.3 }], update(time) {
-        if (time >= next) { next = time + 9; for (const g of last) if (!g.gone) world.remove(g); for (const p of world.bodies.filter(p => p.material.key === "glass")) world.remove(p); last = [glass(a), glass(b)]; for (const [o, x, y] of [[steel, mid - .15, 3], [wood, mid + .3, 1]]) if (!o.gone && world.held?.item !== o) { o.body.setTranslation({ x, y }, true); o.body.setLinvel({ x: 0, y: 0 }, true); o.body.setAngvel(0, true); } }
+        if (time >= next) { next = time + 9; for (const g of last) if (!g.gone) world.remove(g); for (const p of world.bodies.filter(p => p.material.key === "glass" && p.spec.cut)) world.remove(p); last = [glass(a), glass(b)]; for (const [o, x, y] of [[steel, mid - .15, 3], [wood, mid + .3, 1]]) if (!o.gone && world.held?.item !== o) { o.body.setTranslation({ x, y }, true); o.body.setLinvel({ x: 0, y: 0 }, true); o.body.setAngvel(0, true); } }
       } };
     }
   },

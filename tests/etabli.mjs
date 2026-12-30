@@ -2,6 +2,7 @@
 import R from "../web/etabli/rapier.js";
 import { makeWorld } from "../web/etabli/world.js";
 import { scenes } from "../web/etabli/scenes.js";
+import { pack, unpack } from "../web/etabli/file.js";
 import { gearDistance, gearPhase } from "../web/etabli/shapes.js";
 import { SPOT, SPOT_TOP, SURFACE } from "../web/etabli/water.js";
 
@@ -317,6 +318,17 @@ const floor = 9.88;
   check("toile : elle renvoie la boule et retient l’eau", back < 5 && kept > 90, `boule à ${back.toFixed(1)} m, ${kept} gouttes sur 100`);
   c.hinge(sheet.nodes[8], null, sheet.nodes[8].x, sheet.nodes[8].y); const v = makeWorld(R); v.load(JSON.parse(JSON.stringify(c.save()))); run(c, 1); run(v, 1); const gap = Math.max(...bed.nodes.map((n, i) => Math.hypot(n.x - v.soft.list[1].nodes[i].x, n.y - v.soft.list[1].nodes[i].y))); v.remove(v.soft.list[0].nodes[3]);
   check("souples : établi gardé, et la Gomme retire le corps entier", gap < .1 && v.soft.list.length === 1 && !v.links.length && v.bodies.length === bed.nodes.length + 1, `écart ${gap.toFixed(3)} m`);
+}
+{ // A creation in a file comes back as it was, for every scene. A broken file is refused before the bench is touched.
+  let worst = 0, count = 0, text = ""; for (const [key, scene] of Object.entries(scenes)) {
+    const w = makeWorld(R, { width: 16 }), made = scene.build(w, 16) ?? {}; run(w, .5, made.update); const file = pack({ scene: key, light: scene.light, width: 16, ...w.save() }), v = makeWorld(R, { width: 16 }); v.load(unpack(file, scenes)); if (key === "souple") text = file;
+    const own = x => x.bodies.filter(b => !b.chain && !b.soft), a = own(w), b = own(v); if (a.length === b.length && w.water.count === v.water.count && w.soft.list.length === v.soft.list.length && w.links.length === v.links.length && w.chains.list.length === v.chains.list.length) count++;
+    a.forEach((p, i) => { worst = Math.max(worst, Math.hypot(p.x - b[i]?.x, p.y - b[i]?.y)); });
+  }
+  check("fichier : chaque scène enregistrée se rouvre pareille", count === Object.keys(scenes).length && worst < .001, `${count} scènes, écart ${worst.toFixed(5)} m`);
+  const spoil = change => { const d = JSON.parse(text); change(d); return JSON.stringify(d); }, bad = ["", "bonjour", "null", "[]", text.slice(0, -9), spoil(d => { d.format = "sillage-projet"; }), spoil(d => { d.version = 2; }), spoil(d => { d.bodies[0].shape = "constructor"; }), spoil(d => { d.bodies[0].material = "or"; }), spoil(d => { d.bodies[0].x = null; }), spoil(d => { d.bodies[0].size = [1e9]; }), spoil(d => { d.soft[0].nodes[0].y = "3"; }), spoil(d => { d.water[0] = [1]; }), spoil(d => { d.links = [{ a: 9999, b: -1, x: 1, y: 1 }]; }), spoil(d => { delete d.bodies; })];
+  const refused = bad.filter(t => { try { unpack(t, scenes); return false; } catch (e) { return e.message.startsWith("Fichier non ouvert"); } }).length;
+  check("fichier : un fichier abîmé est refusé avec un message", refused === bad.length, `${refused} sur ${bad.length}`);
 }
 for (const [key, scene] of Object.entries(scenes)) { // Every scene, at two widths: finite, inside, and fast enough for 60 pictures a second.
   for (const W of [16, 21]) {

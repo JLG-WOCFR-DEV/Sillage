@@ -384,10 +384,17 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scènes.** « Gelée et mousse » et « Toile et trampoline ».
 - **Limites.** La gelée, la mousse et la toile ne brûlent pas, ne fondent pas et ne se déchirent pas. Un corps souple ne se touche pas lui-même.
 
+### 8a novotricies. Une création dans un fichier
+
+- **Enregistrer** (Ctrl+S) met tout l’établi dans un fichier : objets, eau, chaînes, axes, feu, corps souples, scène, éclairage et largeur. **Ouvrir** (Ctrl+O) le rend tel quel. On peut aussi déposer le fichier sur la page. Annuler rend la construction d’avant.
+- **Contrôle.** [file.js](web/etabli/file.js) vérifie tout le fichier avant de toucher à la construction. Si la lecture échoue quand même, la construction revient.
+- **Écrans.** Une création faite sur un écran large se voit en entier sur un téléphone.
+- **Limites.** Le fichier garde aussi la scène de départ, et donc ce qu’elle fait tomber ou verser.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Établi, suite.** Pistes : enregistrer une création dans un fichier et la rouvrir (`save` et `load` existent déjà), annuler, image ou vidéo de la scène, poids de l’eau bue. À choisir après essai.
+2. **Établi, suite.** Pistes : image ou vidéo de la scène, toile et mousse qui brûlent, poids de l’eau bue. À choisir après essai.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.

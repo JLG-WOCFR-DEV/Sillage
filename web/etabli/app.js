@@ -6,6 +6,7 @@ import { scenes, grain } from "./scenes.js";
 import { shapes } from "./shapes.js";
 import { hanging, SHORTEST, LONGEST } from "./chains.js";
 import { materials, dyeOf } from "./materials.js";
+import { pack, unpack, fileName } from "./file.js";
 import { image, buildPanel, qualities } from "./image.js";
 
 const el = id => document.getElementById(id), canvas = el("canvas");
@@ -41,9 +42,10 @@ const inks = [["Rouge", [.95, .10, .12]], ["Jaune", [.98, .82, .06]], ["Vert", [
 let world, renderer, live = {}, W = 16, eye = { x: 0, y: 0, scale: .0125 }, tool = "hand", material = "plastic", form = "box", tint = 0, ink = 0, sceneKey = "engrenages", paused = false, light = 0;
 let pointer = { x: 0, y: 0, down: false, inside: false, from: null, oldX: 0, oldY: 0 }, shown = 0, pictures = 0, slow = 0, stepMs = 0;
 
-// The room is always 10 m high and at least 14 m wide; a tall screen shows more air above.
+const NARROW = 14; let least = NARROW; // metres: a creation made on a wider screen is shown whole
+// The room is always 10 m high and at least `least` wide; a tall screen shows more air above.
 function fit() {
-  const w = innerWidth, h = innerHeight, ratio = Math.min(devicePixelRatio || 1, qualities.find(q => q[0] === image.quality)[2]), scale = Math.max(HEIGHT / h, 14 / w);
+  const w = innerWidth, h = innerHeight, ratio = Math.min(devicePixelRatio || 1, qualities.find(q => q[0] === image.quality)[2]), scale = Math.max(HEIGHT / h, least / w);
   renderer.resize(Math.max(1, Math.round(w * ratio)), Math.max(1, Math.round(h * ratio)));
   // On a tall screen the spare height goes first below the floor, behind the tools.
   const below = Math.min(h * scale - HEIGHT, 210 * scale);
@@ -51,7 +53,7 @@ function fit() {
   return w * scale;
 }
 function open(key) {
-  sceneKey = key; W = fit(); dropDraft(); world.clear();
+  sceneKey = key; least = NARROW; W = fit(); dropDraft(); world.clear();
   live = scenes[key].build(world, W) ?? {};
   light = scenes[key].light; el("light").value = light; el("scene").value = key;
   el("labels").replaceChildren(...(live.labels ?? []).map(l => { const s = document.createElement("span"); s.textContent = l.text; return s; }));
@@ -61,18 +63,33 @@ function open(key) {
 function placeLabels() { (live.labels ?? []).forEach((l, i) => { const s = el("labels").children[i]; s.style.left = (l.x - eye.x) / eye.css + "px"; s.style.top = (l.y - eye.y) / eye.css + "px"; }); }
 // The bench as it was left comes back after a visit to Sillage or a reload, for as long as the tab lives.
 const KEPT = "etabli.bench.v7";
-function keep() { try { sessionStorage.setItem(KEPT, JSON.stringify({ scene: sceneKey, light, ...world.save() })); } catch {} }
+function keep() { try { sessionStorage.setItem(KEPT, JSON.stringify({ scene: sceneKey, light, least, ...world.save() })); } catch {} }
 function takeBack() {
   let kept = null; try { kept = JSON.parse(sessionStorage.getItem(KEPT)); } catch {}
   const asked = [location.hash.slice(1), kept?.scene, "engrenages"].find(key => Object.hasOwn(scenes, key ?? ""));
   open(asked);
   if (kept?.scene !== asked) return;
-  try { world.load(kept); light = kept.light; el("light").value = light; } catch (error) { console.warn("Établi : la scène gardée est illisible.", error); open(asked); }
+  try { widen(kept.least); world.load(kept); light = kept.light; el("light").value = light; } catch (error) { console.warn("Établi : la scène gardée est illisible.", error); open(asked); }
+}
+function widen(metres = NARROW) { if (metres === least) return; least = metres; W = fit(); world.setRoom(W); placeLabels(); }
+// ---- A creation in a file.
+function saveFile() {
+  const name = fileName(), link = document.createElement("a"), url = URL.createObjectURL(new Blob([pack({ scene: sceneKey, light, width: Math.round(100 * world.edges.right) / 100, ...world.save() })], { type: "application/json" }));
+  link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 10000); say(`Création enregistrée dans tes téléchargements : ${name}`);
+}
+async function openFile(file) {
+  if (!file || pointer.down) return; const now = snap(), lit = light;
+  const bring = (state, lamp) => { open(state.scene); widen(state.least); world.load(state); light = lamp; el("light").value = light; };
+  try {
+    const data = unpack(await file.text(), scenes);
+    try { bring({ ...data, least: Math.max(NARROW, data.width) }, data.light); world.step(); } catch (error) { console.warn("Établi : fichier refusé.", error); bring(now, lit); throw Error("Fichier non ouvert : il est abîmé. Ta construction n’a pas changé."); }
+    remember(now); say(`Création ouverte : ${file.name}. Annuler rend ta construction d’avant.`);
+  } catch (error) { say(error.message); }
 }
 // ---- Undo. Each action first keeps the whole bench as it is; undoing puts it back as it was just before the action.
 const past = [], future = [], STEPS = 40;
 let before = null, touched = false, series = { kind: "", at: 0 }; // before: the bench when the button went down; touched: this press changed something
-const snap = () => ({ scene: sceneKey, ...world.save() });
+const snap = () => ({ scene: sceneKey, least, ...world.save() });
 function showUndo() { el("undo").disabled = !past.length; el("redo").disabled = !future.length; }
 function remember(state = snap()) { past.push(state); if (past.length > STEPS) past.shift(); future.length = 0; series.kind = ""; showUndo(); }
 // A slider or a wheel makes many small changes: those that follow each other within a second are one action.
@@ -87,7 +104,7 @@ function travel(back) {
   if (pointer.down || !from.length) return;
   to.push(snap()); const state = from.pop();
   if (state.scene !== sceneKey) open(state.scene); else dropDraft();
-  world.load(state, world.time); series.kind = ""; showUndo();
+  widen(state.least); world.load(state, world.time); series.kind = ""; showUndo();
 }
 function change(key) { remember(); open(key); }
 let hintTimer = 0;
@@ -278,6 +295,8 @@ function buildPage() {
   el("scene").append(...Object.entries(scenes).map(([key, s]) => new Option(s.name, key))); el("light").append(...lights.map(([name], i) => new Option(name, i)));
   el("scene").onchange = e => { change(e.target.value); canvas.focus(); }; el("light").onchange = e => { light = Number(e.target.value); canvas.focus(); };
   el("pause").onclick = () => pause(); el("step").onclick = oneStep; el("reset").onclick = () => change(sceneKey); el("undo").onclick = () => travel(true); el("redo").onclick = () => travel(false);
+  el("saveFile").onclick = saveFile; el("openFile").onclick = () => el("file").click(); el("file").onchange = e => { openFile(e.target.files[0]); e.target.value = ""; };
+  addEventListener("dragover", e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }); addEventListener("drop", e => { if (e.dataTransfer.files.length) { e.preventDefault(); openFile(e.dataTransfer.files[0]); } });
   const read = e => { pointer.x = eye.x + e.clientX * eye.css; pointer.y = eye.y + e.clientY * eye.css; pointer.inside = true; world.move(pointer.x, pointer.y); if (pointer.down) dragChain(); };
   canvas.onpointerdown = e => { if (e.button || pointer.down) return; canvas.setPointerCapture(e.pointerId); read(e); pointer.id = e.pointerId; pointer.oldX = pointer.x; pointer.oldY = pointer.y; pointer.down = true; press(); };
   canvas.onpointermove = e => { if (!pointer.down || e.pointerId === pointer.id) read(e); };
@@ -292,6 +311,7 @@ function buildPage() {
   addEventListener("keydown", e => {
     if (e.key === "Escape") { showImage(false); draft = null; }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && "zy".includes(e.key.toLowerCase())) { e.preventDefault(); travel(e.key.toLowerCase() === "z" && !e.shiftKey); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && "so".includes(e.key.toLowerCase())) { e.preventDefault(); if (e.key.toLowerCase() === "s") saveFile(); else el("file").click(); return; }
     if (e.target.matches("input,select") || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === " " && !e.target.matches("button")) { e.preventDefault(); pause(); } else if (e.key === "ArrowRight") oneStep(); else if (e.key.toLowerCase() === "r") change(sceneKey);
     else if ((e.key === "Delete" || e.key === "Backspace") && chosen) dropChain();
