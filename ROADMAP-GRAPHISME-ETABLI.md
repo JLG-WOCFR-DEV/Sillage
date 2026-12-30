@@ -44,9 +44,9 @@ La première livraison (lots 0 à 3) demande environ **2 heures** de travail de 
 
 ### 0. Fixer le point de comparaison
 
-- [ ] Reprendre [les scénarios du navigateur](tests/run.mjs) et les points d’accès `window.__etabli` de [app.js](web/etabli/app.js). Fixer le cadrage, le réglage de lumière, la qualité, la position du pointeur et la suite des gestes. Ouvrir explicitement chaque scène pour écarter la reprise de session.
-- [ ] Pour comparer deux rendus, utiliser la même graine dans le script d’essai, avant le démarrage. L’arrosage de l’éponge utilise `Math.random()`. Rejouer les mêmes pas de physique et le même temps d’affichage dans `paint`. Le bouton Pause seul laisse évoluer le temps transmis aux effets.
-- [ ] Garder une vue complète, un détail à taille réelle et un extrait en mouvement par phénomène. Conserver les fichiers sous `.runtime/` avec la révision et les réglages. Vérifier les états indiqués ci-dessous avant de comparer les images.
+- [x] Reprendre [les scénarios du navigateur](tests/run.mjs) et les points d’accès `window.__etabli` de [app.js](web/etabli/app.js). Fixer le cadrage, le réglage de lumière, la qualité, la position du pointeur et la suite des gestes. Ouvrir explicitement chaque scène pour écarter la reprise de session.
+- [x] Pour comparer deux rendus, utiliser la même graine dans le script d’essai, avant le démarrage. L’arrosage de l’éponge utilise `Math.random()`. Rejouer les mêmes pas de physique et le même temps d’affichage dans `paint`. Le bouton Pause seul laisse évoluer le temps transmis aux effets.
+- [x] Garder une vue complète, un détail à taille réelle et un extrait en mouvement par phénomène. Conserver les fichiers sous `.runtime/` avec la révision et les réglages. Vérifier les états indiqués ci-dessous avant de comparer les images.
 
 | Scène | Instants indicatifs en temps simulé | État à retrouver |
 |---|---|---|
@@ -60,7 +60,7 @@ La première livraison (lots 0 à 3) demande environ **2 heures** de travail de 
 
 1. Partir du script d’essai `.runtime/etabli-outils/repere.mjs`. Il remplace l’horloge et le hasard de la page avant son démarrage. Une image avance seulement quand le script le demande. Vérifié sur `eponge` à 14 s : deux passages donnent exactement les mêmes images, aucun pixel de différence.
 2. L’étendre aux trois scènes témoins, avec leurs gestes (loupe montée, moule soulevé), puis au téléphone en portrait et en paysage.
-3. Servir la version de départ avec `exportRevision` et `rewrite` de [harness.mjs](tests/harness.mjs). Un essai de rendu se fait ainsi dans la page de test, sans toucher au code livré.
+3. Servir la version de départ avec `.runtime/etabli-outils/version.mjs`, et l’essai avec `rewrite` de [harness.mjs](tests/harness.mjs). Ne pas utiliser `exportRevision` : il oublie le dossier `web/etabli`, et l’« avant » prendrait le code en cours. Un essai de rendu se fait ainsi dans la page de test, sans toucher au code livré.
 4. Sortir une planche par essai : avant, après, différence agrandie huit fois, et la clarté moyenne de quelques zones fixes.
 5. Garder un second mode avec la vraie horloge pour mesurer le temps. L’horloge tenue par le script ne permet aucune mesure de vitesse.
 
@@ -90,8 +90,8 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 ### 2. Distinguer une ombre au mur d’un point d’appui
 
 - [x] Trouver la cause du grand pan sombre sous le fléau, avant de modifier le flou.
-- [ ] Laisser passer une partie de la lumière autour des pièces fines, dans [render.js](web/etabli/render.js).
-- [ ] Tester une ombre courte sous les points d’appui proches du sol, avec le masque des solides existant. La faire disparaître quand on soulève l’objet. Préserver la transparence du verre et les espaces entre les dents des engrenages.
+- [x] Laisser passer une partie de la lumière autour des pièces fines, dans [render.js](web/etabli/render.js).
+- [x] Tester une ombre courte sous les points d’appui proches du sol, avec le masque des solides existant. La faire disparaître quand on soulève l’objet. Préserver la transparence du verre et les espaces entre les dents des engrenages.
 
 **Accepter si** la corde reste visible des deux côtés de la balance, si un bloc posé se distingue d’un bloc suspendu et si la scène `electricite` reste sombre quand les lampes s’éteignent. Écarter toute correction qui éclaircit uniformément le mur.
 
@@ -110,10 +110,12 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
    | 0,03 | 123 | 153 |
 
 3. Appliquer la même règle aux cordes, chaînes et fils. Les objets épais et les murs gardent leur ombre actuelle.
-4. Ajouter une ombre d’appui sur la bande du sol : lire le masque `solid` à 2, 6 et 12 cm au-dessus. Trois lectures, seulement pour les pixels du sol. L’ombre disparaît dès que l’objet monte.
+4. Ajouter une ombre d’appui sur la bande du sol : lire le masque `solid` sur les 12 cm au-dessus (six hauteurs), seulement pour les pixels du sol. L’ombre s’efface à mesure que l’objet monte.
 5. Ne toucher ni au flou ni au réglage « Ombre au mur » : ils ne sont pas en cause.
 
 **Piège** · À 0,10, l’étagère sous une lampe de `bricabrac` ne fait presque plus d’ombre. C’est pourquoi je pars de 0,25. Contrôler aussi `electricite` et une boîte fermée faite de planches fines : la lumière ne doit pas en sortir trop.
+
+**Résultat** · Valeur gardée : 0,25. Sur `eponge` à 14 s, la clarté sous le fléau passe de 61 à 86, le mur à côté de 124 à 125. Sol sous un bloc posé : 40 puis 25 ; à 5 cm : 47 puis 37 ; à 40 cm : inchangé. Lampes éteintes : 51,9 avant et après. Temps de la carte graphique : 1,74 puis 1,82 ms sur `eponge`, 1,90 puis 1,72 ms sur `bricabrac` ; 95 % des images en moins de 6,2 ms.
 
 ### 3. Garder les repères près du geste
 

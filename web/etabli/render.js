@@ -43,6 +43,7 @@ struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f,
 @group(0) @binding(20) var<storage, read> grains: array<vec4f>; // embers: x, y, half size, heat in 255 parts + number
 
 const TAU = 6.2831853; const SURFACE = ${SURFACE};
+const THIN = 0.25; // what a thin piece stops of the light
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 fn noise(p: vec2f) -> f32 {
   let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
@@ -384,7 +385,9 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
     color = mix(color, color * vec3f(0.55, 0.38, 0.26), smoothstep(0.02, 0.22, burnt)); color = mix(color, vec3f(0.05, 0.045, 0.045) * (0.6 + 0.9 * bite), smoothstep(0.14, 0.42, burnt));
     ember = b.burnt.y * smoothstep(0.25, 0.60, burnt) * (0.9 * smoothstep(-0.30, -0.02, gone) + 0.25) * (0.45 + 0.55 * noise(b.at * 13.0 + vec2f(view.room.w * 2.1, 0.0)));
   }
-  var alpha = cover; var dim = max(6.0 * pow(view.light.y, 2.5), 0.02); var emit = c.tint.rgb * glow * view.light.x;
+  // Light is worked out in the flat plane, where a rope or a thin plank would stop it like a wall. In a real room it passes in front and behind: thin pieces stop little of it.
+  let girth = select(select(1.0, c.look.y, c.look.x == 15.0), min(c.look.y, c.look.z), c.look.x == 0.0 || c.look.x == 7.0);
+  var alpha = cover; var dim = max(6.0 * pow(view.light.y, 2.5), 0.02); dim = mix(min(dim, THIN), dim, smoothstep(0.075, 0.25, girth)); var emit = c.tint.rgb * glow * view.light.x;
   if (kind == 3u && glow <= 0.0) { // glass: a clear body with a bright edge, and two streaks of light
     let edge = smoothstep(0.045, 0.0, -d) * select(1.0, 0.6 * smoothstep(0.018, 0.0, -d) + 0.2, c.eaten.w > 0.0); let streak = smoothstep(0.80, 0.92, sin((turned.x + turned.y) * 9.0 + seed * 6.0)) * 0.22 * view.light.w;
     color = mix(c.tint.rgb * 0.75 + streak, vec3f(0.92, 0.98, 1.0), edge) + hit; alpha *= mix(0.30 + streak, 0.95, edge); dim = 0.12;
@@ -446,7 +449,7 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
       let grip = smoothstep(-0.004, 0.004, q.y - 0.5 * L.z); let steel_ = select(vec3f(0.42, 0.46, 0.52), vec3f(0.86, 0.90, 0.95), q.x < 0.0) * (0.80 + 0.25 * smoothstep(0.02, 0.0, abs(q.x))) + 0.6 * hit;
       let rivet = smoothstep(0.018, 0.012, min(length(q - vec2f(0.0, 0.64 * L.z)), length(q - vec2f(0.0, 0.86 * L.z)))); color = mix(steel_, mix(vec3f(0.40, 0.22, 0.11) * round * (0.85 + 0.3 * noise(vec2f(q.x * 60.0, q.y * 7.0))), vec3f(0.85, 0.72, 0.42), rivet), grip);
     }
-    if (L.x == 27.0) { color = c.tint.rgb * (1.20 - 0.8 * abs(q.y) / L.z) + 0.25 * smoothstep(0.35, 0.0, abs(q.y / L.z + 0.4)); dim = 0.8; }
+    if (L.x == 27.0) { color = c.tint.rgb * (1.20 - 0.8 * abs(q.y) / L.z) + 0.25 * smoothstep(0.35, 0.0, abs(q.y / L.z + 0.4)); dim = min(dim, THIN); }
   }
   if (c.look.x == 19.0) { // balloon: thin rubber that the light goes through, with a window of light on its shoulder
     let q = vec2f(b.at.x, select(b.at.y, b.at.y / ${LONG}, b.at.y > 0.0)) / c.look.y; let s = min(dot(q, q), 0.985); let m = normalize(vec3f(vec2f(q.x * c.place.z - q.y * c.place.w, q.x * c.place.w + q.y * c.place.z), sqrt(1.0 - s)));
@@ -546,6 +549,15 @@ fn room(uv: vec2f) -> vec3f {
   return c;
 }
 fn solidAt(uv: vec2f) -> f32 { return textureSampleLevel(solid, smooth_, uv, 0.0).r; }
+// Short shadow on the floor: how much of the 12 cm above this point a body fills. It fades as the body goes up.
+fn resting(p: vec2f) -> f32 {
+  let down = p.y - view.room.z; if (down > 0.13) { return 0.0; } var sum = 0.0;
+  for (var i = 0; i < 6; i++) {
+    let up = 0.01 + 0.02 * f32(i);
+    for (var k = -1; k <= 1; k++) { let q = (vec2f(p.x - 0.3 * (up + down) + f32(k) * (0.01 + 0.5 * up), view.room.z - up) - view.map.xy) / view.map.zw; sum += solidAt(q) * textureSampleLevel(scene, smooth_, q, 0.0).a; }
+  }
+  return sum / 18.0 * smoothstep(0.13, 0.0, down);
+}
 // Thin bright lines that part and meet, as light does under moving water.
 fn web(p: vec2f, t: f32) -> f32 {
   let q = p + 0.35 * vec2f(noise(p * 1.7 + vec2f(t, 3.0)), noise(p * 1.7 + vec2f(8.0, -t)));
@@ -634,7 +646,7 @@ fn burning(p: vec2f, uv: vec2f) -> vec4f {
   let p = view.map.xy + s.uv * view.map.zw; let t = view.room.w; var uv = s.uv;
   let gas = textureSampleLevel(fire, smooth_, uv, 0.0); let rise = gas.g / max(gas.b, 1e-4); let haze = gas.b * smoothstep(0.2, 0.7, rise) * smoothstep(2.2, 1.0, rise);
   if (haze > 0.01) { uv += min(haze, 1.0) * 0.020 * (vec2f(noise(p * vec2f(7.0, 4.0) + vec2f(0.0, 5.0 * t)), noise(p * vec2f(6.0, 5.0) + vec2f(9.0, 5.6 * t))) - 0.5) / view.map.zw; }
-  var c = room(uv); let hidden = solidAt(uv); if (hidden > 0.0 && p.y < view.room.z) { c = mix(c, sunk(c, uv, p), hidden); } let bare = 1.0 - solidAt(s.uv); let pool = textureSampleLevel(field, smooth_, s.uv, 0.0);
+  var c = room(uv); let hidden = solidAt(uv); if (hidden > 0.0 && p.y < view.room.z) { c = mix(c, sunk(c, uv, p), hidden); } if (p.y > view.room.z) { c *= 1.0 - 0.5 * resting(p); } let bare = 1.0 - solidAt(s.uv); let pool = textureSampleLevel(field, smooth_, s.uv, 0.0);
   if (bare > 0.0) {
     if (pool.r > 0.2 && p.y < view.room.z) { c = mix(c, throughWater(c, s.uv, p, pool), bare); }
   }
