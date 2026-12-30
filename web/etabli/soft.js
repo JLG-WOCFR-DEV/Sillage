@@ -1,0 +1,137 @@
+// Soft bodies. Small balls fill the outline; each group of neighbours is drawn back to its own shape, turned as it is now ("shape matching").
+// The balls are bodies like the others: water, wind, chains, axles and the hand need nothing more.
+// `jelly` wobbles and swells on the sides when it is pressed, `foam` keeps the print for a while, a `sheet` is one row of balls held by springs.
+import { solidOf } from "./breaking.js";
+
+const KINDS = { // pull: share of the way back at each round; rounds: how far a push goes in one step; swell: 0 to 1, how much it keeps its area; print, back: how fast a print goes in and out, each second; calm: share of the inner motion lost each second
+  jelly: { pull: .07, rounds: 3, swell: .55, print: 0, back: 0, calm: 2.2 }, foam: { pull: .06, rounds: 2, swell: 0, print: 2.6, back: .55, calm: 14 } };
+const SLENDER = { pull: .3, rounds: 6, swell: 0 }; // a ring or a strip would fall flat
+const SHEET = { gap: .1, ball: .056, stiff: 2600, damp: 3.5 }, MANY = 46, LEAST = .11, WIDEST = .3; // balls of a body, and the limits of their distance in metres
+export const SOFT_SHAPES = new Set(["box", "ball", "polygon", "star", "ring", "sheet"]);
+const thin = { box: ([w, h = w]) => 2 * Math.min(w, h), ring: ([r, inside = .6 * r]) => r - inside };
+
+// Places of the balls in the outline of a shape, each one at least `r` inside. Gives [x, y] and the distance to the outline of any point (negative inside).
+function layOut(parts, gap, r) {
+  const inside = (x, y, skip) => parts.some(p => p !== skip && (p.ball ? Math.hypot(x, y) < p.ball : p.edges.every(e => x * e[0] + y * e[1] < e[2]))), edge = [];
+  const mark = (x, y, nx, ny, part) => { if (!inside(x + .004 * nx, y + .004 * ny, part)) edge.push([x, y]); };
+  for (const part of parts) {
+    if (part.ball) { const n = Math.ceil(TAU * part.ball / (.25 * gap)); for (let i = 0; i < n; i++) { const a = TAU * i / n; mark(part.ball * Math.cos(a), part.ball * Math.sin(a), Math.cos(a), Math.sin(a), part); } continue; }
+    part.points.forEach((a, i) => { const b = part.points[(i + 1) % part.points.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.ceil(l / (.25 * gap)), e = part.edges[i]; for (let k = 0; k < n; k++) { const t = (k + .5) / n; mark(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), e[0], e[1], part); } });
+  }
+  const closest = (x, y) => { let best = null, near = Infinity; for (const p of edge) { const d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < near) { near = d; best = p; } } return [best, Math.sqrt(near)]; };
+  const far = (x, y) => closest(x, y)[1] * (inside(x, y) ? -1 : 1), list = [], reach = Math.max(...edge.map(p => Math.hypot(...p)));
+  for (let j = -Math.ceil(reach / gap / .866); j * .866 * gap <= reach; j++) for (let i = -Math.ceil(reach / gap) - 1; i * gap <= reach + gap; i++) { const x = (i + (j & 1) / 2) * gap, y = j * .866 * gap; if (far(x, y) < -.45 * r) list.push([x, y]); }
+  for (let turn = 0; turn < 40; turn++) {
+    for (let i = 0; i < list.length; i++) for (let k = 0; k < i; k++) { const a = list[i], b = list[k], dx = a[0] - b[0], dy = a[1] - b[1], d = Math.hypot(dx, dy) || 1e-6, push = .25 * Math.max(0, gap - d) / d; a[0] += push * dx; a[1] += push * dy; b[0] -= push * dx; b[1] -= push * dy; }
+    for (const p of list) { const [b, d] = closest(...p), out = !inside(...p); if (out || d < 1.45 * r) { const s = (out ? -1 : 1) * r / (d || 1e-6); p[0] = b[0] + s * (p[0] - b[0]); p[1] = b[1] + s * (p[1] - b[1]); } }
+  }
+  return { list: list.filter(([x, y]) => inside(x, y)), far };
+}
+const TAU = 2 * Math.PI;
+
+export function makeSoft({ R, world, add, discard, forget, room, shapes, readPart, walls }) {
+  const list = []; let turn = 0;
+  function make({ shape, size, material, x, y, angle = 0, fixed = false, color = null, glow = 0, seed = list.length * .618 % 1, nodes = null }, m) {
+    const dims = [size].flat(), slender = (thin[shape]?.(dims) ?? 9) < .4, sheet = shape === "sheet", form = shapes[shape](...dims), parts = solidOf({ shape, size }, null).map(p => ({ ...p, ...readPart(p) })), kind = sheet ? null : { ...KINDS[m.key], ...(slender ? SLENDER : {}) }, c = Math.cos(angle), s = Math.sin(angle);
+    const area = parts.reduce((a, p) => a + (p.ball ? Math.PI * p.ball ** 2 : Math.abs(p.points.reduce((t, q, i) => { const n = p.points[(i + 1) % p.points.length]; return t + q[0] * n[1] - q[1] * n[0]; }, 0)) / 2), 0);
+    if (kind && !slender) kind.pull *= Math.max(.8, Math.min(2.4, Math.sqrt(2.5 / area))); // a small one falls from as high as a big one, and would crumple
+    let places, far, gap, r;
+    if (sheet) { const n = Math.max(3, Math.round(2 * dims[0] / SHEET.gap)); gap = 2 * dims[0] / n; r = SHEET.ball; places = Array.from({ length: n + 1 }, (_, i) => [i * gap - dims[0], 0]); far = () => -1; }
+    else if (shape === "box") { // straight rows
+      const [w, h = w] = dims, best = Math.max(LEAST, Math.min(WIDEST, Math.sqrt(4 * w * h / MANY))), a = Math.max(1, Math.round(2 * w / best)), b = Math.max(1, Math.round(2 * h / best)), gx = 2 * w / a, gy = 2 * h / b;
+      gap = Math.max(gx, gy); r = Math.min(gx, gy) / 2; places = Array.from({ length: a * b }, (_, i) => [(i % a + .5) * gx - w, ((i / a | 0) + .5) * gy - h]); far = (px, py) => Math.max(Math.abs(px) - w, Math.abs(py) - h);
+      if (a > 1 && b === 1 && gap > 1.3 * 2 * r) { const n = Math.ceil(2 * w / (2.4 * r)); gap = 2 * (w - r) / (n - 1); places = Array.from({ length: n }, (_, i) => [i * gap - w + r, 0]); }
+    } else { gap = Math.max(Math.min(LEAST, thin[shape]?.(dims) ?? 1), Math.min(WIDEST, Math.sqrt(area / MANY / .9), thin[shape]?.(dims) ?? 1)); r = gap / 2; ({ list: places, far } = layOut(parts, gap, r)); }
+    if (places.length < 2 || room() < places.length) return null;
+    // One bit of the collision groups for each soft body: its own balls do not push each other.
+    const bit = 3 + turn++ % 13, group = ((1 << bit) << 16 | 0xffff & ~(1 << bit)) >>> 0, low = Math.max(...places.map(p => p[1])), row = places.every(p => Math.abs(p[1] - low) < .01);
+    const body = { shape, size: dims, spec: { shape, size: dims, material, fixed }, material: m, look: form.look, reach: form.reach, color: color ?? m.color, glow, seed, kind, sheet, gap, far, bit, rest: places, still: 0, since: null, asleep: false, nodes: [], angle, x, y };
+    const density = (sheet ? 1 : m.density) * (sheet ? 4 * dims[0] * .05 : area) / (places.length * Math.PI * r * r);
+    places.forEach(([px, py], i) => {
+      const held = fixed && (row ? i === 0 || i === places.length - 1 : py > low - .5 * r), at = nodes?.[i];
+      const item = add({ shape: "node", size: [r], material, x: at?.x ?? x + px * c - py * s, y: at?.y ?? y + px * s + py * c, fixed: held, density, group, color: body.color, seed }); item.soft = body; item.index = i; item.node = true; body.nodes.push(item);
+    });
+    const n = places.length, near = i => places.map((p, k) => [Math.hypot(p[0] - places[i][0], p[1] - places[i][1]), k]).sort((a, b) => a[0] - b[0]);
+    if (sheet) for (let i = 1; i < n; i++) world.createImpulseJoint(R.JointData.spring(.985 * gap, SHEET.stiff, SHEET.damp, { x: 0, y: 0 }, { x: 0, y: 0 }), body.nodes[i - 1].body, body.nodes[i].body, true);
+    body.groups = places.map((_, i) => { const all = near(i), own = all.filter(([d]) => d < 1.55 * gap); return Int16Array.from((own.length < 3 ? all.slice(0, 3) : own), q => q[1]); });
+    body.print = new Float64Array(2 * n); body.ax = new Float64Array(4 * n); // how each group is turned and stretched: xx, xy, yx, yy
+    for (let i = 0; i < n; i++) { body.ax[4 * i] = body.ax[4 * i + 3] = c; body.ax[4 * i + 1] = -s; body.ax[4 * i + 2] = s; }
+    body.q = new Float64Array(2 * n); body.p = new Float64Array(2 * n); body.free = Float64Array.from(body.nodes, b => b.fixed ? 0 : 1); body.mesh = null; list.push(body); return body;
+  }
+  function remove(body) { const i = list.indexOf(body); if (i < 0) return; list.splice(i, 1); for (const b of body.nodes) { forget(b); discard(b); } }
+
+  function match(body, dt) {
+    const { nodes, groups, rest, print, q, p, free, ax, kind } = body, n = nodes.length;
+    for (let i = 0; i < n; i++) { const b = nodes[i]; p[2 * i] = q[2 * i] = b.x + b.vx * dt; p[2 * i + 1] = q[2 * i + 1] = b.y + (b.vy + (free[i] ? 9.81 * dt : 0)) * dt; }
+    for (let round = 0; round < kind.rounds; round++) for (let j = 0; j < n; j++) {
+      const g = groups[(round & 1) ? n - 1 - j : j], own = (round & 1) ? n - 1 - j : j, many = g.length; let cx = 0, cy = 0, rx = 0, ry = 0;
+      for (const i of g) { cx += q[2 * i]; cy += q[2 * i + 1]; rx += rest[i][0] + print[2 * i]; ry += rest[i][1] + print[2 * i + 1]; }
+      cx /= many; cy /= many; rx /= many; ry /= many;
+      let a = 0, b = 0, c = 0, d = 0, xx = 1e-9, xy = 0, yy = 1e-9;
+      for (const i of g) { const u = rest[i][0] + print[2 * i] - rx, v = rest[i][1] + print[2 * i + 1] - ry, x = q[2 * i] - cx, y = q[2 * i + 1] - cy; a += x * u; b += x * v; c += y * u; d += y * v; xx += u * u; xy += u * v; yy += v * v; }
+      const l = Math.hypot(a + d, c - b) || 1e-9, cos = (a + d) / l, sin = (c - b) / l; let fa = cos, fb = -sin, fc = sin, fd = cos;
+      const det = xx * yy - xy * xy; // a row of balls has no width: only its turn counts
+      if (det > 1e-3 * (xx + yy) ** 2) {
+        const sa = (a * yy - b * xy) / det, sb = (b * xx - a * xy) / det, sc = (c * yy - d * xy) / det, sd = (d * xx - c * xy) / det, size = sa * sd - sb * sc;
+        if (size > .15) { const k = 1 / Math.sqrt(size), w = kind.swell; fa += w * (k * sa - fa); fb += w * (k * sb - fb); fc += w * (k * sc - fc); fd += w * (k * sd - fd); if (round === kind.rounds - 1) { ax[4 * own] = sa; ax[4 * own + 1] = sb; ax[4 * own + 2] = sc; ax[4 * own + 3] = sd; } }
+        else if (round === kind.rounds - 1) { ax[4 * own] = ax[4 * own + 3] = cos; ax[4 * own + 1] = -sin; ax[4 * own + 2] = sin; }
+      } else if (round === kind.rounds - 1) { ax[4 * own] = ax[4 * own + 3] = cos; ax[4 * own + 1] = -sin; ax[4 * own + 2] = sin; }
+      for (const i of g) if (free[i]) { const u = rest[i][0] + print[2 * i] - rx, v = rest[i][1] + print[2 * i + 1] - ry; q[2 * i] += kind.pull * (cx + fa * u + fb * v - q[2 * i]); q[2 * i + 1] += kind.pull * (cy + fc * u + fd * v - q[2 * i + 1]); }
+      if (kind.print && !round) { // the print: where the ball is now, seen from its group
+        const x = q[2 * own] - cx, y = q[2 * own + 1] - cy, u = x * cos + y * sin - (rest[own][0] + print[2 * own] - rx), v = y * cos - x * sin - (rest[own][1] + print[2 * own + 1] - ry), most = .45 * body.gap;
+        for (const [k, e] of [[2 * own, u], [2 * own + 1, v]]) print[k] = Math.max(-most, Math.min(most, print[k] + dt * (kind.print * e - kind.back * print[k])));
+      }
+    }
+    // Inner motion dies out: the speed of each ball goes towards the one of a stiff body. `slow`: it stops rocking too.
+    let mx = 0, my = 0, vx = 0, vy = 0, turning = 0, around = 1e-9;
+    for (const b of nodes) { mx += b.x; my += b.y; vx += b.vx; vy += b.vy; } mx /= n; my /= n; vx /= n; vy /= n;
+    for (const b of nodes) { const x = b.x - mx, y = b.y - my; turning += x * (b.vy - vy) - y * (b.vx - vx); around += x * x + y * y; }
+    const w = turning / around, keep = Math.exp(-kind.calm * dt) - 1, slow = -.8 * dt * w; body.x = mx; body.y = my;
+    for (let i = 0; i < n; i++) if (free[i]) {
+      const b = nodes[i], dx = (q[2 * i] - p[2 * i]) / dt + keep * (b.vx - vx + w * (b.y - my)) - slow * (b.y - my), dy = (q[2 * i + 1] - p[2 * i + 1]) / dt + keep * (b.vy - vy - w * (b.x - mx)) + slow * (b.x - mx), mass = b.weight ??= b.body.mass();
+      spot.x = dx * mass; spot.y = dy * mass; b.body.applyImpulse(spot, true);
+    }
+  }
+  const spot = { x: 0, y: 0 };
+  function step(dt, held) {
+    for (const body of list) {
+      const { nodes } = body;
+      // A body at rest sleeps as a whole, and wakes as a whole.
+      if (body.asleep) { if (nodes.every(b => b.fixed || b.body.isSleeping()) && held?.item.soft !== body) continue; body.asleep = false; body.still = 0; for (const b of nodes) b.body.wakeUp(); }
+      if (body.sheet) { let x = 0, y = 0; for (const b of nodes) { x += b.x; y += b.y; } body.x = x / nodes.length; body.y = y / nodes.length; continue; }
+      match(body, dt);
+      // At rest the balls still tremble on the floor: what counts is that none has moved for a second.
+      if (!body.since || nodes.some((b, i) => Math.abs(b.x - body.since[2 * i]) + Math.abs(b.y - body.since[2 * i + 1]) > .004)) { body.since = Float64Array.from(nodes.flatMap(b => [b.x, b.y])); body.still = 0; }
+      if ((body.still += dt) > 1 && held?.item.soft !== body) { body.asleep = true; for (const b of nodes) if (!b.fixed) { b.vx = b.vy = 0; b.body.setLinvel(ZERO, false); b.body.sleep(); } }
+    }
+  }
+  const ZERO = { x: 0, y: 0 };
+  // The hand holds the balls around the one it took, and carries the weight of the whole.
+  function pull({ item, x, y }, dt) {
+    const { nodes, rest, free } = item.soft, wide = Math.max(.22, 1.2 * item.soft.gap), mine = rest[item.index], hold = rest.map(p => Math.exp(-(((p[0] - mine[0]) ** 2 + (p[1] - mine[1]) ** 2) / wide / wide))), many = Math.min(4, nodes.length / hold.reduce((a, b) => a + b, 0));
+    let fx = 180 * (x - item.x) - 22 * item.vx, fy = 180 * (y - item.y) - 22 * item.vy; const strong = Math.hypot(fx, fy); if (strong > 260) { fx *= 260 / strong; fy *= 260 / strong; }
+    nodes.forEach((b, i) => { if (!free[i]) return; const mass = b.weight ??= b.body.mass(); spot.x = fx * many * hold[i] * mass * dt; spot.y = (fy * many * hold[i] - 9.81) * mass * dt; b.body.applyImpulse(spot, true); });
+  }
+  // The picture: a grid laid over the outline follows the balls. Writes 6 corners for each cell as x, y in the scene, then x, y in the body at rest; gives how many corners.
+  function meshOf(body) {
+    const { rest, gap, far, sheet, size } = body, m = .05, points = solidOf(body.spec, null).flatMap(p => p.ball ? [[p.ball, p.ball]] : p.points), wide = Math.max(...points.map(p => Math.abs(p[0]))) + m, high = Math.max(...points.map(p => Math.abs(p[1]))) + m;
+    const nx = Math.ceil(2 * wide / (sheet ? gap : .8 * gap)), ny = sheet ? 1 : Math.ceil(2 * high / (.8 * gap)), sx = 2 * wide / nx, sy = 2 * high / ny, spots = [], cells = [], number = new Map();
+    const corner = (i, j) => { const key = j * (nx + 1) + i; if (!number.has(key)) { const x = i * sx - wide, y = j * sy - high, list = rest.map((p, k) => [(p[0] - x) ** 2 + (p[1] - y) ** 2, k]).sort((a, b) => a[0] - b[0]).slice(0, sheet ? 2 : 4), w = list.map(([d]) => 1 / (d + .12 * gap * gap) ** 2), all = w.reduce((a, b) => a + b, 0); number.set(key, spots.length); spots.push({ x, y, list: list.map(([, k], q) => [k, w[q] / all]) }); } return number.get(key); };
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (far((i + .5) * sx - wide, (j + .5) * sy - high) < .75 * Math.max(sx, sy) + m) cells.push([corner(i, j), corner(i + 1, j), corner(i, j + 1), corner(i, j + 1), corner(i + 1, j), corner(i + 1, j + 1)]);
+    return { spots, order: cells.flat(), at: new Float32Array(2 * spots.length) };
+  }
+  function draw(body, out, from, ahead) {
+    const { spots, order, at } = body.mesh ??= meshOf(body), { nodes, rest, ax } = body; if (4 * (from + order.length) > out.length) return 0;
+    if (body.sheet) nodes.forEach((b, i) => { const a = nodes[Math.max(0, i - 1)], c = nodes[Math.min(nodes.length - 1, i + 1)], dx = c.x - a.x, dy = c.y - a.y, l = Math.hypot(dx, dy) || 1, k = l / Math.abs(rest[c.index][0] - rest[a.index][0]); ax[4 * i] = k * dx / l; ax[4 * i + 1] = -dy / l; ax[4 * i + 2] = k * dy / l; ax[4 * i + 3] = dx / l; });
+    spots.forEach(({ x, y, list }, i) => { let px = 0, py = 0; for (const [k, w] of list) { const b = nodes[k], u = x - rest[k][0], v = y - rest[k][1]; px += w * (b.x + b.vx * ahead + ax[4 * k] * u + ax[4 * k + 1] * v); py += w * (b.y + b.vy * ahead + ax[4 * k + 2] * u + ax[4 * k + 3] * v); } at[2 * i] = px; at[2 * i + 1] = py; });
+    order.forEach((k, i) => { const o = 4 * (from + i); out[o] = at[2 * k]; out[o + 1] = at[2 * k + 1]; out[o + 2] = spots[k].x; out[o + 3] = spots[k].y; });
+    return order.length;
+  }
+  // How the whole is turned, for the light on its surface.
+  function turnOf({ ax }) { let c = 0, s = 0; for (let i = 0; i < ax.length; i += 4) { c += ax[i] + ax[i + 3]; s += ax[i + 2] - ax[i + 1]; } const l = Math.hypot(c, s) || 1; return [c / l, s / l]; }
+  const PLAIN = v => Math.round(v * 1e5) / 1e5;
+  return { list, make, remove, step, pull, draw, turnOf,
+    save: () => list.map(b => ({ ...b.spec, x: b.x, y: b.y, angle: b.angle, color: b.color, glow: b.glow, seed: b.seed, print: b.kind?.print ? Array.from(b.print, PLAIN) : undefined, nodes: b.nodes.map(n => { const p = n.body.translation(), v = n.body.linvel(); return { x: p.x, y: p.y, vx: v.x, vy: v.y, wet: n.wet, hot: n.hot }; }) })),
+    load(kept, make_) { return kept.map(d => { const b = make_(d); if (!b) return null; if (d.print) b.print.set(d.print); b.nodes.forEach((n, i) => { const k = d.nodes[i]; n.wet = k.wet; n.hot = k.hot; if (!n.fixed) { n.body.setLinvel({ x: k.vx, y: k.vy }, true); n.vx = k.vx; n.vy = k.vy; } }); return b; }); },
+    clear() { for (const b of [...list]) remove(b); turn = 0; } };
+}

@@ -10,7 +10,7 @@ import { NECK, LONG, BASKET } from "./shapes.js";
 import { makeSmoke } from "./smoke.js";
 import { LIMIT as EMBERS } from "./embers.js";
 
-const CARDS = 2 * MAX_BODIES, FLOATS = 40, SLOTS = 96, PUFFS = 4600, COLUMNS = 400;
+const CARDS = 2 * MAX_BODIES, FLOATS = 40, SLOTS = 96, PUFFS = 4600, SKIN = 60000, COLUMNS = 400;
 const shader = /* wgsl */ `
 // map: metres of the left top corner, metres seen across and down; room: pixels, floor (or 99), time. The rest are the choices of image.js:
 // light: glowing objects, opacity of the bodies, shadow on the wall, detail · water: relief, clearness, reflections, exposure · tone: contrast, saturation, dark corners
@@ -37,6 +37,7 @@ struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f,
 @group(0) @binding(17) var cells: texture_2d_array<f32>; // of the bodies that burn or have burnt: matter, black, embers
 @group(0) @binding(18) var mistLight: texture_2d<f32>; // smoke before the workshop light, glow of the fire
 @group(0) @binding(19) var mistSpeed: texture_2d<f32>;
+@group(0) @binding(21) var<storage, read> skin: array<vec4f>; // corners of the soft bodies: x, y in the scene, x, y at rest
 @group(0) @binding(20) var<storage, read> grains: array<vec4f>; // embers: x, y, half size, heat in 255 parts + number
 
 const TAU = 6.2831853; const SURFACE = ${SURFACE};
@@ -117,6 +118,8 @@ struct Body { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1
   let c = cards[i]; let q = corner(n) * (floor(c.state.z) * 0.01 + 0.06);
   return Body(screen(c.place.xy + vec2f(q.x * c.place.z - q.y * c.place.w, q.x * c.place.w + q.y * c.place.z)), q, i);
 }
+// A soft body: the same picture, stretched by the grid of soft.js.
+@vertex fn vsSoft(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Body { let s = skin[n]; return Body(screen(s.xy), s.zw, i); }
 fn sector(p: vec2f, n: f32, shift: f32) -> vec2f { let part = TAU / n; let a = (fract(atan2(p.y, p.x) / part + shift) - 0.5) * part; return length(p) * vec2f(cos(a), sin(a)); }
 // x: distance to the outline (negative inside), y: distance to a hollow part drawn darker.
 fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
@@ -232,6 +235,7 @@ fn height(kind: u32, p: vec2f, look: vec4f, seed: f32) -> f32 {
     case 7u: { let b = bricks(p, look, seed); return 0.016 * smoothstep(0.0, 0.022, b.x) + 0.005 * fbm(q * 17.0) - 0.004 * smoothstep(0.70, 0.86, noise(q * 27.0)); }
     case 12u: { return 0.006 * noise(q * 5.0) + 0.0016 * noise(q * 19.0) * fine(19.0); }
     case 13u: { return 0.005 * noise(q * 3.5); }
+    case 19u: { return -0.006 * smoothstep(0.62, 0.82, noise(q * 24.0)) * fine(24.0); }
     default: { return 0.0; }
   }
 }
@@ -287,12 +291,14 @@ fn matter(kind: u32, p: vec2f, at: vec2f, look: vec4f, tint: vec3f, seed: f32) -
     }
     case 15u: { return tint * (0.72 + 0.42 * smoothstep(-0.3, 0.7, sin((p.x + 1.1 * p.y) * 190.0)) * fine(30.0)); } // cord: twisted strands
     case 13u: { return tint * (0.95 + 0.14 * fbm(q * 2.5)); } // wax: even, soft
+    case 16u: { return select(tint, tint * (0.72 + 0.40 * smoothstep(-0.5, 0.5, sin(p.x * 80.0)) * fine(13.0) + 0.14 * step(0.0, sin(p.x * 13.0))), look.x == 0.0); } // cloth seen from its edge
+    case 19u: { let a = noise(q * 24.0); let b = noise(q * 41.0 + 9.0); return tint * (1.02 - (0.42 * smoothstep(0.66, 0.80, a) + 0.30 * smoothstep(0.68, 0.80, b)) * fine(24.0)) * (0.95 + 0.10 * fbm(q * 3.0)); } // foam: pores of two sizes
     default: { return tint; }
   }
 }
 // Strength and sharpness of the reflection of the workshop light.
 fn gloss(kind: u32) -> vec2f {
-  switch kind { case 0u: { return vec2f(0.34, 26.0); } case 1u: { return vec2f(0.07, 14.0); } case 2u: { return vec2f(0.42, 48.0); } case 3u: { return vec2f(0.80, 60.0); } case 4u: { return vec2f(0.55, 70.0); } case 5u: { return vec2f(0.10, 12.0); } case 12u: { return vec2f(0.75, 46.0); } case 13u: { return vec2f(0.22, 16.0); } default: { return vec2f(0.02, 8.0); } }
+  switch kind { case 0u: { return vec2f(0.34, 26.0); } case 1u: { return vec2f(0.07, 14.0); } case 2u: { return vec2f(0.42, 48.0); } case 3u: { return vec2f(0.80, 60.0); } case 4u: { return vec2f(0.55, 70.0); } case 5u: { return vec2f(0.10, 12.0); } case 12u: { return vec2f(0.75, 46.0); } case 13u: { return vec2f(0.22, 16.0); } case 18u: { return vec2f(0.85, 34.0); } default: { return vec2f(0.02, 8.0); } }
 }
 struct Two { @location(0) scene: vec4f, @location(1) medium: vec4f }
 struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(2) solid: vec4f }
@@ -300,6 +306,8 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
 fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0.52 * (p.y + 1.0), 0.99 * (p.x - 0.25) + 0.13 * (p.y + 1.0))); }
 @fragment fn fsBody(b: Body) -> Three {
   let c = cards[b.i]; let pixel = view.map.w / view.room.y; var far = distanceTo(b.at, c.look);
+  let bends = c.tint.w == 18.0 || c.tint.w == 19.0;
+  if (bends && c.look.x == 0.0) { let r = min(0.09, 0.6 * min(c.look.y, c.look.z)); let q = abs(b.at) - c.look.yz + r; far.x = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r; } // no sharp corner
   // Pinches of sand run into each other, with a rough edge.
   if (u32(c.tint.w) == 8u) { far.x += 0.007 * hash(floor(b.at * 95.0) + fract(c.state.z) * 97.0) - 0.55 * c.look.y; }
   // Where a shock has cut the body: a clean line in glass, a rough one in clay and stone, splinters in wood. Two neighbours keep the same line.
@@ -332,7 +340,7 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
   // The workshop light comes from the top left: it catches rounded edges, grain and joints.
   let e = max(pixel, 0.004); let h = height(kind, b.at, c.look, seed);
   let dh = vec2f(height(kind, b.at + vec2f(e, 0.0), c.look, seed) - h, height(kind, b.at + vec2f(0.0, e), c.look, seed) - h) / e * view.light.w;
-  let round_ = select(clamp(1.0 + d / select(0.045, 0.026, kind == 6u || kind == 7u), 0.0, 1.0), 0.0, kind == 8u);
+  let round_ = select(clamp(1.0 + d / select(select(0.045, 0.026, kind == 6u || kind == 7u), 0.13, bends), 0.0, 1.0), 0.0, kind == 8u);
   let n = normalize(vec3f((slope * round_ * round_ * 1.1 - vec2f(dh.x * c.place.z - dh.y * c.place.w, dh.x * c.place.w + dh.y * c.place.z)) * view.water.x, 1.0));
   let sun = vec3f(-0.38, -0.62, 0.686); let g = gloss(kind);
   let hit = g.x * pow(max(dot(n, normalize(sun + vec3f(0.0, 0.0, 1.0))), 0.0), g.y) * min(view.water.x, 1.0);
@@ -351,6 +359,11 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
   }
   // Ice lets some of the room through, and shines at its edge. Wax lets a little light in.
   if (kind == 12u) { let edge = smoothstep(0.09, 0.0, -d); color += 0.10 * edge; alpha *= mix(0.74, 0.92, edge); dim = 0.10; }
+  if (kind == 18u) { // jelly: the light goes in at the top left and comes out opposite, with a wet skin
+    let edge = smoothstep(0.10, 0.0, -d); let deep = clamp(0.5 + 0.55 * dot(turned, vec2f(0.5, 0.75)) / max(c.look.y, 0.2), 0.0, 1.0); let q = b.at * 13.0; let bubble = smoothstep(0.10, 0.05, abs(length(fract(q) - 0.5 - 0.2 * (vec2f(hash(floor(q)), hash(floor(q) + 7.0)) - 0.5)) - 0.12 * hash(floor(q) + 3.0))) * step(0.90, hash(floor(q) + 11.0)) * fine(26.0) * view.light.w;
+    color = c.tint.rgb * (0.50 + 0.75 * deep + 0.30 * edge) * clamp(dot(n, sun) / sun.z, 0.55, 1.45) + 0.16 * bubble + vec3f(0.10) * edge + 1.1 * hit; alpha *= mix(0.80, 0.94, edge); dim = 0.16; emit = c.tint.rgb * (glow * view.light.x);
+  }
+  if (kind == 16u && c.look.x == 0.0) { dim = 0.45; } // light goes through cloth
   if (kind == 13u) { color *= 1.0 + 0.16 * smoothstep(0.12, 0.0, -d); }
   if (c.look.x == 14.0) { // cold plate: ribs, a blue line when it runs, and frost on its skin
     let rib = smoothstep(0.30, 0.42, abs(fract(b.at.x / 0.11) - 0.5)); color = mix(color * (0.80 + 0.25 * rib), vec3f(0.25, 0.62, 1.0) * (0.35 + 0.95 * wet), smoothstep(0.022, 0.014, abs(b.at.y)) * step(abs(b.at.x), c.look.y - 0.08)); emit = vec3f(0.10, 0.32, 0.60) * 0.30 * wet * smoothstep(0.022, 0.014, abs(b.at.y)) * view.light.x;
@@ -626,13 +639,14 @@ export async function makeRenderer(device, canvas) {
   const pipeline = (vertex, fragment, targets, topology = "triangle-strip") => device.createRenderPipelineAsync({ label: "etabli:" + fragment, layout: "auto", vertex: { module, entryPoint: vertex }, fragment: { module, entryPoint: fragment, targets }, primitive: { topology } });
   const two = [{ format: "rgba16float", blend: over }, { format: "rgba16float" }], still = { format: "r8unorm", writeMask: 0 };
   // The ghost of the shape about to be placed gives no light and casts no shadow.
-  const [spots, gas, back, body, ghost, puff, rays, grain, end, mask, across, down, radiance, smoke] = await Promise.all([
-    pipeline("vsSpot", "fsSpot", [{ format: "rgba16float", blend: plus }, { format: "rgba16float", blend: plus }]), pipeline("vsGas", "fsGas", [{ format: "rgba16float", blend: plus }]), pipeline("vsFull", "fsBack", [...two, still], "triangle-list"), pipeline("vsBody", "fsBody", [...two, { format: "r8unorm", blend: over }]),
+  const [spots, gas, back, body, bent, ghost, puff, rays, grain, end, mask, across, down, radiance, smoke] = await Promise.all([
+    pipeline("vsSpot", "fsSpot", [{ format: "rgba16float", blend: plus }, { format: "rgba16float", blend: plus }]), pipeline("vsGas", "fsGas", [{ format: "rgba16float", blend: plus }]), pipeline("vsFull", "fsBack", [...two, still], "triangle-list"), pipeline("vsBody", "fsBody", [...two, { format: "r8unorm", blend: over }]), pipeline("vsSoft", "fsBody", [...two, { format: "r8unorm", blend: over }], "triangle-list"),
     pipeline("vsBody", "fsBody", [two[0], { format: "rgba16float", writeMask: 0 }, still]), pipeline("vsPuff", "fsPuff", [two[0], { format: "rgba16float", blend: plus }, still]), pipeline("vsRay", "fsRay", [{ format: "rgba16float", blend: plus }]), pipeline("vsGrain", "fsGrain", [...two, { format: "r8unorm", blend: over }]), pipeline("vsFull", "fsEnd", [{ format }], "triangle-list"),
     ...["fsMask", "fsAcross", "fsDown"].map(name => pipeline("vsFull", name, [{ format: "r8unorm" }], "triangle-list")), makeRadiance(device), makeSmoke(device)
   ]);
   const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
   const view = buffer(80, GPUBufferUsage.UNIFORM), cards = buffer(CARDS * FLOATS * 4, GPUBufferUsage.STORAGE), levels = buffer((1 + 2 * COLUMNS) * 16, GPUBufferUsage.STORAGE), drops = buffer(5000 * 48, GPUBufferUsage.STORAGE), puffs = buffer(PUFFS * 32, GPUBufferUsage.STORAGE), lines = buffer(MAX_LINES * 32, GPUBufferUsage.STORAGE), grains = buffer(EMBERS * 16, GPUBufferUsage.STORAGE), grainData = new Float32Array(EMBERS * 4);
+  const skin = buffer(SKIN * 16, GPUBufferUsage.STORAGE), skinData = new Float32Array(SKIN * 4), bends = []; // bends: card, first corner and corners of each soft body
   const viewData = new Float32Array(20), cardData = new Float32Array(CARDS * FLOATS), dropData = new Float32Array(5000 * 12), poolData = new Float32Array(4 + 8 * COLUMNS), puffData = new Float32Array(PUFFS * 8);
   const eaten = device.createTexture({ size: [GRID, GRID, SLOTS], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), eatenView = eaten.createView({ dimension: "2d-array" }), eatenData = new Uint8Array(4 * GRID * GRID);
   const slots = Array(SLOTS).fill(null), drawn = new Int32Array(SLOTS); // which cells each layer shows, and at which version
@@ -649,7 +663,7 @@ export async function makeRenderer(device, canvas) {
     canvas.width = w; canvas.height = h;
     for (const v of targets?.views ?? []) { owned.get(v).destroy(); owned.delete(v); }
     const scene = texture(w, h, "rgba16float"), medium = texture(w, h, "rgba16float"), solid = texture(w, h, "r8unorm"), [field, stain, fire] = [0, 1, 2].map(() => texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float")), beams = texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float"), [shadeA, shadeB] = [0, 1].map(() => texture(Math.ceil(w / 4), Math.ceil(h / 4), "r8unorm"));
-    targets = { w, h, scene, medium, solid, field, stain, fire, beams, shadeA, shadeB, views: [scene, medium, solid, field, stain, fire, beams, shadeA, shadeB], groups: { spots: group(spots, [[0, view], [2, drops]]), back: null, body: group(body, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), ghost: group(ghost, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), puff: group(puff, [[0, view], [9, puffs]]), gas: group(gas, [[0, view], [9, puffs]]), rays: group(rays, [[0, view], [10, lines]]), grain: group(grain, [[0, view], [20, grains]]), end: null,
+    targets = { w, h, scene, medium, solid, field, stain, fire, beams, shadeA, shadeB, views: [scene, medium, solid, field, stain, fire, beams, shadeA, shadeB], groups: { spots: group(spots, [[0, view], [2, drops]]), back: null, body: group(body, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), bent: group(bent, [[0, view], [1, cards], [4, sampler], [17, eatenView], [21, skin]]), ghost: group(ghost, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), puff: group(puff, [[0, view], [9, puffs]]), gas: group(gas, [[0, view], [9, puffs]]), rays: group(rays, [[0, view], [10, lines]]), grain: group(grain, [[0, view], [20, grains]]), end: null,
       mask: group(mask, [[0, view], [4, sampler], [6, scene], [7, medium]]), across: group(across, [[0, view], [4, sampler], [8, shadeA]]), down: group(down, [[0, view], [4, sampler], [8, shadeB]]) }, lit: null };
   }
   // Layer of the picture of these cells, 0 when all are taken.
@@ -670,11 +684,15 @@ export async function makeRenderer(device, canvas) {
       image.lamps, image.shadow, image.wall, image.detail, image.relief, image.clear, image.shine, image.exposure, image.contrast, image.colour, image.corners, 0]);
     device.queue.writeBuffer(view, 0, viewData);
     count = 0; for (let i = 0; i < SLOTS; i++) if (slots[i] && !world.bodies.some(b => b.cells === slots[i])) slots[i] = null;
-    for (const b of world.bodies) {
+    for (const b of world.bodies) if (!b.node) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
       card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.shape === "boiler" ? Math.min(1, (b.press ?? 0) / 40) : b.shape === "aerostat" ? (b.fire ? 1 : 0) : b.shape === "switch" ? b.beam : b.shape === "coil" ? Math.min(1, .5 * Math.abs(b.power ?? 0)) : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
     }
-    for (const l of world.links) if (!l.b && l.a.look[0] > 3) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
+    const stiff = count; let corners = 0; bends.length = 0;
+    for (const b of world.soft.list) { const [cos, sin] = world.soft.turnOf(b), n = world.soft.draw(b, skinData, corners, ahead); if (!n) continue; bends.push([count, corners, n]); corners += n; card(b.x, b.y, cos, sin, b.look, b.reach, b.color, b.nodes[0].kind, b.glow, b.wet ?? 0, b.seed, b === marked?.soft ? 1 : 0); }
+    if (corners) device.queue.writeBuffer(skin, 0, skinData, 0, 4 * corners);
+    const pins = count;
+    for (const l of world.links) if (!l.b && (l.a.look[0] > 3 || l.a.soft)) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.
     for (const c of world.chains.list) c.ends.forEach((end, i) => { if (!end.free) { const p = world.chains.endPlace(c, i); card(p.x + (end.item?.vx ?? 0) * ahead, p.y + (end.item?.vy ?? 0) * ahead, 1, 0, [1, .065, 0, 0], .065, [.82, .84, .88], 0); } });
     const solid = count;
@@ -757,7 +775,9 @@ export async function makeRenderer(device, canvas) {
     const pass = encoder.beginRenderPass({ colorAttachments: [{ view: targets.scene, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }, { view: targets.medium, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }, { view: targets.solid, loadOp: "clear", storeOp: "store" }] });
     pass.setPipeline(back); pass.setBindGroup(0, g.back); pass.draw(3);
     for (const [from, to] of [[0, behind]]) if (to > from) { pass.setPipeline(puff); pass.setBindGroup(0, g.puff); pass.draw(4, to - from, 0, from); }
-    if (solid) { pass.setPipeline(body); pass.setBindGroup(0, g.body); pass.draw(4, solid); }
+    if (stiff) { pass.setPipeline(body); pass.setBindGroup(0, g.body); pass.draw(4, stiff); }
+    if (bends.length) { pass.setPipeline(bent); pass.setBindGroup(0, g.bent); for (const [at, from, n] of bends) pass.draw(n, 1, from, at); }
+    if (solid > pins) { pass.setPipeline(body); pass.setBindGroup(0, g.body); pass.draw(4, solid - pins, 0, pins); }
     if (embers.count) { pass.setPipeline(grain); pass.setBindGroup(0, g.grain); pass.draw(4, embers.count); }
     if (soft > behind) { pass.setPipeline(puff); pass.setBindGroup(0, g.puff); pass.draw(4, soft - behind, 0, behind); }
     if (count > solid) { pass.setPipeline(ghost); pass.setBindGroup(0, g.ghost); pass.draw(4, 1, 0, solid); }

@@ -304,6 +304,20 @@ const floor = 9.88;
   const crane = makeWorld(R, { width: 16 }), live = scenes.aimants.build(crane, 16), balls = crane.bodies.filter(b => b.shape === "ball" && b.look[1] === .13 && b.material.key === "steel"); run(crane, 11.5, live.update); const moved = balls.filter(b => b.x > 16 * .275).length;
   check("grue : l’électroaimant porte l’acier d’un bac à l’autre", moved >= 6, `${moved} billes sur ${balls.length}`);
 }
+{ // Soft bodies: jelly is squashed and comes back, foam keeps a print and saves the glass, cloth throws back and holds water, and a kept bench gives the same bodies.
+  const high = b => { const y = b.nodes.map(n => n.y); return Math.max(...y) - Math.min(...y); };
+  const w = makeWorld(R), jelly = w.add({ shape: "box", size: [.42, .3], material: "jelly", x: 4, y: 6.5 }).soft, tall = high(jelly); let low = 9; run(w, 3, () => { low = Math.min(low, high(jelly)); }); run(w, 3);
+  check("gelée : elle s’écrase puis reprend sa forme et s’endort", low < .8 * tall && Math.abs(high(jelly) - tall) < .06 * tall && jelly.asleep, `${tall.toFixed(2)} → ${low.toFixed(2)} → ${high(jelly).toFixed(2)} m`);
+  const foam = w.add({ shape: "box", size: [.9, .4], material: "foam", x: 10, y: 9.4 }).soft; run(w, 1); const full = high(foam), load = w.add({ shape: "box", size: [.8, .2], material: "steel", x: 10, y: 8.6 }); run(w, 4); const under = high(foam); w.remove(load); run(w, .4); const after = high(foam); run(w, 9);
+  check("mousse : elle garde l’empreinte, puis revient", under < .85 * full && after < .97 * full && high(foam) > .97 * full, `${full.toFixed(2)} → ${under.toFixed(2)}, ${after.toFixed(2)}, ${high(foam).toFixed(2)} m`);
+  const falls = material => { const v = makeWorld(R); v.add({ shape: "box", size: [1, .4], material, x: 8, y: 9.46, fixed: material === "stone" }); run(v, .3); v.add({ shape: "box", size: [.27, .27], material: "glass", x: 8, y: 3.6 }); run(v, 2); return v.breaking.broken; }, onFoam = falls("foam"), onStone = falls("stone");
+  check("mousse : elle sauve le verre que la pierre casse", !onFoam && onStone > 0, `${onFoam} et ${onStone}`);
+  const c = makeWorld(R), sheet = c.add({ shape: "sheet", size: [1.6], material: "cloth", x: 5, y: 6, fixed: true }).soft, ball = c.add({ shape: "ball", size: [.32], material: "wood", x: 5, y: 3 }); let deep = 0, back = 9, old = 0; run(c, 3, () => { deep = Math.max(deep, sheet.nodes[16].y); if (deep > 6.3 && old < 0) back = Math.min(back, ball.y); old = ball.vy; });
+  const bed = c.add({ shape: "sheet", size: [1.6], material: "cloth", x: 11, y: 6, fixed: true, nodes: Array.from({ length: 33 }, (_, i) => { const t = i / 16 - 1; return { x: 11 + 1.2 * t, y: 6 + .85 * (1 - t * t) }; }) }).soft; for (let i = 0; i < 100; i++) c.water.add(10.6 + .08 * (i % 10), 4.8 + .08 * Math.floor(i / 10)); run(c, 4); let kept = 0; for (let i = 0; i < c.water.count; i++) if (c.water.y[i] < 8) kept++;
+  check("toile : elle renvoie la boule et retient l’eau", back < 5 && kept > 90, `boule à ${back.toFixed(1)} m, ${kept} gouttes sur 100`);
+  c.hinge(sheet.nodes[8], null, sheet.nodes[8].x, sheet.nodes[8].y); const v = makeWorld(R); v.load(JSON.parse(JSON.stringify(c.save()))); run(c, 1); run(v, 1); const gap = Math.max(...bed.nodes.map((n, i) => Math.hypot(n.x - v.soft.list[1].nodes[i].x, n.y - v.soft.list[1].nodes[i].y))); v.remove(v.soft.list[0].nodes[3]);
+  check("souples : établi gardé, et la Gomme retire le corps entier", gap < .1 && v.soft.list.length === 1 && !v.links.length && v.bodies.length === bed.nodes.length + 1, `écart ${gap.toFixed(3)} m`);
+}
 for (const [key, scene] of Object.entries(scenes)) { // Every scene, at two widths: finite, inside, and fast enough for 60 pictures a second.
   for (const W of [16, 21]) {
     const w = makeWorld(R, { width: W }), made = scene.build(w, W) ?? {}, solid = () => w.bodies.filter(b => b.shape !== "cord").length, start = solid(), from = performance.now();

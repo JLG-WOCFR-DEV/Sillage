@@ -164,7 +164,7 @@ export function makeChains({ R, world, walls, add, discard, step: STEP, ground, 
   function forget(item) { for (const chain of chains) { if (chain.moving?.goal?.item === item) chain.moving.goal = { item: null, x: chain.moving.x, y: chain.moving.y }; chain.ends.forEach((end, i) => { if (end.item === item) { chain.joints[i] = null; chain.rope = null; chain.ends[i] = { item: null, x: 0, y: 0, free: true }; } }); } }
   // A chain goes through the bodies that hold it, so it can start from their middle.
   const hooks = {
-    filterContactPair(c1, c2, b1, b2) { const chain = ownerOf.get(b1) ?? ownerOf.get(b2), other = ownerOf.has(b1) ? b2 : b1; if (chain?.wire && other !== walls.handle) return null; return chain?.ends.some(e => e.item && e.item.body.handle === other) ? null : R.SolverFlags.COMPUTE_IMPULSE; },
+    filterContactPair(c1, c2, b1, b2) { const chain = ownerOf.get(b1) ?? ownerOf.get(b2), other = ownerOf.has(b1) ? b2 : b1; if (chain?.wire && other !== walls.handle) return null; return chain?.ends.some(e => e.item && (e.item.body.handle === other || e.item.soft?.nodes.some(n => n.body.handle === other))) ? null : R.SolverFlags.COMPUTE_IMPULSE; },
     filterIntersectionPair: () => true
   };
   function endAt(x, y, reach, list = chains) { let best = null, near = reach; for (const chain of list) for (const which of [0, 1]) { const p = endPlace(chain, which), d = Math.hypot(p.x - x, p.y - y); if (d < near) { near = d; best = { chain, which }; } } return best; }

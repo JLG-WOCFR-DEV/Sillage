@@ -4,10 +4,10 @@ const RAYS = 11, FAR = 14, SPEED = 6, WIDEN = .16, PUSH = .055; // rays across t
 
 export function makeWind({ R, world, bodies }) {
   const ray = new R.Ray({ x: 0, y: 0 }, { x: 1, y: 0 }), air = { x: 0, y: 0 };
-  const jets = []; let fans = [];
+  const jets = []; let fans = [], clock = 0;
   const slow = (half, ahead) => half / (half + WIDEN * ahead);
   function step(dt) {
-    fans = [];
+    fans = []; clock += dt;
     for (const item of [...bodies.filter(b => b.shape === "fan" && b.beam), ...jets]) {
       const jet = !item.body, w = jet ? .22 : item.look[1], half = jet ? item.half : item.look[2], speed = item.speed ?? SPEED, reach = new Float32Array(RAYS); fans.push({ item, w, half, speed, reach });
       for (let k = 0; k < RAYS; k++) {
@@ -19,10 +19,10 @@ export function makeWind({ R, world, bodies }) {
         // The faster the body already goes with the wind, the less it is pushed.
         const hx = ray.origin.x + far * ray.dir.x, hy = ray.origin.y + far * ray.dir.y, v = other.body.velocityAtPoint({ x: hx, y: hy }), gain = speed * slow(half, far) * (1 - share * share * .5) - v.x * ray.dir.x - v.y * ray.dir.y;
         if (gain <= 0) continue;
-        const face = Math.abs(ray.dir.x * hit.normal.x + ray.dir.y * hit.normal.y), force = PUSH * gain * gain * face * 2 * half / RAYS / slow(half, far);
+        const face = Math.abs(ray.dir.x * hit.normal.x + ray.dir.y * hit.normal.y), force = PUSH * gain * gain * face * 2 * half / RAYS / slow(half, far) * (other.soft?.sheet ? 1 + 1.6 * Math.sin(13 * clock - .55 * other.index) : 1); // cloth flaps
         // It pushes along the face it meets, half way between the wind and the inside of the body.
         const nx = ray.dir.x - hit.normal.x, ny = ray.dir.y - hit.normal.y, n = Math.hypot(nx, ny) || 1;
-        if (!other.body.isSleeping() || force * RAYS > .6 * other.body.mass()) other.body.applyImpulseAtPoint({ x: force * dt * nx / n, y: force * dt * ny / n }, { x: hx, y: hy }, true);
+        if (!other.body.isSleeping() || Math.abs(force) * RAYS > .6 * other.body.mass()) other.body.applyImpulseAtPoint({ x: force * dt * nx / n, y: force * dt * ny / n }, { x: hx, y: hy }, true);
       }
     }
   }
@@ -38,5 +38,5 @@ export function makeWind({ R, world, bodies }) {
     }
     return air;
   }
-  return { step, at, jets, clear() { fans = []; jets.length = 0; }, get blows() { return fans.length > 0; } };
+  return { step, at, jets, clear() { clock = 0; fans = []; jets.length = 0; }, get blows() { return fans.length > 0; } };
 }

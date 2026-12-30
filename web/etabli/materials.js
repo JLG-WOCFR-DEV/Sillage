@@ -5,7 +5,7 @@
 // drips: when it burns, some of it falls as drops of this kind.
 // melts: at `at` degrees, into drops of this `kind` (water.js); `fusion`: heat it takes, in degrees of water for one drop.
 // breaks: under a shock of `at` for one metre to split (the mean width of the body: a thin plate breaks first), into about `many` pieces; `spread`: how much they gather where it was hit; `grain`: how much further a crack goes along the wood.
-// quick: burns in its own way, see powder.js. hidden: not in the list of the page.
+// quick: burns in its own way, see powder.js. soft: bends and comes back, see soft.js. hidden: not in the list of the page.
 // heat: share of the difference of temperature that a touching drop receives each second.
 export const materials = [
   { key: "steel", name: "Acier", density: 5, friction: .35, bounce: .2, pull: 40, drag: .05, splash: .12, soak: 0, room: 0, heat: 1.5, color: [.56, .62, .70] },
@@ -25,7 +25,9 @@ export const materials = [
   { key: "powder", name: "Poudre", density: 1.1, friction: .6, bounce: .1, pull: 20, drag: .1, splash: .06, soak: 0, room: 0, heat: .1, burns: { at: 250, time: 1, soot: .4 }, quick: true, color: [.13, .13, .15], poured: true },
   { key: "cord", name: "Mèche", density: .6, friction: .8, bounce: 0, pull: 20, drag: .1, splash: .02, soak: 0, room: 0, heat: .1, burns: { at: 250, time: 1, soot: .2 }, quick: true, color: [.80, .68, .46], hidden: true },
   { key: "cloth", name: "Toile", density: .07, friction: .5, bounce: .1, pull: 5, drag: .1, splash: .05, soak: 0, room: 0, heat: .02, color: [.90, .22, .20], hidden: true },
-  { key: "wire", name: "Fil", density: .5, friction: .5, bounce: 0, pull: 0, drag: .05, splash: 0, soak: 0, room: 0, heat: 0, color: [.78, .16, .12], hidden: true }
+  { key: "wire", name: "Fil", density: .5, friction: .5, bounce: 0, pull: 0, drag: .05, splash: 0, soak: 0, room: 0, heat: 0, color: [.78, .16, .12], hidden: true },
+  { key: "jelly", name: "Gelée", density: 1.02, friction: .8, bounce: .1, pull: 20, drag: .05, splash: .2, soak: 0, room: 0, heat: .05, soft: true, color: [.90, .16, .26] },
+  { key: "foam", name: "Mousse", density: .22, friction: .9, bounce: 0, pull: 8, drag: .1, splash: .05, soak: 0, room: 0, heat: .02, soft: true, color: [.94, .80, .34] }
 ];
 // What a dye takes from the light, for red, green and blue: 1 for the colour it stops best.
 export function dyeOf(color) { const stops = color.map(v => -Math.log(Math.max(.03, v))), most = Math.max(...stops); return stops.map(v => v / most); }

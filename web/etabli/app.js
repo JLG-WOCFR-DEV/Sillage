@@ -26,6 +26,7 @@ const forms = { // name, drawing in a 24 px square, size from the slider
   projector: ["Projecteur", '<path d="M2 8h9l4-3v14l-4-3H2zM17 6l5-2v2l-5 2zM17 11h6v2h-6zM17 16l5 2v2l-5-2z"/>', s => [s * 1.1, s * 1.15]], lens: ["Loupe", '<path d="M12 2c4.500 6 4.500 14 0 20-4.500-6-4.500-14 0-20z"/>', s => [s * 1.25]], prism: ["Prisme", '<path fill-rule="evenodd" d="M12 3l10 18H2zm0 4.200L5.400 19h13.200z"/>', s => [s * 2]],
   fan: ["Ventilateur", '<path d="M10 2h5v20h-5zM3 9h6v6H3zM17 6h5v1.500h-5zM17 11.200h6v1.500h-6zM17 16.500h5V18h-5z"/>', s => [s * .5, s * 1.4]],
   mirror: ["Miroir", '<path d="M3.500 18.700L17.700 4.500l1.800 1.800L5.300 20.500zM9 21l1.500-1.500 1.200 1.200-1.500 1.500zM13 17l1.500-1.500 1.200 1.200-1.500 1.500zM17 13l1.500-1.500 1.200 1.200-1.500 1.500z"/>', s => [s * 1.4], "mirror"],
+  sheet: ["Toile", '<path d="M2 5h3v3.200C8 13.500 16 13.500 19 8.200V5h3v5h-1.500C17 17.500 7 17.500 3.500 10H2z"/>', s => [s * 3.2]],
   keg: ["Tonneau de poudre", '<path fill-rule="evenodd" d="M6 2h12c2.700 6.500 2.700 13.500 0 20H6C3.300 15.500 3.300 8.500 6 2zm-.8 5l-.5 2h14.600l-.5-2zm-.5 8l.5 2h13.600l.5-2z"/>', s => [s * .72, s * .92]],
   balloon: ["Ballon", '<path d="M12 1.500c4.200 0 7 3.200 7 7.200 0 4.500-3.300 8.300-6 9.600l1.300 2.200h-1.500V23h-1.600v-2.500H9.700l1.300-2.200c-2.700-1.300-6-5.100-6-9.600 0-4 2.800-7.200 7-7.200z"/>', s => [s * .84]], aerostat: ["Montgolfière", '<path d="M12 1c4.800 0 8 3.300 8 7.400 0 3.200-2.600 5.600-5 7.600H9c-2.400-2-5-4.400-5-7.600C4 4.300 7.200 1 12 1zM8.500 18.500h7V23h-7z"/>', s => [s * 1.6]],
   cell: ["Pile", '<path fill-rule="evenodd" d="M2 7h17v3h3v4h-3v3H2zM11.500 8.500L7 12.600h3l-1 3 4.500-4.100h-3z"/>', s => [s * 1.05, s * .5]], bulb: ["Ampoule", '<path d="M12 2a7 7 0 0 1 4 12.700V17H8v-2.300A7 7 0 0 1 12 2zM8.500 18h7v2h-7zM10 21h4v1.500h-4z"/>', s => [s * .56]],
@@ -94,7 +95,7 @@ function say(text) { el("hint").textContent = text; el("hint").classList.remove(
 
 const poured = () => materials.find(m => m.key === material).poured;
 function shapeNow() {
-  const [, , size, real] = forms[form], shape = real ?? form, s = Number(el("size").value), dims = size(s), coloured = ["plastic", "ceramic", "rubber", "wax"].includes(material);
+  const [, , size, real] = forms[form], shape = real ?? form, s = Number(el("size").value), dims = size(s), coloured = ["plastic", "ceramic", "rubber", "wax", "jelly", "foam"].includes(material);
   if (form === "projector") return { shape, size: dims, material: "steel", color: [.24, .25, .29], fixed: el("fixed").checked, beam: 1 };
   if (form === "fan") return { shape, size: dims, material: "steel", color: [.52, .56, .62], fixed: el("fixed").checked, beam: 1 };
   if (form === "mirror") return { shape, size: dims, material: "steel", fixed: el("fixed").checked };
@@ -104,6 +105,7 @@ function shapeNow() {
   if (form === "bulb") return { shape, size: dims, material: "glass", color: [1, .80, .50], fixed: el("fixed").checked };
   if (form === "balloon") return { shape, size: dims, material: "rubber", density: .05, color: tints[tint] };
   if (form === "aerostat") return { shape, size: dims, material: "cloth", color: tints[tint], fixed: el("fixed").checked, fire: 1 };
+  if (form === "sheet") return { shape, size: dims, material: "cloth", color: tints[tint], fixed: el("fixed").checked };
   if (form === "keg") return { shape, size: dims, material: "powder", fixed: el("fixed").checked };
   if (form === "burner") return { shape, size: dims, material: "steel", color: [.24, .25, .29], fixed: el("fixed").checked, fire: 1 };
   return { shape, size: dims, material, color: coloured && material !== "rubber" ? tints[tint] : null, fixed: el("fixed").checked, ...(form === "gear" ? { friction: .08 } : {}) };
@@ -122,14 +124,14 @@ function press() {
   if (tool === "hand") { world.grab(pointer.x, pointer.y); pointer.took = !!world.held; }
   if (tool === "chain") pressChain();
   if (tool === "lamp" && !pointer.from.item && world.embers.powder) { world.embers.kindle(pointer.x, pointer.y, .15); touched = true; }
-  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.material.quick) { if (b.burning) b.burning = 0; else world.powder.light(b, pointer.x, pointer.y); } else if (b.shape === "burner" || b.shape === "aerostat") b.fire = b.fire ? 0 : 1; else if (b.shape === "cooler") b.chill = b.chill ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan" || b.shape === "switch") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && !b.material.quick && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
+  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item.soft ?? pointer.from.item; if (b.material.quick) { if (b.burning) b.burning = 0; else world.powder.light(b, pointer.x, pointer.y); } else if (b.shape === "burner" || b.shape === "aerostat") b.fire = b.fire ? 0 : 1; else if (b.shape === "cooler") b.chill = b.chill ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan" || b.shape === "switch") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && !b.material.quick && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
   if (tool === "axle" && pointer.from.item && !pointer.from.item.fixed) {
     const b = pointer.from.item, axle = world.axleOf(b), middle = b.body.translation();
     // Round things turn on their middle; the others on the clicked point.
     const under = world.bodies.find(m => m.shape === "motor" && m !== b && Math.hypot(m.x - pointer.x, m.y - pointer.y) < m.look[1]), held = world.links.find(l => l.a === b && l.b?.shape === "motor");
     if (held) world.unpin(held); else if (!axle && under) world.hinge(b, under, under.x, under.y); // on the shaft of a motor
     else if (!axle) { const round = [1, 4, 5, 6].includes(b.look[0]); world.hinge(b, null, round ? middle.x : pointer.x, round ? middle.y : pointer.y); }
-    else if (!axle.speed) world.motor(axle, 1.6, 200 * b.body.mass()); else world.unpin(axle);
+    else if (!axle.speed && !b.soft) world.motor(axle, 1.6, 200 * b.body.mass()); else world.unpin(axle);
   }
 }
 function release() {
@@ -243,7 +245,7 @@ function draw(now) {
   if (!paused) world.water.settle(passed);
   paint(now);
   pictures++;
-  if (now - shown > 500) { el("stats").textContent = `${Math.round(1000 * pictures / (now - shown))} IPS · ${world.bodies.length} objets · ${world.water.count} gouttes${world.heat.count ? ` · ${world.heat.count} en vapeur` : ""}${world.embers.count ? ` · ${world.embers.count} ${world.embers.powder ? "grains" : "braises"}` : ""} · calcul ${stepMs.toFixed(1)} ms${renderer.gpuMs === null ? "" : ` · image ${renderer.gpuMs.toFixed(2)} ms`}`; shown = now; pictures = 0; }
+  if (now - shown > 500) { el("stats").textContent = `${Math.round(1000 * pictures / (now - shown))} IPS · ${world.bodies.filter(b => !b.node).length + world.soft.list.length} objets · ${world.water.count} gouttes${world.heat.count ? ` · ${world.heat.count} en vapeur` : ""}${world.embers.count ? ` · ${world.embers.count} ${world.embers.powder ? "grains" : "braises"}` : ""} · calcul ${stepMs.toFixed(1)} ms${renderer.gpuMs === null ? "" : ` · image ${renderer.gpuMs.toFixed(2)} ms`}`; shown = now; pictures = 0; }
 }
 function paint(now) {
   showChains();

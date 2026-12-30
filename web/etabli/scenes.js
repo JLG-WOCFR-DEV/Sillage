@@ -443,5 +443,40 @@ export const scenes = {
       for (let i = 0; i < 3; i++) world.add({ shape: "ball", size: [.17 + .06 * r()], material: "plastic", x: left + [.14, .38, .70][i] * wide, y: level - .25, color: tints[[0, 5, 1][i]] });
     }
   },
+  souple: {
+    name: "Gelée et mousse", hint: "La gelée tremble et s’étale sous le choc. La mousse amortit et garde l’empreinte un moment. Attrape-les, étire-les, pose-les avec le matériau « Gelée » ou « Mousse ».", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const soft = (shape, size, x, y, color, material = "jelly") => world.add({ shape, size, material, x, y, color });
+      // Left: jellies on a shelf, and a slope that sends them down.
+      world.add({ shape: "box", size: [1.5, .09], material: "wood", x: W * .13, y: 6.2, angle: .30, fixed: true });
+      soft("ball", [.42], W * .08, 4.9, tints[3]); soft("box", [.42, .3], W * .13, 3.2, tints[4]); soft("star", [.5], W * .11, 1.6, tints[6]);
+      // Middle: a big jelly takes what falls on it.
+      const mid = W * .47; world.add({ shape: "box", size: [1.25, .1], material: "ceramic", x: mid, y: 9.78, fixed: true, color: [.92, .90, .85] }); soft("box", [1, .62], mid, 9.05, tints[0]);
+      const steel = world.add({ shape: "ball", size: [.26], material: "steel", x: mid - .15, y: 3 }), wood = world.add({ shape: "box", size: [.26, .26], material: "wood", x: mid + .3, y: 1 });
+      // Right: the same glass falls on foam and on stone.
+      const a = W * .74, b = W * .90; world.add({ shape: "box", size: [.85, .42], material: "stone", x: b, y: 9.46, fixed: true }); soft("box", [.85, .42], a, 9.44, tints[2], "foam");
+      const glass = x => world.add({ shape: "box", size: [.27, .27], material: "glass", x, y: 3.6 }); let next = 1, last = [];
+      return { labels: [{ text: "Gelée", x: mid, y: 7.6 }, { text: "Mousse", x: a, y: 8.3 }, { text: "Pierre", x: b, y: 8.3 }], update(time) {
+        if (time >= next) { next = time + 9; for (const g of last) if (!g.gone) world.remove(g); for (const p of world.bodies.filter(p => p.material.key === "glass")) world.remove(p); last = [glass(a), glass(b)]; for (const [o, x, y] of [[steel, mid - .15, 3], [wood, mid + .3, 1]]) if (!o.gone && world.held?.item !== o) { o.body.setTranslation({ x, y }, true); o.body.setLinvel({ x: 0, y: 0 }, true); o.body.setAngvel(0, true); } }
+      } };
+    }
+  },
+  toile: {
+    name: "Toile et trampoline", hint: "La toile plie, claque au vent, retient l’eau et renvoie ce qui tombe dessus. Pose-la avec « Fixe » pour tenir ses deux bouts. L’outil Axe tient un seul point.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const sheet = (x, y, half, color, own = {}) => world.add({ shape: "sheet", size: [half], material: "cloth", x, y, color, fixed: true, ...own }), post = (x, y) => world.add({ shape: "box", size: [.07, (9.88 - y) / 2], material: "wood", x, y: (9.88 + y) / 2, fixed: true });
+      // Left: a flag before a fan.
+      const pole = W * .17; world.add({ shape: "fan", size: [.3, .85], material: "steel", x: W * .06, y: 3.2, color: [.52, .56, .62], beam: 1 });
+      const flag = sheet(pole, 3.4, .95, tints[0], { angle: Math.PI / 2, fixed: false }).soft; world.hinge(flag.nodes[0], null, flag.nodes[0].x, flag.nodes[0].y);
+      // Middle: a trampoline.
+      const mid = W * .47; for (const s of [-1, 1]) post(mid + 1.75 * s, 7.5); sheet(mid, 7.45, 1.7, tints[5]);
+      world.add({ shape: "ball", size: [.32], material: "wood", x: mid - .3, y: 2.5 }); world.add({ shape: "star", size: [.42], material: "jelly", x: mid + .5, y: 4.4, color: tints[6] });
+      // Right: a hammock that fills with rain.
+      const right = W * .82; for (const s of [-1, 1]) post(right + 1.27 * s, 6); const slack = Array.from({ length: 33 }, (_, i) => { const t = i / 16 - 1; return { x: right + 1.2 * t, y: 5.95 + .85 * (1 - t * t) }; }), bed = sheet(right, 5.95, 1.6, tints[1], { nodes: slack }).soft; let next = 1.5, poured = 0; const r = dice(5);
+      return { labels: [{ text: "Drapeau", x: pole, y: 5.9 }, { text: "Trampoline", x: mid, y: 9.2 }, { text: "Hamac", x: right, y: 8.6 }], update(time) { if (time < next || poured > 230 || !world.soft.list.includes(bed)) return; next = time + .035; poured++; world.water.add(right + .5 * (r() - .5), 1.2, 0, 2); } };
+    }
+  },
   vide: { name: "Table vide", hint: "À toi de construire.", light: 1, build(world, W) { world.setRoom(W, true); } }
 };

@@ -5,7 +5,7 @@ import { cellParts } from "./cells.js";
 
 export const CUTS = 8; // most lines of one piece, see Card in render.js
 const SHOCK = 1.2, YOUNG = .15, CRUMB = .0012, SMALL = .006, CROWD = 420, MOST = 18, GAP = .001; // metres per second lost in one step; seconds a new piece cannot break; square metres: a smaller piece is dust, and the mean size of the smallest pieces; bodies on the bench that make breaks coarser; pieces of one break; half width of a crack, in metres: pieces that just touch would push each other away too hard
-const SOFT = { rubber: .12, sand: .3, wax: .5, plastic: .6, wood: .7 }; // share of the energy that hurts when this is what it hits
+const SOFT = { jelly: .06, foam: .03, cloth: .05, rubber: .12, sand: .3, wax: .5, plastic: .6, wood: .7 }; // share of the energy that hurts when this is what it hits
 
 export const areaOf = points => { let s = 0; for (let i = 0; i < points.length; i++) { const a = points[i], b = points[(i + 1) % points.length]; s += a[0] * b[1] - b[0] * a[1]; } return Math.abs(s) / 2; };
 // The side of a convex outline that a line keeps.

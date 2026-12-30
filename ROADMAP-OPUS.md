@@ -372,6 +372,18 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scènes.** « Pile, lampes et dynamo » et « Aimants et grue ».
 - **Limites.** Une pile ne se vide pas. Un court-circuit fait seulement fumer la pile. L’eau ne conduit pas. L’acier ne devient pas un aimant, et un aimant qui bouge ne crée pas de courant.
 
+### 8a octotricies. Gelée, mousse et toile
+
+- **Le principe.** [soft.js](web/etabli/soft.js) : un corps souple est un groupe de petites billes. Chaque bille et ses voisines reviennent vers leur forme de départ, tournée comme elles le sont maintenant. Les billes sont des corps comme les autres : l’eau, le vent, les chaînes, l’outil Axe et la main marchent sans code à part.
+- **Gelée.** Elle s’écrase, tremble et gonfle sur les côtés. Une petite gelée est plus ferme : elle tombe d’aussi haut qu’une grande et se froisserait.
+- **Mousse.** Elle amortit et garde l’empreinte quelques secondes. Un verre qui casse sur la pierre reste entier sur la mousse.
+- **Toile.** Une rangée de billes tenues par des ressorts, vue par la tranche : trampoline, hamac, drapeau. « Fixe » tient ses deux bouts. L’outil Axe tient un point.
+- **Formes.** Bloc, boule, triangle, étoile, anneau et planche. Les autres formes restent rigides, même en gelée.
+- **L’image.** Le dessin habituel de la forme, étiré par une grille qui suit les billes. La matière, la lumière et les ombres sont donc celles des autres corps.
+- **Repos.** Un corps souple s’endort et se réveille en entier.
+- **Scènes.** « Gelée et mousse » et « Toile et trampoline ».
+- **Limites.** La gelée, la mousse et la toile ne brûlent pas, ne fondent pas et ne se déchirent pas. Un corps souple ne se touche pas lui-même.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.

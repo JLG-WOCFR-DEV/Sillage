@@ -50,6 +50,9 @@ export const shapes = {
   projector: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [11, w, h, 0], reach: Math.hypot(w, h), floats: true, poles: [[-.9 * w, -.55 * h], [-.9 * w, .55 * h]] }),
   // Seen from the side: a motor behind, blades in a thin cage in front.
   fan: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [13, w, h, 0], reach: Math.hypot(w, h), floats: true, poles: [[-.9 * w, -.2 * h], [-.9 * w, .2 * h]] }),
+  // One ball of a soft body, and a sheet of cloth seen from its edge (soft.js).
+  node: r => ({ parts: [disc(r)], look: [1, r, 0, 0], reach: r, node: true }),
+  sheet: (w, h = .028) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [0, w, h, 0], reach: Math.hypot(w, h) }),
   ball: r => ({ parts: [disc(r)], look: [1, r, 0, 0], reach: r }),
   // Regular outline with n sides.
   polygon: (r, n = 3) => ({ parts: [hull(polygon(n, r))], look: [2, r, n, 0], reach: r }),

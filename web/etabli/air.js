@@ -6,7 +6,7 @@ import { COLD } from "./heat.js";
 const AIR = .3, FULL = 100, HOTTEST = 130, RISE = 45, COOL = .07; // what one square metre of air weighs, compared to water; degrees above the room for a full lift; most degrees; degrees gained each second, and share of its heat lost each second, on top of heat.js
 const DRAG = 6.5, UPRIGHT = .35, HIGH = .6; // force for a speed of one, for a radius of one metre; how far above its middle the air lifts it, in radii; metres below the top of the scene where the lift fades
 const POP = { hot: 85, touch: 130, shock: 6, near: .05, angle: 1.22 }, SCRAPS = 5, LEAVE = 8; // degrees of the balloon, degrees of what it touches, metres per second lost or gained at once, metres from a corner, radians of a corner that is sharp; pieces of a balloon, and seconds before they go
-const SOFT = new Set(["rubber", "sand", "wax", "cloth", "cord"]);
+const SOFT = new Set(["jelly", "foam", "rubber", "sand", "wax", "cloth", "cord"]);
 
 export function makeAir({ world, bodies, heat, wind, add, remove }) {
   const pops = [], corners = new WeakMap(); let popped = 0; // pops: { x, y, r, age }, for the picture
