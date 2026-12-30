@@ -1,4 +1,5 @@
 import {experiments, looks, comparisonConfig} from "./experiments.js";
+import { bindEffects } from "./effects.js";
 import { setupSettings } from "./settings.js";
 import { makeSolver, qualityProfiles, showsBrushColour, canShowBrushColour, combsPour } from "./solver.js";
 import { makeAudio, audioModulation, makeGestureTake, validTake, startCamera, probeHardwareVideo } from "./studio.js";
@@ -29,6 +30,8 @@ let paused=false, offline=false, reset=true, dirty=true, failed=false, solver, a
 let lastInput=0, lastPoint=[0.5,0.5], previous=0, frames=0, windowStart=0;
 let stirring=null, stirCount=0, stepOnce=false, jets=[];
 const touches=new Map();
+const audio=makeAudio();
+const effects=bindEffects("sillage.effects",()=>!paused&&!offline&&!failed&&!audio.state.active&&!experiment);
 // Move tool and element marks: selection, hover and the drag in progress.
 let placing=null, selected=null, hovered=null, hoverKey="", dragging=null, marksQueued=false;
 // Wind-tunnel loads: simulated time and the running coefficients.
@@ -139,6 +142,7 @@ function setIcon(button,icon,text=""){
   button.innerHTML='<svg class="icon" aria-hidden="true"><use href="#i-'+icon+'"/></svg>'+(text?"<span>"+text+"</span>":"");
 }
 function showState(){
+  if(paused)effects.clear();
   el("state").textContent=paused?"EN PAUSE":"EN DIRECT";
   el("play").setAttribute("aria-pressed",String(!paused));
   el("pause").setAttribute("aria-pressed",String(paused));
@@ -147,6 +151,7 @@ function showState(){
 }
 function toggle(){paused=!paused; showState(); previous=0; output.sendState();}
 function restart(){
+  effects.clear();
   reset=true;dirty=true;stepOnce=false;jets=[];stirring=null;stirCount=0;pulse=false;
   simClock=0;lastSnapshot=-1;solver?.clearHistory?.();resetAero();
   aeroTick=0;tunnelLag=0;tunnelBehind=0;syncTunnelBehind();
@@ -790,7 +795,7 @@ exporter=makeExports({
     hold(){
       if(offline)return null;
       const wasPaused=paused;
-      paused=true;offline=true;
+      paused=true;offline=true;effects.clear();
       return ()=>{paused=wasPaused;offline=false;previous=0;dirty=true;};
     },
     step(values,dt,render){
@@ -860,10 +865,17 @@ let gestureRadius=null;
 canvas.addEventListener("gesturestart",e=>{e.preventDefault();gestureRadius=config.radius;});
 canvas.addEventListener("gesturechange",e=>{e.preventDefault();if(gestureRadius){const target=gestureRadius*e.scale;scaleBrush(target/config.radius);}});
 canvas.addEventListener("gestureend",e=>{e.preventDefault();gestureRadius=null;});
-function input(point,now){
+function input(point,now,first=false){
   const dt=Math.max(0.008,(now-lastInput)/1000);
   const component=(i,cells)=>Math.max(-200,Math.min(200,(point[i]-lastPoint[i])*cells/dt));
   config.brush=[...point,component(0,320),component(1,200)];
+  if(effects.active() && appearance!=="fireworks"){
+    const speed=Math.hypot(config.brush[2],config.brush[3]);
+    const grain=config.mpmEnabled && config.mpmMaterial===2;
+    const wet=config.mpmEnabled && [0,4,5].includes(config.mpmMaterial) || config.watermillEnabled && !config.watermillMode || config.mode===5 || config.wavesEnabled;
+    if(speed>4)effects.play(grain?"grain":wet?"water":"air",.07+.17*Math.min(1,speed/200),point[0],.72+.002*speed,.085);
+    else if(wet && first)effects.play("drop",.38,point[0]);
+  }
   lastInput=now;lastPoint=point;pulse=true;
 }
 let wallPointer=null, wallLast=null, wallEraser=false;
@@ -935,7 +947,7 @@ canvas.onpointerdown=e=>{
     document.body.classList.add("mpm-grabbing");
     showGrabHand(e.clientX,e.clientY,true);
   }
-  lastPoint=position(e);config.brushStart=lastPoint;Object.assign(config,pen(e));input(lastPoint,performance.now());
+  lastPoint=position(e);config.brushStart=lastPoint;Object.assign(config,pen(e));input(lastPoint,performance.now(),true);
 };
 canvas.onpointermove=e=>{
   const box=canvas.getBoundingClientRect();
@@ -1670,7 +1682,6 @@ window.addEventListener("drop",e=>{
 });
 
 // Sound: an audio file or the microphone modulates the scene.
-const audio=makeAudio();
 const autoVj=makeAutoVj();
 function syncAutoVjHud(st){
   const bpmEl=el("vjBpm"),dotEl=el("vjBeatDot");
@@ -1682,6 +1693,8 @@ function syncAutoVjHud(st){
 }
 el("vjTap").onclick=()=>{syncAutoVjHud(autoVj.tap(performance.now()));};
 function showAudio(message){
+  if(audio.state.active)effects.clear();
+  el("effectsNote").textContent=audio.state.active?"Bruitages en pause pendant l’écoute de la source audio.":"Les bruitages suivent le geste, les gouttes et les feux d’artifice.";
   el("audioStop").hidden=!audio.state.active;
   el("audioMonitor").hidden=!audio.state.active;
   el("audioMonitorLabel").textContent=audio.state.label||"Son";
@@ -1847,6 +1860,7 @@ const waveJets=5,waveColours=[[.02,.53],[.9,.42],[.11,.6],[.8,.33]];
 
 function wavesActive(){return !!(appearance && looks[appearance]?.waves) && !experiment && !take.playing && (!paused||offline);}
 function launchWaves(){
+  effects.play("water",.43,.5,.61);
   const center=.5+(Math.random()-.5)*.12,band=.3+.1*Math.random(),speed=400+60*Math.random();
   const colours=waveColours[waveCount++%waveColours.length];
   waves=[];
@@ -1882,7 +1896,7 @@ function launchDrop(delay=0){
   if(!dropCount++)dropHue=Math.random();
   dropHue=(dropHue+.382)%1;
   const size=.7+.6*Math.random(),lean=2*Math.PI*Math.random(),turn=2*Math.PI*Math.random(),fingers=7+Math.floor(5*Math.random());
-  drops.push({at,force:[0,0],tint:dropHue,age:-delay,life:.13,pressure:.7+.6*size});
+  drops.push({at,main:true,force:[0,0],tint:dropHue,age:-delay,life:.13,pressure:.7+.6*size});
   for(let k=0;k<fingers;k++){
     const angle=turn+2*Math.PI*(k+.5*Math.random())/fingers;
     const speed=size*(110+190*Math.random())*(1+.55*Math.cos(angle-lean)),way=[Math.cos(angle),Math.sin(angle)];
@@ -1904,6 +1918,7 @@ function advanceDrops(dt){
     waveNext=waveClock+1.2+1.1*Math.random();
   }
   for(const drop of drops){
+    if(drop.main && drop.age<=0 && drop.age+dt>0)effects.play("drop",.36,drop.at[0],1.45/drop.pressure);
     drop.age+=dt;
     if(drop.age<0||drop.age>drop.life)continue;
     const end=drop.at.map((v,i)=>v+drop.force[i]*dt/[320,200][i]);
@@ -2874,7 +2889,7 @@ async function tick(now){
             if(solver.snapshot({simClock,waveClock},{force:stepOnce}))lastSnapshot=simClock;
           }
           // Brush strokes and touches belong to the image, not to each step.
-          solver.frame(last?live:{...live,drawing:false,contacts:[]},dt,reset,{render:last});
+          solver.frame(last?live:{...live,drawing:false,contacts:[]},dt,reset,{render:last,playEffect:effects.play});
           reset=false;
           simClock+=dt;
           // Loads at 15 Hz: enough for a wake that sheds about once a second.

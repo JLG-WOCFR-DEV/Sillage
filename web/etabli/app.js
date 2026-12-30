@@ -1,5 +1,7 @@
 // The workbench page: tools, scenes and the clock. Physics in world.js, picture in render.js.
 import R from "./rapier.js";
+import { bindEffects } from "../effects.js";
+import { benchSounds } from "./sounds.js";
 import { makeWorld, HEIGHT } from "./world.js";
 import { makeRenderer } from "./render.js";
 import { scenes, grain } from "./scenes.js";
@@ -45,6 +47,9 @@ const inks = [["Rouge", [.95, .10, .12]], ["Jaune", [.98, .82, .06]], ["Vert", [
 let world, renderer, live = {}, W = 16, eye = { x: 0, y: 0, scale: .0125 }, tool = "hand", material = "plastic", form = "box", tint = 0, ink = 0, sceneKey = "engrenages", paused = false, light = 0;
 let pointer = { x: 0, y: 0, down: false, inside: false, from: null, oldX: 0, oldY: 0 }, shown = 0, pictures = 0, slow = 0, stepMs = 0;
 
+const effects = bindEffects("etabli.effects", () => !paused);
+const sounds = benchSounds(effects);
+
 const NARROW = 14; let least = NARROW; // metres: a creation made on a wider screen is shown whole
 // The room is always 10 m high and at least `least` wide; a tall screen shows more air above.
 function fit() {
@@ -56,6 +61,7 @@ function fit() {
   return w * scale;
 }
 function open(key) {
+  sounds.clear();
   sceneKey = key; least = NARROW; W = fit(); dropDraft(); world.clear();
   live = scenes[key].build(world, W) ?? {};
   light = scenes[key].light; el("light").value = light; el("scene").value = key;
@@ -130,7 +136,7 @@ function travel(back) {
   if (pointer.down || !from.length) return;
   to.push(snap()); const state = from.pop();
   if (state.scene !== sceneKey) open(state.scene); else dropDraft();
-  widen(state.least); world.load(state, world.time); series.kind = ""; showUndo();
+  sounds.clear(); widen(state.least); world.load(state, world.time); series.kind = ""; showUndo();
 }
 function change(key) { remember(); open(key); }
 let hintTimer = 0;
@@ -264,6 +270,7 @@ function hold() {
   if (tool === "erase") { const b = world.at(x, y, .04); if (b) { world.remove(b); touched = true; } for (const w of [world.water, world.heat, world.embers]) if (w.sweep((a, c) => Math.hypot(a - x, c - y) < .3)) touched = true; }
   if (tool === "place" && poured() && (pourClock += world.STEP) > .035) {
     pourClock = 0; touched = true;
+    if (material === "sand" || material === "powder") effects.play("grain", .2, x / W, .84, .1);
     const j = () => (Math.random() - .5) * .3;
     if (material === "dye") world.water.add(x + .2 * j(), y, 0, 1.5, undefined, 0, ...dyeOf(inks[ink][1]).map(v => 9 * v));
     else if (material === "water" || material === "oil") { for (let i = 0; i < 3; i++) world.water.add(x + (i - 1) * .08 + j() * .05, y, 0, 2, undefined, material === "oil" ? 1 : 0); }
@@ -272,7 +279,7 @@ function hold() {
   }
   pointer.oldX = x; pointer.oldY = y;
 }
-function tick() { live.update?.(world.time); if (pointer.from) hold(); world.step(); }
+function tick() { live.update?.(world.time); if (pointer.from) hold(); world.step(); sounds.step(world); }
 
 let last = 0, owed = 0;
 document.addEventListener("visibilitychange", () => {
@@ -320,7 +327,7 @@ function refresh() {
   el("inks").hidden = material !== "dye"; el("shapes").hidden = poured(); el("size").parentElement.hidden = poured(); el("fixed").parentElement.hidden = poured();
 }
 function button(key, label, inside, title, act) { const b = document.createElement("button"); b.type = "button"; b.dataset.key = key; b.title = title; b.setAttribute("aria-label", label); b.innerHTML = inside; b.onclick = act; return b; }
-function pause(on = !paused) { paused = on; el("pause").setAttribute("aria-pressed", String(on)); el("pause").innerHTML = icon(on ? "play" : "pause"); el("pause").setAttribute("aria-label", on ? "Lecture" : "Pause"); }
+function pause(on = !paused) { if (on) sounds.clear(); paused = on; el("pause").setAttribute("aria-pressed", String(on)); el("pause").innerHTML = icon(on ? "play" : "pause"); el("pause").setAttribute("aria-label", on ? "Lecture" : "Pause"); }
 function oneStep() { pause(true); tick(); tick(); world.water.settle(2 * world.STEP); }
 function showImage(on) { el("image").hidden = !on; el("imageButton").setAttribute("aria-expanded", String(on)); el("imageButton").setAttribute("aria-pressed", String(on)); }
 
@@ -376,7 +383,7 @@ try {
   device.addEventListener("uncapturederror", e => console.error(e.error.message));
   device.lost.then(info => { if (info.reason !== "destroyed") fail("La carte graphique s’est arrêtée. Recharge la page."); });
   [renderer] = await Promise.all([makeRenderer(device, canvas), R.init()]);
-  world = makeWorld(R);
+  world = makeWorld(R, { impact: sounds.impact });
   buildPage();
   takeBack();
   window.__etabli = { world, image, get live() { return live; }, renderer, open, choose, scenes, get gpuMs() { return renderer.gpuMs; }, get stepMs() { return stepMs; }, pick: (m, f) => { material = m; form = f ?? form; refresh(); }, pause };

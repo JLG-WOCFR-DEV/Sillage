@@ -549,7 +549,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
 
   // render:false advances the simulation without drawing (extra catch-up steps of the wind tunnel).
   // A configuration that is not ready (see isReady) is drawn without its missing engines, which start compiling.
-  function frame(config, dt, reset, { render = true } = {}) {
+  function frame(config, dt, reset, { render = true, playEffect } = {}) {
     if (released || lost) return;
     if (!isReady(config)) prepare(config).catch(error => { if (!released && !lost) onError(error.message); });
     const quality=config.quality ?? defaultQuality;
@@ -956,7 +956,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     icefield.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
     lanterns.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
     jellies.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
-    fireworks.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
+    fireworks.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive,playEffect);
     frost.update(compute,resources.solid,config,dt,reset,canvas,solidActive);
     glass.update(compute,resources["d"+ink],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
     sumi.update(compute,resources.solid,config,dt,time,reset,canvas,solidActive);

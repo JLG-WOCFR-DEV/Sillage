@@ -151,11 +151,13 @@ Le panneau ne montre que les réglages qui changent l’image dans la scène en 
 | Effets | Bloom multi-échelle avec seuil progressif, intensité et étendue. Sunrays avec source mobile, intensité, longueur, atténuation et ombre portée par le pigment. Courbe de tons classique ou AgX filmique, sortie HDR étendue et aberration chromatique des tourbillons |
 | Soufflerie | Maquettes, taille et incidence, position, vitesse d’entrée, viscosité, filets de fumée et leur forme, vues, mesures et murs dessinés |
 | Studio | Outils de dessin, symétrie, éléments persistants, couleur transportée et photo, prises de gestes et préréglages personnels |
-| Son, Caméra | Source audio, sensibilité et salves. Webcam, gain et couches du HUD |
+| Son, Caméra | Bruitages de la scène, volume, source audio, sensibilité et salves. Webcam, gain et couches du HUD |
 | Fluide | Vitesse du temps, tourbillons, débit, sources animées, diffusion, dissipation du pigment, amortissement de la vitesse, poussée thermique, refroidissement et pinceau |
 | Particules | Nombre entier de **0 à 200 000 par vue**, rayon, couleur, opacité, lien à la densité d’encre et longueur des filés. Le champ numérique accepte une valeur exacte et le curseur avance par milliers |
 | Calcul | Trois profils, grille de vitesse de 64 × 40 à 512 × 320, solveur et itérations de pression, mémoire de pression, transport de la vitesse, projection et vecteurs |
 | Appareil | Adaptateur GPU, fonctions du système et fond des menus |
+
+Les **bruitages** sont désactivés au départ. Dans Sillage, ouvre **Son et caméra** (M), puis **Son**. Dans l’Établi, clique sur le haut-parleur en haut à droite. Chaque application garde son propre réglage de volume. Le son suit l’action à gauche et à droite. La pause et le changement d’onglet coupent les bruitages. Dans Sillage, une entrée audio active les coupe aussi. Les vidéos exportées restent muettes.
 
 Les réglages et la scène sont mémorisés dans le profil local. La galerie (P) conserve plusieurs scènes nommées dans **Mes créations** : réglages, éléments et murs. Une photo n’y entre pas, elle se garde dans un fichier de projet. La touche C passe à la palette suivante, et **Prendre ses couleurs** fait une palette avec une photo. Les comparaisons imposent les paramètres nécessaires au phénomène choisi.
 

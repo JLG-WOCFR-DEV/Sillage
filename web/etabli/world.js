@@ -40,7 +40,7 @@ function readPart(part) {
   return { edges, x, y, reach: Math.max(...p.map(q => Math.hypot(q[0] - x, q[1] - y))) };
 }
 
-export function makeWorld(R, { width = 16 } = {}) {
+export function makeWorld(R, { width = 16, impact } = {}) {
   const world = new R.World({ x: 0, y: GRAVITY });
   world.timestep = STEP;
   world.numSolverIterations = 8;
@@ -172,7 +172,7 @@ export function makeWorld(R, { width = 16 } = {}) {
   const softfire = makeSoftFire({ soft, heat, wind, embers, burning });
   const softmelt = makeSoftMelt({ soft, water, melting, bodies, room: () => ({ ...edges, ground: floor ? HEIGHT - .12 : Infinity }) }), blade = makeBlade({ world, bodies, soft, now: () => time });
   const oilfire = makeOilFire({ R, world, heat, water, bodies, burning });
-  const breaking = makeBreaking({ world, bodies, split, now: () => time }), struck = [];
+  const breaking = makeBreaking({ world, bodies, split, impact, now: () => time }), struck = [];
   const powder = makePowder({ R, world, heat, water, bodies, embers, burning, oilfire, chains, breaking, remove });
   const pressure = makePressure({ world, heat, water, bodies, wind, breaking, edges: () => edges, ground: () => floor ? HEIGHT - .12 : Infinity, linked: item => links.some(l => l.a === item || l.b === item) }); heat.shut = pressure.shut; heat.held = pressure.held;
   const air = makeAir({ world, bodies, heat, wind, add, remove });

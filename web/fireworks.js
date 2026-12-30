@@ -505,12 +505,18 @@ export async function makeFireworks(device, format = "rgba16float") {
     }
     world.next = world.time + rest / Math.max(rate, .05);
   }
-  function step() {
+  function step(playEffect) {
     world.time += 1 / 60;
     if (rate > 0 && world.time >= world.next && world.time > world.quiet) direct();
     if (world.cue.length) { const due = world.cue.filter(c => c.at <= world.time); world.cue = world.cue.filter(c => c.at > world.time); for (const c of due) fire({ ...c.shell, auto: true }); }
     for (const s of world.shells) {
       const age = world.time - s.born;
+      if (s.kind !== 9 && !s.sounded && age >= 0) {
+        s.sounded = true;
+        const x = .5 + (s.x - .8) / (1.6 * seen[0]);
+        if (s.kind === 8) playEffect?.("water", .45, x, .82);
+        else playEffect?.("shell", .26 + .72 * s.r, x, 1.36 - s.r, .09);
+      }
       if (s.kind === 9) { // a thin trail of smoke
         const u = age / s.rise;
         if (u < 1 && random() < .35) puff(s.from + (s.x - s.from) * u, H + (s.y - H) * (1 - (1 - u) ** 2), .009, .10);
@@ -542,7 +548,7 @@ export async function makeFireworks(device, format = "rgba16float") {
     world.last = next;
   }
 
-  function update(pass, velocityView, solidView, config, dt, reset, canvas, palette, solidActive) {
+  function update(pass, velocityView, solidView, config, dt, reset, canvas, palette, solidActive, playEffect) {
     const was = enabled;
     enabled = config.mode === 16 && config.combLava === 2;
     if (!enabled) return;
@@ -570,7 +576,7 @@ export async function makeFireworks(device, format = "rgba16float") {
     if (!again) late = steps === 3 ? 0 : Math.max(0, late - steps / 60);
     puffs = 0;
     if (steps) fingers(config); else if (!config.drawing && !config.contacts?.length) world.last = [];
-    for (let i = 0; i < steps; i++) step();
+    for (let i = 0; i < steps; i++) step(playEffect);
     data.set([(world.time + late) % 3600, steps / 60, puffs, solidActive ? 1 : 0, aspect, ...seen, shift, config.exposure ?? 1, config.saturation ?? 1, config.fireWind ?? .3, density, columns / 1.6, Math.max(size, .7), 0, 0]);
     device.queue.writeBuffer(params, 0, data);
     solidSeen = solidView;

@@ -40,7 +40,7 @@ function touch(a, b) {
 }
 const middleOf = points => [points.reduce((s, p) => s + p[0], 0) / points.length, points.reduce((s, p) => s + p[1], 0) / points.length];
 
-export function makeBreaking({ world, bodies, split, now }) {
+export function makeBreaking({ world, bodies, split, now, impact }) {
   let broken = 0, from = 0; // from: time of the bench when shocks begin to count, for a scene that starts with a fall
   const can = item => item.material.breaks && !item.floats && !item.spec.safe && !item.chain && !item.glow && item.shape !== "burner" && item.shape !== "cooler" && !(now() - item.born < YOUNG);
 
@@ -88,6 +88,7 @@ export function makeBreaking({ world, bodies, split, now }) {
       for (let k = item.body.numColliders() - 1; k >= 0; k--) { const mine = item.body.collider(k); world.contactPairsWith(mine, other => world.contactPair(mine, other, pair => { let push = 0; for (let i = 0; i < pair.numContacts(); i++) push += pair.contactImpulse(i); if (push > (best?.push ?? 0) && pair.numSolverContacts()) { const p = pair.solverContactPoint(0); best = { push, other: other.parent()?.userData ?? null, x: p.x, y: p.y }; } })); }
       if (!best) continue;
       const { other: b, x, y } = best, jx = item.vx - item.ux, jy = item.vy - item.uy, jump = Math.hypot(jx, jy), speed = Math.abs((item.ux - (b?.ux ?? 0)) * jx + (item.uy - (b?.uy ?? 0)) * jy) / jump, energy = .5 * mass * jump * speed;
+      impact?.(item, x, energy, false);
       const load = (a, by) => can(a) ? energy * (SOFT[by?.material.key] ?? 1) / (a.material.breaks.at * a.area / (2 * a.reach)) : 0, mine = load(item, b), its = b ? load(b, item) : 0;
       const [first, by, strong] = mine > its ? [item, b, mine] : [b, item, its]; if (strong < 1) continue;
       if (!crack(first, x, y, strong, speed)) continue;
@@ -102,6 +103,7 @@ export function makeBreaking({ world, bodies, split, now }) {
     const n = Math.min(MOST, Math.round(many * (.5 + .5 * Math.min(3, load)) * (bodies.length > CROWD ? .5 : 1)), Math.floor(item.area / SMALL)); if (n < 2) return false;
     const list = shatter(item, hit, n); if (list.length < 2) return false;
     broken++;
+    impact?.(item, x, .5 * item.area * item.material.density * speed * speed, true);
     for (const piece of split(item, list)) {
       const c = piece.body.worldCom(), l = Math.hypot(c.x - x, c.y - y) || 1, fast = Math.min(3, .16 * speed) * (.4 + Math.random()), v = piece.body.linvel();
       piece.born = now(); piece.body.setLinvel({ x: v.x + fast * (c.x - x) / l, y: v.y + fast * (c.y - y) / l }, true); piece.body.setAngvel(piece.body.angvel() + 2 * fast * (Math.random() - .5), true); piece.vx = piece.body.linvel().x; piece.vy = piece.body.linvel().y;

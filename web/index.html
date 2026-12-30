@@ -137,6 +137,11 @@
           <p class="effects-note">Pendant l’écoute, le spectre s’affiche au-dessus des commandes.</p><p class="effects-note" id="audioStatus">Les basses gonflent les tourbillons, les médiums le débit des jets, les aigus font tourner la palette.</p>
           <div id="audioRanges"></div><label class="switch">Salves sur les basses<input id="audioBursts" type="checkbox"></label>
         </fieldset>
+        <fieldset><legend>Bruitages</legend>
+          <label class="switch">Sons de la scène<input id="effectsOn" type="checkbox"></label>
+          <div class="range"><label for="effectsVolume">Volume</label><input type="range" id="effectsVolume" min="0" max="100" value="55"><output for="effectsVolume" id="effectsValue"></output></div>
+          <p class="effects-note" id="effectsNote">Les bruitages suivent le geste, les gouttes et les feux d’artifice.</p>
+        </fieldset>
         <fieldset class="autovj-box"><legend>Auto-VJ · BPM</legend>
           <label class="switch">Mode Auto-VJ synchro BPM<input id="autoVj" type="checkbox"></label>
           <div class="vj-row"><span id="vjBeatDot" class="vj-dot" aria-hidden="true"></span><span id="vjBpm" class="vj-bpm">— BPM</span><button id="vjTap" class="glass" type="button">Tap Tempo</button></div>
