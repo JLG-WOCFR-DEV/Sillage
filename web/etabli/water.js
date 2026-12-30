@@ -99,7 +99,7 @@ export function makeWater(limit = 5000, cold = 20) {
   // `solids`: see world.js. Each one holds its place, its speed, its parts, and receives the push of the water in jx, jy, jt.
   function touch(solid, dt) {
     const m = solid.material, stick = RADIUS + 1.6 * SPACING;
-    if (solid.x + solid.reach + stick < left || solid.x - solid.reach - stick > left + columns * REACH || solid.y + solid.reach + stick < top || solid.y - solid.reach - stick > top + rows * REACH) return;
+    if (solid.x + solid.reach + stick < left || solid.x - solid.reach - stick > left + columns * REACH || solid.y + solid.reach + stick < top || solid.y - solid.reach - stick > top + rows * REACH) { solid.touched = solid.doused = 0; return; }
     const { cos, sin } = solid, away = DROP / dt;
     // A body under water keeps no film: its surface pulls less and less once drops touch more than a quarter of it.
     solid.edge ??= solid.parts.reduce((s, p) => s + (p.ball ? 6.283 : 4) * p.reach, 0) / SPACING;

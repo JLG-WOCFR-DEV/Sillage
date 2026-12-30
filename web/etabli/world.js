@@ -63,13 +63,20 @@ export function makeWorld(R, { width = 16 } = {}) {
     return area;
   }
   const storeOf = (area, m) => Math.max(.002, area * m.density * (m.key === "steel" ? .11 : .2));
+  // The water that a body drank weighs too. `load`: how many times heavier it is than when dry. A grain of sand holds less than a drop: it stays as it is.
+  function weigh(item) {
+    if (item.room < 1) return;
+    const load = 1 + item.wet * item.material.room * DROP / (item.spec.density ?? item.material.density); if (load === item.load || load > 1 && Math.abs(load / item.load - 1) < .01) return;
+    for (let k = item.body.numColliders(); k--;) { const c = item.body.collider(k); c.setDensity(c.density() * load / item.load); }
+    item.load = load; if (!item.fixed) item.body.wakeUp();
+  }
   // Farthest point of a body from the origin of its frame.
   const reachOf = parts => Math.max(...parts.map(p => p.ball ?? Math.max(...p.points.map(q => Math.hypot(q[0], q[1])))));
   // Fire or a shock took a part of the body away.
   function reshape(item) {
     const { body, spec, cells, material: m } = item, parts = solidOf(spec, cells), size = cells && outline(cells); if (!parts.length) return remove(item);
     while (body.numColliders()) world.removeCollider(body.collider(0), true);
-    item.area = fill(body, parts, spec, m); item.parts = parts.map(readPart); item.store = storeOf(item.area, m); item.room = m.room * item.area; item.reach = spec.cut || !size ? reachOf(parts) : size.reach; item.edge = size ? size.round / DROP_SIDE : undefined;
+    item.area = fill(body, parts, spec, m); item.load = 1; item.parts = parts.map(readPart); item.store = storeOf(item.area, m); item.room = m.room * item.area; item.reach = spec.cut || !size ? reachOf(parts) : size.reach; item.edge = size ? size.round / DROP_SIDE : undefined;
     // What was fixed to the lost part comes off.
     const gone = p => cells && nearestCell(cells, p.x, p.y).far > 1.5 * Math.max(cells.sx, cells.sy) || spec.cut && !within(spec.cut, p.x, p.y, .06);
     for (const l of links.filter(l => l.a === item && gone(l.joint.anchor2()) || l.b === item && gone(l.joint.anchor1()))) unpin(l);
@@ -126,7 +133,7 @@ export function makeWorld(R, { width = 16 } = {}) {
     // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines or a fan that blows. `burning`: 1 while the body itself burns, `char`: share already burnt; `fed`: 0 to 1, how much the wind feeds its fire; `safe`: a scene needs it, it never burns. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
     // `chill`: 1 for a cold plate that runs. `stock`: drops that a body gives when it melts.
     const item = { body, fire, beam, chill, stock: m.melts ? stock || area * m.density / DROP : 0, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: form.node && m.burns ? .008 : storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe: safe || shape === "aerostat", cut }, shape, look: form.look, poles: form.poles, slick: form.slick, reach: cut ? reachOf(solid) : rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[m.key], color: color ?? m.color, glow, fixed,
-      x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, ux: 0, uy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, room: m.room * area, seed };
+      x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, ux: 0, uy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, load: 1, room: m.room * area, seed };
     bodies.push(item); body.userData = item;
     return item;
   }
@@ -257,8 +264,12 @@ export function makeWorld(R, { width = 16 } = {}) {
           }
           item.jx = item.jy = item.jt = 0;
         }
-        if (item.wet && !item.touched) item.wet = Math.max(0, item.wet - STEP / 60);
       }
+    }
+    // What the air reaches dries, in one minute: a few drops on the body slow it down, more of them stop it.
+    for (const item of bodies) if (item.wet || item.load !== 1) {
+      const under = !water.count || !item.touched ? 0 : item.room < 1 ? 1 : item.touched / item.edge;
+      if (under < 1) item.wet = Math.max(0, item.wet - (1 - under) * STEP / 60); weigh(item);
     }
     electric.step(STEP); magnet.step(STEP);
     wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); pressure.step(STEP); air.step(STEP); burning.step(STEP); softfire.step(STEP); oilfire.step(STEP); melting.step(STEP); softmelt.step(STEP); blade.step(STEP); optics.step(STEP); embers.step(STEP); powder.step(STEP);

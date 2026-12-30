@@ -252,6 +252,7 @@ fn height(kind: u32, p: vec2f, look: vec4f, seed: f32) -> f32 {
     case 7u: { let b = bricks(p, look, seed); return 0.016 * smoothstep(0.0, 0.022, b.x) + 0.005 * fbm(q * 17.0) - 0.004 * smoothstep(0.70, 0.86, noise(q * 27.0)); }
     case 12u: { return 0.006 * noise(q * 5.0) + 0.0016 * noise(q * 19.0) * fine(19.0); }
     case 13u: { return 0.005 * noise(q * 3.5); }
+    case 20u: { return -0.007 * smoothstep(0.62, 0.84, noise(q * 15.0)) * fine(15.0) - 0.004 * smoothstep(0.60, 0.82, noise(q * 34.0 + 5.0)) * fine(34.0); }
     case 19u: { return -0.006 * smoothstep(0.62, 0.82, noise(q * 24.0)) * fine(24.0); }
     default: { return 0.0; }
   }
@@ -309,6 +310,7 @@ fn matter(kind: u32, p: vec2f, at: vec2f, look: vec4f, tint: vec3f, seed: f32) -
     case 15u: { return tint * (0.72 + 0.42 * smoothstep(-0.3, 0.7, sin((p.x + 1.1 * p.y) * 190.0)) * fine(30.0)); } // cord: twisted strands
     case 13u: { return tint * (0.95 + 0.14 * fbm(q * 2.5)); } // wax: even, soft
     case 16u: { return select(tint, tint * (0.72 + 0.40 * smoothstep(-0.5, 0.5, sin(p.x * 80.0)) * fine(13.0) + 0.14 * step(0.0, sin(p.x * 13.0))), look.x == 0.0); } // cloth seen from its edge
+    case 20u: { let a = noise(q * 15.0); let b = noise(q * 34.0 + 5.0); return tint * (1.06 - (0.42 * smoothstep(0.64, 0.80, a) + 0.26 * smoothstep(0.62, 0.80, b)) * fine(34.0)) * (0.93 + 0.14 * fbm(q * 3.0)); } // sponge: large holes and small ones
     case 19u: { let a = noise(q * 24.0); let b = noise(q * 41.0 + 9.0); return tint * (1.02 - (0.42 * smoothstep(0.66, 0.80, a) + 0.30 * smoothstep(0.68, 0.80, b)) * fine(24.0)) * (0.95 + 0.10 * fbm(q * 3.0)); } // foam: pores of two sizes
     default: { return tint; }
   }

@@ -117,6 +117,11 @@ const floor = 9.88;
   check("loupe : elle flotte, et n’allume rien hors du foyer", moved < .01 && !early, `écart ${(100 * moved).toFixed(1)} cm`);
   check("loupe : au foyer, elle allume le feu, aussi sur l’établi gardé", burner.fire === 1 && kept.bodies.find(b => b.shape === "burner").fire === 1);
 }
+{ // The water that a sponge drinks weighs exactly its drops, also on a saved bench. It dries, and is light again, even with no water left around.
+  const w = makeWorld(R, { width: 4 }), b = w.add({ shape: "box", size: [.5, .3], material: "sponge", x: 2, y: 9.5 }), dry = b.body.mass(); w.water.fill(1.4, 8.6, 2.6, 9.1); run(w, 5);
+  const full = b.body.mass(), want = dry + b.wet * b.room * w.DROP, kept = makeWorld(R, { width: 4 }); kept.load(JSON.parse(JSON.stringify(w.save()))); run(kept, .1); const again = kept.bodies[0].body.mass(); w.water.clear(); run(w, 61);
+  check("éponge : l’eau bue pèse, aussi sur l’établi gardé, puis sèche", b.drunk > 40 && full > 4 * dry && Math.abs(full / want - 1) < .02 && Math.abs(again / full - 1) < .03 && Math.abs(b.body.mass() / dry - 1) < .01, `${dry.toFixed(2)} → ${full.toFixed(2)} → ${b.body.mass().toFixed(2)}, ${b.drunk} gouttes bues`);
+}
 { // The same lens lights oil, only at the right distance. Never water, even with the light at its smallest.
   const w = makeWorld(R); scenes.loupehuile.build(w, 16); const lens = w.bodies.filter(b => b.shape === "lens")[1], { x, y } = lens;
   run(w, 5); const early = w.oilfire.lit; w.grab(x, y); w.move(x, y - .8); run(w, 1); w.release(); run(w, 5); let wet = 0; for (let i = 0; i < w.water.count; i++) if (w.water.fire[i] > 0 && w.water.x[i] < 8) wet++;

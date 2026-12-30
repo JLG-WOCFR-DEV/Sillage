@@ -516,6 +516,26 @@ export const scenes = {
       return { labels: [{ text: "Soulève le moule", x: left, y: 6.8 }, { text: "Fondue", x: mid, y: 5.1 }, { text: "Plaque froide", x: cold_ + 1.5, y: 8.9 }, { text: "Lame", x: right, y: 6.6 }], update(time) { if (time < next || poured >= 310) return; next = time + .016; if (world.water.add(left + .03 * (poured % 3 - 1), 7.2, 0, 2.5, 42, 4, ...tints[0].map(v => 1.3 * v))) poured++; } };
     }
   },
+  eponge: {
+    name: "Éponge et balance", hint: "L’éponge boit, devient lourde et fait pencher la balance. Elle sèche et remonte. À droite, l’éponge finit par couler, pas le bois.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      // Left: a sponge under a trickle, a stone of a middle weight on the other side. Two pegs stop the beam.
+      const x = W * .27, y = 3.1, arm = Math.min(2.2, W * .15), dark = [.24, .25, .29], hang = (item, side, up) => world.chains.make({ x: x + side * arm, y, item: beam }, { x: item.x, y: item.y - up, item }, { cord: true });
+      const beam = world.add({ shape: "box", size: [arm + .12, .07], material: "wood", x, y, safe: true }); world.hinge(beam, world.add({ shape: "box", size: [.06, (9.88 - y) / 2], material: "steel", x, y: (9.88 + y) / 2, fixed: true, color: dark }), x, y);
+      for (const side of [-1, 1]) world.add({ shape: "ball", size: [.09], material: "steel", x: x + .5 * arm * side, y: y + .42, fixed: true, color: dark });
+      const sponge = world.add({ shape: "box", size: [.7, .42], material: "sponge", x: x - arm, y: 6 }), stone = world.add({ shape: "box", size: [.26, .24], material: "stone", x: x + arm, y: 6 });
+      hang(sponge, -1, .36); hang(stone, 1, .18); tank(world, x - arm, 9.76, Math.min(3.4, 2 * (x - arm) - .4), .7);
+      // Right: two rafts in the same water.
+      const right = W * .74, wide = Math.min(5.6, W * .36), full = 7.4; tank(world, right, 9.76, wide, 3); world.water.fill(right - wide / 2, full, right + wide / 2, 9.76);
+      for (const [side, material] of [[-1, "sponge"], [1, "wood"]]) { world.add({ shape: "box", size: [.8, .28], material, x: right + side * .25 * wide, y: full - .4, density: side > 0 ? .5 : undefined }); world.add({ shape: "box", size: [.29, .135], material: "steel", x: right + side * .25 * wide, y: full - .83 }); }
+      let pours = true, next = 2;
+      return { labels: [{ text: "Éponge", x: x - arm - 1.3, y: 6 }, { text: "Pierre", x: x + arm + .8, y: 6 }, { text: "Éponge", x: right - .25 * wide, y: 5.7 }, { text: "Bois", x: right + .25 * wide, y: 5.7 }], update(time) {
+        if (sponge.wet > .75) pours = false; else if (sponge.wet < .2) pours = true;
+        if (pours && time >= next && !sponge.gone) { next = time + .03; world.water.add(x - arm + .5 * (Math.random() - .5), 4.4, 0, 1.5); }
+      } };
+    }
+  },
   toile: {
     name: "Toile et trampoline", hint: "La toile plie, claque au vent, retient l’eau et renvoie ce qui tombe dessus. Pose-la avec « Fixe » pour tenir ses deux bouts. L’outil Axe tient un seul point.", light: 1,
     build(world, W) {

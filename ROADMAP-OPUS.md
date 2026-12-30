@@ -434,10 +434,18 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scène « Loupe et huile ».** À gauche, la lumière au plus petit traverse l’eau. À droite, la loupe est trop basse : on la monte.
 - **Limites.** La lumière chauffe l’huile seulement là où elle entre par la surface, depuis l’air. Un rayon qui arrive à travers la paroi d’un bac de verre ne l’allume pas. Avant le feu, la température de l’huile ne monte pas.
 
+### 8a quinquadragies. L’eau bue pèse, et l’éponge
+
+- **L’eau bue pèse.** Le bois, la pierre et la brique qui boivent deviennent plus lourds, du poids exact des gouttes bues (`weigh` dans [world.js](web/etabli/world.js)). Pleins d’eau, la brique prend 20 % et le bois 24 %.
+- **L’éponge.** Un nouveau matériau dans « Poser ». Sèche, elle est très légère. Pleine, elle pèse environ huit fois plus, un peu plus que l’eau.
+- **Sécher.** Un objet sèche en une minute à l’air. Quelques gouttes posées dessus le ralentissent. Avant, une seule goutte l’arrêtait, et plus rien ne séchait quand il ne restait plus d’eau libre dans la scène.
+- **Scène « Éponge et balance ».** Un filet d’eau remplit une éponge pendue : la balance penche, puis revient quand l’éponge sèche. À droite, deux radeaux portent le même acier : celui d’éponge coule, celui de bois flotte.
+- **Limites.** L’eau qui sèche disparaît sans vapeur. Le sable ne change pas de poids. L’éponge ne se plie pas et ne se presse pas.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Établi, suite.** Piste : poids de l’eau bue. À choisir après essai.
+2. **Établi, suite.** Piste : presser l’éponge pour en faire sortir l’eau. À choisir après essai.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.
