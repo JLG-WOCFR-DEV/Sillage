@@ -7,6 +7,7 @@ import { MAX_LINES } from "./optics.js";
 import { GRID, drawCells } from "./cells.js";
 import { CUTS } from "./breaking.js";
 import { makeSmoke } from "./smoke.js";
+import { LIMIT as EMBERS } from "./embers.js";
 
 const CARDS = 2 * MAX_BODIES, FLOATS = 40, SLOTS = 96, PUFFS = 4600, COLUMNS = 400;
 const shader = /* wgsl */ `
@@ -35,6 +36,7 @@ struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f,
 @group(0) @binding(17) var cells: texture_2d_array<f32>; // of the bodies that burn or have burnt: matter, black, embers
 @group(0) @binding(18) var mistLight: texture_2d<f32>; // smoke before the workshop light, glow of the fire
 @group(0) @binding(19) var mistSpeed: texture_2d<f32>;
+@group(0) @binding(20) var<storage, read> grains: array<vec4f>; // embers: x, y, half size, heat in 255 parts + number
 
 const TAU = 6.2831853; const SURFACE = ${SURFACE};
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -328,6 +330,23 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   return Three(vec4f(color, alpha), vec4f(emit, dim) * cover, vec4f(vec3f(select(1.0, 0.45, burns)), max(cover, step(0.001, outline) * alpha)));
 }
 
+// ---- Embers: small broken squares, white hot, then red, then ash.
+struct Grain { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) look: vec3f }
+@vertex fn vsGrain(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Grain {
+  let g = grains[i]; let seed = fract(g.w); let c = corner(n) * 1.25; let a = seed * 40.0 + g.x * 2.0; let turn = vec2f(cos(a), sin(a));
+  return Grain(screen(g.xy + g.z * vec2f(c.x * turn.x - c.y * turn.y, c.x * turn.y + c.y * turn.x)), c, vec3f(floor(g.w) / 255.0, seed, g.z));
+}
+@fragment fn fsGrain(g: Grain) -> Three {
+  let seed = g.look.y; let pixel = view.map.w / view.room.y / g.look.z; let q = abs(g.at) - vec2f(0.92, 0.72 + 0.25 * fract(seed * 7.0)) + 0.35;
+  let d = length(max(q, vec2f(0.0))) - 0.35 + 0.16 * (noise(g.at * 2.3 + seed * 50.0) - 0.5); if (d > pixel) { discard; }
+  // Each one has its own heat, and breathes.
+  let heat = g.look.x * (0.42 + 0.78 * fract(seed * 13.7)) * (0.86 + 0.28 * noise(vec2f(seed * 90.0, view.room.w * 2.2))); let rim = smoothstep(-0.55, 0.0, d);
+  let ash = mix(vec3f(0.11, 0.085, 0.07), vec3f(0.40, 0.37, 0.35), pow(fract(seed * 5.3), 3.0)) * (1.0 - 0.45 * rim) * (1.0 + 0.5 * dot(g.at, vec2f(-0.3, -0.5)));
+  var fire_ = mix(vec3f(0.55, 0.07, 0.01), vec3f(1.25, 0.36, 0.04), smoothstep(0.18, 0.50, heat)); fire_ = mix(fire_, vec3f(1.55, 1.05, 0.42), smoothstep(0.55, 0.95, heat));
+  let on = smoothstep(0.06, 0.34, heat); let cover = clamp(0.5 - d / pixel, 0.0, 1.0);
+  return Three(vec4f(ash * (1.0 - 0.6 * on) + fire_ * on * (1.0 - 0.35 * rim), cover), vec4f(vec3f(1.0, 0.36, 0.08) * heat * heat * 2.2 * view.light.x, max(6.0 * pow(view.light.y, 2.5), 0.02) * 0.5) * cover, vec4f(vec3f(1.0), cover));
+}
+
 // ---- Behind the bodies: the floor, and the water.
 struct Full { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 @vertex fn vsFull(@builtin(vertex_index) n: u32) -> Full { let p = vec2f(f32((n << 1u) & 2u), f32(n & 2u)); return Full(vec4f(p * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0), p); }
@@ -491,13 +510,13 @@ export async function makeRenderer(device, canvas) {
   const pipeline = (vertex, fragment, targets, topology = "triangle-strip") => device.createRenderPipelineAsync({ label: "etabli:" + fragment, layout: "auto", vertex: { module, entryPoint: vertex }, fragment: { module, entryPoint: fragment, targets }, primitive: { topology } });
   const two = [{ format: "rgba16float", blend: over }, { format: "rgba16float" }], still = { format: "r8unorm", writeMask: 0 };
   // The ghost of the shape about to be placed gives no light and casts no shadow.
-  const [spots, gas, back, body, ghost, puff, rays, end, mask, across, down, radiance, smoke] = await Promise.all([
+  const [spots, gas, back, body, ghost, puff, rays, grain, end, mask, across, down, radiance, smoke] = await Promise.all([
     pipeline("vsSpot", "fsSpot", [{ format: "rgba16float", blend: plus }, { format: "rgba16float", blend: plus }]), pipeline("vsGas", "fsGas", [{ format: "rgba16float", blend: plus }]), pipeline("vsFull", "fsBack", [...two, still], "triangle-list"), pipeline("vsBody", "fsBody", [...two, { format: "r8unorm", blend: over }]),
-    pipeline("vsBody", "fsBody", [two[0], { format: "rgba16float", writeMask: 0 }, still]), pipeline("vsPuff", "fsPuff", [two[0], { format: "rgba16float", blend: plus }, still]), pipeline("vsRay", "fsRay", [{ format: "rgba16float", blend: plus }]), pipeline("vsFull", "fsEnd", [{ format }], "triangle-list"),
+    pipeline("vsBody", "fsBody", [two[0], { format: "rgba16float", writeMask: 0 }, still]), pipeline("vsPuff", "fsPuff", [two[0], { format: "rgba16float", blend: plus }, still]), pipeline("vsRay", "fsRay", [{ format: "rgba16float", blend: plus }]), pipeline("vsGrain", "fsGrain", [...two, { format: "r8unorm", blend: over }]), pipeline("vsFull", "fsEnd", [{ format }], "triangle-list"),
     ...["fsMask", "fsAcross", "fsDown"].map(name => pipeline("vsFull", name, [{ format: "r8unorm" }], "triangle-list")), makeRadiance(device), makeSmoke(device)
   ]);
   const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
-  const view = buffer(80, GPUBufferUsage.UNIFORM), cards = buffer(CARDS * FLOATS * 4, GPUBufferUsage.STORAGE), levels = buffer((1 + 2 * COLUMNS) * 16, GPUBufferUsage.STORAGE), drops = buffer(5000 * 48, GPUBufferUsage.STORAGE), puffs = buffer(PUFFS * 32, GPUBufferUsage.STORAGE), lines = buffer(MAX_LINES * 32, GPUBufferUsage.STORAGE);
+  const view = buffer(80, GPUBufferUsage.UNIFORM), cards = buffer(CARDS * FLOATS * 4, GPUBufferUsage.STORAGE), levels = buffer((1 + 2 * COLUMNS) * 16, GPUBufferUsage.STORAGE), drops = buffer(5000 * 48, GPUBufferUsage.STORAGE), puffs = buffer(PUFFS * 32, GPUBufferUsage.STORAGE), lines = buffer(MAX_LINES * 32, GPUBufferUsage.STORAGE), grains = buffer(EMBERS * 16, GPUBufferUsage.STORAGE), grainData = new Float32Array(EMBERS * 4);
   const viewData = new Float32Array(20), cardData = new Float32Array(CARDS * FLOATS), dropData = new Float32Array(5000 * 12), poolData = new Float32Array(4 + 8 * COLUMNS), puffData = new Float32Array(PUFFS * 8);
   const eaten = device.createTexture({ size: [GRID, GRID, SLOTS], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), eatenView = eaten.createView({ dimension: "2d-array" }), eatenData = new Uint8Array(4 * GRID * GRID);
   const slots = Array(SLOTS).fill(null), drawn = new Int32Array(SLOTS); // which cells each layer shows, and at which version
@@ -514,7 +533,7 @@ export async function makeRenderer(device, canvas) {
     canvas.width = w; canvas.height = h;
     for (const v of targets?.views ?? []) { owned.get(v).destroy(); owned.delete(v); }
     const scene = texture(w, h, "rgba16float"), medium = texture(w, h, "rgba16float"), solid = texture(w, h, "r8unorm"), [field, stain, fire] = [0, 1, 2].map(() => texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float")), beams = texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float"), [shadeA, shadeB] = [0, 1].map(() => texture(Math.ceil(w / 4), Math.ceil(h / 4), "r8unorm"));
-    targets = { w, h, scene, medium, solid, field, stain, fire, beams, shadeA, shadeB, views: [scene, medium, solid, field, stain, fire, beams, shadeA, shadeB], groups: { spots: group(spots, [[0, view], [2, drops]]), back: null, body: group(body, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), ghost: group(ghost, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), puff: group(puff, [[0, view], [9, puffs]]), gas: group(gas, [[0, view], [9, puffs]]), rays: group(rays, [[0, view], [10, lines]]), end: null,
+    targets = { w, h, scene, medium, solid, field, stain, fire, beams, shadeA, shadeB, views: [scene, medium, solid, field, stain, fire, beams, shadeA, shadeB], groups: { spots: group(spots, [[0, view], [2, drops]]), back: null, body: group(body, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), ghost: group(ghost, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), puff: group(puff, [[0, view], [9, puffs]]), gas: group(gas, [[0, view], [9, puffs]]), rays: group(rays, [[0, view], [10, lines]]), grain: group(grain, [[0, view], [20, grains]]), end: null,
       mask: group(mask, [[0, view], [4, sampler], [6, scene], [7, medium]]), across: group(across, [[0, view], [4, sampler], [8, shadeA]]), down: group(down, [[0, view], [4, sampler], [8, shadeB]]) }, lit: null };
   }
   // Layer of the picture of these cells, 0 when all are taken.
@@ -556,6 +575,8 @@ export async function makeRenderer(device, canvas) {
     const heat = world.heat, g = targets.groups; let soft = 0;
     const puffAt = (...numbers) => { if (soft < PUFFS) puffData.set(numbers, 8 * soft++); };
     for (const f of heat.flames) if (f.item.fire || f.item.burning) { const low = f.tall < 1 ? .1 : .06, tall = (f.height + low) / 2; puffAt(f.x, f.y + low - tall, Math.max(.13, f.gap), tall, Math.min(.99, 1 - f.tall), f.lean, f.room + low, f.free); }
+    // The hottest embers still burn, with small flames.
+    const embers = world.embers; for (let i = 0; i < embers.count; i++) { const strong = (embers.hot[i] - .70) / .3; if (strong > 0 && embers.seed[i] < .09) puffAt(embers.x[i], embers.y[i] - .10 - .16 * strong, .13, .13 + .16 * strong, .72, 0, .26 + .32 * strong, 1); }
     const flames = soft;
     // Steam, smoke, and the smoke of what is about to catch fire. `born`: a puff gives its smoke in its first moments.
     if (!smoke.size || targets.gasFor !== targets.solid || Math.abs(smoke.size.w - w * eye.scale) > 1e-3) { smoke.resize(w * eye.scale, h * eye.scale, targets.solid); targets.gasFor = targets.solid; targets.lit = null; g.back = group(back, [[0, view], [3, targets.field], [4, sampler], [15, smoke.views.matter]]); }
@@ -586,6 +607,8 @@ export async function makeRenderer(device, canvas) {
         }
       }
     }
+    for (let i = 0; i < embers.count; i++) grainData.set([embers.x[i] + embers.vx[i] * ahead, embers.y[i] + embers.vy[i] * ahead, embers.size[i], Math.floor(255 * embers.hot[i]) + .99 * embers.seed[i]], 4 * i);
+    if (embers.count) device.queue.writeBuffer(grains, 0, grainData, 0, 4 * embers.count);
     if (optics.count) device.queue.writeBuffer(lines, 0, optics.lines, 0, 8 * optics.count);
     if (soft) device.queue.writeBuffer(puffs, 0, puffData, 0, 8 * soft);
 
@@ -604,6 +627,7 @@ export async function makeRenderer(device, canvas) {
     pass.setPipeline(back); pass.setBindGroup(0, g.back); pass.draw(3);
     for (const [from, to] of [[0, behind]]) if (to > from) { pass.setPipeline(puff); pass.setBindGroup(0, g.puff); pass.draw(4, to - from, 0, from); }
     if (solid) { pass.setPipeline(body); pass.setBindGroup(0, g.body); pass.draw(4, solid); }
+    if (embers.count) { pass.setPipeline(grain); pass.setBindGroup(0, g.grain); pass.draw(4, embers.count); }
     if (soft > behind) { pass.setPipeline(puff); pass.setBindGroup(0, g.puff); pass.draw(4, soft - behind, 0, behind); }
     if (count > solid) { pass.setPipeline(ghost); pass.setBindGroup(0, g.ghost); pass.draw(4, 1, 0, solid); }
     pass.end();

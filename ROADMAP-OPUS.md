@@ -255,7 +255,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Sable.** Il coule, forme un tas et prend la place de l'eau : un bac plein déborde (`fillUp`, `water.js`). Un grain est plus petit qu'une goutte, donc `world.js` calcule sa poussée et sa résistance au lieu de laisser les gouttes le porter.
 - **Huile.** Même moteur que l'eau, avec des gouttes plus légères qui repoussent l'eau. Elle remonte et reste à part.
 - **Colorant.** Chaque goutte porte ce qu'elle retire au rouge, au vert et au bleu. Les gouttes voisines échangent leur colorant. Il n'entre pas dans l'huile, et l'eau qui bout le laisse dans la gamelle.
-- **Brûler.** [burning.js](web/etabli/burning.js) : le bois, le plastique et le caoutchouc prennent feu au-dessus d'une flamme, au contact d'un objet en feu ou sous la loupe. Ils noircissent, fument, puis finissent en cendres. L'eau les éteint, et un objet mouillé sèche d'abord. `safe` protège les plateaux en bois des scènes.
+- **Brûler.** [burning.js](web/etabli/burning.js) : le bois, le plastique et le caoutchouc prennent feu au-dessus d'une flamme, au contact d'un objet en feu ou sous la loupe. Ils noircissent, fument, puis tombent en braises. L'eau les éteint, et un objet mouillé sèche d'abord. `safe` protège les plateaux en bois des scènes.
 - **Image.** Vapeur et fumée passent par un même gaz (8a novovicies). Les objets immergés sont teintés et bougent avec les vagues (`sunk`).
 - **Scènes.** « Sable, huile, colorant » et « Bois et plastique au feu ».
 - **Limites.** L'huile ne brûle pas et ne bout pas. La lumière des projecteurs traverse l'huile et l'eau colorée comme de l'eau claire.
@@ -309,10 +309,25 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scène.** « Casse sous le choc ».
 - **Limites.** Les lampes, les outils d’optique et les chaînes ne cassent pas. Une fissure traverse toujours : pas de fêlure visible avant la casse. Un poids posé, même énorme, n’écrase rien. Les plus petites miettes disparaissent, environ 3 % de la matière.
 
+### 8a duotricies. Braises
+
+- **Un tas de braises.** [embers.js](web/etabli/embers.js) : une case consumée tombe en une ou deux braises. Elles s’empilent, glissent sur une pente et s’arrêtent. Le tas tient à environ 27°. Elles remplacent les cendres, qui étaient de petites boules.
+- **Un calcul à part.** 4 000 braises au plus, hors de Rapier : grille, contacts deux à deux, frottement, sommeil. Environ 1,8 ms par pas pour 3 600 braises en mouvement, bien moins au repos.
+- **Chaleur.** Elles brillent, éclairent autour d’elles et les plus chaudes gardent une petite flamme. Elles allument le bois qu’elles touchent. Le vent les ravive, les pousse et les use. L’eau les éteint et donne un peu de vapeur.
+- **Fin.** Elles noircissent, rétrécissent et disparaissent après 40 à 90 s. La gomme les enlève, Annuler les rend.
+- **Un objet brûlé à moitié tombe d’un coup.** S’il est en feu partout et qu’il a perdu 55 % de sa matière, il s’effondre en braises.
+- **Scène.** « Brasero ».
+- **Limites.** Les objets poussent les braises, mais les braises ne poussent pas les objets et ne les portent pas. Au-delà de 4 000, les plus vieilles partent.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
 2. **Établi, suite.** Pistes : enregistrer une création dans un fichier et la rouvrir (`save` et `load` existent déjà), annuler, image ou vidéo de la scène, poids de l’eau bue. À choisir après essai.
+3. **Scène « Cristal liquide ».** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris. À commencer après les braises de l’Établi.
+   - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
+   - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.
+   - **Référence :** [Nematic Reintegration Tracking](https://github.com/VirtualOrganics/Aether-Deflection-Spirals), licence MIT, auteur à citer si du code est repris. Ne rien prendre de la version Shadertoy sans lire sa licence. La théorie de l’« éther » de l’auteur n’est pas reprise.
+   - **Critère de sortie :** plus beau que la vidéo de référence, 3 ms au plus par image en Ultra 2560 × 1440, aucun filament qui se casse en points.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
 

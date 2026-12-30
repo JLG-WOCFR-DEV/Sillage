@@ -53,7 +53,7 @@ function open(key) {
 }
 function placeLabels() { (live.labels ?? []).forEach((l, i) => { const s = el("labels").children[i]; s.style.left = (l.x - eye.x) / eye.css + "px"; s.style.top = (l.y - eye.y) / eye.css + "px"; }); }
 // The bench as it was left comes back after a visit to Sillage or a reload, for as long as the tab lives.
-const KEPT = "etabli.bench.v5";
+const KEPT = "etabli.bench.v6";
 function keep() { try { sessionStorage.setItem(KEPT, JSON.stringify({ scene: sceneKey, light, ...world.save() })); } catch {} }
 function takeBack() {
   let kept = null; try { kept = JSON.parse(sessionStorage.getItem(KEPT)); } catch {}
@@ -190,7 +190,7 @@ let pourClock = 0;
 function hold() {
   const { x, y } = pointer, dx = x - pointer.oldX, dy = y - pointer.oldY;
   if (tool === "hand" && !world.held) for (const w of [world.water, world.heat, world.burning]) w.push(x, y, .5, dx / world.STEP * .5, dy / world.STEP * .5);
-  if (tool === "erase") { const b = world.at(x, y, .04); if (b) { world.remove(b); touched = true; } for (const w of [world.water, world.heat]) if (w.sweep((a, c) => Math.hypot(a - x, c - y) < .3)) touched = true; }
+  if (tool === "erase") { const b = world.at(x, y, .04); if (b) { world.remove(b); touched = true; } for (const w of [world.water, world.heat, world.embers]) if (w.sweep((a, c) => Math.hypot(a - x, c - y) < .3)) touched = true; }
   if (tool === "place" && poured() && (pourClock += world.STEP) > .035) {
     pourClock = 0; touched = true;
     const j = () => (Math.random() - .5) * .3;
@@ -217,7 +217,7 @@ function draw(now) {
   if (!paused) world.water.settle(passed);
   paint(now);
   pictures++;
-  if (now - shown > 500) { el("stats").textContent = `${Math.round(1000 * pictures / (now - shown))} IPS · ${world.bodies.length} objets · ${world.water.count} gouttes${world.heat.count ? ` · ${world.heat.count} en vapeur` : ""} · calcul ${stepMs.toFixed(1)} ms${renderer.gpuMs === null ? "" : ` · image ${renderer.gpuMs.toFixed(2)} ms`}`; shown = now; pictures = 0; }
+  if (now - shown > 500) { el("stats").textContent = `${Math.round(1000 * pictures / (now - shown))} IPS · ${world.bodies.length} objets · ${world.water.count} gouttes${world.heat.count ? ` · ${world.heat.count} en vapeur` : ""}${world.embers.count ? ` · ${world.embers.count} braises` : ""} · calcul ${stepMs.toFixed(1)} ms${renderer.gpuMs === null ? "" : ` · image ${renderer.gpuMs.toFixed(2)} ms`}`; shown = now; pictures = 0; }
 }
 function paint(now) {
   showChains();

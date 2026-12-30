@@ -244,6 +244,22 @@ export const scenes = {
       world.burning.light(panel, right - 1.15, 9.86); world.burning.light(ring, right + .75, 7.4);
     }
   },
+  braises: {
+    name: "Brasero", hint: "Le bois brûle, puis tombe en braises. Elles s’entassent, éclairent et allument la caisse en bas. Remue-les avec un objet, verse de l’eau, ou allume le ventilateur avec l’outil Lampe.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const mid = W * .5, dark = [.24, .25, .29], y = 6.6;
+      // A basket of bars over a slope: the embers fall between the bars, and slide to the crate.
+      for (let i = -3; i <= 3; i++) world.add({ shape: "box", size: [.05, .16], material: "steel", x: mid + .52 * i, y, color: dark, fixed: true });
+      for (const side of [-1, 1]) world.add({ shape: "box", size: [.07, .85], material: "steel", x: mid + 1.78 * side, y: y - .68, angle: .22 * side, color: dark, fixed: true });
+      world.add({ shape: "box", size: [2.15, .12], material: "stone", x: mid - .1, y: 8.42, angle: .56, fixed: true });
+      const logs = [[-1.05, -.34, .5, .16], [0, -.34, .5, .16], [1.05, -.34, .5, .16], [-.55, -.70, .62, .16], [.72, -.70, .62, .16], [0, -1.06, .8, .16], [-.45, -1.48, .24, .24], [.4, -1.48, .24, .24]];
+      logs.forEach(([dx, dy, w, h]) => world.add({ shape: "box", size: [w, h], material: "wood", x: mid + dx, y: y + dy }));
+      for (const b of world.bodies.filter(b => b.material.key === "wood" && b.y > y - .5)) world.burning.light(b, b.x, b.y + .16);
+      world.add({ shape: "box", size: [.38, .38], material: "wood", x: mid + 2.35, y: 9.5 });
+      world.add({ shape: "fan", size: [.3, .95], material: "steel", x: mid - 3.8, y: 6.2, angle: .5, color: [.52, .56, .62], beam: 0 });
+    }
+  },
   ventilateur: {
     name: "Fumée et ventilateur", hint: "Le vent couche les flammes, attise le feu et emporte la fumée. Ses étincelles allument la caisse plus loin. Prends le ventilateur par un bout, ou tourne la molette, pour l’orienter. L’outil Lampe l’arrête.", light: 1,
     build(world, W) {

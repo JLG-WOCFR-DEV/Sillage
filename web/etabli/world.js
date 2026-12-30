@@ -8,6 +8,7 @@ import { makeHeat, COLD } from "./heat.js";
 import { makeOptics } from "./optics.js";
 import { makeBurning } from "./burning.js";
 import { makeWind } from "./wind.js";
+import { makeEmbers } from "./embers.js";
 import { makeMelt } from "./melt.js";
 import { makeBreaking, cutParts, solidOf, within } from "./breaking.js";
 import { makeCells, packCells, outline, nearestCell, pieces } from "./cells.js";
@@ -133,7 +134,8 @@ export function makeWorld(R, { width = 16 } = {}) {
   const events = new R.EventQueue(true); // Rapier asks which contacts to skip only when it has a queue
   const chains = makeChains({ R, world, walls, add, discard, step: STEP, ground: () => floor ? HEIGHT - .2 : Infinity, room: () => MAX_BODIES - bodies.length });
   const wind = makeWind({ R, world, bodies }), heat = makeHeat({ R, world, water, bodies, wind });
-  const burning = makeBurning({ R, world, heat, wind, water, bodies, add, remove, divide });
+  const embers = makeEmbers({ world: { heat, wind, water }, bodies, ground: () => floor ? HEIGHT - .12 : Infinity, sides: () => [edges.left, edges.right] });
+  const burning = makeBurning({ R, world, heat, wind, water, bodies, embers, remove, divide });
   const melting = makeMelt({ world, water, bodies, add, remove, reshape, divide, at }); water.enter = melting.enter; heat.melting = melting;
   const breaking = makeBreaking({ world, bodies, split, now: () => time }), struck = [];
   const optics = makeOptics({ R, world, water, bodies, light: burning.light });
@@ -226,14 +228,14 @@ export function makeWorld(R, { width = 16 } = {}) {
         if (item.wet && !item.touched) item.wet = Math.max(0, item.wet - STEP / 60);
       }
     }
-    wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); burning.step(STEP); melting.step(STEP); optics.step(STEP);
+    wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); burning.step(STEP); melting.step(STEP); optics.step(STEP); embers.step(STEP);
     world.step(events, chains.hooks);
     // `ux`, `uy`: speed before this step. A body that loses much of it at once has met something hard.
     struck.length = 0;
     for (const item of bodies) { item.ux = item.vx; item.uy = item.vy; if (item.fixed || !item.body.isSleeping()) { readBody(item); if (!item.fixed) calm(item); if (!item.fixed && Math.hypot(item.vx - item.ux, item.vy - item.uy - GRAVITY * STEP) > breaking.SHOCK) struck.push(item); } }
     if (struck.length) breaking.step(struck);
     const out = (x, y) => y > HEIGHT + 1.5 || y < -20 || x < edges.left - 1.5 || x > edges.right + 1.5;
-    lost += water.sweep(out);
+    lost += water.sweep(out); embers.sweep(out);
     for (let i = bodies.length - 1; i >= 0; i--) { const b = bodies[i]; if (!b.fixed && out(b.x, b.y - b.reach)) remove(b); }
   }
   // Everything on the bench as plain numbers, and back. Rapier keeps no more than this between two steps, apart from its contacts.
@@ -243,7 +245,8 @@ export function makeWorld(R, { width = 16 } = {}) {
     return {
       floor, chains: chains.save(item => own.indexOf(item)), bodies: own.map(({ spec, body, color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells }) => { const p = body.translation(), v = body.linvel(); return { ...spec, x: p.x, y: p.y, angle: body.rotation(), color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells: cells && packCells(cells), vx: v.x, vy: v.y, spin: body.angvel(), damping: body.angularDamping() }; }),
       links: links.map(({ joint, a, b, speed, strength, touching }) => { const p = joint.anchor2(), at = a.body.translation(), c = Math.cos(a.body.rotation()), s = Math.sin(a.body.rotation()), q = b ? { x: at.x + p.x * c - p.y * s, y: at.y + p.x * s + p.y * c } : joint.anchor1(); return { a: own.indexOf(a), b: b ? own.indexOf(b) : -1, x: q.x, y: q.y, speed, strength, touching }; }),
-      water: [water.x, water.y, water.vx, water.vy, water.heat, water.oil, ...water.dye].map(a => list(a, water.count)), steam: [heat.x, heat.y, heat.vx, heat.vy, heat.hot, heat.age].map(a => list(a, heat.count))
+      water: [water.x, water.y, water.vx, water.vy, water.heat, water.oil, ...water.dye].map(a => list(a, water.count)), steam: [heat.x, heat.y, heat.vx, heat.vy, heat.hot, heat.age].map(a => list(a, heat.count)),
+      embers: [embers.x, embers.y, embers.vx, embers.vy, embers.size, embers.hot, embers.life].map(a => list(a, embers.count))
     };
   }
   function load(data, at = 0) { // at: the time the clock shows then
@@ -256,13 +259,13 @@ export function makeWorld(R, { width = 16 } = {}) {
     });
     for (const l of data.links) { const link = hinge(made[l.a], made[l.b] ?? null, l.x, l.y, l.touching); if (l.speed) motor(link, l.speed, l.strength); }
     chains.load(data.chains, made);
-    for (const [to, lists] of [[water, data.water], [heat, data.steam]]) lists[0].forEach((_, i) => to.add(...lists.map(list => list[i])));
+    for (const [to, lists] of [[water, data.water], [heat, data.steam], [embers, data.embers]]) lists[0].forEach((_, i) => to.add(...lists.map(list => list[i])));
   }
   let lost = 0;
-  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); burning.clear(); melting.clear(); breaking.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
+  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); embers.clear(); burning.clear(); melting.clear(); breaking.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
   setRoom(width, true);
 
-  return { bodies, links, water, heat, burning, breaking, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
+  return { bodies, links, water, heat, embers, burning, breaking, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
     move(x, y) { if (held) { held.x = x; held.y = y; } }, release() { held = null; },
     get held() { return held; }, get time() { return time; }, get edges() { return edges; }, get floor() { return floor; }, get lost() { return lost; }, get asleep() { return bodies.filter(b => !b.fixed && b.body.isSleeping()).length; } };
 }
