@@ -255,6 +255,24 @@ const floor = 9.88;
   const w = makeWorld(R); w.add({ shape: "fan", size: [.2, .6], material: "steel", x: 2, y: 5, beam: 1 }); w.step(); const open = w.wind.at(8, 5).x; w.add({ shape: "box", size: [.1, 1.5], material: "stone", x: 5, y: 5, fixed: true }); run(w, .1);
   check("ventilateur : un mur arrête le vent", open > 1 && w.wind.at(8, 5).x === 0 && w.wind.at(4, 5).x > 1, `${open.toFixed(1)} m/s à 6 m sans le mur`);
 }
+{ // Steam under pressure: a sealed tank stays where it is, a hole on one side pushes it the other way, glass gives way, and a lid jumps.
+  const tank = (w, material, more = {}) => w.add({ shape: "boiler", size: [1.2, .75], material, x: 8, y: 9.13, ...more }), plug = w => w.add({ shape: "box", size: [.34, .6], material: "steel", density: 14, x: 8, y: 7.54 }), puff = (w, n = 1) => { for (let i = 0; i < n; i++) w.heat.add(8 + (Math.random() - .5) * 1.2, 9); };
+  const w = makeWorld(R), shut = tank(w, "steel"); plug(w); run(w, 1); const x0 = shut.x, y0 = shut.y; puff(w, 60); let most = 0, moved = 0; run(w, 3, () => { most = Math.max(most, w.pressure.of(8, 8.8)); moved = Math.max(moved, Math.hypot(shut.x - x0, shut.y - y0)); });
+  const v = makeWorld(R), open = v.add({ shape: "boiler", size: [1, .6], material: "steel", density: 1, friction: .05, x: 8, y: 9.27, angle: -Math.PI / 2 }); run(v, 1); const x1 = open.x; for (let i = 0; i < 80; i++) v.heat.add(7.5 + Math.random(), 9.2); run(v, 3);
+  check("vapeur : une cuve bouchée ne bouge pas, un trou d’un côté la pousse de l’autre", most > 10 && moved < .02 && open.x - x1 > .5, `pression ${most.toFixed(0)}, ${(1000 * moved).toFixed(0)} mm, puis ${(open.x - x1).toFixed(1)} m`);
+  const burst = ["glass", "steel"].map(material => { const w = makeWorld(R); tank(w, material, { fixed: true }); plug(w); for (let i = 0; i < 480 && !w.breaking.broken; i++) { if (i % 4 === 0) puff(w); w.step(); } return w; });
+  check("vapeur : une cuve en verre éclate, une cuve en acier tient", burst[0].breaking.broken === 1 && burst[0].bodies.length > 6 && !burst[1].breaking.broken, `${burst[0].bodies.length} et ${burst[1].bodies.length} corps`);
+  const pot = makeWorld(R); pot.add({ shape: "burner", size: [1, .42], material: "steel", x: 8, y: 9.46, fixed: true, fire: 1 }); pot.add({ shape: "pan", size: [1.2, .65], material: "steel", x: 8, y: 8.39, fixed: true }); pot.water.fill(6.92, 8.44, 9.08, 8.92); const all = pot.water.count, lid = pot.add({ shape: "lid", size: [1.2], material: "steel", x: 8, y: 7.68 }); pot.hinge(lid, null, 9.15, 7.68); pot.water.heat.fill(100, 0, all); pot.water.warm = true;
+  let wide = 0; run(pot, 10, () => { wide = Math.max(wide, Math.abs(lid.body.rotation())); });
+  check("vapeur : le couvercle d’une marmite se soulève, sans perdre une goutte", wide > .08 && pot.water.count + pot.heat.count + pot.lost + pot.bodies.reduce((s, b) => s + b.drunk, 0) === all, `${wide.toFixed(2)} rad, ${pot.water.count} gouttes et ${pot.heat.count} vapeurs sur ${all}`);
+}
+{ // The jet of a tank turns a wheel, and a saved bench keeps its pressure.
+  const w = makeWorld(R, { width: 16 }); scenes.vapeur.build(w, 16); const wheel = w.bodies.find(b => b.shape === "wheel"), big = w.bodies.filter(b => b.shape === "gear")[1]; let fast = 0, gear = 0, high = 9; const x = 16 * .84;
+  run(w, 10, () => { fast = Math.max(fast, Math.abs(wheel.spin)); gear = Math.max(gear, Math.abs(big.spin)); for (let i = 0; i < w.water.count; i++) if (Math.abs(w.water.x[i] - x) < 1.6) high = Math.min(high, w.water.y[i]); });
+  check("vapeur : le jet fait tourner la roue et les engrenages, l’eau jaillit du tube", fast > .25 && gear > .12 && high < 6.5, `${fast.toFixed(1)} et ${gear.toFixed(1)} rad/s, eau à ${(9.88 - high).toFixed(1)} m`);
+  const own = w.pressure.of(x - .4, 7.2), kept = makeWorld(R, { width: 16 }); kept.load(JSON.parse(JSON.stringify(w.save()))); run(kept, .05); const same = kept.pressure.of(x - .4, 7.2);
+  check("vapeur : l’établi gardé reprend avec la même pression", own > 2 && Math.abs(same - own) < .25 * own + 1, `${own.toFixed(1)}, puis ${same.toFixed(1)}`);
+}
 for (const [key, scene] of Object.entries(scenes)) { // Every scene, at two widths: finite, inside, and fast enough for 60 pictures a second.
   for (const W of [16, 21]) {
     const w = makeWorld(R, { width: W }), made = scene.build(w, W) ?? {}, solid = () => w.bodies.filter(b => b.shape !== "cord").length, start = solid(), from = performance.now();

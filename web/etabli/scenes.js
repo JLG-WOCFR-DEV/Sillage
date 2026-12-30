@@ -281,6 +281,42 @@ export const scenes = {
       world.add({ shape: "fan", size: [.3, .95], material: "steel", x: mid - 3.8, y: 6.2, angle: .5, color: [.52, .56, .62], beam: 0 });
     }
   },
+  vapeur: {
+    name: "Vapeur sous pression", hint: "La vapeur enfermée pousse : le couvercle claque, le jet fait tourner la roue, et l’eau jaillit du tube. Bouche le col de la cuve avec un objet, et regarde le cadran.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const low = 9.88, dark = [.24, .25, .29], [a, b, c] = [.16, .47, .84].map(k => W * k), fire = x => world.add({ shape: "burner", size: [1, .42], material: "steel", x, y: low - .42, color: dark, fixed: true, fire: 1 }), part = (size, x, y, material = "steel") => world.add({ shape: "box", size, material, x, y, fixed: true });
+      const base = low - .84;
+      // A pan whose lid turns on one side.
+      fire(a); world.add({ shape: "pan", size: [1.2, .65], material: "steel", x: a, y: base - .65, fixed: true }); world.water.fill(a - 1.08, base - .6, a + 1.08, base - .12);
+      const lid = world.add({ shape: "lid", size: [1.2], material: "steel", x: a, y: base - 1.36 }); world.hinge(lid, null, a + 1.15, base - 1.36); // it opens away from the wheel
+      // A tank with an open neck: its jet turns a wheel, which drives two gears. Steam turns to water on it, and wood would hold the drops. The wheel passes in front of the gears (group).
+      fire(b); world.add({ shape: "boiler", size: [1.2, .75], material: "steel", x: b, y: base - .75, fixed: true }); world.water.fill(b - 1.08, base - .85, b + 1.08, base - .12);
+      const wx = b + .72, wy = 5.75, wheel = world.add({ shape: "wheel", size: [1.05, 8], material: "plastic", x: wx, y: wy, color: tints[4], safe: true, group: 0x0004fffd }), m = .12, n1 = 11, n2 = 20, way = -.95, d = 1.05 * gearDistance(m, n1, n2); // so small, the teeth need a little more play
+      world.hinge(wheel, null, wx, wy); const small = world.add({ shape: "gear", size: [m, n1], material: "plastic", x: wx, y: wy, color: tints[1], friction: .08, density: .5, safe: true, group: 0x0002ffff }); world.hinge(small, wheel, wx, wy); world.hinge(small, wheel, wx + .4, wy);
+      const gx = wx + d * Math.cos(way), gy = wy + d * Math.sin(way), big = world.add({ shape: "gear", size: [m, n2], material: "plastic", x: gx, y: gy, angle: gearPhase(way, 0, n1, n2), color: tints[5], friction: .08, density: .5, safe: true, group: 0x0002ffff }); world.hinge(big, null, gx, gy);
+      // A closed tank with a pipe that goes down into the water.
+      fire(c); world.add({ shape: "pan", size: [1.2, 1.1], material: "steel", x: c, y: base - 1.1, fixed: true }); const first = world.water.count; world.water.fill(c - 1.08, base - 1.7, c + 1.08, base - .12);
+      part([1.005, .05], c - .195, base - 2.25); part([.05, 1.02], c + .76, base - 1.42); part([.05, .1], c + 1.15, base - 2.3);
+      const r = dice(6); for (let i = 0; i < world.water.count; i++) world.water.heat[i] = 88 + (i < first ? 0 : 210 * r()); world.water.warm = true; // so that the wait is short
+      return { labels: [{ text: "Couvercle", x: a, y: base - 2.1 }, { text: "Cuve à vapeur", x: b - 1.5, y: base - 1.75 }, { text: "Geyser", x: c - .4, y: base - 2.75 }] };
+    }
+  },
+  canon: {
+    name: "Canon à vapeur", hint: "La vapeur pousse la boule dans le canon. Le cadran monte, puis le coup part. L’outil Lampe éteint et rallume le feu.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const x = W / 2 - 4.6, y = 8.1, lean = .88, dark = [.24, .25, .29], cos = Math.cos(lean), sin = Math.sin(lean), r = dice(4), put = (u, v) => ({ x: x + u * cos - v * sin, y: y + u * sin + v * cos });
+      world.add({ shape: "burner", size: [1.1, .3], material: "steel", x: x + .1, y: 9.55, color: dark, fixed: true, fire: 1 });
+      world.add({ shape: "boiler", size: [.95, .6], material: "steel", x, y, angle: lean, fixed: true });
+      for (const s of [-1, 1]) world.add({ shape: "box", size: [.06, .95], material: "steel", ...put(.32 * s, -1.58), angle: lean, fixed: true, color: [.55, .46, .30] });
+      for (let u = -.8; u < .8; u += SPACING) for (let v = -.45; v < .45; v += .866 * SPACING) { const p = put(u, v); if (p.y > y - .3) world.water.add(p.x, p.y, 0, 0, 90 + 250 * r()); } // about to boil
+      // Something to hit.
+      const wall = x + 7.2; for (let row = 0; row < 10; row++) for (let i = 0; i < 3; i++) world.add({ shape: "box", size: [.26, .26], material: ["wood", "glass", "ceramic"][(row + i) % 3], x: wall + .53 * i, y: 9.62 - .52 * row });
+      const load = () => world.add({ shape: "ball", size: [.23], material: "stone", ...put(0, -1.1), color: [.30, .32, .36] }); let ball = load(), next = 0, left = 14;
+      return { update(time) { if (time < next) return; next = time + .5; const p = put(0, -1.5); if (left && Math.hypot(ball.x - p.x, ball.y - p.y) > 2.2 && world.bodies.length < 200) { left--; ball = load(); } } };
+    }
+  },
   poudre: {
     name: "Poudre et mèche", hint: "La mèche brûle, allume la traînée de poudre, puis les tonneaux sautent. Pose les tiens, relie-les avec l’outil Chaîne réglé sur Mèche, et allume avec l’outil Lampe. L’eau éteint.", light: 1,
     build(world, W) {

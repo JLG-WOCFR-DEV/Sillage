@@ -6,6 +6,7 @@ import { SPOT, SPOT_TOP, SURFACE } from "./water.js";
 import { MAX_LINES } from "./optics.js";
 import { GRID, drawCells } from "./cells.js";
 import { CUTS } from "./breaking.js";
+import { NECK } from "./shapes.js";
 import { makeSmoke } from "./smoke.js";
 import { LIMIT as EMBERS } from "./embers.js";
 
@@ -137,6 +138,16 @@ fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
     }
     case 15u: { let m = 0.5 * (look.z + look.w); return vec2f(length(vec2f(max(abs(p.x - m) - 0.5 * (look.w - look.z), 0.0), p.y)) - 0.026, 9.0); } // fuse: what is left of it
     case 16u: { let t = p.y / look.z; return vec2f(max((abs(p.x) - look.y * (1.0 - 0.18 * t * t)) * 0.95, abs(p.y) - look.z), 9.0); } // keg
+    case 17u: { // lid: a plate, a knob, two lips
+      let q = vec2f(abs(p.x), p.y); let plate = length(max(abs(p) - look.yz + 0.03, vec2f(0.0))) - 0.03; let lip = max(abs(q.x - look.y + 0.19) - 0.04, max(-p.y, p.y - look.z - 0.12));
+      let knob = max(abs(p.x) - 0.115 + 0.15 * (p.y + look.z + 0.05), max(p.y, -p.y - look.z - 0.10)); return vec2f(min(min(plate, lip), knob), 9.0);
+    }
+    case 18u: { // boiler: a tank with a neck, and the dial on its shoulder
+      let t = look.w; let q = vec2f(abs(p.x), p.y); let hole = ${NECK.half.toFixed(3)}; let out = hole + 2.0 * t;
+      let tank = length(max(abs(p) - look.yz + 0.07, vec2f(0.0))) - 0.07; let inside = length(max(abs(p) - look.yz + 2.0 * t + 0.04, vec2f(0.0))) - 0.04;
+      let neck = max(abs(q.x - 0.5 * (hole + out)) - t, max(-p.y - look.z - ${NECK.high.toFixed(3)}, p.y + look.z - 2.0 * t)); let shell = max(max(tank, -inside), -max(q.x - hole, p.y));
+      let dial = p - vec2f(0.66 * look.y, -look.z - 0.20); return vec2f(min(min(shell, neck), min(length(dial) - 0.155, max(abs(dial.x) - 0.03, max(-dial.y, dial.y - 0.22)))), 9.0);
+    }
     case 10u: { // lens: two arcs, cut by the rim
       let q = abs(p); let deep = sqrt(look.w * look.w - look.y * look.y);
       return vec2f(max(length(vec2f(q.x - look.z + deep, q.y)) - look.w, q.y - look.y), 9.0);
@@ -321,6 +332,15 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   if (c.look.x == 14.0) { // cold plate: ribs, a blue line when it runs, and frost on its skin
     let rib = smoothstep(0.30, 0.42, abs(fract(b.at.x / 0.11) - 0.5)); color = mix(color * (0.80 + 0.25 * rib), vec3f(0.25, 0.62, 1.0) * (0.35 + 0.95 * wet), smoothstep(0.022, 0.014, abs(b.at.y)) * step(abs(b.at.x), c.look.y - 0.08)); emit = vec3f(0.10, 0.32, 0.60) * 0.30 * wet * smoothstep(0.022, 0.014, abs(b.at.y)) * view.light.x;
     color = mix(color, vec3f(0.90, 0.96, 1.0), wet * smoothstep(0.05, 0.0, -d) * smoothstep(0.30, 0.62, noise(b.at * 34.0) + 0.3 * noise(b.at * 80.0)));
+  }
+  if (c.look.x == 18.0) { // the dial: wet says how far the needle turns
+    let q = b.at - vec2f(0.66 * c.look.y, -c.look.z - 0.20); let r = length(q);
+    if (r < 0.16) {
+      let turn = atan2(q.x, -q.y); let a = -2.2 + 4.4 * wet; let way = vec2f(sin(a), -cos(a)); let along = dot(q, way); let needle = max(abs(dot(q, vec2f(way.y, -way.x))) - 0.009, max(-along - 0.03, along - 0.10));
+      var face = vec3f(0.93, 0.92, 0.86); face = mix(face, vec3f(0.86, 0.14, 0.10), step(1.1, turn) * step(turn, 2.2) * smoothstep(0.004, 0.0, abs(r - 0.105) - 0.012));
+      let tick_ = abs(fract((turn + 2.2) / 0.55 + 0.5) - 0.5) * 0.55 * r; face = mix(face, vec3f(0.12), step(abs(turn), 2.25) * smoothstep(0.008, 0.004, tick_) * step(0.088, r) * step(r, 0.12));
+      face = mix(face, vec3f(0.75, 0.10, 0.06), smoothstep(0.004, -0.002, min(needle, r - 0.018))); color = mix(face, vec3f(0.78, 0.60, 0.26) * (0.7 + 0.5 * n.x + 0.3), smoothstep(0.126, 0.132, r));
+    }
   }
   // The light of the fire goes out between the feet of the burner.
   if (c.look.x == 9.0 && b.at.y < c.look.z - 2.0 * c.look.w) { dim *= 0.04; }
@@ -576,7 +596,7 @@ export async function makeRenderer(device, canvas) {
     count = 0; for (let i = 0; i < SLOTS; i++) if (slots[i] && !world.bodies.some(b => b.cells === slots[i])) slots[i] = null;
     for (const b of world.bodies) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
-      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
+      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.shape === "boiler" ? Math.min(1, (b.press ?? 0) / 40) : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
     }
     for (const l of world.links) if (!l.b && l.a.look[0] > 3) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.

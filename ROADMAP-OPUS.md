@@ -339,6 +339,18 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scène.** « Poudre et mèche ».
 - **Limites.** Un tas de poudre enfermé dans une boîte brûle, il n’explose pas : seul le tonneau explose. Un choc ne fait pas sauter un tonneau. Un souffle casse 16 corps au plus.
 
+### 8a quintricies. Vapeur sous pression
+
+- **La pression.** [pressure.js](web/etabli/pressure.js) : tous les 4 pas, l’établi est posé sur une grille de 6 cm. Elle montre les endroits pleins de vapeur coupés de l’air libre. Plus il y a de vapeur dans peu de place, plus elle pousse sur chaque face autour d’elle.
+- **Ce qui en sort tout seul.** Un couvercle se soulève, retombe et recommence. Une boule part d’un canon. Une cuve bouchée ne bouge pas, car les poussées s’annulent. Une cuve percée d’un côté part de l’autre côté.
+- **Le jet.** La vapeur sort par le trou avec une vitesse qui suit la pression. Le jet pousse les objets comme un ventilateur : il fait tourner une roue et ses engrenages.
+- **L’eau.** Elle transmet la pression. Si un tube la relie à l’air libre, elle monte dedans et jaillit.
+- **Casse.** Une cuve en verre éclate vers une pression de 15, en céramique vers 23. L’acier tient.
+- **Objets.** Dans Poser : « Couvercle » et « Cuve à vapeur », avec un cadran qui montre la pression.
+- **Scènes.** « Vapeur sous pression » et « Canon à vapeur ».
+- **Matière.** Une goutte donne toujours une vapeur, et une vapeur une goutte. Dans une cuve fermée, la vapeur qui se condense réchauffe la paroi.
+- **Limites.** Un trou de moins de 7 cm est fermé pour la vapeur. Un trou de plus de 32 cm est une ouverture : la pression ne monte pas. La pression ne change pas la température à laquelle l’eau bout. L’air enfermé n’a pas de pression, seule la vapeur compte.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
