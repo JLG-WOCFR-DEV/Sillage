@@ -39,16 +39,18 @@ export function makeHeat({ R, world, water, bodies, wind, limit = 3000 }) {
   }
   // The fire starts where the heat came: the last places are kept, in the frame of the body.
   function struck(item, px, py) { const dx = px - item.x, dy = py - item.y, list = item.struck ??= []; list.push([dx * item.cos + dy * item.sin, dy * item.cos - dx * item.sin]); if (list.length > 9) list.shift(); }
+  function hangs(body) { const soft = body?.soft, index = body?.index; if (!soft?.sheet) return false; const a = soft.nodes[Math.max(0, index - 1)], b = soft.nodes[Math.min(soft.nodes.length - 1, index + 1)]; return Math.abs(b.y - a.y) > 1.5 * Math.abs(b.x - a.x); }
   // One flame that starts from a point and warms what is above it. `tall`: 1 for a burner, less for a body that burns.
   function blaze(item, px, py, gap, power, tall, k, dt) {
     // The wind lays the flame down.
     const push = wind.blows ? wind.at(px, py - .3).x : 0, lean = Math.max(-1.2, Math.min(1.2, .35 * push)), long = Math.hypot(1, lean);
     ray.origin.x = px; ray.origin.y = py; ray.dir.x = lean / long; ray.dir.y = -1 / long;
-    const reach = FLAME * tall, hit = world.castRay(ray, PLUME, true, undefined, undefined, undefined, item.body), room = hit ? hit.timeOfImpact : PLUME, far = Math.min(reach, room), above = room < reach ? hit.collider.parent().userData : null;
+    const reach = FLAME * tall, hit = world.castRay(ray, PLUME, true, undefined, undefined, undefined, item.body, item.soft && (c => c.parent()?.userData?.soft !== item.soft)), room = hit ? hit.timeOfImpact : PLUME, far = Math.min(reach, room), above = room < reach ? hit.collider.parent().userData : null;
     if (above?.material.burns) struck(above, px + far * ray.dir.x, py + far * ray.dir.y);
     if (above?.material.melts && !above.burning) melting?.give(above, px + far * ray.dir.x, py + far * ray.dir.y, power * (1 - .5 * far / reach) * ICE * dt);
     else if (above) above.hot += power * (1 - .5 * far / reach) * Math.max(0, 1 - above.hot / HOTTEST) * dt / (above.material.burns ? 3.5 * Math.min(above.store, SPOT_STORE) : above.store); // wood and plastic keep the heat out for a while, and keep it where it came
-    flames.push({ x: px, y: py, height: far, free: room < reach ? 0 : 1, room, seed: item.seed * 7 + k * 1.37, gap, tall, lean, item });
+    const open = room >= reach || hangs(above); // cloth that hangs does not stop a flame
+    flames.push({ x: px, y: py, height: open ? reach : far, free: open ? 1 : 0, room: open ? Math.max(room, reach) : room, seed: item.seed * 7 + k * 1.37, gap, tall, lean, item });
   }
   // Steam keeps its distances: each cell pushes towards the emptier ones.
   function spread(dt) {

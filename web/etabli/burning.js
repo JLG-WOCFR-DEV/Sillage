@@ -18,6 +18,7 @@ export function makeBurning({ R, world, heat, wind, water, bodies, embers, remov
   function light(item, px, py) {
     if (!item.material.burns || item.spec.safe || item.burning) return;
     if (item.material.quick) return quick(item, px, py);
+    if (item.node) { item.burning = 1; item.hot = Math.max(item.hot, item.material.burns.at + 60); return; } // softfire.js does the rest
     item.burning = 1; item.hot = Math.max(item.hot, item.material.burns.at + 60); item.cells ??= makeCells(item.parts, shapes[item.spec.shape](...[item.spec.size].flat()).parts, item.seed);
     if (px !== undefined) { item.struck = []; heat.struck(item, px, py); }
     const c = item.cells; if (!item.struck?.length) { const top = topAt(item, item.x); item.struck = []; heat.struck(item, item.x, top === top ? top : item.y); }
@@ -53,8 +54,11 @@ export function makeBurning({ R, world, heat, wind, water, bodies, embers, remov
     const any = () => item.fires[Math.random() * n | 0];
     if (Math.random() < (4 + 3 * n) * (.6 + .8 * dark) * (1 + .6 * fed) * dt) { const f = any(); puff(f.wx, f.wy - .35 * f.strong, dark, .5 * item.vx); }
     // What stands close to the fire warms up quickly.
-    if (turn === 0) for (const b of bodies) if (b !== item && b.material.burns && !b.burning && Math.hypot(b.x - item.x, b.y - item.y) < b.reach + item.reach + NEAR) { const f = any(), p = nearest(b, { x: f.wx, y: f.wy }), far = Math.hypot(p.x - f.wx, p.y - f.wy); if (far < NEAR + .05) { heat.struck(b, p.x, p.y); b.hot += 6 * TURNS * dt * Math.max(0, 1 - b.hot / 600) / Math.min(b.store, SPOT_STORE); } }
+    if (turn === 0) { const f = any(); warm(item, f.wx, f.wy, TURNS * dt); }
     if (turn === 0 && fed > .15) { const f = any(); spit(item, [f.wx, f.wy], TURNS * dt); }
+  }
+  function warm(item, x, y, dt) {
+    for (const b of bodies) if (b !== item && b.material.burns && !b.burning && !b.spec.safe && !(b.soft && b.soft === item.soft) && Math.hypot(b.x - x, b.y - y) < b.reach + NEAR + .05) { const p = nearest(b, { x, y }), far = Math.hypot(p.x - x, p.y - y); if (far < NEAR + .05) { heat.struck(b, p.x, p.y); b.hot += 6 * dt * Math.max(0, 1 - b.hot / 600) / Math.min(b.store, SPOT_STORE); } }
   }
   // One step of the cells. Gives false when the body is no more.
   function gnaw(item, ax, ay) {
@@ -111,10 +115,10 @@ export function makeBurning({ R, world, heat, wind, water, bodies, embers, remov
       const item = bodies[k]; if (!item) continue;
       if (item.drunk > 0 && item.hot > BOIL) dry(item, dt);
       if (!item.material.burns) continue;
-      if (item.burning) { if (!item.material.quick) burn(item, dt); }
+      if (item.burning) { if (!item.material.quick && !item.node) burn(item, dt); }
       else if (item.hot > item.material.burns.at && !(item.edge && item.doused > .1 * item.edge)) light(item);
       // Before the flames, and after them, a hot body smokes.
-      else if (item.hot > .5 * item.material.burns.at && !item.spec.safe && Math.random() < 5 * dt) { const px = item.x + (Math.random() - .5) * item.reach, py = topAt(item, px); if (py === py) puff(px, py, .5 * item.material.burns.soot); }
+      else if (item.hot > .5 * item.material.burns.at && !item.spec.safe && Math.random() < (item.node ? 1 : 5) * dt) { const px = item.x + (Math.random() - .5) * item.reach, py = topAt(item, px); if (py === py) puff(px, py, .5 * item.material.burns.soot); }
     }
     for (let i = count - 1; i >= 0; i--) {
       age[i] += dt; const ease = Math.min(1, 2 * dt), s = 6.28 * seed[i], young = Math.exp(-.5 * age[i]);
@@ -135,5 +139,5 @@ export function makeBurning({ R, world, heat, wind, water, bodies, embers, remov
     x[i] = near.point.x + nx * SKIN; y[i] = near.point.y + ny * SKIN; const into = vx[i] * nx + vy[i] * ny; if (into < 0) { vx[i] -= into * nx; vy[i] -= into * ny; }
   }
   function push(px, py, r, sx, sy) { for (let i = 0; i < count; i++) if (Math.hypot(x[i] - px, y[i] - py) < r) { vx[i] += .1 * (sx - vx[i]); vy[i] += .1 * (sy - vy[i]); } }
-  return { x, y, vx, vy, age, life, seed, soot, step, light, puff, nearest, push, clear() { count = 0; }, get count() { return count; } };
+  return { x, y, vx, vy, age, life, seed, soot, step, light, puff, nearest, warm, spit, push, clear() { count = 0; }, get count() { return count; } };
 }

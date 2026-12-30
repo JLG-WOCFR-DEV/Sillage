@@ -391,10 +391,18 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Écrans.** Une création faite sur un écran large se voit en entier sur un téléphone.
 - **Limites.** Le fichier garde aussi la scène de départ, et donc ce qu’elle fait tomber ou verser.
 
+### 8a quadragies. La toile et la mousse qui brûlent
+
+- **Le feu court de boule en boule** ([softfire.js](web/etabli/softfire.js)) : plus vite vers le haut et dans le sens du vent. La toile brûle vite, avec une fumée claire. La mousse brûle plus longtemps, avec une fumée noire.
+- **Ce qui a brûlé s’en va.** Une boule consumée laisse un trou. Le corps se coupe en morceaux, et chaque morceau vit sa vie (`lose` dans [soft.js](web/etabli/soft.js)). Le bord du trou rougit tant que le feu mange.
+- **L’eau protège.** Une boule mouillée ne prend pas feu. Un hamac plein d’eau cède donc par son bout sec.
+- **Scène « Rideau, matelas et hamac en feu ».** Le hamac cède, son eau tombe sur le feu de bois et l’éteint.
+- **Limites.** La gelée ne brûle pas. La montgolfière non plus : son brûleur la détruirait.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Établi, suite.** Pistes : image ou vidéo de la scène, toile et mousse qui brûlent, poids de l’eau bue. À choisir après essai.
+2. **Établi, suite.** Pistes : image ou vidéo de la scène, gelée que l’on coupe ou qui fond, poids de l’eau bue. À choisir après essai.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.

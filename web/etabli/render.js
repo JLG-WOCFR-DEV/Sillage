@@ -15,6 +15,7 @@ const shader = /* wgsl */ `
 // map: metres of the left top corner, metres seen across and down; room: pixels, floor (or 99), time. The rest are the choices of image.js:
 // light: glowing objects, opacity of the bodies, shadow on the wall, detail · water: relief, clearness, reflections, exposure · tone: contrast, saturation, dark corners
 struct View { map: vec4f, room: vec4f, light: vec4f, water: vec4f, tone: vec4f } // tone.w: seconds the smoke is late
+struct Skin { at: vec2f, rest: vec2f, burnt: vec2f } // in the scene, at rest, share burnt and share on fire
 struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f, eaten: vec4f, cut: array<vec4f, ${CUTS / 2}> } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet (how much the wind feeds it when it burns), seed + 2 × reach, mark (+ 4 when it burns, + share burnt) · grid of cells.js: left top corner, size of a cell · its layer + 1 or 0, cells across and down, number of cuts · for each cut of breaking.js: angle, distance
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> cards: array<Card>;
@@ -37,7 +38,7 @@ struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f,
 @group(0) @binding(17) var cells: texture_2d_array<f32>; // of the bodies that burn or have burnt: matter, black, embers
 @group(0) @binding(18) var mistLight: texture_2d<f32>; // smoke before the workshop light, glow of the fire
 @group(0) @binding(19) var mistSpeed: texture_2d<f32>;
-@group(0) @binding(21) var<storage, read> skin: array<vec4f>; // corners of the soft bodies: x, y in the scene, x, y at rest
+@group(0) @binding(21) var<storage, read> skin: array<Skin>; // corners of the soft bodies
 @group(0) @binding(20) var<storage, read> grains: array<vec4f>; // embers: x, y, half size, heat in 255 parts + number
 
 const TAU = 6.2831853; const SURFACE = ${SURFACE};
@@ -113,13 +114,13 @@ struct Soft { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1
 }
 
 // ---- Bodies.
-struct Body { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) i: u32 }
+struct Body { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) i: u32, @location(2) burnt: vec2f }
 @vertex fn vsBody(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Body {
   let c = cards[i]; let q = corner(n) * (floor(c.state.z) * 0.01 + 0.06);
-  return Body(screen(c.place.xy + vec2f(q.x * c.place.z - q.y * c.place.w, q.x * c.place.w + q.y * c.place.z)), q, i);
+  return Body(screen(c.place.xy + vec2f(q.x * c.place.z - q.y * c.place.w, q.x * c.place.w + q.y * c.place.z)), q, i, vec2f(0.0));
 }
 // A soft body: the same picture, stretched by the grid of soft.js.
-@vertex fn vsSoft(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Body { let s = skin[n]; return Body(screen(s.xy), s.zw, i); }
+@vertex fn vsSoft(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Body { let s = skin[n]; return Body(screen(s.at), s.rest, i, s.burnt); }
 fn sector(p: vec2f, n: f32, shift: f32) -> vec2f { let part = TAU / n; let a = (fract(atan2(p.y, p.x) / part + shift) - 0.5) * part; return length(p) * vec2f(cos(a), sin(a)); }
 // x: distance to the outline (negative inside), y: distance to a hollow part drawn darker.
 fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
@@ -327,6 +328,7 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
     if (c.tint.w >= 12.0) { ate = textureSampleLevel(cells, smooth_, clamp((b.at - c.grid.xy) / c.grid.zw, vec2f(0.5), c.eaten.yz - 0.5) / ${GRID}.0, i32(c.eaten.x) - 1, 0.0); }
     far.x = max(far.x, (select(0.16 + 0.22 * noise(b.at * 47.0), 0.42, c.tint.w >= 12.0) - ate.r) * 1.3 * min(c.grid.z, c.grid.w));
   }
+  let scorch = b.burnt.x > 0.0; let gone = b.burnt.x - 0.70 - 0.26 * noise(b.at * 27.0 + 11.0); if (scorch) { far.x = max(far.x, 0.14 * gone); }
   let d = far.x;
   let slope = vec2f(dpdx(d), dpdy(d)) / pixel; // towards the outside, in the scene
   let mark = u32(c.state.w) & 3u; let burns = c.state.w >= 4.0; let char_ = fract(c.state.w); let outline = select(0.0, 0.035, mark == 1u);
@@ -351,6 +353,11 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
     let bite = fbm(b.at * 9.0 + seed * 31.0); let black = select(smoothstep(bite - 0.12, bite + 0.12, 1.5 * char_ + 0.10 * smoothstep(-0.10, 0.0, d)), smoothstep(bite - 0.25, bite + 0.10, 1.15 * ate.g), eaten);
     color = mix(color, vec3f(0.055, 0.05, 0.05) * (0.7 + 0.9 * bite) + 0.4 * hit, black);
     if (burns) { let crack = pow(1.0 - abs(2.0 * fbm(b.at * 11.0 + seed * 11.0) - 0.92), 14.0) * smoothstep(0.35, 0.75, noise(b.at * 5.0 + seed * 23.0)); ember = black * select(1.0, ate.b, eaten) * (crack + 0.5 * smoothstep(-0.05, 0.0, d)) * (0.55 + 0.45 * noise(b.at * 4.0 + vec2f(view.room.w * mix(1.7, 5.0, step(0.3, fed)), 0.0))) * (1.0 + 1.8 * fed); }
+  }
+  if (scorch) { // cloth and foam: brown, then black, with a red rim where the fire eats
+    let bite = fbm(b.at * 9.0 + seed * 31.0); let burnt = b.burnt.x + 0.30 * (bite - 0.5) * smoothstep(0.0, 0.1, b.burnt.x);
+    color = mix(color, color * vec3f(0.55, 0.38, 0.26), smoothstep(0.02, 0.22, burnt)); color = mix(color, vec3f(0.05, 0.045, 0.045) * (0.6 + 0.9 * bite), smoothstep(0.14, 0.42, burnt));
+    ember = b.burnt.y * smoothstep(0.25, 0.60, burnt) * (0.9 * smoothstep(-0.30, -0.02, gone) + 0.25) * (0.45 + 0.55 * noise(b.at * 13.0 + vec2f(view.room.w * 2.1, 0.0)));
   }
   var alpha = cover; var dim = max(6.0 * pow(view.light.y, 2.5), 0.02); var emit = c.tint.rgb * glow * view.light.x;
   if (kind == 3u && glow <= 0.0) { // glass: a clear body with a bright edge, and two streaks of light
@@ -646,7 +653,7 @@ export async function makeRenderer(device, canvas) {
   ]);
   const buffer = (size, usage) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
   const view = buffer(80, GPUBufferUsage.UNIFORM), cards = buffer(CARDS * FLOATS * 4, GPUBufferUsage.STORAGE), levels = buffer((1 + 2 * COLUMNS) * 16, GPUBufferUsage.STORAGE), drops = buffer(5000 * 48, GPUBufferUsage.STORAGE), puffs = buffer(PUFFS * 32, GPUBufferUsage.STORAGE), lines = buffer(MAX_LINES * 32, GPUBufferUsage.STORAGE), grains = buffer(EMBERS * 16, GPUBufferUsage.STORAGE), grainData = new Float32Array(EMBERS * 4);
-  const skin = buffer(SKIN * 16, GPUBufferUsage.STORAGE), skinData = new Float32Array(SKIN * 4), bends = []; // bends: card, first corner and corners of each soft body
+  const skin = buffer(SKIN * 24, GPUBufferUsage.STORAGE), skinData = new Float32Array(SKIN * 6), bends = []; // bends: card, first corner and corners of each soft body
   const viewData = new Float32Array(20), cardData = new Float32Array(CARDS * FLOATS), dropData = new Float32Array(5000 * 12), poolData = new Float32Array(4 + 8 * COLUMNS), puffData = new Float32Array(PUFFS * 8);
   const eaten = device.createTexture({ size: [GRID, GRID, SLOTS], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), eatenView = eaten.createView({ dimension: "2d-array" }), eatenData = new Uint8Array(4 * GRID * GRID);
   const slots = Array(SLOTS).fill(null), drawn = new Int32Array(SLOTS); // which cells each layer shows, and at which version
@@ -689,8 +696,8 @@ export async function makeRenderer(device, canvas) {
       card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.shape === "boiler" ? Math.min(1, (b.press ?? 0) / 40) : b.shape === "aerostat" ? (b.fire ? 1 : 0) : b.shape === "switch" ? b.beam : b.shape === "coil" ? Math.min(1, .5 * Math.abs(b.power ?? 0)) : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
     }
     const stiff = count; let corners = 0; bends.length = 0;
-    for (const b of world.soft.list) { const [cos, sin] = world.soft.turnOf(b), n = world.soft.draw(b, skinData, corners, ahead); if (!n) continue; bends.push([count, corners, n]); corners += n; card(b.x, b.y, cos, sin, b.look, b.reach, b.color, b.nodes[0].kind, b.glow, b.wet ?? 0, b.seed, b === marked?.soft ? 1 : 0); }
-    if (corners) device.queue.writeBuffer(skin, 0, skinData, 0, 4 * corners);
+    for (const b of world.soft.list) { const [cos, sin] = world.soft.turnOf(b), n = world.soft.draw(b, skinData, corners, ahead); if (!n) continue; bends.push([count, corners, n]); corners += n; card(b.x, b.y, cos, sin, b.look, b.reach, b.color, b.nodes[0].kind, b.glow, b.wet ?? 0, b.seed, (b === marked?.soft ? 1 : 0) + (b.flames?.length ? 4 : 0)); }
+    if (corners) device.queue.writeBuffer(skin, 0, skinData, 0, 6 * corners);
     const pins = count;
     for (const l of world.links) if (!l.b && (l.a.look[0] > 3 || l.a.soft)) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.

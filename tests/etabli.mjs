@@ -319,6 +319,15 @@ const floor = 9.88;
   c.hinge(sheet.nodes[8], null, sheet.nodes[8].x, sheet.nodes[8].y); const v = makeWorld(R); v.load(JSON.parse(JSON.stringify(c.save()))); run(c, 1); run(v, 1); const gap = Math.max(...bed.nodes.map((n, i) => Math.hypot(n.x - v.soft.list[1].nodes[i].x, n.y - v.soft.list[1].nodes[i].y))); v.remove(v.soft.list[0].nodes[3]);
   check("souples : établi gardé, et la Gomme retire le corps entier", gap < .1 && v.soft.list.length === 1 && !v.links.length && v.bodies.length === bed.nodes.length + 1, `écart ${gap.toFixed(3)} m`);
 }
+{ // Cloth and foam that burn.
+  const w = makeWorld(R), dry = w.add({ shape: "sheet", size: [1.2], material: "cloth", x: 4, y: 6, fixed: true }).soft, soaked = w.add({ shape: "sheet", size: [1.6], material: "cloth", x: 11, y: 6, fixed: true, nodes: Array.from({ length: 33 }, (_, i) => { const t = i / 16 - 1; return { x: 11 + 1.2 * t, y: 6 + .85 * (1 - t * t) }; }) }).soft;
+  for (let i = 0; i < 100; i++) w.water.add(10.6 + .08 * (i % 10), 4.8 + .08 * Math.floor(i / 10)); run(w, 3); w.burning.light(dry.nodes[12]); w.burning.light(soaked.nodes[16]); run(w, 3.5);
+  const split = w.soft.list.filter(b => b !== soaked); check("souples : le feu coupe la toile en deux, l’eau protège le hamac", split.length === 2 && split.every(b => b.nodes.every((n, i) => n.soft === b && n.index === i)) && soaked.nodes.length === 33 && !soaked.nodes.some(n => n.burning), `${w.soft.list.map(b => b.nodes.length).join(" + ")} boules`);
+  const v = makeWorld(R); v.load(JSON.parse(JSON.stringify(w.save()))); const same = v.soft.list.map(b => b.own.join()).join("|") === w.soft.list.map(b => b.own.join()).join("|") && v.soft.list.some(b => b.nodes.some(n => n.burning)); run(v, 25);
+  check("souples : une toile qui brûle se garde, puis finit en cendres", same && v.soft.list.length === 1 && v.embers.count > 3 && v.bodies.length === 33, `${v.embers.count} braises`);
+  const f = makeWorld(R), foam = f.add({ shape: "box", size: [.9, .4], material: "foam", x: 5, y: 9.4 }).soft, first = foam.nodes.length, craft = f.add({ shape: "aerostat", size: [1], material: "cloth", x: 11, y: 5, fire: 1 }); run(f, 1); f.burning.light(foam.nodes[0]); f.burning.light(craft); run(f, 11); const left = foam.nodes.length; run(f, 30);
+  check("souples : la mousse se troue puis disparaît, la montgolfière ne brûle pas", left < first && left > 0 && !f.soft.list.length && !craft.burning && !craft.gone, `${first} puis ${left} boules`);
+}
 { // A creation in a file comes back as it was, for every scene. A broken file is refused before the bench is touched.
   let worst = 0, count = 0, text = ""; for (const [key, scene] of Object.entries(scenes)) {
     const w = makeWorld(R, { width: 16 }), made = scene.build(w, 16) ?? {}; run(w, .5, made.update); const file = pack({ scene: key, light: scene.light, width: 16, ...w.save() }), v = makeWorld(R, { width: 16 }); v.load(unpack(file, scenes)); if (key === "souple") text = file;

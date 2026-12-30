@@ -478,5 +478,28 @@ export const scenes = {
       return { labels: [{ text: "Drapeau", x: pole, y: 5.9 }, { text: "Trampoline", x: mid, y: 9.2 }, { text: "Hamac", x: right, y: 8.6 }], update(time) { if (time < next || poured > 230 || !world.soft.list.includes(bed)) return; next = time + .035; poured++; world.water.add(right + .5 * (r() - .5), 1.2, 0, 2); } };
     }
   },
+  tissus: {
+    name: "Rideau, matelas et hamac en feu", hint: "Le feu court sur la toile, plus vite vers le haut. La mousse noircit et se troue. Le hamac cède du côté sec : son eau tombe sur le feu de bois. Verse de l’eau pour sauver le reste.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const dark = [.24, .25, .29], steel = (x, y, w, h) => world.add({ shape: "box", size: [w, h], material: "steel", x, y, fixed: true, color: dark }), burner = (x, y, w) => world.add({ shape: "burner", size: [w, .2], material: "steel", x, y, color: dark, fixed: true });
+      // Left: a curtain, lit from below.
+      const left = W * .13; steel(left, 3.95, .8, .06); steel(left, 9.6, .8, .28); const low = burner(left, 9.12, .66);
+      for (const [dx, half, color] of [[-.42, 2.2, tints[0]], [.42, 2.05, tints[2]]]) { const s = world.add({ shape: "sheet", size: [half], material: "cloth", x: left + dx, y: 4.1 + half, angle: Math.PI / 2, color }).soft; world.hinge(s.nodes[0], null, s.nodes[0].x, s.nodes[0].y); }
+      // Middle: a foam mattress that sticks out of its bed.
+      const mid = W * .44; steel(mid + .25, 8.6, 1.1, .08); for (const s of [-.75, 1.25]) steel(mid + s, 9.28, .07, .6); world.add({ shape: "box", size: [1.4, .34], material: "foam", x: mid, y: 8.17, color: tints[2] });
+      steel(mid - 1.15, 9.68, .34, .2); const side = burner(mid - 1.15, 9.28, .26);
+      // Right: a hammock full of water over a wood fire.
+      const right = W * .80, slack = Array.from({ length: 33 }, (_, i) => { const t = i / 16 - 1; return { x: right + 1.2 * t, y: 5.2 + .85 * (1 - t * t) }; });
+      for (const s of [-1, 1]) steel(right + 1.36 * s, 7.5, .07, 2.38); const bed = world.add({ shape: "sheet", size: [1.6], material: "cloth", x: right, y: 5.2, fixed: true, nodes: slack, color: tints[5] }).soft;
+      steel(right - 1.62, 6.42, .24, .06); const end = burner(right - 1.05, 6.42, .2);
+      for (const [x, y, a] of [[-.35, 9.76, 0], [.35, 9.76, 0], [0, 9.52, .1]]) world.add({ shape: "box", size: [.46, .11], material: "wood", x: right + x, y, angle: a, hot: x ? 20 : 330 });
+      let poured = 0, next = .5; const r = dice(5);
+      return { labels: [{ text: "Rideau", x: left, y: 3.5 }, { text: "Matelas", x: mid, y: 7.3 }, { text: "Hamac", x: right, y: 4.7 }], update(time) {
+        for (const [b, at] of [[low, 1], [side, 1.5], [end, 7]]) if (time >= at && !b.lit) { b.lit = true; b.fire = 1; }
+        if (time >= next && poured < 170 && world.soft.list.includes(bed)) { next = time + .03; poured++; world.water.add(right + .3 * (r() - .5), 4.4, 0, 2); }
+      } };
+    }
+  },
   vide: { name: "Table vide", hint: "À toi de construire.", light: 1, build(world, W) { world.setRoom(W, true); } }
 };
