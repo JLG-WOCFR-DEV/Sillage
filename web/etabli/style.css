@@ -99,4 +99,6 @@ select {height:36px;border:0;border-radius:7px;background:#14151b;padding:0 6px;
 #failure {position:fixed;inset:0;display:grid;place-content:center;gap:4px;padding:24px;text-align:center;background:#1b1c21}
 #failure h1 {margin:0;font-size:22px}#failure p {margin:0;color:var(--muted);max-width:52ch}
 @media (max-width:760px) {#shotMenu {position-area:none;inset:calc(max(var(--pad),env(safe-area-inset-top)) + 52px) var(--pad) auto auto;margin:0}#chainBar {flex-wrap:wrap;justify-content:center}#chainBar .size input {width:110px}#image {top:calc(max(var(--pad),env(safe-area-inset-top)) + 106px);max-height:46%}.bar .word,#stats {display:none}#hint {top:auto;bottom:calc(max(var(--pad),env(safe-area-inset-bottom)) + 200px)}#labels {display:none}header .app-button b {display:none}header {flex-wrap:wrap}select {max-width:38vw}header .bar+.bar .pick .icon {display:none}header .bar+.bar select {max-width:28vw}#materials button,#shapes button,#inks button {min-width:34px;padding:0 6px}}
+/* Wide screens: materials on the first line, shapes and their settings on the second. */
+@media (min-width:761px) {#options:has(#shapes:not([hidden])) {display:grid;grid-template-columns:auto auto auto;justify-content:center}#materials {grid-column:1/-1}#shapes {border-left:0;padding-left:0}}
 @media (prefers-reduced-motion:reduce) {#hint {transition:none}}

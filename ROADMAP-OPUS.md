@@ -449,10 +449,11 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Mesure (12900K, ms par image, médiane) :** Loupe et huile 8,3 à 6,0 ; Sable, huile, colorant 7,1 à 5,1 ; Éponge et balance 5,3 à 3,9 ; Vent et vagues à 21 m 7,0 à 4,9 ; Miroir et eau 7,4 à 5,9.
 - **L’essai de vitesse** prend l’image habituelle (médiane) au lieu de la moyenne, et refait une scène trop lente. La limite reste 12 ms.
 
-### 8a septquadragies. Le sens de l’axe
+### 8a septquadragies. Le sens de l’axe, et la barre « Poser »
 
 - **Ce que ça fait.** Avec l’outil Axe, une barre donne le choix : libre, sens horaire, sens antihoraire, fixe, ou retirer l’axe. L’état s’affiche sur chaque axe et un message le confirme. Le premier clic sur un axe déjà posé montre son état, les suivants le changent.
 - **Le piège.** Dans Rapier, un moteur ramené à une vitesse nulle bloque son axe au lieu de le libérer. `rest` dans [world.js](web/etabli/world.js) refait donc la charnière : tournante pour « libre », soudée pour « fixe ». L’axe fixe est gardé dans les fichiers et par Annuler.
+- **La barre.** Sur un écran large, les matières sont sur une ligne, les formes et leurs réglages sur la suivante. Les matières qui se versent gardent une seule ligne.
 
 ### 8b · Ensuite, dans l’ordre
 
