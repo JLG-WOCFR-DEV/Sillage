@@ -148,12 +148,23 @@ export function makeWorld(R, { width = 16, impact } = {}) {
   }
   const local = (item, x, y) => { const p = item.body.translation(), a = item.body.rotation(), dx = x - p.x, dy = y - p.y, c = Math.cos(a), s = Math.sin(a); return { x: dx * c + dy * s, y: dy * c - dx * s }; };
   // A hinge at a point of the canvas, between a body and another one, or the background.
-  function hinge(a, b, x, y, touching = false) {
-    const joint = world.createImpulseJoint(R.JointData.revolute(b ? local(b, x, y) : { x, y }, local(a, x, y)), b ? b.body : walls, a.body, true);
+  function join(a, b, x, y, touching, locked = false) {
+    const from = b ? local(b, x, y) : { x, y }, to = local(a, x, y), turned = a.body.rotation() - (b?.body.rotation() ?? 0);
+    const joint = world.createImpulseJoint(locked ? R.JointData.fixed(from, turned, to, 0) : R.JointData.revolute(from, to), b ? b.body : walls, a.body, true);
     joint.setContactsEnabled(touching);
-    const link = { joint, a, b, speed: 0, touching };
+    return joint;
+  }
+  function hinge(a, b, x, y, touching = false) {
+    const link = { joint: join(a, b, x, y, touching), a, b, speed: 0, touching, locked: false };
     links.push(link);
     return link;
+  }
+  // Where a hinge is on the bench.
+  function pinAt({ joint, a, b }) { if (!b) return joint.anchor1(); const p = joint.anchor2(), at = a.body.translation(), c = Math.cos(a.body.rotation()), s = Math.sin(a.body.rotation()); return { x: at.x + p.x * c - p.y * s, y: at.y + p.x * s + p.y * c }; }
+  // No motor any more. A locked hinge holds the body at the angle it has now. The joint is a new one: Rapier keeps the axle stiff when the speed of its motor goes back to zero.
+  function rest(link, locked) {
+    const p = pinAt(link); world.removeImpulseJoint(link.joint, true);
+    link.joint = join(link.a, link.b, p.x, p.y, link.touching, locked); link.locked = locked; link.speed = 0; link.a.body.wakeUp();
   }
   const events = new R.EventQueue(true); // Rapier asks which contacts to skip only when it has a queue
   const chains = makeChains({ R, world, walls, add, discard, step: STEP, ground: () => floor ? HEIGHT - .2 : Infinity, room: () => MAX_BODIES - bodies.length });
@@ -179,7 +190,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
   const electric = makeElectric({ world, bodies, links, chains, burning }), magnet = makeMagnet({ bodies, nearest: burning.nearest });
   const optics = makeOptics({ R, world, water, bodies, light: burning.light, oilfire });
   const axleOf = item => links.find(l => l.a === item && !l.b);
-  function motor(link, speed, strength = 400) { link.speed = speed; link.strength = strength; link.joint.configureMotorVelocity(speed, speed ? strength : 0); link.a.body.wakeUp(); }
+  function motor(link, speed, strength = 400) { if (link.locked) rest(link, false); link.speed = speed; link.strength = strength; link.joint.configureMotorVelocity(speed, strength); link.a.body.wakeUp(); }
   function unpin(link) { world.removeImpulseJoint(link.joint, true); drop(link); }
   // `of`: which bodies count.
   function at(x, y, reach = 0, of = null) {
@@ -289,7 +300,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
     const short = v => Math.round(v * 1e5) / 1e5, list = (a, n) => Array.from(a.subarray(0, n), short);
     return {
       floor, chains: chains.save(item => own.indexOf(item)), soft: soft.save(), bodies: own.filter(b => !b.soft).map(({ spec, body, color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells }) => { const p = body.translation(), v = body.linvel(); return { ...spec, x: p.x, y: p.y, angle: body.rotation(), color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells: cells && packCells(cells), vx: v.x, vy: v.y, spin: body.angvel(), damping: body.angularDamping() }; }),
-      links: links.map(({ joint, a, b, speed, strength, touching }) => { const p = joint.anchor2(), at = a.body.translation(), c = Math.cos(a.body.rotation()), s = Math.sin(a.body.rotation()), q = b ? { x: at.x + p.x * c - p.y * s, y: at.y + p.x * s + p.y * c } : joint.anchor1(); return { a: own.indexOf(a), b: b ? own.indexOf(b) : -1, x: q.x, y: q.y, speed, strength, touching }; }),
+      links: links.map(link => { const { a, b, speed, strength, touching, locked } = link, { x, y } = pinAt(link); return { a: own.indexOf(a), b: b ? own.indexOf(b) : -1, x, y, speed, strength, touching, locked }; }),
       water: [water.x, water.y, water.vx, water.vy, water.heat, water.oil, ...water.dye, water.fire].map(a => list(a, water.count)), steam: [heat.x, heat.y, heat.vx, heat.vy, heat.hot, heat.age].map(a => list(a, heat.count)),
       embers: [embers.x, embers.y, embers.vx, embers.vy, embers.size, embers.hot, embers.life, embers.fuel].map(a => list(a, embers.count))
     };
@@ -303,7 +314,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
       return item;
     });
     for (const [i, b] of soft.load(data.soft ?? [], d => soft.make(d, materials[materialIndex[d.material]])).entries()) made.push(...(b?.nodes ?? data.soft[i].nodes.map(() => null)));
-    for (const l of data.links) { const link = hinge(made[l.a], made[l.b] ?? null, l.x, l.y, l.touching); if (l.speed) motor(link, l.speed, l.strength); }
+    for (const l of data.links) { const link = hinge(made[l.a], made[l.b] ?? null, l.x, l.y, l.touching); if (l.speed) motor(link, l.speed, l.strength); if (l.locked) rest(link, true); }
     chains.load(data.chains, made);
     for (const [to, lists] of [[water, data.water], [heat, data.steam], [embers, data.embers]]) lists[0].forEach((_, i) => to.add(...lists.map(list => list[i])));
   }
@@ -311,7 +322,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
   function clear() { held = null; chains.clear(); soft.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); embers.clear(); powder.clear(); burning.clear(); oilfire.clear(); melting.clear(); softmelt.clear(); blade.clear(); breaking.clear(); pressure.clear(); air.clear(); electric.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
   setRoom(width, true);
 
-  return { bodies, links, soft, blade, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, electric, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
+  return { bodies, links, soft, blade, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, electric, wind, optics, turn, add, remove, hinge, axleOf, motor, rest, pinAt, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
     move(x, y) { if (held) { held.x = x; held.y = y; } }, release() { held = null; },
     get held() { return held; }, get time() { return time; }, get edges() { return edges; }, get floor() { return floor; }, get lost() { return lost; }, get asleep() { return bodies.filter(b => !b.fixed && b.body.isSleeping()).length; } };
 }

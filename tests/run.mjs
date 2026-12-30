@@ -1211,6 +1211,10 @@ scenarios.etabli = async () => {
     const held = await read(`Math.hypot(w.bodies.at(-1).vx,w.bodies.at(-1).vy)<.2&&w.links.length===1`), [hx, hy] = await read(`[w.bodies.at(-1).x*100,w.bodies.at(-1).y*100]`); await click(hx, hy); await wait(900);
     const spin = await read(`w.bodies.at(-1).spin`);
     t.check("établi : Axe tient l’engrenage, puis le fait tourner", held && Math.abs(spin - 1.6) < .2, `${spin.toFixed(2)} rad/s`);
+    // Each choice of the bar, with its message. The locked axle also survives an undo, which loads the bench again.
+    const ways = []; for (const key of ["left", "fixed", "right"]) { await page.ev(`document.querySelector('#axleBar [data-key=${key}]').click()`); await wait(700); ways.push([await read(`w.bodies.at(-1).spin.toFixed(1)`), await page.ev(`document.getElementById("hint").textContent`)]); }
+    await page.ev(`document.getElementById("undo").click()`); await wait(400); ways.push([await read(`w.bodies.at(-1).spin.toFixed(1)`), await read(`w.links[0].locked`)]); await page.ev(`document.getElementById("redo").click()`); await wait(300);
+    t.check("établi : l’axe tourne à l’envers, se fixe et repart", ways.map(w => Math.abs(w[0]).toFixed(1) === "0.0" ? "0" : w[0]).join() === "-1.6,0,1.6,0" && /antihoraire/.test(ways[0][1]) && /fixe/.test(ways[1][1]) && ways[3][1] === true, ways.map(w => w.join(" ")).join(" | "));
     const shine = async () => page.ev(`(async()=>{await new Promise(r=>requestAnimationFrame(r));const c=document.getElementById("canvas"),o=new OffscreenCanvas(160,100),g=o.getContext("2d");g.drawImage(c,0,0,160,100);const d=g.getImageData(0,0,160,100).data;let s=0;for(let i=0;i<d.length;i+=4)s+=d[i]+d[i+1]+d[i+2];return s/d.length})()`);
     await page.ev(`document.getElementById("light").value=0;document.getElementById("light").dispatchEvent(new Event("change"));__etabli.choose("lamp")`); await wait(200);
     const dark = await shine(); await click(hx, hy); await wait(200); const bright = await shine();

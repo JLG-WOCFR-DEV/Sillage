@@ -16,7 +16,7 @@ const el = id => document.getElementById(id), canvas = el("canvas");
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const tools = [
   ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir, projecteur, ventilateur et lame flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile, le colorant et la poudre se versent."],
-  ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler. La mèche brûle. Le fil porte le courant : relie les bornes d’une pile à une ampoule."], ["axle", "Axe", "center", "Clique sur un objet : axe, puis moteur, puis libre. Devant un moteur électrique, l’objet se fixe à son arbre."],
+  ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler. La mèche brûle. Le fil porte le courant : relie les bornes d’une pile à une ampoule."], ["axle", "Axe", "center", "Clique sur un objet pour lui donner un axe. Choisis ensuite : libre, sens horaire, sens antihoraire ou fixe. Devant un moteur électrique, l’objet se fixe à son arbre."],
   ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, un interrupteur, une plaque froide, un projecteur, un ventilateur ou une montgolfière pour l’allumer ou l’éteindre. Une mèche, un tonneau ou de la poudre prend feu."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
 ];
 const forms = { // name, drawing in a 24 px square, size from the slider
@@ -170,19 +170,38 @@ const turned = () => pointer.from && Math.hypot(pointer.x - pointer.from.x, poin
 function press() {
   // Lamps and axles are not for the links of a chain. A fuse can be lit.
   pointer.from = { x: pointer.x, y: pointer.y, item: world.at(pointer.x, pointer.y, .1, tool === "lamp" ? canLight : notLink) };
-  before = snap(); touched = tool === "lamp" && !!pointer.from.item || tool === "axle" && !!pointer.from.item && !pointer.from.item.fixed;
+  before = snap(); touched = tool === "lamp" && !!pointer.from.item ;
   if (tool === "hand") { world.grab(pointer.x, pointer.y); pointer.took = !!world.held; }
   if (tool === "chain") pressChain();
   if (tool === "lamp" && !pointer.from.item && world.embers.powder) { world.embers.kindle(pointer.x, pointer.y, .15); touched = true; }
   if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item.soft ?? pointer.from.item; if (b.material.quick) { if (b.burning) b.burning = 0; else world.powder.light(b, pointer.x, pointer.y); } else if (b.shape === "burner" || b.shape === "aerostat") b.fire = b.fire ? 0 : 1; else if (b.shape === "cooler") b.chill = b.chill ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan" || b.shape === "switch") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && !b.material.quick && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
   if (tool === "axle" && pointer.from.item && !pointer.from.item.fixed) {
-    const b = pointer.from.item, axle = world.axleOf(b), middle = b.body.translation();
+    const b = pointer.from.item, axle = world.axleOf(b), middle = b.body.translation(), chosenBefore = pinned; pinned = null; touched = true;
     // Round things turn on their middle; the others on the clicked point.
     const under = world.bodies.find(m => m.shape === "motor" && m !== b && Math.hypot(m.x - pointer.x, m.y - pointer.y) < m.look[1]), held = world.links.find(l => l.a === b && l.b?.shape === "motor");
-    if (held) world.unpin(held); else if (!axle && under) world.hinge(b, under, under.x, under.y); // on the shaft of a motor
-    else if (!axle) { const round = [1, 4, 5, 6].includes(b.look[0]); world.hinge(b, null, round ? middle.x : pointer.x, round ? middle.y : pointer.y); }
-    else if (!axle.speed && !b.soft) world.motor(axle, 1.6, 200 * b.body.mass()); else world.unpin(axle);
+    if (held) { world.unpin(held); say("L’objet a quitté l’arbre du moteur."); } else if (!axle && under) { world.hinge(b, under, under.x, under.y); say("L’objet tient à l’arbre du moteur électrique."); }
+    else if (!axle) { const round = [1, 4, 5, 6].includes(b.look[0]); pinned = world.hinge(b, null, round ? middle.x : pointer.x, round ? middle.y : pointer.y); setTurn("free"); }
+    // The first click on an axle shows what it does. The next ones change it.
+    else if (axle !== chosenBefore) { pinned = axle; touched = false; say(turns[turnOf(axle)][1]); }
+    else { pinned = axle; setTurn(b.soft ? "none" : { free: "right", right: "left", left: "fixed", fixed: "none" }[turnOf(axle)]); }
   }
+}
+// ---- Axles. `pinned`: the axle shown in the bar.
+let pinned = null;
+const turns = { free: ["Libre", "Axe libre : l’objet tourne quand on le pousse."], right: ["↻ Horaire", "Rotation dans le sens horaire."], left: ["↺ Antihoraire", "Rotation dans le sens antihoraire."], fixed: ["Fixe", "Axe fixe : l’objet ne tourne plus."], none: ["", "Axe retiré."] };
+const turnOf = axle => axle.locked ? "fixed" : axle.speed > 0 ? "right" : axle.speed < 0 ? "left" : "free";
+function setTurn(way) {
+  const axle = pinned, speed = axle.pace ??= Math.abs(axle.speed) || 1.6;
+  if (way === "none") { world.unpin(axle); pinned = null; } else if (way === "right" || way === "left") world.motor(axle, way === "right" ? speed : -speed, axle.strength || 200 * axle.a.body.mass());
+  else world.rest(axle, way === "fixed");
+  say(turns[way][1]);
+}
+function showAxles() {
+  if (pinned && !world.links.includes(pinned)) pinned = null;
+  el("axleBar").hidden = tool !== "axle"; if (tool !== "axle") return "";
+  const now = pinned && turnOf(pinned);
+  for (const b of el("axleBar").children) { b.disabled = !pinned || pinned.a.soft && !["free", "none"].includes(b.dataset.key); b.setAttribute("aria-pressed", String(b.dataset.key === now)); }
+  return world.links.filter(l => !l.b && !l.a.chain).map(l => { const p = world.pinAt(l), x = ((p.x - eye.x) / eye.css).toFixed(1), y = ((p.y - eye.y) / eye.css).toFixed(1); return `${l === pinned ? `<circle cx="${x}" cy="${y}" r="8" fill="#fff3a7"/>` : ""}<text x="${x}" y="${y - 15}">${turns[turnOf(l)][0]}</text>`; }).join("");
 }
 function release() {
   const { from } = pointer;
@@ -242,7 +261,7 @@ function showChains() {
   if (chosen && !world.chains.list.includes(chosen)) chosen = null;
   const on = tool === "chain", px = (x, y) => `${((x - eye.x) / eye.css).toFixed(1)} ${((y - eye.y) / eye.css).toFixed(1)}`, path = (list, name) => `<path class="${name}" d="M${list.map(p => px(...p)).join("L")}"/>`;
   const dot = (p, which, open, name) => { const [x, y] = px(p.x, p.y).split(" "), color = which ? "#ffb55e" : "#7fe3a1"; return `<circle cx="${x}" cy="${y}" r="8" fill="${color}"${open ? ` class="open" style="stroke:${color}"` : ""}/>${name ? `<text x="${x}" y="${y - 15}">${which ? "Arrivée" : "Départ"}</text>` : ""}`; };
-  let now = "";
+  let now = showAxles();
   if (on) {
     if (chosen) now += path(world.chains.line(chosen), "chosen");
     for (const chain of world.chains.list) for (const which of [0, 1]) now += dot(world.chains.endPlace(chain, which), which, chain.ends[which].free, chain === chosen);
@@ -368,6 +387,7 @@ function buildPage() {
   // The scene keeps its content: only the sides move.
   addEventListener("resize", () => { W = fit(); world.setRoom(W); placeLabels(); });
   for (const [id, key] of kinds) el(id).onclick = () => chooseKind(key);
+  for (const b of el("axleBar").children) b.onclick = () => { remember(); setTurn(b.dataset.key); canvas.focus(); };
   el("chainStart").onclick = () => toggleEnd(0); el("chainEnd").onclick = () => toggleEnd(1); el("chainDelete").onclick = dropChain;
   el("chainLength").oninput = e => { rememberSeries("length"); world.chains.setLength(chosen, Number(e.target.value), paused); };
   buildPanel(el("image"), () => { W = fit(); }); el("imageButton").onclick = () => showImage(el("image").hidden);

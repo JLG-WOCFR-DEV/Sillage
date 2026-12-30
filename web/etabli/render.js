@@ -758,7 +758,7 @@ export async function makeRenderer(device, canvas) {
     for (const b of world.soft.list) { const [cos, sin] = world.soft.turnOf(b), n = world.soft.draw(b, skinData, corners, ahead); if (!n) continue; bends.push([count, corners, n]); corners += n; card(b.x, b.y, cos, sin, b.look, b.reach, b.color, b.nodes[0].kind, b.glow, b.wet ?? 0, b.seed, (b === marked?.soft ? 1 : 0) + (b.flames?.length ? 4 : 0), b.cells, false, b.spec.cut); }
     if (corners) device.queue.writeBuffer(skin, 0, skinData, 0, 6 * corners);
     const pins = count;
-    for (const l of world.links) if (!l.b && (l.a.look[0] > 3 || l.a.soft)) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
+    for (const l of world.links) if (!l.b && (l.a.look[0] > 3 || l.a.soft)) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : l.locked ? [0, .09, .09, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.
     for (const c of world.chains.list) c.ends.forEach((end, i) => { if (!end.free) { const p = world.chains.endPlace(c, i); card(p.x + (end.item?.vx ?? 0) * ahead, p.y + (end.item?.vy ?? 0) * ahead, 1, 0, [1, .065, 0, 0], .065, [.82, .84, .88], 0); } });
     const solid = count;

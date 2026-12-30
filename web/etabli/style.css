@@ -55,6 +55,7 @@ select {height:36px;border:0;border-radius:7px;background:#14151b;padding:0 6px;
 #marks circle {stroke:#14151b;stroke-width:2}
 #marks .open {fill:#14151bcc!important;stroke-width:3}
 #marks text {fill:#f7f5f0;paint-order:stroke;stroke:#14151b;stroke-width:4px;text-anchor:middle}
+#axleBar button[data-key=none][aria-pressed] {background:none;color:inherit}
 #chainBar .size input {width:150px}
 #chainBar output {min-width:44px;color:var(--text);font-variant-numeric:tabular-nums}
 #chainBar button::before {content:"";width:10px;height:10px;border-radius:50%;background:#7fe3a1}
