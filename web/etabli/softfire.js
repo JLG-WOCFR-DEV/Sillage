@@ -24,7 +24,7 @@ export function makeSoftFire({ soft, heat, wind, embers, burning }) {
     for (const f of body.flames) { f.strong = Math.min(1, (body.sheet ? .30 : .38) + .16 * f.n); f.tall = body.sheet ? .55 + .8 * (f.low - f.top) : .26 + .5 * f.strong; }
     if (!dead.length) return;
     for (const i of dead) { const b = body.nodes[i]; for (let many = ASHES[body.material.key] ?? .5; Math.random() < many; many--) ash(b.x + .08 * (Math.random() - .5), b.y, b.vx, b.vy); if (Math.random() < .5) burning.puff(b.x, b.y, soot); }
-    const alone = soft.lose(body, dead); for (const p of alone) ash(...p);
+    const alone = soft.lose(body, dead); for (const b of alone) ash(b.x, b.y, b.vx, b.vy);
   }
   function step(dt) {
     turn = (turn + 1) % TURNS;

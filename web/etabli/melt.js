@@ -15,7 +15,7 @@ export function makeMelt({ world, water, bodies, add, remove, reshape, divide, a
   const inCell = item => { const c = item.cells; return item.stock / Math.max(.01, c.sum ??= c.left.reduce((s, v) => s + v, 0)); };
   // Heat that enters a body at a place of its own frame. Below its melting point it warms the whole body; then it melts the nearest cells.
   function enter(item, x, y, heat) {
-    const { at: point } = item.material.melts; item.hot += heat / item.store;
+    const { at: point } = item.material.melts; item.hot += heat / item.store; if (item.node) return; // softmelt.js does the rest
     if (item.hot <= point) return;
     const more = (item.hot - point) * item.store, c = cellsOf(item), a = Math.floor((x - c.x0) / c.sx), b = Math.floor((y - c.y0) / c.sy); let best = -1, near = 1e9; item.hot = point;
     for (let v = Math.max(0, b - 3); v <= Math.min(c.ny - 1, b + 3); v++) for (let u = Math.max(0, a - 3); u <= Math.min(c.nx - 1, a + 3); u++) { const i = v * c.nx + u, d = (u - a) ** 2 + (v - b) ** 2; if (d < near && c.left[i] > 0) { near = d; best = i; } }
@@ -29,7 +29,7 @@ export function makeMelt({ world, water, bodies, add, remove, reshape, divide, a
     for (let k = item.body.numColliders() - 1; k >= 0; k--) {
       const mine = item.body.collider(k);
       world.contactPairsWith(mine, other => {
-        const b = other.parent()?.userData; if (!b || b === item || b.shape === "cooler" || b.material.melts && item.material.melts) return;
+        const b = other.parent()?.userData; if (!b || b === item || b.shape === "cooler" || b.material.melts && item.material.melts || b.soft && b.soft === item.soft) return;
         world.contactPair(mine, other, pair => {
           if (!pair.numSolverContacts()) return;
           const p = pair.solverContactPoint(0), gap = b.hot - item.hot, most = .4 * Math.min(b.store, item.store) * Math.abs(gap), heat = Math.sign(gap) * Math.min(most, (item.shape === "cooler" ? PLATE : TOUCH * Math.min(1, b.material.heat + .1)) * Math.abs(gap) * TICK);
@@ -139,7 +139,7 @@ export function makeMelt({ world, water, bodies, add, remove, reshape, divide, a
     for (let k = bodies.length - 1; k >= 0; k--) {
       const item = bodies[k], m = item?.material.melts; if (!item) continue;
       if (item.shape === "cooler" && item.chill) { conduct(item); chill(item); continue; }
-      if (!m || item.burning || item.spec.safe) continue;
+      if (!m || item.node || item.burning || item.spec.safe) continue;
       conduct(item);
       // What the light brought, and the air on a body that is colder than its melting point.
       if (item.hot > m.at) { const c = cellsOf(item), i = (Math.random() * c.left.length) | 0, over = (item.hot - m.at) * item.store; item.hot = m.at; enter(item, c.x0 + (i % c.nx) * c.sx, c.y0 + (i / c.nx | 0) * c.sy, over); }
@@ -149,5 +149,5 @@ export function makeMelt({ world, water, bodies, add, remove, reshape, divide, a
     }
     if (water.warm) set();
   }
-  return { enter, give, step, clear() { clock = 0; owed.fill(0); } };
+  return { enter, give, conduct, step, clear() { clock = 0; owed.fill(0); } };
 }

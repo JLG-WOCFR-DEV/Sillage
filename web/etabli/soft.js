@@ -1,12 +1,13 @@
 // Soft bodies. Small balls fill the outline; each group of neighbours is drawn back to its own shape, turned as it is now ("shape matching").
 // The balls are bodies like the others: water, wind, chains, axles and the hand need nothing more.
 // `jelly` wobbles and swells on the sides when it is pressed, `foam` keeps the print for a while, a `sheet` is one row of balls held by springs.
-import { solidOf } from "./breaking.js";
+import { DROP } from "./water.js";
+import { solidOf, cutParts, within, areaOf, CUTS } from "./breaking.js";
 
 const KINDS = { // pull: share of the way back at each round; rounds: how far a push goes in one step; swell: 0 to 1, how much it keeps its area; print, back: how fast a print goes in and out, each second; calm: share of the inner motion lost each second
   jelly: { pull: .07, rounds: 3, swell: .55, print: 0, back: 0, calm: 2.2 }, foam: { pull: .06, rounds: 2, swell: 0, print: 2.6, back: .55, calm: 14 } };
 const SLENDER = { pull: .3, rounds: 6, swell: 0 }; // a ring or a strip would fall flat
-const SHEET = { gap: .1, ball: .056, stiff: 2600, damp: 3.5 }, MANY = 46, LEAST = .11, WIDEST = .3, NEXT = 1.55; // balls of a body, the limits of their distance in metres, and how far two neighbours can be, in distances
+const SHEET = { gap: .1, ball: .056, stiff: 2600, damp: 3.5 }, MANY = 46, LEAST = .11, WIDEST = .3, NEXT = 1.55, PIECE = 14, TINY = .07, CRUMB = .02, GAP = .002; // balls of a body, the limits of their distance in metres, and how far two neighbours can be, in distances; for a piece cut by a blade: least balls, least distance, least size in square metres, and half width of the cut
 export const SOFT_SHAPES = new Set(["box", "ball", "polygon", "star", "ring", "sheet"]);
 const thin = { box: ([w, h = w]) => 2 * Math.min(w, h), ring: ([r, inside = .6 * r]) => r - inside };
 
@@ -29,27 +30,31 @@ function layOut(parts, gap, r) {
 }
 const TAU = 2 * Math.PI;
 
-export function makeSoft({ R, world, add, discard, forget, room, shapes, readPart, walls }) {
+export function makeSoft({ R, world, add, discard, forget, rehang, room, shapes, readPart, walls }) {
   const list = []; let turn = 0;
-  function make({ shape, size, material, x, y, angle = 0, fixed = false, color = null, glow = 0, seed = list.length * .618 % 1, nodes = null, keep = null }, m) {
-    const dims = [size].flat(), slender = (thin[shape]?.(dims) ?? 9) < .4, sheet = shape === "sheet", form = shapes[shape](...dims), parts = solidOf({ shape, size }, null).map(p => ({ ...p, ...readPart(p) })), kind = sheet ? null : { ...KINDS[m.key], ...(slender ? SLENDER : {}) }, c = Math.cos(angle), s = Math.sin(angle);
-    const area = parts.reduce((a, p) => a + (p.ball ? Math.PI * p.ball ** 2 : Math.abs(p.points.reduce((t, q, i) => { const n = p.points[(i + 1) % p.points.length]; return t + q[0] * n[1] - q[1] * n[0]; }, 0)) / 2), 0);
+  function make({ shape, size, material, x, y, angle = 0, fixed = false, color = null, glow = 0, seed = list.length * .618 % 1, nodes = null, keep = null, cut = null }, m, from = null) {
+    const dims = [size].flat(), slender = (thin[shape]?.(dims) ?? 9) < .4, sheet = shape === "sheet", form = shapes[shape](...dims), outline = solidOf({ shape, size }, null), parts = (cut ? cutParts(outline, cut) : outline).map(p => ({ ...p, ...readPart(p) })), c = Math.cos(angle), s = Math.sin(angle);
+    const sizeOf = list => list.reduce((a, p) => a + (p.ball ? Math.PI * p.ball ** 2 : areaOf(p.points)), 0), area = sizeOf(parts); if (!parts.length) return null;
+    const spots = cut && parts.flatMap(p => p.points), thick = cut ? area / Math.max(...spots.flatMap(a => spots.map(b => Math.hypot(a[0] - b[0], a[1] - b[1])))) : 9; // a slice is as thin as its area for its length
+    const kind = sheet ? null : { ...KINDS[m.key], ...(slender || thick < .16 ? SLENDER : {}) };
     if (kind && !slender) kind.pull *= Math.max(.8, Math.min(2.4, Math.sqrt(2.5 / area))); // a small one falls from as high as a big one, and would crumple
     let places, far, gap, r;
-    if (sheet) { const n = Math.max(3, Math.round(2 * dims[0] / SHEET.gap)); gap = 2 * dims[0] / n; r = SHEET.ball; places = Array.from({ length: n + 1 }, (_, i) => [i * gap - dims[0], 0]); far = () => -1; }
-    else if (shape === "box") { // straight rows
+    if (sheet) { const n = Math.max(3, Math.round(2 * dims[0] / SHEET.gap)); gap = 2 * dims[0] / n; r = SHEET.ball; places = Array.from({ length: n + 1 }, (_, i) => [i * gap - dims[0], 0]); if (cut) places = places.filter(([px]) => within(cut, px, 0)); far = px => cut && !within(cut, px, 0, .6 * gap) ? 9 : -1; }
+    else if (shape === "box" && !cut) { // straight rows
       const [w, h = w] = dims, best = Math.max(LEAST, Math.min(WIDEST, Math.sqrt(4 * w * h / MANY))), a = Math.max(1, Math.round(2 * w / best)), b = Math.max(1, Math.round(2 * h / best)), gx = 2 * w / a, gy = 2 * h / b;
       gap = Math.max(gx, gy); r = Math.min(gx, gy) / 2; places = Array.from({ length: a * b }, (_, i) => [(i % a + .5) * gx - w, ((i / a | 0) + .5) * gy - h]); far = (px, py) => Math.max(Math.abs(px) - w, Math.abs(py) - h);
       if (a > 1 && b === 1 && gap > 1.3 * 2 * r) { const n = Math.ceil(2 * w / (2.4 * r)); gap = 2 * (w - r) / (n - 1); places = Array.from({ length: n }, (_, i) => [i * gap - w + r, 0]); }
-    } else { gap = Math.max(Math.min(LEAST, thin[shape]?.(dims) ?? 1), Math.min(WIDEST, Math.sqrt(area / MANY / .9), thin[shape]?.(dims) ?? 1)); r = gap / 2; ({ list: places, far } = layOut(parts, gap, r)); }
-    const all = places; if (keep) { if (keep.some(k => !all[k])) return null; places = keep.map(k => all[k]); } // what fire has left of it
+    } else { gap = Math.max(Math.min(LEAST, thin[shape]?.(dims) ?? 1), Math.min(WIDEST, Math.sqrt(sizeOf(outline) / MANY / .9), thin[shape]?.(dims) ?? 1)); if (cut) gap = Math.max(TINY, Math.min(gap, thick, Math.sqrt(area / PIECE / .9))); r = gap / 2; ({ list: places, far } = layOut(parts, gap, r)); }
+    const all = places, near = from && all.map(p => nearestOf(from.whole, p)); if (near && near.some(k => !from.own.includes(k))) keep = all.map((_, i) => i).filter(i => from.own.includes(near[i]));
+    if (keep) { if (keep.some(k => !all[k])) return null; places = keep.map(k => all[k]); } // what fire has left of it
     if (places.length < 2 || room() < places.length) return null;
     // One bit of the collision groups for each soft body: its own balls do not push each other.
     const bit = 3 + turn++ % 13, group = ((1 << bit) << 16 | 0xffff & ~(1 << bit)) >>> 0, low = Math.max(...all.map(p => p[1])), row = all.every(p => Math.abs(p[1] - low) < .01);
-    const body = { shape, size: dims, spec: { shape, size: dims, material, fixed }, material: m, look: form.look, reach: form.reach, color: color ?? m.color, glow, seed, kind, sheet, gap, far, bit, whole: all, own: keep ?? all.map((_, i) => i), rest: places, still: 0, since: null, asleep: false, nodes: [], angle, x, y };
-    const density = (sheet ? 1 : m.density) * (sheet ? 4 * dims[0] * .05 : area) / (all.length * Math.PI * r * r);
+    const body = { shape, size: dims, ball: r, drops: area * m.density / DROP / all.length, spec: { shape, size: dims, material, fixed, cut }, material: m, look: form.look, reach: form.reach, color: color ?? m.color, glow, seed, kind, sheet, gap, far, bit, whole: all, own: keep ?? all.map((_, i) => i), rest: places, still: 0, since: null, asleep: false, nodes: [], angle, x, y };
+    if (from) nodes = places.map(p => follow(from, p));
+    const lowest = Math.max(...outline.flatMap(p => p.ball ? [p.ball] : p.points.map(q => q[1]))), density = (sheet ? 1 : m.density) * (sheet ? 4 * dims[0] * .05 / (Math.round(2 * dims[0] / gap) + 1) : area / all.length) / (Math.PI * r * r);
     places.forEach(([px, py], i) => {
-      const held = fixed && (row ? body.own[i] === 0 || body.own[i] === all.length - 1 : py > low - .5 * r), at = nodes?.[i];
+      const held = fixed && (cut ? sheet ? Math.abs(px) > dims[0] - .01 : py > lowest - 1.6 * r : row ? body.own[i] === 0 || body.own[i] === all.length - 1 : py > low - .5 * r), at = nodes?.[i];
       const item = add({ shape: "node", size: [r], material, x: at?.x ?? x + px * c - py * s, y: at?.y ?? y + px * s + py * c, fixed: held, density, group, color: body.color, seed }); item.soft = body; item.index = i; item.node = true; body.nodes.push(item);
     });
     const n = places.length;
@@ -57,16 +62,46 @@ export function makeSoft({ R, world, add, discard, forget, room, shapes, readPar
     body.groups = groupsOf(places, gap);
     body.print = new Float64Array(2 * n); body.ax = new Float64Array(4 * n); // how each group is turned and stretched: xx, xy, yx, yy
     for (let i = 0; i < n; i++) { body.ax[4 * i] = body.ax[4 * i + 3] = c; body.ax[4 * i + 1] = -s; body.ax[4 * i + 2] = s; }
+    if (from) places.forEach((_, i) => { const b = body.nodes[i], at = nodes[i], old = from.nodes[at.near]; Object.assign(b, { hot: old.hot, wet: old.wet, char: old.char, burning: old.burning }); body.ax.set(from.ax.subarray(4 * at.near, 4 * at.near + 4), 4 * i); body.print.set(from.print.subarray(2 * at.near, 2 * at.near + 2), 2 * i); if (!b.fixed) { b.vx = at.vx; b.vy = at.vy; b.body.setLinvel({ x: at.vx, y: at.vy }, true); } });
     ready(body); list.push(body); return body;
+  }
+  const nearestOf = (places, [x, y]) => { let best = 0, near = Infinity; places.forEach((p, i) => { const d = (p[0] - x) ** 2 + (p[1] - y) ** 2; if (d < near) { near = d; best = i; } }); return best; };
+  // Where a place of the body at rest is now, how fast it goes, and the ball next to it.
+  function follow({ nodes, rest, ax, gap }, [x, y]) {
+    const close = rest.map((p, k) => [(p[0] - x) ** 2 + (p[1] - y) ** 2, k]).sort((a, b) => a[0] - b[0]).slice(0, 4), out = { x: 0, y: 0, vx: 0, vy: 0, near: close[0][1] }; let all = 0;
+    for (const [d, k] of close) { const w = 1 / (d + .12 * gap * gap) ** 2, b = nodes[k], u = x - rest[k][0], v = y - rest[k][1]; all += w; out.x += w * (b.x + ax[4 * k] * u + ax[4 * k + 1] * v); out.y += w * (b.y + ax[4 * k + 2] * u + ax[4 * k + 3] * v); out.vx += w * b.vx; out.vy += w * b.vy; }
+    out.x /= all; out.y /= all; out.vx /= all; out.vy /= all; return out;
+  }
+  // A blade cuts the body along a line of the scene: through (x, y), in the direction (ux, uy). Each side is laid out again as a body of its own, bent and moving as it was. Gives the pieces, or null when there is nothing to cut.
+  function slice(body, x, y, ux, uy) {
+    const { nodes, rest, ax, spec, sheet } = body; if (sheet) lean(body);
+    const i = nearestOf(nodes.map(b => [b.x, b.y]), [x, y]), b = nodes[i], [a, c, d, e] = ax.subarray(4 * i, 4 * i + 4), size = a * e - c * d, dx = x - b.x, dy = y - b.y, [cos, sin] = turnOf(body);
+    let px = rest[i][0], py = rest[i][1], nx = 1, ny = 0;
+    if (Math.abs(size) > .1) { px += (e * dx - c * dy) / size; py += (a * dy - d * dx) / size; }
+    if (sheet) { const k = i + (px > rest[i][0] ? 1 : -1), other = rest[k] ?? rest[i + (k > i ? -1 : 1)]; if (!other) return null; px = (rest[i][0] + other[0]) / 2; }
+    else { const wx = ux * cos + uy * sin, wy = uy * cos - ux * sin; nx = -wy; ny = wx; }
+    const far = nx * px + ny * py, whole = solidOf({ ...spec, cut: null }, null), matter = cut => cutParts(whole, cut).reduce((s, p) => s + areaOf(p.points), 0), sides = [];
+    for (const s of [1, -1]) {
+      let cut = [...(spec.cut ?? []), [s * nx, s * ny, s * far - GAP]]; const area = matter(cut);
+      if (sheet ? rest.filter(p => within(cut, ...p)).length < 2 : area < CRUMB) return null;
+      for (let k = cut.length - 1; k >= 0; k--) if (cut.length > 1 && matter(cut.toSpliced(k, 1)) < area + 1e-5) cut = cut.toSpliced(k, 1); // lines that take nothing away any more
+      if (cut.length > CUTS) return null; sides.push(cut);
+    }
+    if (room() < 3 * nodes.length + 2 * PIECE) return null;
+    const made = []; for (const cut of sides) { const piece = make({ ...spec, cut, x: body.x, y: body.y, angle: body.angle, color: body.color, glow: body.glow, seed: body.seed }, body.material, body); if (piece) made.push(piece); }
+    if (made.length < 2) { made.forEach(remove); return null; }
+    rehang(body, made.flatMap(b => b.nodes)); remove(body);
+    for (const piece of [...made]) { const count = list.length; lose(piece, []); if (!list.includes(piece)) made.splice(made.indexOf(piece), 1); made.push(...list.slice(count)); } // a star or a ring can fall in more than two
+    return made;
   }
   function ready(body) { const n = body.nodes.length; body.q = new Float64Array(2 * n); body.p = new Float64Array(2 * n); body.free = Float64Array.from(body.nodes, b => b.fixed ? 0 : 1); body.mesh = body.since = null; body.asleep = false; body.still = 0; }
   function groupsOf(places, gap) { return places.map(([x, y]) => { const all = places.map((p, k) => [Math.hypot(p[0] - x, p[1] - y), k]).sort((a, b) => a[0] - b[0]), own = all.filter(([d]) => d < NEXT * gap); return Int16Array.from((own.length < 3 ? all.slice(0, 3) : own), q => q[1]); }); }
-  // Fire took these balls. What still holds together stays one body, each other piece becomes its own. Gives x, y and speed of the balls left alone.
+  // Fire took these balls. What still holds together stays one body, each other piece becomes its own. Gives the balls left alone, which go too.
   function lose(body, dead) {
     const { nodes, rest, own, print, ax, gap } = body, left = nodes.map((_, i) => i).filter(i => !dead.includes(i)), pieces = [], alone = [];
     for (const i of dead) { forget(nodes[i]); discard(nodes[i]); }
     while (left.length) { const piece = [left.pop()]; for (const i of piece) for (let k = left.length - 1; k >= 0; k--) if (Math.hypot(rest[left[k]][0] - rest[i][0], rest[left[k]][1] - rest[i][1]) < NEXT * gap) piece.push(...left.splice(k, 1)); pieces.push(piece.sort((a, b) => a - b)); }
-    pieces.sort((a, b) => b.length - a.length); const kept = pieces.filter(p => p.length > (body.sheet ? 1 : 2) || (alone.push(...p.map(i => [nodes[i].x, nodes[i].y, nodes[i].vx, nodes[i].vy])), p.forEach(i => { forget(nodes[i]); discard(nodes[i]); }), false));
+    pieces.sort((a, b) => b.length - a.length); const kept = pieces.filter(p => p.length > (body.sheet ? 1 : 2) || (alone.push(...p.map(i => nodes[i])), p.forEach(i => { forget(nodes[i]); discard(nodes[i]); }), false));
     if (!kept.length) { list.splice(list.indexOf(body), 1); return alone; }
     const old = { ...body };
     kept.forEach((piece, k) => {
@@ -143,16 +178,18 @@ export function makeSoft({ R, world, add, discard, forget, room, shapes, readPar
   }
   function draw(body, out, from, ahead) {
     const { spots, order, at, burnt, lit } = body.mesh ??= meshOf(body), { nodes, rest, ax, own } = body, fire = nodes.some(b => b.burning) ? 1 : 0; if (6 * (from + order.length) > out.length) return 0;
-    if (body.sheet) nodes.forEach((b, i) => { const a = nodes[Math.max(0, i - 1)], c = nodes[Math.min(nodes.length - 1, i + 1)], dx = c.x - a.x, dy = c.y - a.y, l = Math.hypot(dx, dy) || 1, k = l / Math.abs(rest[c.index][0] - rest[a.index][0]); ax[4 * i] = k * dx / l; ax[4 * i + 1] = -dy / l; ax[4 * i + 2] = k * dy / l; ax[4 * i + 3] = dx / l; });
+    if (body.sheet) lean(body);
     lit.fill(fire); own.forEach((k, i) => { burnt[k] = nodes[i].char; lit[k] = nodes[i].burning; });
     spots.forEach(({ x, y, list, heat }, i) => { let px = 0, py = 0; for (const [k, w] of list) { const b = nodes[k], u = x - rest[k][0], v = y - rest[k][1]; px += w * (b.x + b.vx * ahead + ax[4 * k] * u + ax[4 * k + 1] * v); py += w * (b.y + b.vy * ahead + ax[4 * k + 2] * u + ax[4 * k + 3] * v); } let c = 0, l = 0; for (const [k, w] of heat) { c += w * burnt[k]; l += w * lit[k]; } at[4 * i] = px; at[4 * i + 1] = py; at[4 * i + 2] = c; at[4 * i + 3] = l; });
     order.forEach((k, i) => { const o = 6 * (from + i); out[o] = at[4 * k]; out[o + 1] = at[4 * k + 1]; out[o + 2] = spots[k].x; out[o + 3] = spots[k].y; out[o + 4] = at[4 * k + 2]; out[o + 5] = at[4 * k + 3]; });
     return order.length;
   }
+  // A sheet turns ball by ball, along its neighbours.
+  function lean({ nodes, rest, ax }) { nodes.forEach((b, i) => { const a = nodes[Math.max(0, i - 1)], c = nodes[Math.min(nodes.length - 1, i + 1)], dx = c.x - a.x, dy = c.y - a.y, l = Math.hypot(dx, dy) || 1, k = l / Math.abs(rest[c.index][0] - rest[a.index][0]); ax[4 * i] = k * dx / l; ax[4 * i + 1] = -dy / l; ax[4 * i + 2] = k * dy / l; ax[4 * i + 3] = dx / l; }); }
   // How the whole is turned, for the light on its surface.
   function turnOf({ ax }) { let c = 0, s = 0; for (let i = 0; i < ax.length; i += 4) { c += ax[i] + ax[i + 3]; s += ax[i + 2] - ax[i + 1]; } const l = Math.hypot(c, s) || 1; return [c / l, s / l]; }
   const PLAIN = v => Math.round(v * 1e5) / 1e5;
-  return { list, make, remove, lose, step, pull, draw, turnOf,
+  return { list, make, remove, lose, slice, step, pull, draw, turnOf,
     save: () => list.map(b => ({ ...b.spec, x: b.x, y: b.y, angle: b.angle, color: b.color, glow: b.glow, seed: b.seed, keep: b.own.length < b.whole.length ? b.own : undefined, print: b.kind?.print ? Array.from(b.print, PLAIN) : undefined, nodes: b.nodes.map(n => { const p = n.body.translation(), v = n.body.linvel(); return { x: p.x, y: p.y, vx: v.x, vy: v.y, wet: n.wet, hot: n.hot, char: n.char || undefined, burning: n.burning || undefined }; }) })),
     load(kept, make_) { return kept.map(d => { const b = make_(d); if (!b) return null; if (d.print) b.print.set(d.print); b.nodes.forEach((n, i) => { const k = d.nodes[i]; n.wet = k.wet; n.hot = k.hot; n.char = Number(k.char) || 0; n.burning = k.burning ? 1 : 0; if (!n.fixed) { n.body.setLinvel({ x: k.vx, y: k.vy }, true); n.vx = k.vx; n.vy = k.vy; } }); return b; }); },
     clear() { for (const b of [...list]) remove(b); turn = 0; } };

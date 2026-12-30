@@ -26,7 +26,7 @@ export const materials = [
   { key: "cord", name: "Mèche", density: .6, friction: .8, bounce: 0, pull: 20, drag: .1, splash: .02, soak: 0, room: 0, heat: .1, burns: { at: 250, time: 1, soot: .2 }, quick: true, color: [.80, .68, .46], hidden: true },
   { key: "cloth", name: "Toile", density: .07, friction: .5, bounce: .1, pull: 5, drag: .1, splash: .05, soak: 0, room: 0, heat: .5, burns: { at: 240, time: 2.4, soot: .25, runs: .13 }, color: [.90, .22, .20], hidden: true },
   { key: "wire", name: "Fil", density: .5, friction: .5, bounce: 0, pull: 0, drag: .05, splash: 0, soak: 0, room: 0, heat: 0, color: [.78, .16, .12], hidden: true },
-  { key: "jelly", name: "Gelée", density: 1.02, friction: .8, bounce: .1, pull: 20, drag: .05, splash: .2, soak: 0, room: 0, heat: .05, soft: true, color: [.90, .16, .26] },
+  { key: "jelly", name: "Gelée", density: 1.02, friction: .8, bounce: .1, pull: 20, drag: .05, splash: .2, soak: 0, room: 0, heat: .3, melts: { at: 40, kind: 4, fusion: 18 }, soft: true, color: [.90, .16, .26] },
   { key: "foam", name: "Mousse", density: .22, friction: .9, bounce: 0, pull: 8, drag: .1, splash: .05, soak: 0, room: 0, heat: .3, burns: { at: 260, time: 7, soot: 1, runs: .07 }, soft: true, color: [.94, .80, .34] }
 ];
 // What a dye takes from the light, for red, green and blue: 1 for the colour it stops best.

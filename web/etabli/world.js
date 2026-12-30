@@ -17,6 +17,8 @@ import { makeElectric } from "./electric.js";
 import { makeMagnet } from "./magnet.js";
 import { makeSoft, SOFT_SHAPES } from "./soft.js";
 import { makeSoftFire } from "./softfire.js";
+import { makeSoftMelt } from "./softmelt.js";
+import { makeBlade } from "./blade.js";
 import { makeMelt } from "./melt.js";
 import { makeBreaking, cutParts, solidOf, within } from "./breaking.js";
 import { makeCells, packCells, outline, nearestCell, pieces } from "./cells.js";
@@ -148,12 +150,20 @@ export function makeWorld(R, { width = 16 } = {}) {
   }
   const events = new R.EventQueue(true); // Rapier asks which contacts to skip only when it has a queue
   const chains = makeChains({ R, world, walls, add, discard, step: STEP, ground: () => floor ? HEIGHT - .2 : Infinity, room: () => MAX_BODIES - bodies.length });
-  const soft = makeSoft({ R, world, add: addOne, discard, forget: item => chains.forget(item), room: () => MAX_BODIES - bodies.length, shapes, readPart });
+  // A blade has cut a soft body: what held one of its balls holds the nearest new one.
+  function rehang(body, balls) {
+    const near = (x, y) => balls.reduce((a, b) => Math.hypot(b.x - x, b.y - y) < Math.hypot(a.x - x, a.y - y) ? b : a), own = (item, x, y) => item?.soft === body ? near(x, y) : item;
+    for (const l of links.filter(l => l.a.soft === body || l.b?.soft === body)) { const p = l.joint.anchor2(), { a } = l, x = a.x + p.x * a.cos - p.y * a.sin, y = a.y + p.x * a.sin + p.y * a.cos; unpin(l); hinge(own(a, x, y), own(l.b, x, y), x, y, l.touching); }
+    for (const c of chains.list) c.ends.forEach((end, i) => { if (end.item?.soft === body) { const p = chains.endPlace(c, i); chains.setFree(c, i, false, near(p.x, p.y)); } });
+    if (held?.item.soft === body) held.item = near(held.item.x, held.item.y);
+  }
+  const soft = makeSoft({ R, world, add: addOne, discard, rehang, forget: item => chains.forget(item), room: () => MAX_BODIES - bodies.length, shapes, readPart });
   const wind = makeWind({ R, world, bodies }), heat = makeHeat({ R, world, water, bodies, wind });
   const embers = makeEmbers({ world: { heat, wind, water }, bodies, ground: () => floor ? HEIGHT - .12 : Infinity, sides: () => [edges.left, edges.right], light: (item, x, y) => powder.light(item, x, y), smoke: (x, y, dark = .3) => burning.puff(x, y - .1, dark) });
   const burning = makeBurning({ R, world, heat, wind, water, bodies, embers, remove, divide, quick: (item, x, y) => powder.light(item, x, y) });
   const melting = makeMelt({ world, water, bodies, add, remove, reshape, divide, at }); water.enter = melting.enter; heat.melting = melting;
   const softfire = makeSoftFire({ soft, heat, wind, embers, burning });
+  const softmelt = makeSoftMelt({ soft, water, melting }), blade = makeBlade({ world, bodies, soft, now: () => time });
   const oilfire = makeOilFire({ R, world, heat, water, bodies, burning });
   const breaking = makeBreaking({ world, bodies, split, now: () => time }), struck = [];
   const powder = makePowder({ R, world, heat, water, bodies, embers, burning, oilfire, chains, breaking, remove });
@@ -228,7 +238,7 @@ export function makeWorld(R, { width = 16 } = {}) {
     if (held) held.item.soft ? soft.pull(held, STEP) : held.away ? carry() : pull();
     chains.step();
     if (water.count) {
-      const solids = [room, ...bodies];
+      const solids = [...bodies.filter(b => !b.fixed), ...bodies.filter(b => b.fixed), room]; // the walls come last: a drop squeezed between a body and the bottom of a pan stays in the pan
       for (let k = 0; k < WATER_STEPS; k++) water.step(STEP / WATER_STEPS, GRAVITY, solids);
       room.jx = room.jy = room.jt = 0;
       for (const item of bodies) {
@@ -251,7 +261,7 @@ export function makeWorld(R, { width = 16 } = {}) {
       }
     }
     electric.step(STEP); magnet.step(STEP);
-    wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); pressure.step(STEP); air.step(STEP); burning.step(STEP); softfire.step(STEP); oilfire.step(STEP); melting.step(STEP); optics.step(STEP); embers.step(STEP); powder.step(STEP);
+    wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); pressure.step(STEP); air.step(STEP); burning.step(STEP); softfire.step(STEP); oilfire.step(STEP); melting.step(STEP); softmelt.step(STEP); blade.step(STEP); optics.step(STEP); embers.step(STEP); powder.step(STEP);
     soft.step(STEP, held);
     world.step(events, chains.hooks);
     // `ux`, `uy`: speed before this step. A body that loses much of it at once has met something hard.
@@ -287,10 +297,10 @@ export function makeWorld(R, { width = 16 } = {}) {
     for (const [to, lists] of [[water, data.water], [heat, data.steam], [embers, data.embers]]) lists[0].forEach((_, i) => to.add(...lists.map(list => list[i])));
   }
   let lost = 0;
-  function clear() { held = null; chains.clear(); soft.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); embers.clear(); powder.clear(); burning.clear(); oilfire.clear(); melting.clear(); breaking.clear(); pressure.clear(); air.clear(); electric.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
+  function clear() { held = null; chains.clear(); soft.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); embers.clear(); powder.clear(); burning.clear(); oilfire.clear(); melting.clear(); softmelt.clear(); blade.clear(); breaking.clear(); pressure.clear(); air.clear(); electric.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
   setRoom(width, true);
 
-  return { bodies, links, soft, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, electric, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
+  return { bodies, links, soft, blade, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, electric, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
     move(x, y) { if (held) { held.x = x; held.y = y; } }, release() { held = null; },
     get held() { return held; }, get time() { return time; }, get edges() { return edges; }, get floor() { return floor; }, get lost() { return lost; }, get asleep() { return bodies.filter(b => !b.fixed && b.body.isSleeping()).length; } };
 }

@@ -161,6 +161,9 @@ fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
     }
     case 23u: { return vec2f(r - look.y, 9.0); } // motor
     case 27u: { return vec2f(length(vec2f(max(abs(p.x) - look.y, 0.0), p.y)) - look.z, 9.0); } // wire
+    case 28u: { // blade: a wedge, and its handle
+      let q = abs(p.x); let wedge = max(max(q - look.y, (q - (p.y + look.z) / 7.0) * 0.99), p.y - 0.5 * look.z); let grip = length(max(abs(p - vec2f(0.0, 0.75 * look.z)) - vec2f(2.0 * look.y, 0.25 * look.z) + 0.03, vec2f(0.0))) - 0.03; return vec2f(min(wedge, grip), 9.0);
+    }
     case 24u, 25u, 26u: { return vec2f(length(max(abs(p) - look.yz + 0.03, vec2f(0.0))) - 0.03, 9.0); } // switch, coil, magnet
     case 19u: { // balloon, and its knot
       let q = vec2f(p.x, select(p.y, p.y / ${LONG}, p.y > 0.0)); let k = p.y - ${LONG} * look.y;
@@ -317,7 +320,8 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
     var rough = 0.0; let m = u32(c.tint.w);
     if (m == 4u || m == 6u || m == 7u) { rough = 0.022 * (fbm(b.at * 14.0) - 0.5); }
     if (m == 1u) { let g = alongGrain(b.at, c.look); let across = abs(select(n.x, n.y, c.look.x < 0.5 && c.look.z > c.look.y)); rough = (0.10 * across + 0.006) * (noise(vec2f(g.x * 3.0, g.y * 55.0)) - 0.5); }
-    far.x = max(far.x, dot(b.at, n) - line.y + way * rough);
+    let side = dot(b.at, n) - line.y + way * rough; let near = select(0.0, max(0.07 - abs(far.x - side), 0.0), bends); // the corners of a soft piece are round
+    far.x = max(far.x, side) + near * near / 0.28;
   }
   // Where fire has eaten the body, a rough edge takes the place of its outline.
   var ate = vec4f(1.0, 0.0, 0.0, 0.0); let eaten = c.eaten.x > 0.0;
@@ -328,7 +332,8 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
     if (c.tint.w >= 12.0) { ate = textureSampleLevel(cells, smooth_, clamp((b.at - c.grid.xy) / c.grid.zw, vec2f(0.5), c.eaten.yz - 0.5) / ${GRID}.0, i32(c.eaten.x) - 1, 0.0); }
     far.x = max(far.x, (select(0.16 + 0.22 * noise(b.at * 47.0), 0.42, c.tint.w >= 12.0) - ate.r) * 1.3 * min(c.grid.z, c.grid.w));
   }
-  let scorch = b.burnt.x > 0.0; let gone = b.burnt.x - 0.70 - 0.26 * noise(b.at * 27.0 + 11.0); if (scorch) { far.x = max(far.x, 0.14 * gone); }
+  if (c.tint.w == 18.0) { far.x = max(far.x, 0.22 * (b.burnt.x - 0.42)); } // melted jelly
+  let scorch = b.burnt.x > 0.0 && c.tint.w != 18.0; let gone = b.burnt.x - 0.70 - 0.26 * noise(b.at * 27.0 + 11.0); if (scorch) { far.x = max(far.x, 0.14 * gone); }
   let d = far.x;
   let slope = vec2f(dpdx(d), dpdy(d)) / pixel; // towards the outside, in the scene
   let mark = u32(c.state.w) & 3u; let burns = c.state.w >= 4.0; let char_ = fract(c.state.w); let outline = select(0.0, 0.035, mark == 1u);
@@ -416,6 +421,10 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
       let tip = smoothstep(-0.004, 0.004, abs(q.x) - L.y + 0.11); color = mix(select(vec3f(0.16, 0.34, 0.80), vec3f(0.84, 0.13, 0.12), q.x > 0.0), vec3f(0.74, 0.77, 0.82), tip) * round * (1.0 - 0.10 * fbm(q * 9.0)) + 0.5 * hit;
       let s = (abs(q.x) - 0.52 * L.y) / (0.55 * L.z) * sign(q.x); let t = q.y / (0.55 * L.z); let N = max(max(abs(s) - 0.55, abs(t) - 0.75), -max(0.22 - min(abs(s - 0.42), min(abs(s + 0.42), abs(s - 0.62 * t) * 0.8)), -9.0)); let S = max(max(abs(s) - 0.5, abs(t) - 0.75), min(min(abs(t), abs(abs(t) - 0.62)) - 0.13, max(abs(s + 0.38 * sign(-t)) - 0.13, abs(abs(t) - 0.31) - 0.31)));
       let sign_ = select(S, max(max(abs(s) - 0.55, abs(t) - 0.75), min(abs(abs(s) - 0.42) - 0.13, abs(s - 0.56 * t) - 0.15)), q.x > 0.0); color = mix(color, vec3f(0.97), smoothstep(0.08, -0.02, sign_));
+    }
+    if (L.x == 28.0) { // bright bevel on the left, dark one on the right, and a wooden handle
+      let grip = smoothstep(-0.004, 0.004, q.y - 0.5 * L.z); let steel_ = select(vec3f(0.42, 0.46, 0.52), vec3f(0.86, 0.90, 0.95), q.x < 0.0) * (0.80 + 0.25 * smoothstep(0.02, 0.0, abs(q.x))) + 0.6 * hit;
+      let rivet = smoothstep(0.018, 0.012, min(length(q - vec2f(0.0, 0.64 * L.z)), length(q - vec2f(0.0, 0.86 * L.z)))); color = mix(steel_, mix(vec3f(0.40, 0.22, 0.11) * round * (0.85 + 0.3 * noise(vec2f(q.x * 60.0, q.y * 7.0))), vec3f(0.85, 0.72, 0.42), rivet), grip);
     }
     if (L.x == 27.0) { color = c.tint.rgb * (1.20 - 0.8 * abs(q.y) / L.z) + 0.25 * smoothstep(0.35, 0.0, abs(q.y / L.z + 0.4)); dim = 0.8; }
   }
@@ -696,7 +705,7 @@ export async function makeRenderer(device, canvas) {
       card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.shape === "boiler" ? Math.min(1, (b.press ?? 0) / 40) : b.shape === "aerostat" ? (b.fire ? 1 : 0) : b.shape === "switch" ? b.beam : b.shape === "coil" ? Math.min(1, .5 * Math.abs(b.power ?? 0)) : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
     }
     const stiff = count; let corners = 0; bends.length = 0;
-    for (const b of world.soft.list) { const [cos, sin] = world.soft.turnOf(b), n = world.soft.draw(b, skinData, corners, ahead); if (!n) continue; bends.push([count, corners, n]); corners += n; card(b.x, b.y, cos, sin, b.look, b.reach, b.color, b.nodes[0].kind, b.glow, b.wet ?? 0, b.seed, (b === marked?.soft ? 1 : 0) + (b.flames?.length ? 4 : 0)); }
+    for (const b of world.soft.list) { const [cos, sin] = world.soft.turnOf(b), n = world.soft.draw(b, skinData, corners, ahead); if (!n) continue; bends.push([count, corners, n]); corners += n; card(b.x, b.y, cos, sin, b.look, b.reach, b.color, b.nodes[0].kind, b.glow, b.wet ?? 0, b.seed, (b === marked?.soft ? 1 : 0) + (b.flames?.length ? 4 : 0), null, false, b.spec.cut); }
     if (corners) device.queue.writeBuffer(skin, 0, skinData, 0, 6 * corners);
     const pins = count;
     for (const l of world.links) if (!l.b && (l.a.look[0] > 3 || l.a.soft)) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);

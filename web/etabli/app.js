@@ -12,7 +12,7 @@ import { image, buildPanel, qualities } from "./image.js";
 const el = id => document.getElementById(id), canvas = el("canvas");
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const tools = [
-  ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir, projecteur et ventilateur flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile, le colorant et la poudre se versent."],
+  ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir, projecteur, ventilateur et lame flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile, le colorant et la poudre se versent."],
   ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler. La mèche brûle. Le fil porte le courant : relie les bornes d’une pile à une ampoule."], ["axle", "Axe", "center", "Clique sur un objet : axe, puis moteur, puis libre. Devant un moteur électrique, l’objet se fixe à son arbre."],
   ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, un interrupteur, une plaque froide, un projecteur, un ventilateur ou une montgolfière pour l’allumer ou l’éteindre. Une mèche, un tonneau ou de la poudre prend feu."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
 ];
@@ -27,6 +27,7 @@ const forms = { // name, drawing in a 24 px square, size from the slider
   projector: ["Projecteur", '<path d="M2 8h9l4-3v14l-4-3H2zM17 6l5-2v2l-5 2zM17 11h6v2h-6zM17 16l5 2v2l-5-2z"/>', s => [s * 1.1, s * 1.15]], lens: ["Loupe", '<path d="M12 2c4.500 6 4.500 14 0 20-4.500-6-4.500-14 0-20z"/>', s => [s * 1.25]], prism: ["Prisme", '<path fill-rule="evenodd" d="M12 3l10 18H2zm0 4.200L5.400 19h13.200z"/>', s => [s * 2]],
   fan: ["Ventilateur", '<path d="M10 2h5v20h-5zM3 9h6v6H3zM17 6h5v1.500h-5zM17 11.200h6v1.500h-6zM17 16.500h5V18h-5z"/>', s => [s * .5, s * 1.4]],
   mirror: ["Miroir", '<path d="M3.500 18.700L17.700 4.500l1.800 1.800L5.300 20.500zM9 21l1.500-1.500 1.200 1.200-1.500 1.500zM13 17l1.500-1.500 1.200 1.200-1.500 1.500zM17 13l1.500-1.500 1.200 1.200-1.500 1.500z"/>', s => [s * 1.4], "mirror"],
+  blade: ["Lame", '<path d="M12 1l2.500 6v9h-5V7zM8 17h8v6H8z"/>', s => [Math.max(.035, s * .09), s * 1.2]],
   sheet: ["Toile", '<path d="M2 5h3v3.200C8 13.500 16 13.500 19 8.200V5h3v5h-1.500C17 17.500 7 17.500 3.500 10H2z"/>', s => [s * 3.2]],
   keg: ["Tonneau de poudre", '<path fill-rule="evenodd" d="M6 2h12c2.700 6.500 2.700 13.500 0 20H6C3.300 15.500 3.300 8.500 6 2zm-.8 5l-.5 2h14.600l-.5-2zm-.5 8l.5 2h13.600l.5-2z"/>', s => [s * .72, s * .92]],
   balloon: ["Ballon", '<path d="M12 1.500c4.200 0 7 3.200 7 7.200 0 4.500-3.300 8.300-6 9.600l1.300 2.200h-1.500V23h-1.600v-2.500H9.700l1.300-2.200c-2.700-1.300-6-5.100-6-9.600 0-4 2.800-7.200 7-7.200z"/>', s => [s * .84]], aerostat: ["Montgolfière", '<path d="M12 1c4.800 0 8 3.300 8 7.400 0 3.200-2.600 5.600-5 7.600H9c-2.400-2-5-4.400-5-7.600C4 4.300 7.200 1 12 1zM8.500 18.500h7V23h-7z"/>', s => [s * 1.6]],
@@ -115,6 +116,7 @@ function shapeNow() {
   const [, , size, real] = forms[form], shape = real ?? form, s = Number(el("size").value), dims = size(s), coloured = ["plastic", "ceramic", "rubber", "wax", "jelly", "foam"].includes(material);
   if (form === "projector") return { shape, size: dims, material: "steel", color: [.24, .25, .29], fixed: el("fixed").checked, beam: 1 };
   if (form === "fan") return { shape, size: dims, material: "steel", color: [.52, .56, .62], fixed: el("fixed").checked, beam: 1 };
+  if (form === "blade") return { shape, size: dims, material: "steel", fixed: el("fixed").checked };
   if (form === "mirror") return { shape, size: dims, material: "steel", fixed: el("fixed").checked };
   if (form === "lens" || form === "prism") return { shape, size: dims, material: "glass", fixed: el("fixed").checked };
   if (form === "cooler") return { shape, size: dims, material: "steel", color: [.60, .68, .76], fixed: el("fixed").checked, chill: 1 };
@@ -248,9 +250,14 @@ function hold() {
 function tick() { live.update?.(world.time); if (pointer.from) hold(); world.step(); }
 
 let last = 0, owed = 0;
+document.addEventListener("visibilitychange", () => {
+  last = 0; owed = 0;
+  if (!document.hidden) { shown = performance.now(); pictures = 0; }
+});
 function draw(now) {
   requestAnimationFrame(draw);
-  const passed = Math.min(.1, (now - last) / 1000 || 0); last = now;
+  if (document.hidden) { last = 0; owed = 0; return; }
+  const passed = last ? Math.min(.1, (now - last) / 1000) : 0; last = now;
   if (!paused) {
     owed += passed;
     const from = performance.now(); let n = 0;

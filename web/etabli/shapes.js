@@ -40,6 +40,8 @@ export const shapes = {
   motor: r => ({ parts: [hull(polygon(20, r))], look: [23, r, 0, 0], reach: r, poles: [[-.62 * r, .78 * r], [.62 * r, .78 * r]], floats: true }),
   switch: (w, h = .28 * w) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [24, w, h, 0], reach: Math.hypot(w, h), poles: [[-w + .07, 0], [w - .07, 0]], floats: true }),
   coil: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [25, w, h, 0], reach: Math.hypot(w, h), poles: [[-w, -.62 * h], [w, -.62 * h]] }),
+  // A blade: its tip, at the top, cuts soft bodies (blade.js). Half width of the wedge, half length; the handle is the last quarter.
+  blade: (w, h) => ({ parts: [hull([[0, -h], [w, -h + 7 * w], [w, .5 * h], [-w, .5 * h], [-w, -h + 7 * w]]), hull([[-2 * w, .5 * h], [2 * w, .5 * h], [2 * w, h], [-2 * w, h]])], look: [28, w, h, 0], reach: Math.hypot(2 * w, h), floats: true }),
   magnet: (w, h = .32 * w) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [26, w, h, 0], reach: Math.hypot(w, h) }),
   wire: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [27, w, h, 0], reach: w + h }),
   // Five things that stay in the air where the hand leaves them (`floats`). Half height of the lens: its focus is about three times that far.

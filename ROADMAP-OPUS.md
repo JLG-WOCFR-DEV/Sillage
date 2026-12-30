@@ -399,10 +399,20 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scène « Rideau, matelas et hamac en feu ».** Le hamac cède, son eau tombe sur le feu de bois et l’éteint.
 - **Limites.** La gelée ne brûle pas. La montgolfière non plus : son brûleur la détruirait.
 
+### 8a unquadragies. La gelée que l’on coupe et qui fond
+
+- **La lame.** Une nouvelle forme dans « Poser ». Sa pointe tranche tout corps souple qui tombe dessus, ou contre lequel on la pousse : gelée, mousse, toile ([blade.js](web/etabli/blade.js)). Elle flotte, comme la loupe : la molette la tourne.
+- **La coupe.** Une ligne droite traverse tout le corps. Chaque côté reçoit ses propres boules, à la place et à la vitesse où il était (`slice` dans [soft.js](web/etabli/soft.js)). Il se recoupe, jusqu’à huit lignes et 2 dm². Axes, chaînes et main passent au morceau le plus proche.
+- **La fonte.** À 40 degrés, chaque boule rend sa matière goutte à goutte et maigrit ([softmelt.js](web/etabli/softmelt.js)). Le sirop est épais et garde la couleur. Rien ne se perd : autant de gouttes que de gelée.
+- **L’eau chaude.** Elle dissout la gelée : pas de sirop, mais de l’eau colorée.
+- **Fichier.** Les coupes s’enregistrent. Une coupe ou une sorte de goutte abîmée est refusée.
+- **Scène « Gelée coupée et fondue ».**
+- **Limites.** La coupe est complète, jamais une entaille. Le sirop ne reprend pas en gelée. La lame ne coupe ni chaîne ni mèche.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Établi, suite.** Pistes : image ou vidéo de la scène, gelée que l’on coupe ou qui fond, poids de l’eau bue. À choisir après essai.
+2. **Établi, suite.** Pistes : image ou vidéo de la scène, moule où le sirop reprend en gelée, poids de l’eau bue. À choisir après essai.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.

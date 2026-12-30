@@ -462,6 +462,28 @@ export const scenes = {
       } };
     }
   },
+  gelee: {
+    name: "Gelée coupée et fondue", hint: "La lame tranche ce qui tombe dessus. Attrape celle du milieu et pousse sa pointe dans la gelée ; la molette la tourne. Le feu fait couler la gelée, l’eau chaude la dissout et prend sa couleur.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const dark = [.24, .25, .29], soft = (shape, size, x, y, color) => world.add({ shape, size, material: "jelly", x, y, color })?.soft, steel = (x, y, w, h, angle = 0) => world.add({ shape: "box", size: [w, h], material: "steel", x, y, angle, fixed: true, color: dark }), burner = (x, y, w, fire = 1) => world.add({ shape: "burner", size: [w, .2], material: "steel", x, y, color: dark, fixed: true, fire });
+      // Left: jellies fall on a blade.
+      const left = W * .13; world.add({ shape: "blade", size: [.05, .75], material: "steel", x: left, y: 7.2, fixed: true }); steel(left, 8.92, .07, .97);
+      const falls = [["box", [.52, .36], tints[0]], ["ball", [.44], tints[3]], ["star", [.58], tints[6]], ["ring", [.52], tints[1]]]; let next = .3, n = 0, old = [];
+      // Middle: a big jelly, and a blade for the hand.
+      const mid = W * .37; world.add({ shape: "box", size: [1.15, .1], material: "ceramic", x: mid, y: 9.78, fixed: true, color: [.92, .90, .85] }); soft("box", [.95, .5], mid, 9.17, tints[2]); world.add({ shape: "blade", size: [.05, .75], material: "steel", x: mid, y: 6.6, angle: Math.PI });
+      // Then: a jelly on a warm slope. A post holds it, what melts runs below the post into a bowl.
+      const warm_ = W * .60; steel(warm_, 7.35, 1.05, .05, .17); burner(warm_ - .1, 8.35, .75); steel(warm_ - .1, 9.22, .07, .67); steel(warm_ + .80, 6.90, .04, .32); steel(warm_ - 1.02, 6.88, .04, .32); soft("box", [.55, .42], warm_ - .3, 6.78, tints[7]); world.add({ shape: "pan", size: [.62, .42], material: "glass", x: warm_ + 1.42, y: 9.45, fixed: true });
+      // Right: jellies in hot water.
+      const right = W * .87; steel(right, 9.79, .9, .09); const low = burner(right, 9.5, .85), pan = world.add({ shape: "pan", size: [1.05, .75], material: "steel", x: right, y: 8.45, fixed: true, hot: 80 }); world.water.fill(right - .94, 8.25, right + .94, 9.09); for (let i = 0; i < world.water.count; i++) world.water.heat[i] = 75; world.water.warm = true;
+      let bath = 3, count = 0;
+      return { labels: [{ text: "Lame", x: left, y: 5.9 }, { text: "À toi de couper", x: mid, y: 5.4 }, { text: "Fondue", x: warm_, y: 5.9 }, { text: "Eau chaude", x: right, y: 7.1 }], update(time) {
+        if (time >= next) { next = time + 6; for (const b of world.soft.list.filter(b => old.includes(b.seed))) if (world.held?.item.soft !== b) world.soft.remove(b); const [shape, size, color] = falls[n++ % falls.length], b = soft(shape, size, left + (n % 2 ? .06 : -.05), 2.2, color); old = b ? [b.seed = .01 + n * .001 % .9] : []; }
+        if (time >= bath && count < 3) { bath = time + 11; soft(["star", "ball", "box"][count], [[.45], [.36], [.36, .3]][count], right + .1, 5.4, tints[[2, 1, 0][count]]); count++; }
+        low.fire = pan.hot > 95 ? 0 : pan.hot < 78 ? 1 : low.fire;
+      } };
+    }
+  },
   toile: {
     name: "Toile et trampoline", hint: "La toile plie, claque au vent, retient l’eau et renvoie ce qui tombe dessus. Pose-la avec « Fixe » pour tenir ses deux bouts. L’outil Axe tient un seul point.", light: 1,
     build(world, W) {
