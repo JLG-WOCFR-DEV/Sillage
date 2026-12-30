@@ -14,6 +14,7 @@ import {makeWaves} from "./waves.js";
 import {makeLightning} from "./lightning.js";
 import {makeAurora} from "./aurora.js";
 import {makeSatin} from "./satin.js";
+import {makeNematic,drawsCrystal} from "./nematic.js";
 import {makeFoam} from "./foam.js";
 import {makeBomb} from "./bomb.js";
 import {makeInkdrop} from "./inkdrop.js";
@@ -61,6 +62,8 @@ export const palettes = {
   plasma:["#0a0416","#3d1a9c","#8457ff","#b9a2ff","#f6eeff","#ffa6e2","#ff66c8","#4c1470"],
   // Shot silk: blue warp, copper weft.
   silk:["#060814","#0c1a44","#123f86","#1f74b8","#c98a4e","#f0b07a","#c4506a","#2a1036"],
+  // Rods between crossed filters: one direction, one colour, and the loop closes.
+  crystal:["#070c34","#1530a6","#1583d8","#22c4cc","#7ce3bd","#ffb45e","#e0508a","#3c1468"],
   mercury:["#090b10","#222834","#525e73","#8f9db3","#cfd8e6","#eef3fa","#c2ccd9","#2e3645"],
   magma:["#060103","#2b0408","#7a0e0e","#d6320c","#ff7b14","#ffcf48","#fff3c4","#240709"],
   slime:["#030908","#092922","#12664f","#22b886","#6df2b0","#d8ff99","#f7ffe0","#0a221d"],
@@ -251,10 +254,10 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
 
   // Optional engines, compiled on demand; until then, and for good if one fails, an inert stand-in.
   let tracers = inertEngine, swarm = inertEngine, rd = inertEngine, physarum = inertEngine, mpm = inertEngine, petals = inertEngine,
-    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, foam = inertEngine, bomb = inertEngine, inkdrop = inertEngine, lava = inertEngine, sumi = inertEngine, glass = inertEngine, frost = inertEngine, fireworks = inertEngine, jellies = inertEngine, icefield = inertEngine, lanterns = inertEngine, radiance = inertEngine, watermill = inertEngine;
+    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, nematic = inertEngine, foam = inertEngine, bomb = inertEngine, inkdrop = inertEngine, lava = inertEngine, sumi = inertEngine, glass = inertEngine, frost = inertEngine, fireworks = inertEngine, jellies = inertEngine, icefield = inertEngine, lanterns = inertEngine, radiance = inertEngine, watermill = inertEngine;
   const install = {
     tracers: e => tracers = e, swarm: e => swarm = e, rd: e => rd = e, physarum: e => physarum = e, mpm: e => mpm = e, petals: e => petals = e,
-    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, foam: e => foam = e, bomb: e => bomb = e, inkdrop: e => inkdrop = e, lava: e => lava = e, sumi: e => sumi = e, glass: e => glass = e, frost: e => frost = e, fireworks: e => fireworks = e, jellies: e => jellies = e, icefield: e => icefield = e, lanterns: e => lanterns = e, radiance: e => radiance = e, watermill: e => watermill = e
+    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, nematic: e => nematic = e, foam: e => foam = e, bomb: e => bomb = e, inkdrop: e => inkdrop = e, lava: e => lava = e, sumi: e => sumi = e, glass: e => glass = e, frost: e => frost = e, fireworks: e => fireworks = e, jellies: e => jellies = e, icefield: e => icefield = e, lanterns: e => lanterns = e, radiance: e => radiance = e, watermill: e => watermill = e
   };
   const engines = makeEngineRegistry(device, {
     tracers: d => makeTracers(d,"rgba16float"),
@@ -270,6 +273,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     lightning: d => makeLightning(d,"rgba16float"),
     aurora: d => makeAurora(d,"rgba16float"),
     satin: d => makeSatin(d,"rgba16float"),
+    nematic: d => makeNematic(d,"rgba16float"),
     foam: d => makeFoam(d,"rgba16float"),
     bomb: d => makeBomb(d),
     inkdrop: d => makeInkdrop(d,"rgba16float"),
@@ -429,7 +433,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   }
   // An engine in use answers keep() with {gpu, memo}: its buffers ([buffer, bytes] for the part in use) and
   // textures, then the numbers that recall(memo) puts back. An idle or absent one answers null.
-  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,watermill,petals,pour,rigids,ribbons,waves,lightning,aurora,satin,foam,bomb,inkdrop,lava,sumi,glass,frost,fireworks,jellies,icefield,lanterns})
+  const enginesKept=()=>Object.entries({tracers,swarm,rd,physarum,mpm,watermill,petals,pour,rigids,ribbons,waves,lightning,aurora,satin,nematic,foam,bomb,inkdrop,lava,sumi,glass,frost,fireworks,jellies,icefield,lanterns})
     .map(([name,engine])=>({name,engine,kept:engine.keep()})).filter(({kept})=>kept);
   // Everything to copy, as {name, source, bytes}: a missing texture means that there is nothing to keep yet.
   const keepState=(running=enginesKept())=>[
@@ -696,7 +700,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     // Walls keep a still fluid still, except heated ones.
     const leftAlone = config.initial === 2 && !tunnel && !config.auto && strokeCount === 0 && !(camera > 0) && !colourActive && !photoSource
       && !burning && (config.wallPhysics ?? 0) !== 3
-      && !dustView && !config.physarum && !config.pourEnabled && !config.rigidsEnabled && !config.lightningEnabled && !config.watermillEnabled && !(config.mode === 5 && config.filmFoam === 2);
+      && !dustView && !config.physarum && !config.pourEnabled && !config.rigidsEnabled && !config.lightningEnabled && !config.watermillEnabled && !(config.mode === 5 && config.filmFoam === 2) && !drawsCrystal(config);
     fluidStill = leftAlone && (fluidStill || !!reset);
     // The velocity takes its own steps, near 1/60 s: none on some images of a fast display, two on a slow one.
     const movesFluid = dt > 0 && config.initial !== 6 && !fluidStill;
@@ -813,6 +817,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
         ["rigidsForce", !reset && config.rigidsEnabled && rigids.isActive() && rigids.getForceView()],
         ["lightningForce", !reset && config.lightningEnabled && lightning.isActive() && lightning.getForceView()],
         ["bombForce", !reset && config.mode === 5 && config.filmFoam === 2 && bomb.isActive() && bomb.getForceView()],
+        ["crystalForce", !reset && drawsCrystal(config) && nematic.isActive() && nematic.getForceView()],
         ["mpmDust", dustView]
       ]) {
         if (!view) continue;
@@ -932,6 +937,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     sumi.update(compute,resources.solid,config,dt,time,reset,canvas,solidActive);
     lava.update(compute,resources[currentVelocity],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     satin.update(compute,resources[currentVelocity],resources.solid,resources.p0,config,dt,time,reset,canvas,paletteSlice,solidActive);
+    nematic.update(compute,resources[currentVelocity],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     inkdrop.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
     bomb.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
     foam.update(compute,resources[currentVelocity],resources["d"+ink],resources.solid,bomb.getGuests(),config,dt,time,reset,canvas,paletteSlice,solidActive);
@@ -988,6 +994,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     }
     aurora.draw(pass);
     satin.draw(pass);
+    nematic.draw(pass);
     foam.draw(pass,bomb.getBath());
     inkdrop.draw(pass);
     lava.draw(pass);

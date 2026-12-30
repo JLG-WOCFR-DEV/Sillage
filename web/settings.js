@@ -20,6 +20,7 @@ const ranges={
     ["schlierenAngle","Angle du couteau",0,360,1,0,"deg"],
     ["schlierenGain","Sensibilité",.2,4,.05,1.4,"×"]
   ],
+  crystalRanges:[["crystalLife","Vie propre",0,2.5,.05,1,"×"],["crystalStiff","Raideur",.3,2.5,.05,1,"×"],["crystalWidth","Largeur des filaments",.7,1.8,.05,1,"×"],["crystalRelief","Relief",0,2,.05,1,"×"]],
   licRanges:[
     ["licSteps","Longueur des lignes",8,24,1,16,""],
     ["licContrast","Contraste",.5,3,.05,1.5,"×"]
@@ -267,7 +268,7 @@ export function setupSettings(config,onChange,onPreset){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
   const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","giEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","smokeVolumetric","rdEnabled","mpmEnabled","watermillEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],fireShell:[0,1,2,3,4,5,6,7,8,9],lampKind:[0,1,2,3],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4],causticsSource:[0,1,2,3,4,5,6],glassWindow:[0,1],jellyKind:[0,1,2,3,4],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],watermillMode:[0,1],giLamps:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1,2],filmFoam:[0,1,2,3],combLava:[0,1,2,3],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
+  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],fireShell:[0,1,2,3,4,5,6,7,8,9],lampKind:[0,1,2,3],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4,5],causticsSource:[0,1,2,3,4,5,6],glassWindow:[0,1],jellyKind:[0,1,2,3,4],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],watermillMode:[0,1],giLamps:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1,2],filmFoam:[0,1,2,3],combLava:[0,1,2,3],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -378,7 +379,7 @@ export function setupSettings(config,onChange,onPreset){
     el("filmGroup").hidden=config.mode!==5;el("foamRanges").hidden=![1,2].includes(config.filmFoam);el("inkRanges").hidden=config.filmFoam!==3;el("bombRanges").hidden=config.filmFoam!==2;
     el("cosineGroup").hidden=config.mode!==6 && el("experiment").value!=="palette";
     el("schlierenGroup").hidden=config.mode!==12;
-    el("licGroup").hidden=config.mode!==13;
+    el("licGroup").hidden=config.mode!==13;el("licOptions").hidden=config.licTint===5;el("crystalRanges").hidden=config.licTint!==5;
     el("causticsGroup").hidden=config.mode!==14;el("causticsRanges").hidden=el("causticsPhoto").hidden=config.causticsSource>=4;el("glassOptions").hidden=config.causticsSource!==4;el("jellyOptions").hidden=config.causticsSource!==6;el("frostRanges").hidden=config.causticsSource!==5;
     el("ferroGroup").hidden=config.mode!==15;
     el("combustionGroup").hidden=config.mode!==16;el("combustionRanges").hidden=!!config.combLava;el("lavaRanges").hidden=config.combLava!==1;el("fireOptions").hidden=config.combLava!==2;el("lampOptions").hidden=config.combLava!==3;el("paperGroup").hidden=config.mode!==3;el("sumiRanges").hidden=!config.paperInk;el("saltRanges").hidden=config.paperInk<3;

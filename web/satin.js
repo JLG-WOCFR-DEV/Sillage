@@ -232,7 +232,7 @@ export async function makeSatin(device, format = "rgba16float") {
   let views = null, width = 0, enabled = false, inputs = null, laid = null, current = 0, remembers = false;
 
   function update(pass, velocityView, solidView, pressureView, config, dt, time, reset, canvas, colors, solidActive) {
-    enabled = config.mode === 13 && config.licTint >= 3;
+    enabled = config.mode === 13 && (config.licTint === 3 || config.licTint === 4);
     const remembered = remembers;
     remembers = enabled && config.licTint === 4;
     if (!enabled) return;

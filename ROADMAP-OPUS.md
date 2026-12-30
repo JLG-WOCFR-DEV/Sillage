@@ -343,11 +343,14 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
 2. **Établi, suite.** Pistes : enregistrer une création dans un fichier et la rouvrir (`save` et `load` existent déjà), annuler, image ou vidéo de la scène, poids de l’eau bue. À choisir après essai.
-3. **Scène « Cristal liquide ».** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris. À commencer après les braises de l’Établi.
+3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.
    - **Référence :** [Nematic Reintegration Tracking](https://github.com/VirtualOrganics/Aether-Deflection-Spirals), licence MIT, auteur à citer si du code est repris. Ne rien prendre de la version Shadertoy sans lire sa licence. La théorie de l’« éther » de l’auteur n’est pas reprise.
    - **Critère de sortie :** plus beau que la vidéo de référence, 3 ms au plus par image en Ultra 2560 × 1440, aucun filament qui se casse en points.
+   - **Fait :** [nematic.js](web/nematic.js), écrit sans reprendre de code. Le champ d’orientation est porté et tourné par le fluide, puis il pousse le fluide là où les filaments se plient. Les filaments sont deux images (fils et mèches) portées par le courant, affûtées en largeur et fondues en longueur.
+   - **Mesure :** 0,98 ms par image en Ultra 2560 × 1440 (RTX 4080), dont 0,23 ms pour le moteur et 0,33 ms pour le dessin.
+   - **Leçons :** un filtre trop sélectif donne un « velours côtelé » régulier, un peu de poussière fraîche rend chaque brin différent. La pente le long d’un filament allumait un point blanc à chaque bout : seule la pente en travers est éclairée.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
 

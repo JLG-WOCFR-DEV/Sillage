@@ -170,7 +170,7 @@ const VARIATION_PALETTES = [
   ["mineral", "Minérale"], ["boreal", "Boréale"], ["ember", "Braise"],
   ["orchid", "Orchidée"], ["graphite", "Graphite"], ["aero", "Aéro"],
   ["spectrum", "Spectre"], ["tide", "Houles"], ["orb", "Bille d’encre"],
-  ["crimson", "Velours"], ["lacquer", "Laque rouge"], ["patina", "Cuivre patiné"], ["plasma", "Plasma violet"], ["silk", "Soie changeante"], ["mercury", "Mercure"], ["magma", "Magma"], ["slime", "Biolum"]
+  ["crimson", "Velours"], ["lacquer", "Laque rouge"], ["patina", "Cuivre patiné"], ["plasma", "Plasma violet"], ["silk", "Soie changeante"], ["crystal", "Cristal liquide"], ["mercury", "Mercure"], ["magma", "Magma"], ["slime", "Biolum"]
 ];
 const BIFLUID_THEMES = ["Or & Ardoise", "Indigo & Ivoire", "Corail & Émeraude", "Palette active"];
 const VARIATION_SYMMETRIES = [["none", "Aucune"], ["mirror", "Miroir"], ["r3", "×3"], ["r4", "×4"], ["r6", "×6"]];
@@ -195,6 +195,7 @@ const SCENE_TRIALS = [
   { on: c => c.mode === 5 && c.filmFoam === 3, motion: [["dropWeight", .4, 2.2, .05, "Poids"], ["dropSize", .6, 1.7, .05, "Gouttes"]] },
   { on: c => c.mode === 10 && c.paperPrint, light: [["printSun", .4, 2.4, .05, "Soleil"]], motion: [["printSway", .1, 2.8, .05, "Balancement"]] },
   { on: c => c.mode === 13 && c.licTint === 4, motion: [["licSteps", 8, 24, 1, "Fils"], ["licContrast", .7, 2.8, .05, "Relief"]] },
+  { on: c => c.mode === 13 && c.licTint === 5, light: [["crystalRelief", .3, 1.9, .05, "Relief"]], motion: [["crystalLife", .3, 2.4, .05, "Vie propre"], ["crystalStiff", .4, 2.4, .05, "Raideur"], ["crystalWidth", .7, 1.7, .05, "Largeur"]] },
   { on: c => c.mode === 14 && c.causticsSource === 4, light: [["glassSun", .4, 2.2, .05, "Soleil"], ["glassDust", .2, 2.8, .05, "Poussière"]], motion: [["glassDrift", 0, 3.8, .05, "Course du soleil"]] },
   { on: c => c.mode === 14 && c.causticsSource === 5, motion: [["frostSpeed", .4, 2.8, .05, "Vitesse du gel"], ["frostReach", .5, 2.2, .05, "Étendue"]] },
   { on: c => c.mode === 14 && c.causticsSource === 6, light: [["jellyGlow", .4, 2.2, .05, "Lueur"]], motion: [["jellyPulse", .4, 2.2, .05, "Battements"], ["jellyCount", 3, 14, 1, "Méduses"]] },

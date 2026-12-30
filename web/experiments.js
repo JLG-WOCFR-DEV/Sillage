@@ -136,6 +136,7 @@ export const looks={
   turbine:{name:"Éolienne Kármán",blurb:"Le courant fait tourner la roue",scene:3,mode:0,rigidsEnabled:true,rigidsMode:0,rigidsCoupling:1.25,rigidsSize:1.05,palette:"aero",tunnel:true,obstacle:"none",inflow:74,viscosity:0.00026,curl:2,drag:0,decay:0.006,pressureSolver:"multigrid",advectionScheme:"maccormack",particles:0,bloomEnabled:true,bloom:.55,raysEnabled:false},
   buoys:{name:"Billes flottantes",blurb:"Seize billes poussées par le courant",scene:0,seedAngle:290,mode:0,brushHairs:1.5,rigidsEnabled:true,rigidsMode:1,rigidsCoupling:1.15,rigidsSize:1.0,palette:"tide",toneMap:"agx",auto:true,curl:12,drag:.14,decay:.05,particles:0,bloomEnabled:true,bloom:.5,raysEnabled:false},
   freesilk:{name:"Soie libre",blurb:"Froissez l’étoffe, elle garde les plis",scene:0,initial:2,mode:13,licTint:4,licSteps:16,licContrast:1.5,palette:"silk",toneMap:"agx",auto:false,curl:6,drag:.9,decay:.3,particles:0,bloomEnabled:true,bloom:.3,raysEnabled:false},
+  crystal:{name:"Cristal liquide",blurb:"Des filaments vivants qui s’alignent et s’enroulent",scene:0,initial:2,mode:13,licTint:5,palette:"crystal",toneMap:"agx",auto:false,curl:4,drag:.9,decay:.3,particles:0,bloomEnabled:true,bloom:.3,raysEnabled:false},
   silkflag:{name:"Drapeau au vent",blurb:"Un tissu flotte derrière un cylindre",scene:3,mode:0,ribbonsEnabled:true,ribbonsMode:0,ribbonsStiffness:1.1,ribbonsDrag:1.15,palette:"orchid",tunnel:true,obstacle:"cylinder",obstacleSize:0.10,inflow:72,viscosity:0.00028,curl:0,drag:0,decay:0.006,pressureSolver:"multigrid",advectionScheme:"maccormack",particles:0,bloomEnabled:true,bloom:.45,raysEnabled:false},
   kelp:{name:"Rubans de soie",blurb:"Des rubans entraînés par les tourbillons",scene:0,seedAngle:110,mode:0,brushHairs:1.5,ribbonsEnabled:true,ribbonsMode:1,ribbonsStiffness:.95,ribbonsDrag:1.2,palette:"boreal",toneMap:"agx",auto:true,curl:14,drag:.12,decay:.055,particles:0,bloomEnabled:true,bloom:.75,raysEnabled:false},
   youngwaves:{name:"Ondes & Interférences",blurb:"Des ondes se croisent et rebondissent",scene:0,initial:2,mode:0,wavesEnabled:true,wavesMode:0,wavesFreq:5.2,wavesDamping:.010,palette:"tide",toneMap:"agx",auto:false,deposit:0,curl:4,drag:.18,particles:0,bloomEnabled:true,bloom:.55,raysEnabled:false},
@@ -146,7 +147,7 @@ export const looks={
 
 // The families of the gallery, sorted by what one sees. They fit in a column without scrolling.
 export const lookCategories=[
-  {id:"fluids",label:"Encres & fluides",note:"Des couleurs qui coulent, se mêlent et tourbillonnent",keys:["silk","freesilk","dust","inkdrop","bubblebath","fizzbomb","foam","bathbomb","splash","plasma","waves","orb","aurora"]},
+  {id:"fluids",label:"Encres & fluides",note:"Des couleurs qui coulent, se mêlent et tourbillonnent",keys:["silk","freesilk","crystal","dust","inkdrop","bubblebath","fizzbomb","foam","bathbomb","splash","plasma","waves","orb","aurora"]},
   {id:"paper",label:"Papier",note:"L’encre et l’eau sur une feuille",keys:["sumi","watercolour","paper","cyanotype"]},
   {id:"fire",label:"Fumée, feu & éclairs",note:"Ce qui brûle, fume ou crépite",keys:["panache","smokestage","smokeaurora","giatelier","combustion","lavalake","lava","plasmaarcs","plasmaball"]},
   {id:"pour",label:"Coulées & Ebru",note:"Peinture épaisse, vernis, cellules et marbrures",keys:["lacquer","patina","neonribbon","opalcells","pearlfoam","solarcobalt","geoderaku","lacingneon","swipeglitter","goldcobalt","emeraldfingers","blacklava","gelchrome","crackedclay","ebrustrata","turingink"]},
@@ -157,4 +158,4 @@ export const lookCategories=[
   {id:"tableaux",label:"Tableaux",note:"Des scènes à regarder et à toucher",keys:["lanterns","icefield","jellyfish","fireworks","glass","frost"]}
 ];
 // Scenes where a touch does something of its own, beyond stirring the ink: a tag says so on their card.
-export const touchLooks=new Set(["inkdrop","freesilk","sumi","watercolour","bubblebath","fizzbomb","lavalake","plasmaball","mpmwall","watermill","giatelier","lanterns","icefield","jellyfish","fireworks","glass","frost"]);
+export const touchLooks=new Set(["inkdrop","freesilk","crystal","sumi","watercolour","bubblebath","fizzbomb","lavalake","plasmaball","mpmwall","watermill","giatelier","lanterns","icefield","jellyfish","fireworks","glass","frost"]);
