@@ -241,7 +241,7 @@ document.addEventListener("input",e=>{if(e.target.matches?.("input[type=range]")
 export function setupSettings(config,onChange,onPreset){
   const defaults={
     quality:innerWidth<600?"eco":"standard",palette:"scene",auto:true,mode:0,particles:0,particleColor:0,
-    grid:320,iterations:0,projection:true,vectors:false,overlayWalls:false,overlayCurl:false,overlayHeat:false,overlayPressure:false,overlayStreams:false,overlayEddies:false,overlayError:false,overlayInfluence:false,overlayProbe:false,shading:true,background:"#020308",transparent:false,
+    grid:0,iterations:0,projection:true,vectors:false,overlayWalls:false,overlayCurl:false,overlayHeat:false,overlayPressure:false,overlayStreams:false,overlayEddies:false,overlayError:false,overlayInfluence:false,overlayProbe:false,shading:true,background:"#020308",transparent:false,
     bloomEnabled:true,raysEnabled:false,giEnabled:false,giLamps:1,tunnel:false,obstacle:"none",obstacleText:"SILLAGE",tool:"fluid",
     pressureSolver:"jacobi",advectionScheme:"euler",
     symmetry:"none",toneMap:"classic",hdr:false,inkCycle:true,inkColor:"#d24a2c",audioBursts:true,
@@ -268,7 +268,7 @@ export function setupSettings(config,onChange,onPreset){
     try{return JSON.parse(localStorage.getItem(key)) ?? fallback;}catch{return fallback;}
   }
   const checks=["auto","projection","vectors","overlayWalls","overlayCurl","overlayHeat","overlayPressure","overlayStreams","overlayEddies","overlayError","overlayInfluence","overlayProbe","shading","transparent","bloomEnabled","raysEnabled","giEnabled","tunnel","hdr","inkCycle","audioBursts","smokeRake","aeroHud","swarm","licAnimate","smokeVolumetric","rdEnabled","mpmEnabled","watermillEnabled","physarum","petalsEnabled","pourEnabled","rigidsEnabled","ribbonsEnabled","wavesEnabled","lightningEnabled","volume25d","volumeParallax","autoVj","vjAutoScene","vjAutoPalette","vjAutoSymmetry","vjAutoBursts"];
-  const selects={grid:[64,128,320,512],smokeLines:[0,1],paperPrint:[0,1],fireShell:[0,1,2,3,4,5,6,7,8,9],lampKind:[0,1,2,3],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4,5],causticsSource:[0,1,2,3,4,5,6],glassWindow:[0,1],jellyKind:[0,1,2,3,4],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],watermillMode:[0,1],giLamps:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1,2],filmFoam:[0,1,2,3],combLava:[0,1,2,3],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
+  const selects={grid:[0,64,128,224,320,512],smokeLines:[0,1],paperPrint:[0,1],fireShell:[0,1,2,3,4,5,6,7,8,9],lampKind:[0,1,2,3],iterations:[0,4,8,12,20,36,40,60,80],particleColor:[0,1,2,3,4,5],swarmCount:[131072,262144,524288,1048576],schlierenSource:[0,1,2],licTint:[0,1,2,3,4,5],causticsSource:[0,1,2,3,4,5,6],glassWindow:[0,1],jellyKind:[0,1,2,3,4],ferroPreset:[0,1,2,3],mpmMaterial:[0,1,2,3,4,5,6],mpmTank:[0,1],mpmCount:[32768,65536,131072,262144,500000],mpmBifluidStyle:[0,1],mpmBifluidTheme:[0,1,2,3],watermillMode:[0,1],giLamps:[0,1,2,3],physarumCount:[131072,262144,524288],petalShape:[0,1,2,3],pourMode:[0,1,2,3],pourFinish:[0,1,2],pourTool:[0,1,2,3,4,5],rigidsMode:[0,1,2],ribbonsMode:[0,1,2],wavesMode:[0,1],lightningMode:[0,1],neonCurtain:[0,1,2],filmFoam:[0,1,2,3],combLava:[0,1,2,3],paperInk:[0,1,2,3,4],obstacleShader:[0,1,2,3,4,5,6,7],wallPhysics:[0,1,2,3,4]};
   const stringSelects={
     obstacle:["none","cylinder","airfoil","text",...Object.keys(obstacleShapes)],
     pressureSolver:["jacobi","sor","multigrid"],
@@ -291,6 +291,7 @@ export function setupSettings(config,onChange,onPreset){
     source:"Glissez dans la direction de la source. Elle diffuse une encre chaude et douce.",
     wall:"Peignez des murs solides.",erase:"Effacez les murs peints."
   };
+  let qualityManual=false;
   function restore(saved){
     Object.assign(config,defaults);
     custom=[...palettes.mineral];
@@ -304,6 +305,8 @@ export function setupSettings(config,onChange,onPreset){
       }
     }
     if(Object.hasOwn(qualityProfiles,saved.quality)) config.quality=saved.quality;
+    if(typeof saved.qualityManual==="boolean") qualityManual=saved.qualityManual;
+    else qualityManual=Object.hasOwn(qualityProfiles,saved.quality);
     if(["scene","custom",...Object.keys(palettes)].includes(saved.palette)) config.palette=saved.palette;
     if([0,1,2,3,4,5,6,7,8,10,11,12,13,14,15,16].includes(saved.mode)) config.mode=saved.mode;
     for(const key of checks)if(typeof saved[key]==="boolean")config[key]=saved[key];
@@ -326,7 +329,7 @@ export function setupSettings(config,onChange,onPreset){
     el("palette").value=config.palette;
     [...el("swatches").children].forEach((input,i)=>input.value=config.colors[i]);
   }
-  function snapshot(){return {...Object.fromEntries(Object.keys(defaults).map(key=>[key,config[key]])),custom:[...custom]};}
+  function snapshot(){return {...Object.fromEntries(Object.keys(defaults).map(key=>[key,config[key]])),qualityManual,custom:[...custom]};}
   function save(){
     try{localStorage.setItem(storageKey,JSON.stringify(snapshot()));}catch{}
     onChange();
@@ -480,7 +483,7 @@ export function setupSettings(config,onChange,onPreset){
     const button=document.createElement("button");button.dataset.quality=key;
     button.textContent=profile.label;
     const size=document.createElement("span");size.textContent=profile.ink.join(" × ");
-    button.append(size);button.onclick=()=>{config.quality=key;sync();save();};
+    button.append(size);button.onclick=()=>{config.quality=key;qualityManual=true;sync();save();};
     el("profiles").append(button);
   }
   const sectionButtons=[...document.querySelectorAll("[data-section]")];
@@ -551,15 +554,23 @@ export function setupSettings(config,onChange,onPreset){
   };
   sync();
   const apply=overrides=>{
-    if(overrides){Object.assign(config,overrides);sync();save();}
-    else refreshColors();
+    if(overrides){
+      if(Object.hasOwn(overrides,"quality"))qualityManual=true;
+      Object.assign(config,overrides);sync();save();
+    }else refreshColors();
   };
   apply.snapshot=snapshot;
   apply.rows=syncRows;
+  apply.isQualityManual=()=>qualityManual;
+  apply.applyRecommendedQuality=key=>{
+    if(qualityManual||!Object.hasOwn(qualityProfiles,key)||config.quality===key)return false;
+    config.quality=key;sync();save();return true;
+  };
   apply.palette=colors=>{custom=[...colors];config.palette="custom";sync();save();};
   apply.presets={list:()=>presets,load:loadPreset,remove:removePreset};
   apply.restore=values=>{restore(values);sync();save();};
   apply.resetDefaults=()=>{
+    qualityManual=false;
     Object.assign(config,defaults);custom=[...palettes.mineral];
     try{localStorage.removeItem(storageKey);}catch{}
     sync();save();

@@ -21,7 +21,7 @@ function detectBrowserPlatform() {
   return { os, idiom, desktop: idiom === "desktop", mobile: idiom === "phone" || idiom === "pad" };
 }
 
-function classifyGpu(gpu) {
+export function classifyGpu(gpu) {
   if (!gpu) return { vendorKey: "unknown", tier: "unknown", label: "WebGPU" };
   const hay = `${gpu.vendor} ${gpu.architecture} ${gpu.device} ${gpu.description}`.toLowerCase();
   let vendorKey = "unknown";
@@ -32,9 +32,19 @@ function classifyGpu(gpu) {
   else if (hay.includes("qualcomm") || hay.includes("adreno")) vendorKey = "qualcomm";
   else if (hay.includes("arm") || hay.includes("mali")) vendorKey = "arm";
 
+  const amdIntegrated = vendorKey === "amd" && (
+    hay.includes("integrated") ||
+    hay.includes("apu") ||
+    /\bradeon(\(tm\))?\s+graphics\b/.test(hay) ||
+    /\bvega\s*[3-9]\b|\bvega\s*1[01]\b/.test(hay) ||
+    /\b(610|660|680|740|760|780|840|860|880|890)m\b/.test(hay) ||
+    /\b(renoir|cezanne|rembrandt|phoenix|lucienne|picasso|raven|barcelo|mendocino|vangogh)\b/.test(hay)
+  );
+
   let tier = "standard";
-  if (gpu.isFallback || hay.includes("swiftshader") || hay.includes("llvmpipe") || hay.includes("warp")) tier = "software";
-  else if (vendorKey === "nvidia" || (vendorKey === "amd" && !hay.includes("integrated"))) tier = "discrete";
+  if (gpu.isFallback || hay.includes("swiftshader") || hay.includes("llvmpipe") || hay.includes("warp") || hay.includes("microsoft basic render")) tier = "software";
+  else if (amdIntegrated) tier = "integrated";
+  else if (vendorKey === "nvidia" || vendorKey === "amd") tier = "discrete";
   else if (vendorKey === "apple") tier = "apple-silicon";
   else if (vendorKey === "qualcomm" || vendorKey === "arm") tier = "mobile";
   else if (vendorKey === "intel") tier = "integrated";
@@ -107,7 +117,15 @@ export function createBridge({ onAction, onCapabilities } = {}) {
     };
 
     let recommendedQuality = "standard";
-    if (gpuClass.tier === "software" || mobile || (navigator.deviceMemory && navigator.deviceMemory <= 4)) {
+    const narrowViewport = typeof innerWidth === "number" && innerWidth < 600;
+    if (
+      gpuClass.tier === "software" ||
+      gpuClass.tier === "integrated" ||
+      gpuClass.tier === "mobile" ||
+      mobile ||
+      narrowViewport ||
+      (navigator.deviceMemory && navigator.deviceMemory <= 4)
+    ) {
       recommendedQuality = "eco";
     } else if (gpuClass.tier === "discrete" || gpuClass.tier === "apple-silicon") {
       recommendedQuality = "standard";

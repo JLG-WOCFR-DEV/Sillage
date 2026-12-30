@@ -30,12 +30,13 @@ import {makeRadiance} from "./radiance.js";
 import {makeWatermill} from "./watermill.js";
 import {withErrorScope, computePercentiles} from "./contracts.js";
 import {makeEngineRegistry, inertEngine} from "./engines.js";
+import {classifyGpu} from "./bridge.js";
 
 const opticsQuality={eco:{width:320,levels:4,samples:24},standard:{width:640,levels:5,samples:48},ultra:{width:960,levels:6,samples:64}};
 export const qualityProfiles = {
-  eco: { label:"Éco", ink:[640,400], pressure:12, maxPixels:1280, dpr:1, history:48 },
-  standard: { label:"Équilibrée", ink:[1280,800], pressure:20, maxPixels:2048, dpr:1.5, history:160 },
-  ultra: { label:"Ultra", ink:[2048,1280], pressure:32, maxPixels:4096, dpr:2, history:320 }
+  eco: { label:"Éco", ink:[640,400], grid:224, pressure:12, maxPixels:1280, dpr:1, history:48 },
+  standard: { label:"Équilibrée", ink:[1280,800], grid:320, pressure:20, maxPixels:2048, dpr:1.5, history:160 },
+  ultra: { label:"Ultra", ink:[2048,1280], grid:320, pressure:32, maxPixels:4096, dpr:2, history:320 }
 };
 export const palettes = {
   mineral:["#03061a","#0b26ad","#00b0f7","#82fcf0","#ffca45","#ff520b","#9e0721","#1a062e"],
@@ -198,8 +199,7 @@ export const drawsScenery = config => (config.mode===14 && config.causticsSource
 const plainRendering = config => !showsOverlay(config) && !config.overlayWalls && !config.volume25d;
 
 // config: the scene about to be shown; what it needs compiles first. onEngine(name, state): an optional engine changed state.
-export async function makeSolver(canvas, onError, { config: opening = null, onEngine = () => {} } = {}) {
-  const defaultQuality = (canvas.clientWidth || canvas.width) < 600 ? "eco" : "standard";
+export async function makeSolver(canvas, onError, { config: opening = null, onEngine = () => {}, onLost = null } = {}) {
   if (!navigator.gpu) throw Error("WebGPU est indisponible. Ouvrez la démo sur localhost ou HTTPS avec un navigateur compatible.");
   // Loads while the graphics card answers. In a task of its own: Chrome aborts requests made in the same task
   // as the studio's setup (it fills dozens of pictures from data URLs). Asked once more below if that failed.
@@ -207,12 +207,27 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   const source = new Promise(resolve => setTimeout(resolve)).then(loadShader);
   const adapter = await navigator.gpu.requestAdapter({powerPreference: "high-performance"});
   if (!adapter) throw Error("Aucun adaptateur WebGPU disponible. Vérifiez l’accélération graphique du navigateur.");
+  const adapterClass = classifyGpu({
+    vendor: adapter.info?.vendor || "",
+    architecture: adapter.info?.architecture || "",
+    device: adapter.info?.device || "",
+    description: adapter.info?.description || "",
+    isFallback: !!adapter.isFallbackAdapter
+  });
+  const defaultQuality = ((canvas.clientWidth || canvas.width) < 600 || ["software", "integrated", "mobile"].includes(adapterClass.tier)) ? "eco" : "standard";
   const hasTimestamps = adapter.features.has("timestamp-query");
   const device = await adapter.requestDevice(hasTimestamps ? { requiredFeatures: ["timestamp-query"] } : undefined);
   // A solver released on purpose (the Lab's second view) must not look like a crash.
   let released = false, lost = false;
-  device.addEventListener("uncapturederror", event => { if (!released) onError(event.error.message); });
-  device.lost.then(info => { lost = true; if (!released) onError("Périphérique graphique perdu. Rechargez la page. " + info.message); });
+  device.addEventListener("uncapturederror", event => { if (!released && !lost) onError(event.error.message); });
+  device.lost.then(info => {
+    lost = true;
+    if (released) return;
+    const detail = info.message ? " " + info.message : "";
+    const msg = "Périphérique graphique perdu." + detail;
+    if (onLost) onLost({ reason: info.reason || "unknown", message: info.message || "", fullMessage: msg });
+    else onError(msg);
+  });
   const context = canvas.getContext("webgpu");
   const format = navigator.gpu.getPreferredCanvasFormat();
   // COPY_SRC lets readGround() look at a few output pixels without stalling the page.
@@ -298,8 +313,17 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   const isReady = config => !!displayFor(config) && !engines.missing(config).length;
   const prepare = config => Promise.all([prepareDisplay(config), engines.prepare(config)]).then(() => {});
   // The rest, in the background, once the first image is out.
-  let warming = null;
-  const warmUp = () => warming ??= Promise.all([pipelineReady("display"), engines.warmUp()]).then(() => {}, error => { if (!released && !lost) onError(error.message); });
+  // Passing { engines: false } skips pre-compiling the 27 optional engines (compiled on demand instead).
+  let warming = null, enginesWarmed = false;
+  const warmUp = ({ engines: warmEngines = true } = {}) => {
+    const tasks = [pipelineReady("display")];
+    if (warmEngines && !enginesWarmed) {
+      enginesWarmed = true;
+      tasks.push(engines.warmUp({ lazy: false }));
+    }
+    warming = Promise.all(tasks).then(() => {}, error => { if (!released && !lost) onError(error.message); });
+    return warming;
+  };
 
   // The core compiles in parallel under one validation scope: nothing else uses the device yet, except
   // engines the opening scene asks for, whose own scopes open and close in between.
@@ -450,8 +474,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     :encoder.copyBufferToBuffer(source,0,target,0,bytes);
   const spareBuffer=(label,size)=>device.createBuffer({label,size,usage:GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
   // Copies the present state into entry. The pressure solver starts from its last answer: that belongs to the state too.
-  function fill(entry,meta){
-    const encoder=device.createCommandEncoder(),guess=pressureSolver.guess(),running=enginesKept(),state=keepState(running);
+  function fill(entry,meta,running=enginesKept()){
+    const encoder=device.createCommandEncoder(),guess=pressureSolver.guess(),state=keepState(running);
     for(const {name,source,bytes} of state){
       entry.copies[name]??=source.width
         ?device.createTexture({label:"copie "+name,size:[source.width,source.height,source.depthOrArrayLayers],dimension:source.dimension,format:source.format,usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST})
@@ -472,9 +496,12 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     return entry.meta;
   }
   function clearHistory(){for(const entry of [...history,...historyPool])dropEntry(entry);history.length=0;historyPool.length=0;}
-  function snapshot(meta={}){
+  function snapshot(meta={},{force=false}={}){
     if(!canKeep())return false;
-    const state=keepState(),key=keyOf(state);
+    const running=enginesKept();
+    // Skip automatic snapshots when the fluid is at rest and no optional engine is running.
+    if(!force && fluidStill && !running.length)return false;
+    const state=keepState(running),key=keyOf(state);
     if(history.length && history.at(-1).key!==key)clearHistory();
     // History and its spare entries share one budget; a frame too large for it is not kept at all.
     const capacity=Math.min(90,Math.floor(historyBudget()/entryBytes(state)));
@@ -482,7 +509,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     while(history.length+historyPool.length>capacity){const spare=historyPool.pop()??history.shift();dropEntry(spare);}
     let entry=history.length>=capacity?history.shift():historyPool.pop();
     if(entry && entry.key!==key){dropEntry(entry);entry=null;}
-    fill(entry??={key,copies:{}},meta);
+    fill(entry??={key,copies:{}},meta,running);
     history.push(entry);
     return true;
   }
@@ -526,6 +553,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   // render:false advances the simulation without drawing (extra catch-up steps of the wind tunnel).
   // A configuration that is not ready (see isReady) is drawn without its missing engines, which start compiling.
   function frame(config, dt, reset, { render = true } = {}) {
+    if (released || lost) return;
     if (!isReady(config)) prepare(config).catch(error => { if (!released && !lost) onError(error.message); });
     const quality=config.quality ?? defaultQuality;
     const nextProfile=qualityProfiles[quality];
@@ -555,7 +583,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       inkWidth=inkSize[0];
     }
     profile=nextProfile;
-    const gridWidth=config.grid??320;
+    const gridWidth=config.grid || nextProfile.grid || 320;
     const gridChanged=grid?.[0]!==gridWidth;
     const copyVelocity=gridChanged && !!grid && !reset;
     if(gridChanged){

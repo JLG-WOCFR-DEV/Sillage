@@ -92,7 +92,9 @@ export function makeEngineRegistry(device, makers, { install = () => {}, onChang
       return entry?.state === "ready" ? fn(entry.engine) : null;
     },
     // One after the other: a scene chosen meanwhile gets its engine without queueing behind the rest.
-    async warmUp() {
+    // When lazy is true (eco profile or light hardware), optional engines compile only on demand.
+    async warmUp({ lazy = false } = {}) {
+      if (lazy) return;
       for (const name of entries.keys()) { if (isGone()) return; await request(name); }
     }
   };

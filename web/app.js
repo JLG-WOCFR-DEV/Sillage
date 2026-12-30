@@ -68,7 +68,12 @@ function queueMarks(){
 }
 const secondary=el("secondary");
 let secondaryOpenMs=0, pendingThumb=null;
-let experiment=null, secondarySolver=null, pendingCapture=false, exporter=null;
+let experiment=null, secondarySolver=null, secondaryGen=0, secondaryLostCount=0, pendingCapture=false, exporter=null;
+// Releases a solver after its submitted GPU work finishes so the device is not destroyed mid-frame.
+function disposeSolver(target){
+  if(!target)return;
+  target.ready().catch(()=>{}).then(()=>target.release());
+}
 // The Lab's second view owns a whole GPU device (its fields, history, engines).
 // It is released a while after leaving the Lab; a quick return reuses it.
 const secondaryKeep=20000;
@@ -80,8 +85,7 @@ function scheduleSecondaryRelease(){
     secondaryRelease=0;
     if(experiment||!secondarySolver)return;
     const old=secondarySolver;secondarySolver=null;
-    // Waits for submitted work so the device is not destroyed mid-frame.
-    old.ready().catch(()=>{}).then(()=>old.release());
+    disposeSolver(old);
   },secondaryKeep);
 }
 // Inputs that only view A receives: the comparison is not fair while they are on.
@@ -104,6 +108,7 @@ function showSplit(on){
 }
 function setExperiment(next) {
   experiment=next;
+  secondaryGen++;
   scheduleSecondaryRelease();
   if(!next){showSplit(false);if(solver)syncOrb();}
   else if(solver && sceneReady())showSplit(true);
@@ -186,6 +191,14 @@ el("stepBack").onclick=()=>{
   syncStepBack();
 };
 
+let refreshColors = null, readyForAutoQuality = false;
+function applyAutoQuality(caps) {
+  if (!readyForAutoQuality || !refreshColors || refreshColors.isQualityManual()) return;
+  if (caps?.recommendedQuality && config.quality !== caps.recommendedQuality) {
+    refreshColors.applyRecommendedQuality(caps.recommendedQuality);
+  }
+}
+
 function renderCapabilities(caps){
   el("capRuntime").textContent = caps.runtimeLabel;
   const tierLabels = { discrete:"discret", "apple-silicon":"Apple Silicon", integrated:"intégré", mobile:"mobile", software:"logiciel" };
@@ -242,6 +255,7 @@ function renderCapabilities(caps){
   el("shareImage").querySelector("span").textContent = caps.os === "macos" ? "Partager l’image (AirDrop…)" : "Partager l’image";
   delete el("shareImage").dataset.label;
   el("capVideo").textContent = caps.media?.hardwareVideo ? `${caps.media.hardwareVideo.codec} ${caps.media.hardwareVideo.profile} · matériel` : (caps.features.mediaRecorder ? "logiciel" : "—");
+  applyAutoQuality(caps);
 }
 
 const bridge = createBridge({
@@ -271,7 +285,7 @@ let pendingShareImage = false;
 probeHardwareVideo().then(info => bridge.setMediaCapabilities({ hardwareVideo: info, systemAudio: audio.systemAudioAvailable() }));
 let pendingCopyImage = false;
 el("copyImage").onclick = () => { pendingCopyImage = true; dirty = true; };
-const refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();output.sendState();syncEngineNotice();syncLabWarn();sceneMenu?.refresh();if(solver){renderAero();syncStepBack();}},{composition:()=>structuredClone({look:appearance||null,elements:config.elements,walls:config.wallStrokes}),open:openCreation});
+refreshColors=setupSettings(config,()=>{dirty=true;resizeCanvas();syncDock();syncBar();queueMarks();queueEdit();output.sendState();syncEngineNotice();syncLabWarn();sceneMenu?.refresh();if(solver){renderAero();syncStepBack();}},{composition:()=>structuredClone({look:appearance||null,elements:config.elements,walls:config.wallStrokes}),open:openCreation});
 
 // Floating tool dock: tools, symmetry, brush size, ink colour, undo. Tool
 // buttons share [data-tool] with the panel, so settings.js highlights both.
@@ -743,6 +757,8 @@ try{
     setExperiment(lab?experiments[lab]:null);refreshColors({});drawMarks();restart();
   }
 }catch{}
+readyForAutoQuality=true;
+applyAutoQuality(bridge.getCapabilities());
 el("capture").onclick=()=>{pendingCapture=true;dirty=true;};
 refreshColors.thumbnail=()=>new Promise(resolve=>{
   pendingThumb=resolve;dirty=true;
@@ -1966,7 +1982,7 @@ const perfMenu=el("perfMenu");
 for(const [key,profile] of Object.entries(qualityProfiles)){
   const item=document.createElement("button");
   item.className="menu-item two-line";item.dataset.quality=key;item.setAttribute("aria-pressed",String(config.quality===key));
-  item.innerHTML=`<span>${profile.label}<small>Pigment ${profile.ink.join(" × ")} · pression ${profile.pressure} itérations</small></span>`;
+  item.innerHTML=`<span>${profile.label}<small>Pigment ${profile.ink.join(" × ")} · grille ${profile.grid} × ${profile.grid*5/8} · pression ${profile.pressure} itérations</small></span>`;
   item.onclick=()=>{refreshColors({quality:key});el("profileMenu").hidePopover();};
   el("profileList").append(item);
 }
@@ -2016,7 +2032,7 @@ const probeLabel=el("probeLabel");let probeAt=null;
 canvas.addEventListener("pointermove",e=>{if(e.pointerType==="mouse")probeAt={x:e.clientX,y:e.clientY};});
 canvas.addEventListener("pointerleave",()=>{probeAt=null;probeLabel.hidden=true;});
 setInterval(async()=>{
-  if(!config.overlayProbe||!probeAt||!solver||document.body.classList.contains("zen")){probeLabel.hidden=true;return;}
+  if(document.hidden||!config.overlayProbe||!probeAt||!solver||document.body.classList.contains("zen")){probeLabel.hidden=true;return;}
   const uv=uvOf(probeAt.x,probeAt.y);
   if(uv[0]<0||uv[0]>1||uv[1]<0||uv[1]>1){probeLabel.hidden=true;return;}
   const r=await solver.probe(uv);
@@ -2542,15 +2558,50 @@ function syncEngineNotice(){
   syncEngineNotice.lastWarn="";
   notice.hidden=true;
 }
-function failure(message){
+const MAX_GPU_RECOVERIES=2;
+const MAX_IN_FLIGHT=2;
+const inFlightQueue=[];
+let gpuRecoveryAttempts=0, gpuRecoveryStableTimer=0, recoveringGpu=false, disabledByFailure=[];
+function trackSubmittedWork(){
+  const done=(experiment&&secondarySolver
+    ?Promise.all([solver.ready(),secondarySolver.ready()])
+    :solver.ready()
+  ).catch(()=>{});
+  inFlightQueue.push(done);
+  done.finally(()=>{
+    const idx=inFlightQueue.indexOf(done);
+    if(idx>=0)inFlightQueue.splice(idx,1);
+  });
+  return done;
+}
+function shouldLazyWarmUp(){
+  if(config.quality==="eco")return true;
+  return bridge.getCapabilities().recommendedQuality==="eco";
+}
+function startWarmUp(){
+  gallery.warmUp();
+  solver.warmUp({engines:!shouldLazyWarmUp()});
+}
+function clearFailure(){
+  failed=false;
+  const box=el("failure");
+  box.hidden=true;
+  box.replaceChildren();
+  document.body.classList.remove("engine-failed");
+  for(const control of disabledByFailure)control.disabled=false;
+  disabledByFailure=[];
+}
+function failure(message,{recoverable=false}={}){
   if(failed)return;
   failed=true;
+  clearTimeout(gpuRecoveryStableTimer);gpuRecoveryStableTimer=0;
+  inFlightQueue.length=0;
   const box=el("failure"),lost=/^Périphérique graphique perdu/.test(message),noGpu=/^(WebGPU est indisponible|Aucun adaptateur)/.test(message);
   box.replaceChildren();
   const title=document.createElement("b");
   title.textContent=lost?"La carte graphique a interrompu Sillage.":noGpu?"Ce navigateur ne peut pas lancer la simulation.":"Le moteur de simulation s’est arrêté.";
   const help=document.createElement("p");
-  help.textContent=lost?"Cela arrive après une veille, un changement d’écran ou une surcharge du pilote. Recharger relance l’atelier ; vos réglages sont conservés."
+  help.textContent=lost?"Cela arrive après une veille, un changement d’écran ou une surcharge du pilote. Relancer le GPU reprend l’atelier sans perdre vos réglages."
     :noGpu?"Sillage a besoin de WebGPU : utilisez une version récente de Chrome, Edge ou Safari, et vérifiez que l’accélération matérielle est activée."
     :"Recharger relance l’atelier avec vos réglages. Si l’erreur revient, copiez le diagnostic pour le signaler.";
   const details=document.createElement("details");
@@ -2558,7 +2609,14 @@ function failure(message){
   const pre=document.createElement("pre");pre.textContent=message;
   details.append(summary,pre);
   const actions=document.createElement("div");actions.className="failure-actions";
-  const retry=document.createElement("button");retry.className="glass";retry.textContent="Réessayer";retry.onclick=()=>location.reload();
+  const retry=document.createElement("button");retry.className="glass";
+  if(lost||recoverable){
+    retry.textContent="Relancer le GPU";
+    retry.onclick=()=>{recoverGpu({manual:true});};
+  }else{
+    retry.textContent="Réessayer";
+    retry.onclick=()=>location.reload();
+  }
   const copy=document.createElement("button");copy.className="glass";copy.textContent="Copier le diagnostic";
   copy.onclick=async()=>{
     const report=["Sillage · diagnostic",new Date().toISOString(),navigator.userAgent,"GPU : "+(solver?.adapter??"inconnu"),"Scène : "+el("sceneTitle").textContent,"",message].join("\n");
@@ -2568,27 +2626,115 @@ function failure(message){
   box.append(title,help,details,actions);box.hidden=false;
   document.body.classList.add("engine-failed");
   el("state").textContent="INDISPONIBLE";el("fps").textContent="Arrêt";
-  document.querySelectorAll("button:not(#creditsButton, #credits button, #failure button),input,select").forEach(control=>control.disabled=true);
+  disabledByFailure=[];
+  document.querySelectorAll("button:not(#creditsButton, #credits button, #failure button),input,select").forEach(control=>{
+    if(!control.disabled){
+      control.disabled=true;
+      disabledByFailure.push(control);
+    }
+  });
   window.nsh?.postMessage("Erreur WebGPU");
 }
+async function recoverGpu({manual=false}={}){
+  if(recoveringGpu)return;
+  recoveringGpu=true;
+  clearTimeout(gpuRecoveryStableTimer);gpuRecoveryStableTimer=0;
+  if(manual){gpuRecoveryAttempts=0;secondaryLostCount=0;}
+  const notice=el("engineNotice");
+  clearFailure();
+  if(notice){notice.hidden=false;notice.textContent="Reconnexion de la carte graphique…";}
+  clearTimeout(secondaryRelease);secondaryRelease=0;
+  secondaryGen++;
+  const oldSecondary=secondarySolver;secondarySolver=null;
+  const oldSolver=solver;solver=null;
+  inFlightQueue.length=0;
+  try{oldSecondary?.release();}catch{}
+  try{oldSolver?.release();}catch{}
+  try{
+    solver=await makeSolver(canvas,failure,{config,onEngine:syncEngineNotice,onLost:onPrimaryLost});
+    if(projectPhoto){
+      try{
+        const blob=await (await fetch(projectPhoto)).blob();
+        const bitmap=await createImageBitmap(blob);
+        solver.setPhoto(bitmap);
+        bitmap.close();
+      }catch{}
+    }
+    document.querySelector(".engine").title=solver.adapter;
+    el("perfAdapter").textContent=solver.adapter;
+    bridge.setGpuCapabilities(solver.gpuInfo);
+    el("hdrNote").textContent=solver.hdrCapable()?"Écran HDR détecté : les hautes lumières dépassent le blanc SDR.":"Aucun écran HDR détecté : la sortie reste identique en SDR.";
+    warmed=false;reset=true;dirty=true;previous=0;lastSnapshot=-1;holdSince=0;
+    windowStart=performance.now();frames=0;
+    recoveringGpu=false;
+    showState();
+    refreshColors({});
+    syncEngineNotice();
+    syncStepBack();
+    gpuRecoveryStableTimer=setTimeout(()=>{gpuRecoveryAttempts=0;secondaryLostCount=0;},15000);
+    requestAnimationFrame(tick);
+  }catch(err){
+    recoveringGpu=false;
+    failure(err?.message||"Périphérique graphique perdu.",{recoverable:true});
+  }
+}
+function onPrimaryLost(info){
+  if(recoveringGpu||failed)return;
+  if(info?.reason!=="destroyed" && gpuRecoveryAttempts<MAX_GPU_RECOVERIES){
+    gpuRecoveryAttempts++;
+    const delay=400*gpuRecoveryAttempts;
+    const notice=el("engineNotice");
+    if(notice){notice.hidden=false;notice.textContent="Reconnexion de la carte graphique…";}
+    setTimeout(()=>{if(!failed)recoverGpu({manual:false});},delay);
+    return;
+  }
+  failure(info?.fullMessage||"Périphérique graphique perdu.",{recoverable:true});
+}
+function onSecondaryLost(info){
+  if(!secondarySolver)return;
+  const old=secondarySolver;secondarySolver=null;
+  try{old.release();}catch{}
+  if(experiment && info?.reason!=="destroyed" && secondaryLostCount<MAX_GPU_RECOVERIES){
+    secondaryLostCount++;
+    dirty=true;
+    return;
+  }
+  failure("Périphérique graphique perdu (vue B). "+(info?.message||""),{recoverable:true});
+}
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){
+    previous=0;
+  }else{
+    previous=0;
+    windowStart=performance.now();
+    frames=0;
+    if(!failed&&!recoveringGpu&&solver)dirty=true;
+  }
+});
 let lastEditCheck=0;
 // One image while the chosen scene compiles: the previous one, still under the pointer.
 async function holdScene(now){
   holdSince||=now;
   const wanted=experiment?comparisonConfig(config,experiment,false):config;
   const compiling=[solver.prepare(wanted)];
-  if(experiment)compiling.push(secondarySolver.prepare(comparisonConfig(config,experiment,true)));
+  if(experiment&&secondarySolver)compiling.push(secondarySolver.prepare(comparisonConfig(config,experiment,true)));
   for(const work of compiling)work.catch(error=>failure(error.message));
   syncEngineNotice();
   if(document.body.classList.contains("comparing")||paused||!lastLive||!solver.isReady(lastLive))return;
+  if(inFlightQueue.length>=MAX_IN_FLIGHT)return;
   const dt=Math.min((now-(previous||now-16.67))/1000,1/30)*config.speed;
   if(now-lastInput>70){config.brush[2]=0;config.brush[3]=0;}
   solver.frame({...lastLive,brush:config.brush,brushStart:config.brushStart,drawing:activePointer!==null,contacts:[]},dt,false);
   config.brushStart=lastPoint;
-  await solver.ready();
+  trackSubmittedWork();
 }
 async function tick(now){
-  if(failed)return;
+  if(failed||recoveringGpu)return;
+  if(document.hidden){
+    previous=0;
+    requestAnimationFrame(tick);
+    return;
+  }
   try{
     // Edits are serialised only after something may have changed (marks redrawn, walls painted,
     // a gesture in progress): an idle studio does no JSON work at all.
@@ -2599,9 +2745,15 @@ async function tick(now){
       commitEdit();
     }
     if(experiment&&!secondarySolver){
-      const started=performance.now();
-      secondarySolver=await makeSolver(secondary,failure,{config:comparisonConfig(config,experiment,true),onEngine:syncEngineNotice});
-      secondaryOpenMs=performance.now()-started;
+      const gen=secondaryGen, started=performance.now();
+      const created=await makeSolver(secondary,failure,{config:comparisonConfig(config,experiment,true),onEngine:syncEngineNotice,onLost:onSecondaryLost});
+      if(failed||recoveringGpu||!experiment||gen!==secondaryGen||secondarySolver){
+        disposeSolver(created);
+        if(failed||recoveringGpu)return;
+      }else{
+        secondarySolver=created;
+        secondaryOpenMs=performance.now()-started;
+      }
     }
     if(!offline&&!sceneReady()){
       await holdScene(now);
@@ -2609,6 +2761,11 @@ async function tick(now){
     }
     if(holdSince){holdSince=0;syncEngineNotice();}
     if(!offline&&(!paused||dirty||reset||take.playing||trials.waiting)){
+      const urgent=reset||dirty||stepOnce||pendingCapture||!!pendingThumb||pendingCopyImage||pendingShareImage;
+      if(inFlightQueue.length>=MAX_IN_FLIGHT&&!urgent){
+        requestAnimationFrame(tick);
+        return;
+      }
       const elapsed=(now-(previous||now-16.67))/1000;
       let dt=reset?0:stepOnce?1/60:paused?0:Math.min(elapsed,1/30)*config.speed;
       config.singleStep=stepOnce;
@@ -2708,12 +2865,13 @@ async function tick(now){
           if(!steps)steps=1;
         }else{tunnelLag=0;tunnelBehind=0;}
         syncTunnelBehind();
+        const snapshotInterval=config.quality==="eco"?0.125:1/30;
         for(let i=0;i<steps;i++){
           const last=i===steps-1;
           // Keeps the state before simulated steps for the step-back button:
-          // every step taken by hand, otherwise one every 1/30 s.
-          if(dt>0 && !reset && !take.playing && !historyBlocker() && (stepOnce || simClock-lastSnapshot>=1/30-1e-6)){
-            if(solver.snapshot({simClock,waveClock}))lastSnapshot=simClock;
+          // every step taken by hand, otherwise one every 1/30 s (125 ms in eco).
+          if(dt>0 && (!paused || stepOnce) && !reset && !take.playing && !historyBlocker() && (stepOnce || simClock-lastSnapshot>=snapshotInterval-1e-6)){
+            if(solver.snapshot({simClock,waveClock},{force:stepOnce}))lastSnapshot=simClock;
           }
           // Brush strokes and touches belong to the image, not to each step.
           solver.frame(last?live:{...live,drawing:false,contacts:[]},dt,reset,{render:last});
@@ -2748,9 +2906,9 @@ async function tick(now){
       reset=false;stepOnce=false;dirty=false;pulse=false;
       config.brushStart=lastPoint;
       for(const [id,touch] of touches){touch.start=touch.end;if(touch.released)touches.delete(id);}
-      if(experiment)await Promise.all([solver.ready(),secondarySolver.ready()]);else await solver.ready();
+      const submitted=trackSubmittedWork();
       // The first image is out: the other scenes compile in the background, and the gallery gets ready.
-      if(!warmed){warmed=true;gallery.warmUp();solver.warmUp();}
+      if(!warmed){warmed=true;submitted.then(()=>{if(!failed&&!recoveringGpu)startWarmUp();});}
     }
     previous=now;
     if(!paused)frames++;
@@ -2776,7 +2934,7 @@ async function tick(now){
   }catch(e){failure(e.message);}
 }
 try{
-  solver=await makeSolver(canvas,failure,{config,onEngine:syncEngineNotice});
+  solver=await makeSolver(canvas,failure,{config,onEngine:syncEngineNotice,onLost:onPrimaryLost});
   window.__sillage={get solver(){return solver;},get config(){return config;},get simClock(){return simClock;},get secondary(){return {alive:!!secondarySolver,openMs:secondaryOpenMs,solver:secondarySolver};},get experiment(){return experiment;},restart};
   document.querySelector(".engine").title=solver.adapter;el("perfAdapter").textContent=solver.adapter;
   bridge.setGpuCapabilities(solver.gpuInfo);
