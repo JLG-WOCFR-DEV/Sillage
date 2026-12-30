@@ -507,7 +507,7 @@ function sceneBase(scene){
     giEnabled:false,giLamps:1,giBackdrop:0,petalsEnabled:false,
     pourEnabled:false,rigidsEnabled:false,ribbonsEnabled:false,wavesEnabled:false,lightningEnabled:false,
     paperInk:0,paperPrint:0,neonCurtain:0,filmFoam:0,combLava:0,causticsSource:0,licTint:0,ferroPreset:0,
-    smokeVolumetric:true,volume25d:false,mpmTank:0,obstacleX:null,obstacleY:null,obstacleAngle:0,impasto:0,seedAngle:0
+    smokeVolumetric:true,volume25d:false,mpmTank:0,obstacleX:null,obstacleY:null,rigidsX:null,rigidsY:null,ribbonsX:null,ribbonsY:null,obstacleAngle:0,impasto:0,seedAngle:0
   };
   return scene===3
     ?{tunnel:true,obstacle:"cylinder",obstacleSize:0.125,inflow:70,viscosity:0.000292,curl:0,drag:0,decay:0.005,buoyancy:0,pressureSolver:"multigrid",advectionScheme:"maccormack",...coupledOff}
@@ -960,6 +960,7 @@ canvas.onpointermove=e=>{
   }
   if(e.pointerId===sunPointer){moveSun(e);return;}
   if(dragging && e.pointerId===dragging.id){updateMove(e);showGrabHand(e.clientX,e.clientY,true);return;}
+  if(e.pointerId===reaching?.id){reaching.x=e.clientX;reaching.y=e.clientY;return;}
   if(config.tool==="move"){if(e.currentTarget===canvas)hoverMove(e);return;}
   if(e.currentTarget===canvas && e.buttons===0 && activePointer===null && !placing && wallPointer===null)hoverMove(e,true);
   if(e.pointerId===wallPointer){const next=position(e);stampWall(wallLast,next,wallEraser);wallLast=next;return;}
@@ -977,6 +978,7 @@ canvas.onpointermove=e=>{
 canvas.onlostpointercapture=canvas.onpointercancel=canvas.onpointerup=e=>{
   if(e.pointerId===orbitPointer){orbitPointer=null;orbitStart=null;return;}
   if(e.pointerId===sunPointer){cancelSun();return;}
+  if(e.pointerId===reaching?.id)reaching=null;
   if(dragging && e.pointerId===dragging.id){endMove();hideGrabHand();return;}
   if(e.pointerId===wallPointer){wallPointer=null;wallLast=null;return;}
   if(placing && e.pointerId===placing.id){if(e.type==="pointercancel")placing=null;else commitElement();drawMarks();return;}
@@ -1089,20 +1091,38 @@ function hitTest(x,y,strict=false){
   if(rect && lx>=rect.left-6 && lx<=rect.right+6 && ly>=rect.top-6 && ly<=rect.bottom+6)return {type:"model",part:"center"};
   return null;
 }
+// The left button of a mouse takes hold of a thing, the right one opens its settings.
+// A finger or a pen has no right button: its touch does both.
+const quiet=e=>e.pointerType==="mouse"&&e.button===0;
 function beginMove(e,hit=hitTest(e.clientX,e.clientY)){
   pickCount++;
-  selected=hit?{type:hit.type,index:hit.index}:null;
+  selected=hit?{type:hit.type,index:hit.index,quiet:quiet(e)}:null;
   if(hit){
     const uv=uvOf(e.clientX,e.clientY);
     const origin=hit.type==="element"?config.elements[hit.index].pos:hit.type==="model"?(p=>[p.cx,p.cy])(obstaclePlacement(config)):uv;
     dragging={id:e.pointerId,...hit,offset:[origin[0]-uv[0],origin[1]-uv[1]],moved:false};
     canvas.setPointerCapture(e.pointerId);
     if(hit.type==="sun")moveSun(e);
-  }else pickObject(e);
+  }else reachObject(e);
   drawMarks();
 }
+// The press waits for the answer of pickObject, then the thing follows the pointer from where it was pressed.
+let reaching=null;
+async function reachObject(e){
+  const uv=uvOf(e.clientX,e.clientY),hold={id:e.pointerId,x:e.clientX,y:e.clientY};
+  reaching=hold;canvas.setPointerCapture(e.pointerId);
+  const found=await pickObject(e);
+  if(reaching!==hold)return;
+  reaching=null;
+  if(!selected||!found||found.key==="petalsEnabled")return;
+  const origin=found.place??found.at??uv;
+  dragging={id:hold.id,type:found.key??"wall",part:"center",offset:[origin[0]-uv[0],origin[1]-uv[1]],moved:false,
+    place:found.place,index:found.index,walls:found.key?null:config.wallStrokes,from:uv};
+  document.body.classList.add("grabbing-element");showGrabHand(hold.x,hold.y,true);
+  if(Math.hypot(hold.x-e.clientX,hold.y-e.clientY)>2)updateMove({clientX:hold.x,clientY:hold.y});
+}
 // Walls and bodies are not handles: they are looked for only when nothing else is under the pointer.
-// The bodies live on the graphics card, so their answer comes a moment later.
+// The bodies live on the graphics card, so their answer comes a moment later: the body, true for a wall, or null.
 function wallAt([x,y]){
   for(let i=config.wallStrokes.length-1;i>=0;i--){
     const {start:[ax,ay],end:[bx,by],radius,mode}=config.wallStrokes[i],dx=(bx-ax)*1.6,dy=by-ay,px=(x-ax)*1.6,py=y-ay;
@@ -1114,12 +1134,12 @@ function wallAt([x,y]){
 let pickCount=0;
 async function pickObject(e){
   const uv=uvOf(e.clientX,e.clientY),at=[e.clientX,e.clientY],turn=++pickCount;
-  if(wallAt(uv)){selected={type:"wall",at};drawMarks();return true;}
-  if(experiment||!solver)return false;
+  if(wallAt(uv)){selected={type:"wall",at,quiet:quiet(e)};drawMarks();return true;}
+  if(experiment||!solver)return null;
   const body=await solver.pickBody(uv).catch(()=>null);
-  if(!body||turn!==pickCount||selected||dragging)return !!body;
+  if(!body||turn!==pickCount||selected||dragging)return body;
   const {box,unit}=canvasBox(),[x,y]=screenOf(body.at);
-  selected={type:body.key,at:[x+box.left,y+box.top],radius:body.radius*unit};drawMarks();return true;
+  selected={type:body.key,at:[x+box.left,y+box.top],radius:body.radius*unit,place:body.place,quiet:quiet(e)};drawMarks();return body;
 }
 function updateMove(e){
   const uv=uvOf(e.clientX,e.clientY),clip=v=>Math.max(.01,Math.min(.99,v));
@@ -1148,16 +1168,40 @@ function updateMove(e){
       // Ground models snap back onto the floor.
       config.obstacleY=place.shape?.ground && y+place.size/2>.965?null:y;
     }
+  }else{
+    const at=[0,1].map(i=>clip(uv[i])+dragging.offset[i]);
+    selected.at=[e.clientX,e.clientY];if(dragging.place)selected.place=at;
+    if(dragging.walls){
+      const by=[0,1].map(i=>clip(uv[i])-dragging.from[i]),moved=p=>[p[0]+by[0],p[1]+by[1]];
+      config.wallStrokes=dragging.walls.map(s=>({...s,start:moved(s.start),end:moved(s.end)}));config.wallVersion++;
+    }else if(dragging.place)Object.assign(config,movedBody(dragging.type,at));
+    else config.held={key:dragging.type,index:dragging.index,at:at.map(clip)};
   }
   dirty=true;drawMarks();
 }
+// A flag keeps its cloth above the foot of its pole.
+function movedBody(type,[x,y]){
+  const within=(v,low,high)=>Math.max(low,Math.min(high,v));
+  return type==="rigidsEnabled"?{rigidsX:within(x,.01,.99),rigidsY:within(y,.01,.99)}:{ribbonsX:within(x,.01,.99),ribbonsY:within(y,.05,.57)};
+}
 function endMove(){
-  const done=dragging;dragging=null;
+  const done=dragging;dragging=null;config.held=null;
+  if(done?.place && done.moved){const {rigidsX,rigidsY,ribbonsX,ribbonsY}=config;refreshColors({rigidsX,rigidsY,ribbonsX,ribbonsY});}
   if(done?.type==="model" && done.moved)refreshColors({obstacleX:config.obstacleX,obstacleY:config.obstacleY,obstacleSize:config.obstacleSize});
   drawMarks();
 }
+// The hand over a body that can be moved: one question at a time to the graphics card.
+let asking=false;
+async function hoverBody(e){
+  if(asking||experiment||!solver||!(config.rigidsEnabled||config.ribbonsEnabled||config.wallStrokes.length))return;
+  asking=true;
+  const uv=uvOf(e.clientX,e.clientY),body=wallAt(uv)||await solver.pickBody(uv).catch(()=>null);
+  asking=false;
+  if(config.tool==="move"&&!hovered&&!dragging)canvas.style.cursor=body&&body.key!=="petalsEnabled"?"move":"";
+}
 function hoverMove(e,strict=false){
   const hit=hitTest(e.clientX,e.clientY,strict);
+  if(!hit&&!strict)hoverBody(e);
   const key=hit?hit.type+":"+(hit.index??"")+":"+hit.part:"";
   if(key===hoverKey)return;
   hoverKey=key;hovered=hit;
@@ -1175,6 +1219,9 @@ function nudge(dir,step){
     refreshColors({obstacleX:Math.max(.01,Math.min(.99,place.cx+dir[0]*step/1.6)),obstacleY:Math.max(.01,Math.min(.99,place.cy+dir[1]*step))});
   }else if(selected.type==="sun"){
     refreshColors({sunX:Math.max(0,Math.min(1,(config.sunX??.5)+dir[0]*step)),sunY:Math.max(0,Math.min(1,(config.sunY??.27)+dir[1]*step))});
+  }else if(selected.place){
+    selected.place=[selected.place[0]+dir[0]*step/1.6,selected.place[1]+dir[1]*step];
+    refreshColors(movedBody(selected.type,selected.place));
   }
   drawMarks();
 }
@@ -1298,7 +1345,7 @@ function updateElement(patch){
 }
 function syncElementMenu(){
   const item=selectedElement();
-  if(!item||dragging?.moved||placing||document.body.classList.contains("zen")){elementMenu.hidden=true;menuAnchor="";return;}
+  if(!item||selected.quiet||dragging?.moved||placing||document.body.classList.contains("zen")){elementMenu.hidden=true;menuAnchor="";return;}
   const kind=item.kind,angle=Math.round(Math.atan2(item.axis[1],item.axis[0])*180/Math.PI);
   // "Ce vortex" edits the one on the canvas; the dock's menu sets up the next one.
   el("emIcon").setAttribute("href","#i-"+kind);el("emTitle").textContent=item.name||{vortex:"Ce vortex",blackhole:"Ce trou noir",jet:"Ce jet",source:"Cette source"}[kind];
@@ -1350,6 +1397,7 @@ const objectMenu=makeObjectMenu({
   actions:{
     centerLight:()=>{refreshColors({sunX:.5,sunY:.27});drawMarks();},
     centerModel:()=>el("centerModel").click(),
+    center:(x,y)=>{refreshColors({[x]:null,[y]:null});drawMarks();},
     moreModels:()=>{leaveObject();lastSection.create="aero";showSettings(true,"create");panel.focus({preventScroll:true});},
     removeModel:()=>chooseModel("none"),
     clearWalls:()=>{el("clearWalls").click();leaveObject();},
@@ -1360,7 +1408,7 @@ const objectMenu=makeObjectMenu({
 function syncObjectMenu(){
   const type=selected?.type;
   const there=type==="sun"?lightInUse():type==="model"?modelActive():type==="wall"?config.wallStrokes.length>0:type&&type!=="element"?!!config[type]:false;
-  if(there&&!dragging?.moved&&!document.body.classList.contains("zen")){objectMenu.show(type);return;}
+  if(there&&!selected.quiet&&!dragging?.moved&&!document.body.classList.contains("zen")){objectMenu.show(type);return;}
   objectMenu.hide();objectAnchor="";
   if(type&&type!=="element"&&!there)selected=null;
 }
@@ -2291,7 +2339,7 @@ const shortcuts=[
   ["g","renderPanel","Effets"],
   ["m","mediaPanel","Son et caméra"],
   ["mod+shift+backspace","resetMenu","Réinitialiser…"],
-  ["v","moveTool","Outil Déplacer : éléments, maquette, soleil"],
+  ["v","moveTool","Outil Déplacer : glisser un objet, clic droit pour ses réglages"],
   ["mod+z","undo","Annuler la modification"],["mod+shift+z","redo","Rétablir la modification"],["mod+y","redo",null],
   ["delete","removeElement","Supprimer l’élément choisi, sinon le dernier posé"],["backspace","removeElement",null],
   ["a","vectors","Flèches de direction du courant"],

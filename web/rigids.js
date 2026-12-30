@@ -36,6 +36,8 @@ struct RigidParams {
   // exposure, saturation, brushRadius, brushForce
   styleCfg: vec4f,
   colors: array<vec4f, 8>,
+  // place of the turbine or the vane, or of the held buoy; held buoy (index + 1, 0 = none)
+  place: vec4f,
 }
 
 struct Stroke {
@@ -203,7 +205,7 @@ fn stepRigids() {
     if (rMode == 0u) {
       // Mode 0: 6-blade wind turbine
       var b: RigidBody;
-      b.pos = vec2f(select(0.50, 0.56, tunnel), 0.50);
+      b.pos = cfg.place.xy;
       b.vel = vec2f(0.0);
       b.angle = 0.22;
       b.omega = select(0.4, 1.6, tunnel);
@@ -269,7 +271,7 @@ fn stepRigids() {
     } else {
       // Mode 2: Articulated airfoil weathervane
       var b: RigidBody;
-      b.pos = vec2f(select(0.46, 0.50, tunnel), 0.50);
+      b.pos = cfg.place.xy;
       b.vel = vec2f(0.0);
       b.angle = select(-0.18, 0.28, tunnel);
       b.omega = 0.0;
@@ -295,14 +297,16 @@ fn stepRigids() {
     // Keep radius/pivot updated live while paused
     if (rMode == 0u) {
       var b = bodiesRW[0];
-      b.pos = vec2f(select(0.50, 0.56, tunnel), 0.50);
+      b.pos = cfg.place.xy;
       b.radius = 0.16 * sizeScale;
       bodiesRW[0] = b;
     } else if (rMode == 2u) {
       var b = bodiesRW[0];
-      b.pos = vec2f(select(0.46, 0.50, tunnel), 0.50);
+      b.pos = cfg.place.xy;
       b.radius = 0.28 * sizeScale;
       bodiesRW[0] = b;
+    } else if (cfg.place.z > 0.5) {
+      bodiesRW[u32(cfg.place.z) - 1u].pos = cfg.place.xy;
     }
     return;
   }
@@ -310,7 +314,7 @@ fn stepRigids() {
   if (rMode == 0u) {
     // --- Mode 0: 6-Blade Wind Turbine ---
     var b = bodiesRW[0];
-    b.pos = vec2f(select(0.50, 0.56, tunnel), 0.50);
+    b.pos = cfg.place.xy;
     let rad = 0.16 * sizeScale;
     b.radius = rad;
     let centerPhys = b.pos * ASPECT;
@@ -384,6 +388,10 @@ fn stepRigids() {
       let spd = length(vPhys);
       if (spd > 1.8) {
         vPhys *= 1.8 / spd;
+      }
+      // The hand carries this one: it still pushes the others, and keeps its speed when let go.
+      if (i + 1u == u32(cfg.place.z)) {
+        vPhys = (cfg.place.xy - b.pos) * ASPECT * min(18.0, 1.0 / dt);
       }
 
       var pPhys = b.pos * ASPECT + vPhys * dt;
@@ -496,7 +504,7 @@ fn stepRigids() {
   } else {
     // --- Mode 2: Articulated Airfoil Vane / Weathervane ---
     var b = bodiesRW[0];
-    b.pos = vec2f(select(0.46, 0.50, tunnel), 0.50);
+    b.pos = cfg.place.xy;
     let chord = 0.28 * sizeScale;
     b.radius = chord;
     let pivotPhys = b.pos * ASPECT;
@@ -930,6 +938,12 @@ fn fsRigids(inV: VsOut) -> @location(0) vec4f {
 }
 `;
 
+// Where the turbine or the vane stands: where it was put, else its usual place.
+function placeOf(config) {
+  const usual = config.rigidsMode === 2 ? (config.tunnel ? .5 : .46) : (config.tunnel ? .56 : .5);
+  return [config.rigidsX ?? usual, config.rigidsY ?? .5];
+}
+
 export async function makeRigids(device, format = "rgba16float") {
   let allocated = false;
   let enabled = false;
@@ -955,7 +969,8 @@ export async function makeRigids(device, format = "rgba16float") {
   let lastSolidView = null;
   let lastStrokeBuf = null;
 
-  const paramData = new Float32Array(52);
+  const paramData = new Float32Array(56);
+  let place = [.5, .5];
 
   function ensureResources() {
     if (allocated) return;
@@ -991,7 +1006,7 @@ export async function makeRigids(device, format = "rgba16float") {
 
     paramBuf = device.createBuffer({
       label: "rigidsParams",
-      size: 208,
+      size: 224,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
     bodyBuf = device.createBuffer({
@@ -1112,6 +1127,9 @@ export async function makeRigids(device, format = "rgba16float") {
     } else {
       paramData.set(DEFAULT_PALETTE, 20);
     }
+    place = placeOf(config);
+    const held = mode === 1 && config.held?.key === "rigidsEnabled" ? config.held : null;
+    paramData.set(held ? [...held.at, held.index + 1, 0] : [...place, 0, 0], 52);
     device.queue.writeBuffer(paramBuf, 0, paramData);
 
     pass.setPipeline(stepPipe);
@@ -1143,6 +1161,11 @@ export async function makeRigids(device, format = "rgba16float") {
   async function readBodies() {
     if (!isActive()) return null;
     const raw = await readFloats(device, bodyBuf, MAX_BODIES * 48);
+    // The vane is long and thin: a row of discs along it, from its nose to its tail.
+    if (lastMode === 2) {
+      const [x, y, , , angle, , chord] = raw;
+      return Array.from({ length: 11 }, (_, i) => { const d = (i / 10 - .25) * chord; return [x + Math.cos(angle) * d / 1.6, y + Math.sin(angle) * d, .035]; });
+    }
     return Array.from({ length: MAX_BODIES }, (_, i) => [raw[i * 12], raw[i * 12 + 1], raw[i * 12 + 6]]).filter(b => b[2] > 0);
   }
 
@@ -1150,5 +1173,8 @@ export async function makeRigids(device, format = "rgba16float") {
   const keep = () => isActive() ? { gpu: [bodyBuf, forceTex], memo: { lastMode, lastTunnel } } : null;
   function recall(memo) { ({ lastMode, lastTunnel } = memo); }
 
-  return { update, draw, getForceView, isActive, readBodies, keep, recall };
+  // The place that a drag moves. The buoys have none: each one is held on its own.
+  const getPlace = () => lastMode === 1 ? null : place;
+
+  return { update, draw, getForceView, isActive, readBodies, getPlace, keep, recall };
 }

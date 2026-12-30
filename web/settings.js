@@ -245,7 +245,7 @@ export function setupSettings(config,onChange,onPreset){
     bloomEnabled:true,raysEnabled:false,giEnabled:false,giLamps:1,tunnel:false,obstacle:"none",obstacleText:"SILLAGE",tool:"fluid",
     pressureSolver:"jacobi",advectionScheme:"euler",
     symmetry:"none",toneMap:"classic",hdr:false,inkCycle:true,inkColor:"#d24a2c",audioBursts:true,
-    smokeRake:true,smokeLines:0,paperPrint:0,neonCurtain:0,filmFoam:0,combLava:0,fireShell:0,lampKind:0,paperInk:0,glassWindow:0,jellyKind:0,aeroHud:true,obstacleX:null,obstacleY:null,obstacleShader:0,wallPhysics:0,swarm:false,swarmCount:262144,
+    smokeRake:true,smokeLines:0,paperPrint:0,neonCurtain:0,filmFoam:0,combLava:0,fireShell:0,lampKind:0,paperInk:0,glassWindow:0,jellyKind:0,aeroHud:true,obstacleX:null,obstacleY:null,rigidsX:null,rigidsY:null,ribbonsX:null,ribbonsY:null,obstacleShader:0,wallPhysics:0,swarm:false,swarmCount:262144,
     swarmShape:"star",swarmText:"SILLAGE",swarmFont:"sans",swarmLogoMask:"auto",
     rdEnabled:false,rdPreset:"coral",
     mpmEnabled:false,mpmMaterial:0,mpmTank:0,mpmCount:65536,mpmBifluidStyle:0,mpmBifluidTheme:0,
@@ -316,7 +316,7 @@ export function setupSettings(config,onChange,onPreset){
     if(/^#[0-9a-f]{6}$/i.test(saved.inkColor))config.inkColor=saved.inkColor;
     if(Number.isFinite(saved.seedAngle))config.seedAngle=saved.seedAngle%360;
     if(Number.isInteger(saved.pourVariant) && saved.pourVariant>=0 && saved.pourVariant<12)config.pourVariant=saved.pourVariant;
-    for(const key of ["obstacleX","obstacleY"])if(Number.isFinite(saved[key]))config[key]=Math.max(0,Math.min(1,saved[key]));
+    for(const key of ["obstacleX","obstacleY","rigidsX","rigidsY","ribbonsX","ribbonsY"])if(Number.isFinite(saved[key]))config[key]=Math.max(0,Math.min(1,saved[key]));
     if(typeof saved.obstacleText==="string" && saved.obstacleText.trim()) config.obstacleText=saved.obstacleText.slice(0,18);
     if(typeof saved.swarmText==="string" && saved.swarmText.trim()) config.swarmText=saved.swarmText.slice(0,20);
     if(Number.isInteger(saved.particles))config.particles=Math.max(0,Math.min(maxGrains,saved.particles));

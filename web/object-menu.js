@@ -20,6 +20,7 @@ export function makeObjectMenu({config,modelName,place,actions}){
 
   function describe(type){
     const off=key=>["Retirer","trash",()=>el(key).click(),true];
+    const home=(x,y)=>config[x]===null&&config[y]===null?[]:[["Position d’origine","center",()=>actions.center(x,y)]];
     switch(type){
       case "sun": return {title:"Cette lumière",icon:"sun",rows:[
         ...(config.swarm?["swarmShadow"]:config.mode===4?["smokeShadow","smokeDensity","smokeTint"]:[]),
@@ -29,8 +30,8 @@ export function makeObjectMenu({config,modelName,place,actions}){
         buttons:[["Position d’origine","center",actions.centerModel],["Changer de maquette","sliders",actions.moreModels],["Retirer","trash",actions.removeModel,true]]};
       case "wall": return {title:"Ces murs",icon:"wall",rows:["wallPhysics","wallTexture"],buttons:[["Effacer les murs","trash",actions.clearWalls,true]]};
       case "petalsEnabled": return {title:petals[config.petalShape]??petals[0],icon:"dots",rows:["petalShape","petalCount","petalSize","petalSpin"],buttons:[off(type)]};
-      case "rigidsEnabled": return {title:rigids[config.rigidsMode]??rigids[0],icon:"fluid",rows:["rigidsMode","rigidsSize","rigidsCoupling"],buttons:[off(type)]};
-      case "ribbonsEnabled": return {title:cloths[config.ribbonsMode]??cloths[0],icon:"wave",rows:["ribbonsMode","ribbonsStiffness","ribbonsDrag"],buttons:[off(type)]};
+      case "rigidsEnabled": return {title:rigids[config.rigidsMode]??rigids[0],icon:"fluid",rows:["rigidsMode","rigidsSize","rigidsCoupling"],buttons:[...home("rigidsX","rigidsY"),off(type)]};
+      case "ribbonsEnabled": return {title:cloths[config.ribbonsMode]??cloths[0],icon:"wave",rows:["ribbonsMode","ribbonsStiffness","ribbonsDrag"],buttons:[...home("ribbonsX","ribbonsY"),off(type)]};
     }
     return null;
   }
@@ -45,7 +46,7 @@ export function makeObjectMenu({config,modelName,place,actions}){
     if(!what){hide();return;}
     el("omTitle").textContent=what.title;el("omIcon").setAttribute("href","#i-"+what.icon);
     // Rows change with the settings themselves (rays on, for instance): only then are they moved again.
-    const wanted=type+":"+what.rows.join();
+    const wanted=[type,...what.rows,...what.buttons.map(b=>b[0])].join();
     if(wanted!==shown){
       const focused=menu.contains(document.activeElement)?document.activeElement:null;
       borrower.giveBack();shown=wanted;

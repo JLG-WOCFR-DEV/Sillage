@@ -773,13 +773,21 @@ scenarios.objets = async () => {
     const spot = (x, y) => page.ev(`(()=>{const b=primary.getBoundingClientRect();return [b.left+${x}*b.width,b.top+${y}*b.height]})()`);
     const home = await order();
     await page.ev(`document.querySelector("#toolDock [data-tool=move]").click()`);
-    await click(await spot("__sillage.config.sunX", "__sillage.config.sunY"));
+    const sun = await spot("__sillage.config.sunX", "__sillage.config.sunY");
+    await click(sun);
+    t.check("objets : le clic gauche prend la lumière sans ouvrir de menu", !(await menu()).open);
+    await click(sun, "right");
     const light = await menu();
-    t.check("objets : cliquer la lumière ouvre ses réglages", light.open && light.rows.includes("smokeShadow"), JSON.stringify(light));
+    t.check("objets : clic droit sur la lumière ouvre ses réglages", light.open && light.rows.includes("smokeShadow"), JSON.stringify(light));
     await page.key("Escape", { keyCode: 27 }); await wait(200);
     t.check("objets : Échap ferme, le panneau retrouve ses réglages dans l’ordre", !(await menu()).open && await order() === home);
     await chooseLook(page, "turbine"); await wait(500);
-    await click(await spot(.5, .5), "right");
+    // The body lives on the graphics card: the press waits for its answer, then the drag must carry it.
+    const from = await spot(.56, .5), to = [from[0] - 200, from[1] + 60];
+    await page.mouse("mousePressed", ...from); await wait(500); await page.mouse("mouseMoved", ...to); await page.mouse("mouseReleased", ...to); await wait(300);
+    const moved = await page.ev(`(async()=>{const c=__sillage.config,b=await __sillage.solver.pickBody([c.rigidsX,c.rigidsY]);return{x:c.rigidsX,y:c.rigidsY,key:b?.key,at:b?.at}})()`);
+    t.check("objets : le clic gauche déplace l’éolienne sans ouvrir de menu", moved.key === "rigidsEnabled" && moved.x < .5 && moved.y > .52 && Math.abs(moved.at[0] - moved.x) < .001 && !(await menu()).open, JSON.stringify(moved));
+    await click(to, "right");
     const body = await menu();
     t.check("objets : clic droit sur l’éolienne", body.open && body.rows.includes("rigidsSize"), JSON.stringify(body));
     await page.ev(`document.querySelector("#omActions .danger").click()`); await wait(300);

@@ -11,6 +11,7 @@ import { readFloats } from "./contracts.js";
 const FLAG_COLS = 32;
 const FLAG_ROWS = 18;
 const FLAG_NODES = FLAG_COLS * FLAG_ROWS; // 576
+const FLAG_TOP = 0.26; // FLAG_TOP_Y in the shader
 const FLAG_QUADS = (FLAG_COLS - 1) * (FLAG_ROWS - 1); // 527
 const FLAG_VERTS = FLAG_QUADS * 6 + 18; // cloth mesh + flagpole shaft + finial + finial collar
 
@@ -50,6 +51,10 @@ struct RibbonParams {
   // exposure, saturation, brushRadius, brushForce
   styleCfg: vec4f,
   colors: array<vec4f, 8>,
+  // where the hand pulls (x, y), held node (index + 1, 0 = none), height of the flag from its usual place
+  hold: vec4f,
+  // how far the pole has just moved (x, y), share of it that the free edge follows at once
+  slide: vec4f,
 }
 
 struct Stroke {
@@ -208,10 +213,10 @@ fn initNodes(@builtin(global_invocation_id) id: vec3u) {
     let u = f32(col) / f32(FLAG_COLS_U - 1u);
     let v = f32(row) / f32(FLAG_ROWS_U - 1u);
     let px = poleX + (f32(col) * FLAG_DX_PHYS) * INV_ASPECT.x;
-    let py = mix(FLAG_TOP_Y, FLAG_BOT_Y, v) + sin(u * 5.0 + v * 1.2) * 0.008 * u;
+    let py = cfg.hold.w + mix(FLAG_TOP_Y, FLAG_BOT_Y, v) + sin(u * 5.0 + v * 1.2) * 0.008 * u;
     n.pos = vec2f(px, py);
     n.prev = n.pos;
-    n.rest = vec2f(poleX, mix(FLAG_TOP_Y, FLAG_BOT_Y, v));
+    n.rest = vec2f(poleX, cfg.hold.w + mix(FLAG_TOP_Y, FLAG_BOT_Y, v));
     n.pinned = select(0.0, 1.0, col == 0u);
     n.strand = f32(row);
     n.paramU = u;
@@ -282,6 +287,14 @@ fn integrateNodes(@builtin(global_invocation_id) id: vec3u) {
     return;
   }
 
+  // The flag goes with its pole, its free edge a little later.
+  if (any(cfg.slide.xy != vec2f(0.0))) {
+    let moved = cfg.slide.xy * mix(1.0, cfg.slide.z, nodesRW[idx].paramU);
+    nodesRW[idx].pos += moved;
+    nodesRW[idx].prev += moved;
+    nodesRW[idx].rest += cfg.slide.xy;
+  }
+
   let dt = clamp(cfg.simCfg.x, 0.0, 0.033);
   if (dt <= 0.0) {
     return;
@@ -334,7 +347,8 @@ fn integrateNodes(@builtin(global_invocation_id) id: vec3u) {
     velUv.y += 0.042 * dt;
 
     n.prev = n.pos;
-    n.pos = clamp(n.pos + velUv * dt, vec2f(0.01), vec2f(0.99));
+    // Free to leave the picture: the pole can stand near an edge.
+    n.pos = clamp(n.pos + velUv * dt, vec2f(-0.5), vec2f(1.5));
 
     // Billowing 2.5D out-of-plane z-wave driven by local speed + phase travel
     let waveAmp = clamp(0.28 + length(vFluidUv * ASPECT) * 0.95, 0.25, 1.25);
@@ -387,6 +401,17 @@ fn integrateNodes(@builtin(global_invocation_id) id: vec3u) {
     n.prev = n.pos;
     n.pos = clamp(n.pos + velUv * dt, vec2f(0.01, 0.02), vec2f(0.99, 0.992));
     n.zDisp = sin(simTime * 2.4 + sIdx * 1.3 - u * 5.0) * 0.35 * u;
+  }
+
+  if (idx + 1u == u32(cfg.hold.z)) {
+    var goal = cfg.hold.xy;
+    if (rMode == 2u) {
+      // A frond stays rooted: the hand pulls it no further than its length.
+      let away = (goal - n.rest) * ASPECT;
+      let reach = f32(idx % KELP_LEN_U) * n.extra;
+      goal = n.rest + away * min(1.0, reach / max(length(away), 1e-4)) * INV_ASPECT;
+    }
+    n.pos = mix(n.prev, goal, 1.0 - exp(-dt * 25.0));
   }
 
   nodesRW[idx] = n;
@@ -498,10 +523,10 @@ fn solveCloth(@builtin(local_invocation_index) lid: u32) {
     for (var i = lid; i < FLAG_NODES_U; i += 64u) {
       if (i % FLAG_COLS_U == 0u) {
         let v = f32(i / FLAG_COLS_U) / f32(FLAG_ROWS_U - 1u);
-        cloth[i] = vec2f(poleX, mix(FLAG_TOP_Y, FLAG_BOT_Y, v)) * ASPECT;
+        cloth[i] = vec2f(poleX, cfg.hold.w + mix(FLAG_TOP_Y, FLAG_BOT_Y, v)) * ASPECT;
       } else {
         let uv = pushOutSolid(cloth[i] * INV_ASPECT, 0.012);
-        cloth[i] = clamp(uv, vec2f(0.008), vec2f(0.992)) * ASPECT;
+        cloth[i] = clamp(uv, vec2f(-0.5), vec2f(1.5)) * ASPECT;
       }
     }
     workgroupBarrier();
@@ -684,12 +709,12 @@ fn vsRibbons(@builtin(vertex_index) vIdx: u32) -> VsOut {
     if (pQuad == 0u) {
       // Vertical pole shaft
       let halfW = 0.0042 * INV_ASPECT.x;
-      uvP = vec2f(poleX + localUv.x * halfW, mix(0.225, 0.96, f32(corner.y)));
+      uvP = vec2f(poleX + localUv.x * halfW, mix(0.225 + cfg.hold.w, 0.96, f32(corner.y)));
       partId = 1.0;
     } else if (pQuad == 1u) {
       // Golden finial orb at top of pole
       let rad = 0.013;
-      uvP = vec2f(poleX + localUv.x * rad * INV_ASPECT.x, 0.215 + localUv.y * rad);
+      uvP = vec2f(poleX + localUv.x * rad * INV_ASPECT.x, 0.215 + cfg.hold.w + localUv.y * rad);
       partId = 2.0;
     } else {
       // Base pedestal collar
@@ -902,7 +927,7 @@ export async function makeRibbons(device, format = "rgba16float") {
   let enabled = false;
   let needInit = true;
   let lastMode = -1;
-  let lastPoleX = -1;
+  let lastPole = null; // [x of the pole, top of the cloth]
 
   let paramBuf = null;
   let nodeBuf = null;
@@ -926,7 +951,7 @@ export async function makeRibbons(device, format = "rgba16float") {
   let lastStrokeBuf = null;
   let activeMode = 0;
 
-  const paramData = new Float32Array(52);
+  const paramData = new Float32Array(60);
 
   function ensureResources() {
     if (allocated) return;
@@ -972,7 +997,7 @@ export async function makeRibbons(device, format = "rgba16float") {
 
     paramBuf = device.createBuffer({
       label: "ribbonsParams",
-      size: 208,
+      size: 240,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
     nodeBuf = device.createBuffer({
@@ -1018,13 +1043,13 @@ export async function makeRibbons(device, format = "rgba16float") {
     const mode = Math.max(0, Math.min(2, Math.trunc(config.ribbonsMode ?? 0)));
     activeMode = mode;
     const tunnel = config.tunnel ? 1 : 0;
-    const poleX = (tunnel && solidActive) ? 0.42 : 0.24;
+    const pole = [config.ribbonsX ?? ((tunnel && solidActive) ? 0.42 : 0.24), config.ribbonsY ?? FLAG_TOP];
 
-    if (reset || mode !== lastMode || (mode === 0 && Math.abs(poleX - lastPoleX) > 1e-4)) {
-      needInit = true;
-      lastMode = mode;
-      lastPoleX = poleX;
-    }
+    if (reset || mode !== lastMode) needInit = true;
+    const slide = needInit || mode !== 0 ? [0, 0] : pole.map((v, i) => v - lastPole[i]);
+    const slid = Math.hypot(...slide) > 0;
+    lastMode = mode;
+    lastPole = pole;
 
     const effStrokes = strokesBuffer || dummyStrokeBuf;
     const effStrokeCount = strokesBuffer ? Math.max(0, Math.min(256, Math.trunc(strokeCount ?? 0))) : 0;
@@ -1065,7 +1090,7 @@ export async function makeRibbons(device, format = "rgba16float") {
       Math.max(0, Math.min(1 / 30, dt ?? 0)),
       time ?? 0,
       mode,
-      poleX,
+      pole[0],
 
       stiffness,
       drag,
@@ -1093,6 +1118,8 @@ export async function makeRibbons(device, format = "rgba16float") {
     } else {
       paramData.set(DEFAULT_PALETTE, 20);
     }
+    const held = mode !== 0 && config.held?.key === "ribbonsEnabled" ? config.held : null;
+    paramData.set([...(held ? [...held.at, held.index + 1] : [0, 0, 0]), pole[1] - FLAG_TOP, ...slide, dt > 0 && Math.hypot(...slide) < .1 ? .6 : 1, 0], 52);
     device.queue.writeBuffer(paramBuf, 0, paramData);
 
     const wgNodes = Math.ceil(nodeCount / 64);
@@ -1104,11 +1131,12 @@ export async function makeRibbons(device, format = "rgba16float") {
       needInit = false;
     }
 
-    if ((dt ?? 0) > 0) {
+    if ((dt ?? 0) > 0 || slid) {
       pass.setPipeline(integratePipe);
       pass.setBindGroup(0, integrateBg);
       pass.dispatchWorkgroups(wgNodes);
-
+    }
+    if ((dt ?? 0) > 0) {
       pass.setPipeline(mode === 0 ? clothPipe : solvePipe);
       pass.setBindGroup(0, mode === 0 ? clothBg : solveBg);
       pass.dispatchWorkgroups(1);
@@ -1136,11 +1164,17 @@ export async function makeRibbons(device, format = "rgba16float") {
   }
 
   // What can be picked on the canvas: [x, y, radius], radius in heights of the domain.
-  const readBodies = async () => (await readNodes())?.map(([x, y]) => [x, y, .03]) ?? null;
+  async function readBodies() {
+    const nodes = await readNodes();
+    if (nodes && activeMode === 0) for (let y = lastPole[1] - .045; y < .97; y += .03) nodes.push([lastPole[0], y]);
+    return nodes?.map(([x, y]) => [x, y, .03]) ?? null;
+  }
+  // The place that a drag moves: the pole and the top of its flag. Ribbons and fronds are held one by one.
+  const getPlace = () => activeMode === 0 ? lastPole : null;
 
   // What a kept instant needs from this engine (see keepState in solver.js).
-  const keep = () => isActive() ? { gpu: [nodeBuf], memo: { lastMode, lastPoleX } } : null;
-  function recall(memo) { ({ lastMode, lastPoleX } = memo); }
+  const keep = () => isActive() ? { gpu: [nodeBuf], memo: { lastMode, lastPole } } : null;
+  function recall(memo) { ({ lastMode, lastPole } = memo); }
 
-  return { update, draw, isActive, readNodes, readBodies, keep, recall };
+  return { update, draw, isActive, readNodes, readBodies, getPlace, keep, recall };
 }
