@@ -314,15 +314,12 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   const prepare = config => Promise.all([prepareDisplay(config), engines.prepare(config)]).then(() => {});
   // The rest, in the background, once the first image is out.
   // Passing { engines: false } skips pre-compiling the 27 optional engines (compiled on demand instead).
-  let warming = null, enginesWarmed = false;
+  // Every caller waits for the same warm-up, also the one that comes while it runs.
+  let enginesWarming = null;
   const warmUp = ({ engines: warmEngines = true } = {}) => {
     const tasks = [pipelineReady("display")];
-    if (warmEngines && !enginesWarmed) {
-      enginesWarmed = true;
-      tasks.push(engines.warmUp({ lazy: false }));
-    }
-    warming = Promise.all(tasks).then(() => {}, error => { if (!released && !lost) onError(error.message); });
-    return warming;
+    if (warmEngines) tasks.push(enginesWarming ??= engines.warmUp({ lazy: false }));
+    return Promise.all(tasks).then(() => {}, error => { if (!released && !lost) onError(error.message); });
   };
 
   // The core compiles in parallel under one validation scope: nothing else uses the device yet, except
