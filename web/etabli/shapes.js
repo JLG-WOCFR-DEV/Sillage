@@ -34,14 +34,22 @@ export const shapes = {
   // A hot-air balloon: radius of its envelope. The burner sits below the mouth, the basket is open at the top. `heavy`: how much denser than the cloth.
   aerostat: r => { const w = BASKET.w * r, h = BASKET.h * r, at = ([x, y]) => [x, y + BASKET.y * r], round = Array.from({ length: 21 }, (_, i) => { const a = .572 - i / 20 * (Math.PI + 2 * .572); return [r * Math.cos(a), r * Math.sin(a)]; });
     return { parts: [hull([...round, [-.32 * r, 1.35 * r], [.32 * r, 1.35 * r]]), ...tub(w, h, .03).map(p => ({ ...hull(p.points.map(at)), heavy: 6 }))], look: [20, r, 0, 0], reach: (BASKET.y + BASKET.h) * r + .05, airy: true }; },
+  // Electric things. `poles`: their two terminals, 0 and 1, where the wires hold (electric.js). A cell pushes the current out of terminal 1.
+  cell: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }, hull([[w - .01, -.4 * h], [w + .05, -.4 * h], [w + .05, .4 * h], [w - .01, .4 * h]])], look: [21, w, h, 0], reach: Math.hypot(w + .05, h), poles: [[-w, 0], [w + .05, 0]] }),
+  bulb: r => ({ parts: [disc(r), hull([[-.5 * r, .8 * r], [.5 * r, .8 * r], [.42 * r, 1.65 * r], [-.42 * r, 1.65 * r]])], look: [22, r, 0, 0], reach: 1.7 * r, poles: [[-.42 * r, 1.45 * r], [.42 * r, 1.45 * r]], floats: true }),
+  motor: r => ({ parts: [hull(polygon(20, r))], look: [23, r, 0, 0], reach: r, poles: [[-.62 * r, .78 * r], [.62 * r, .78 * r]], floats: true }),
+  switch: (w, h = .28 * w) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [24, w, h, 0], reach: Math.hypot(w, h), poles: [[-w + .07, 0], [w - .07, 0]], floats: true }),
+  coil: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [25, w, h, 0], reach: Math.hypot(w, h), poles: [[-w, -.62 * h], [w, -.62 * h]] }),
+  magnet: (w, h = .32 * w) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [26, w, h, 0], reach: Math.hypot(w, h) }),
+  wire: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [27, w, h, 0], reach: w + h }),
   // Five things that stay in the air where the hand leaves them (`floats`). Half height of the lens: its focus is about three times that far.
   lens: h => { const radius = 3.2 * h, rim = .02, deep = Math.sqrt(radius * radius - h * h), face = Array.from({ length: 13 }, (_, i) => { const y = h * (i / 6 - 1); return [rim + Math.sqrt(radius * radius - y * y) - deep, y]; });
     return { parts: [hull([...face, ...face.map(([x, y]) => [-x, -y])])], look: [10, h, rim, radius], reach: h, floats: true }; },
   prism: r => ({ ...shapes.polygon(r, 3), floats: true }),
   mirror: (w, h = .045) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [12, w, h, 0], reach: Math.hypot(w, h), floats: true }),
-  projector: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [11, w, h, 0], reach: Math.hypot(w, h), floats: true }),
+  projector: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [11, w, h, 0], reach: Math.hypot(w, h), floats: true, poles: [[-.9 * w, -.55 * h], [-.9 * w, .55 * h]] }),
   // Seen from the side: a motor behind, blades in a thin cage in front.
-  fan: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [13, w, h, 0], reach: Math.hypot(w, h), floats: true }),
+  fan: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [13, w, h, 0], reach: Math.hypot(w, h), floats: true, poles: [[-.9 * w, -.2 * h], [-.9 * w, .2 * h]] }),
   ball: r => ({ parts: [disc(r)], look: [1, r, 0, 0], reach: r }),
   // Regular outline with n sides.
   polygon: (r, n = 3) => ({ parts: [hull(polygon(n, r))], look: [2, r, n, 0], reach: r }),

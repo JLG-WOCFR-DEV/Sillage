@@ -13,6 +13,8 @@ import { makeEmbers } from "./embers.js";
 import { makePowder } from "./powder.js";
 import { makePressure } from "./pressure.js";
 import { makeAir } from "./air.js";
+import { makeElectric } from "./electric.js";
+import { makeMagnet } from "./magnet.js";
 import { makeMelt } from "./melt.js";
 import { makeBreaking, cutParts, solidOf, within } from "./breaking.js";
 import { makeCells, packCells, outline, nearestCell, pieces } from "./cells.js";
@@ -105,7 +107,7 @@ export function makeWorld(R, { width = 16 } = {}) {
     if (bodies.length >= MAX_BODIES) return null;
     const m = materials[materialIndex[material]], form = shapes[shape](...[size].flat());
     const body = world.createRigidBody((fixed ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic()).setTranslation(x, y).setRotation(angle).setAngularDamping(.05));
-    if (form.floats) { body.setGravityScale(0, false); body.setLinearDamping(6); body.setAngularDamping(6); }
+    if (form.floats) { body.setGravityScale(0, false); body.setLinearDamping(6); body.setAngularDamping(6); body.setAdditionalMassProperties(400, { x: 0, y: 0 }, 300 * form.reach * form.reach, false); } // so heavy that a wire does not pull it
     if (form.airy) body.setAngularDamping(2.5);
     // A thin fast body must not cross another one.
     if (!fixed && (form.reach < .25 || cut)) body.enableCcd(true);
@@ -113,7 +115,7 @@ export function makeWorld(R, { width = 16 } = {}) {
     const base = cutParts(form.parts, cut), whole = base.map(readPart), rest = cells ? makeCells(whole, form.parts, seed, cells) : null, solid = rest ? solidOf({ cut }, rest) : base, area = fill(body, solid, { density, friction, group, hooks }, m);
     // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines or a fan that blows. `burning`: 1 while the body itself burns, `char`: share already burnt; `fed`: 0 to 1, how much the wind feeds its fire; `safe`: a scene needs it, it never burns. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
     // `chill`: 1 for a cold plate that runs. `stock`: drops that a body gives when it melts.
-    const item = { body, fire, beam, chill, stock: m.melts ? stock || area * m.density / DROP : 0, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe, cut }, shape, look: form.look, reach: cut ? reachOf(solid) : rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[m.key], color: color ?? m.color, glow, fixed,
+    const item = { body, fire, beam, chill, stock: m.melts ? stock || area * m.density / DROP : 0, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe, cut }, shape, look: form.look, poles: form.poles, reach: cut ? reachOf(solid) : rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[m.key], color: color ?? m.color, glow, fixed,
       x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, ux: 0, uy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, room: m.room * area, seed };
     bodies.push(item); body.userData = item;
     return item;
@@ -147,6 +149,7 @@ export function makeWorld(R, { width = 16 } = {}) {
   const powder = makePowder({ R, world, heat, water, bodies, embers, burning, oilfire, chains, breaking, remove });
   const pressure = makePressure({ world, heat, water, bodies, wind, breaking, edges: () => edges, ground: () => floor ? HEIGHT - .12 : Infinity, linked: item => links.some(l => l.a === item || l.b === item) }); heat.shut = pressure.shut; heat.held = pressure.held;
   const air = makeAir({ world, bodies, heat, wind, add, remove });
+  const electric = makeElectric({ world, bodies, links, chains, burning }), magnet = makeMagnet({ bodies, nearest: burning.nearest });
   const optics = makeOptics({ R, world, water, bodies, light: burning.light });
   const axleOf = item => links.find(l => l.a === item && !l.b);
   function motor(link, speed, strength = 400) { link.speed = speed; link.strength = strength; link.joint.configureMotorVelocity(speed, speed ? strength : 0); link.a.body.wakeUp(); }
@@ -237,6 +240,7 @@ export function makeWorld(R, { width = 16 } = {}) {
         if (item.wet && !item.touched) item.wet = Math.max(0, item.wet - STEP / 60);
       }
     }
+    electric.step(STEP); magnet.step(STEP);
     wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); pressure.step(STEP); air.step(STEP); burning.step(STEP); oilfire.step(STEP); melting.step(STEP); optics.step(STEP); embers.step(STEP); powder.step(STEP);
     world.step(events, chains.hooks);
     // `ux`, `uy`: speed before this step. A body that loses much of it at once has met something hard.
@@ -271,10 +275,10 @@ export function makeWorld(R, { width = 16 } = {}) {
     for (const [to, lists] of [[water, data.water], [heat, data.steam], [embers, data.embers]]) lists[0].forEach((_, i) => to.add(...lists.map(list => list[i])));
   }
   let lost = 0;
-  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); embers.clear(); powder.clear(); burning.clear(); oilfire.clear(); melting.clear(); breaking.clear(); pressure.clear(); air.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
+  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); embers.clear(); powder.clear(); burning.clear(); oilfire.clear(); melting.clear(); breaking.clear(); pressure.clear(); air.clear(); electric.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
   setRoom(width, true);
 
-  return { bodies, links, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
+  return { bodies, links, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, electric, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
     move(x, y) { if (held) { held.x = x; held.y = y; } }, release() { held = null; },
     get held() { return held; }, get time() { return time; }, get edges() { return edges; }, get floor() { return floor; }, get lost() { return lost; }, get asleep() { return bodies.filter(b => !b.fixed && b.body.isSleeping()).length; } };
 }

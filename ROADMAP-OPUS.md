@@ -360,6 +360,18 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scène.** « Ballons et montgolfière » : un pilote rallume le brûleur près du sol et l’éteint en haut.
 - **Limites.** Un ballon ne se déforme pas. Il ne se dégonfle pas. La toile de la montgolfière ne brûle pas et ne se perce pas. Le brûleur n’allume pas ce qui est dans la nacelle.
 
+### 8a septicies. Aimants et électricité
+
+- **Le circuit.** [electric.js](web/etabli/electric.js) : pile, ampoule, moteur, interrupteur et électroaimant ont deux bornes. Les lois de Kirchhoff donnent le courant partout. Deux lampes en file éclairent moins que deux lampes côte à côte. Des points de lumière courent le long des fils et montrent le sens du courant.
+- **Le fil.** Outil Chaîne, bouton « Fil ». Il va seul à la borne la plus proche et passe devant les objets, sans rien accrocher. Il tient aussi sur l’acier. L’acier conduit : une bille qui touche deux plaques ferme le circuit. Une chaîne en acier conduit aussi.
+- **Le moteur.** Il fait tourner ce qui est fixé à son arbre avec l’outil Axe. C’est la même formule dans l’autre sens : si le vent, l’eau ou la vapeur le tourne, il donne du courant.
+- **Ventilateur et projecteur.** Sans fil, ils marchent seuls. Avec un fil, ils suivent le courant.
+- **Aimants.** [magnet.js](web/etabli/magnet.js) : deux bouts de même couleur se repoussent. L’acier vient aux deux bouts. L’électroaimant n’attire que sous courant.
+- **Lampe.** Elle ouvre et ferme un interrupteur.
+- **Objets qui flottent.** Ils pèsent maintenant 400 kg pour le reste du monde : un fil ne les tire plus.
+- **Scènes.** « Pile, lampes et dynamo » et « Aimants et grue ».
+- **Limites.** Une pile ne se vide pas. Un court-circuit fait seulement fumer la pile. L’eau ne conduit pas. L’acier ne devient pas un aimant, et un aimant qui bouge ne crée pas de courant.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.

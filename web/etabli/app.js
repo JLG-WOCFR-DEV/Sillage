@@ -12,8 +12,8 @@ const el = id => document.getElementById(id), canvas = el("canvas");
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const tools = [
   ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir, projecteur et ventilateur flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile, le colorant et la poudre se versent."],
-  ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler. La mèche brûle : allume-la avec l’outil Lampe."], ["axle", "Axe", "center", "Clique sur un objet : axe, puis moteur, puis libre."],
-  ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, une plaque froide, un projecteur, un ventilateur ou une montgolfière pour l’allumer ou l’éteindre. Une mèche, un tonneau ou de la poudre prend feu."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
+  ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler. La mèche brûle. Le fil porte le courant : relie les bornes d’une pile à une ampoule."], ["axle", "Axe", "center", "Clique sur un objet : axe, puis moteur, puis libre. Devant un moteur électrique, l’objet se fixe à son arbre."],
+  ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, un interrupteur, une plaque froide, un projecteur, un ventilateur ou une montgolfière pour l’allumer ou l’éteindre. Une mèche, un tonneau ou de la poudre prend feu."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
 ];
 const forms = { // name, drawing in a 24 px square, size from the slider
   box: ["Bloc", '<rect x="4" y="6" width="16" height="12"/>', s => [s, s * .62]], ball: ["Boule", '<circle cx="12" cy="12" r="8"/>', s => [s]],
@@ -28,6 +28,9 @@ const forms = { // name, drawing in a 24 px square, size from the slider
   mirror: ["Miroir", '<path d="M3.500 18.700L17.700 4.500l1.800 1.800L5.300 20.500zM9 21l1.500-1.500 1.200 1.200-1.500 1.500zM13 17l1.500-1.500 1.200 1.200-1.500 1.500zM17 13l1.500-1.500 1.200 1.200-1.500 1.500z"/>', s => [s * 1.4], "mirror"],
   keg: ["Tonneau de poudre", '<path fill-rule="evenodd" d="M6 2h12c2.700 6.500 2.700 13.500 0 20H6C3.300 15.500 3.300 8.500 6 2zm-.8 5l-.5 2h14.600l-.5-2zm-.5 8l.5 2h13.600l.5-2z"/>', s => [s * .72, s * .92]],
   balloon: ["Ballon", '<path d="M12 1.500c4.200 0 7 3.200 7 7.200 0 4.500-3.300 8.300-6 9.600l1.300 2.200h-1.500V23h-1.600v-2.500H9.700l1.300-2.200c-2.700-1.300-6-5.100-6-9.600 0-4 2.800-7.200 7-7.200z"/>', s => [s * .84]], aerostat: ["Montgolfière", '<path d="M12 1c4.800 0 8 3.300 8 7.400 0 3.200-2.600 5.600-5 7.600H9c-2.400-2-5-4.400-5-7.600C4 4.300 7.200 1 12 1zM8.500 18.500h7V23h-7z"/>', s => [s * 1.6]],
+  cell: ["Pile", '<path fill-rule="evenodd" d="M2 7h17v3h3v4h-3v3H2zM11.500 8.500L7 12.600h3l-1 3 4.500-4.100h-3z"/>', s => [s * 1.05, s * .5]], bulb: ["Ampoule", '<path d="M12 2a7 7 0 0 1 4 12.700V17H8v-2.300A7 7 0 0 1 12 2zM8.500 18h7v2h-7zM10 21h4v1.500h-4z"/>', s => [s * .56]],
+  switch: ["Interrupteur", '<path d="M2 15h4.200L17 7.500l1.200 1.700L9 15.600a2.600 2.600 0 0 1-3 1.400H2zM18 15h4v2h-4z"/>', s => [s * .84]], motor: ["Moteur ou dynamo", '<path fill-rule="evenodd" d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM7.500 16V8h2L12 12l2.500-4h2v8h-2v-4.500L12 15.300l-2.500-3.800V16z"/>', s => [s * .95]],
+  coil: ["Électroaimant", '<path d="M9 1h6v3H9zM5 5h14v2.500H5zM5 8.800h14v2.500H5zM5 12.600h14v2.500H5zM5 16.400h14v2.500H5zM9 20h6v3H9z"/>', s => [s * .75, s * .95]], magnet: ["Aimant", '<path d="M4 3h5v9a3 3 0 0 0 6 0V3h5v9a8 8 0 0 1-16 0z"/>', s => [s * 1.3]],
   gear: ["Engrenage", '<path d="M10 2h4l.6 3 2.500 1 2.600-1.700 2 3.500-2 2.200v3.900l2 2.300-2 3.500-2.600-1.700-2.500 1-.6 3h-4l-.6-3-2.500-1-2.600 1.700-2-3.500 2-2.300V10l-2-2.200 2-3.500L6.900 6l2.500-1z"/>', s => [.2, Math.max(7, Math.round(s * 30))]]
 };
 const lights = [["Lampes de la scène", { lamps: 0, strength: .6 }], ["Chaud et froid", { lamps: 1, strength: .42 }], ["Plafond d’atelier", { lamps: 2, strength: .24 }], ["Lampe à la souris", { lamps: 3, strength: .7 }]];
@@ -97,6 +100,8 @@ function shapeNow() {
   if (form === "mirror") return { shape, size: dims, material: "steel", fixed: el("fixed").checked };
   if (form === "lens" || form === "prism") return { shape, size: dims, material: "glass", fixed: el("fixed").checked };
   if (form === "cooler") return { shape, size: dims, material: "steel", color: [.60, .68, .76], fixed: el("fixed").checked, chill: 1 };
+  if (["cell", "switch", "motor", "coil", "magnet"].includes(form)) return { shape, size: dims, material: "steel", fixed: el("fixed").checked, beam: form === "switch" ? 1 : 0 };
+  if (form === "bulb") return { shape, size: dims, material: "glass", color: [1, .80, .50], fixed: el("fixed").checked };
   if (form === "balloon") return { shape, size: dims, material: "rubber", density: .05, color: tints[tint] };
   if (form === "aerostat") return { shape, size: dims, material: "cloth", color: tints[tint], fixed: el("fixed").checked, fire: 1 };
   if (form === "keg") return { shape, size: dims, material: "powder", fixed: el("fixed").checked };
@@ -117,33 +122,43 @@ function press() {
   if (tool === "hand") { world.grab(pointer.x, pointer.y); pointer.took = !!world.held; }
   if (tool === "chain") pressChain();
   if (tool === "lamp" && !pointer.from.item && world.embers.powder) { world.embers.kindle(pointer.x, pointer.y, .15); touched = true; }
-  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.material.quick) { if (b.burning) b.burning = 0; else world.powder.light(b, pointer.x, pointer.y); } else if (b.shape === "burner" || b.shape === "aerostat") b.fire = b.fire ? 0 : 1; else if (b.shape === "cooler") b.chill = b.chill ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && !b.material.quick && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
+  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.material.quick) { if (b.burning) b.burning = 0; else world.powder.light(b, pointer.x, pointer.y); } else if (b.shape === "burner" || b.shape === "aerostat") b.fire = b.fire ? 0 : 1; else if (b.shape === "cooler") b.chill = b.chill ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan" || b.shape === "switch") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && !b.material.quick && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
   if (tool === "axle" && pointer.from.item && !pointer.from.item.fixed) {
     const b = pointer.from.item, axle = world.axleOf(b), middle = b.body.translation();
     // Round things turn on their middle; the others on the clicked point.
-    if (!axle) { const round = [1, 4, 5, 6].includes(b.look[0]); world.hinge(b, null, round ? middle.x : pointer.x, round ? middle.y : pointer.y); }
+    const under = world.bodies.find(m => m.shape === "motor" && m !== b && Math.hypot(m.x - pointer.x, m.y - pointer.y) < m.look[1]), held = world.links.find(l => l.a === b && l.b?.shape === "motor");
+    if (held) world.unpin(held); else if (!axle && under) world.hinge(b, under, under.x, under.y); // on the shaft of a motor
+    else if (!axle) { const round = [1, 4, 5, 6].includes(b.look[0]); world.hinge(b, null, round ? middle.x : pointer.x, round ? middle.y : pointer.y); }
     else if (!axle.speed) world.motor(axle, 1.6, 200 * b.body.mass()); else world.unpin(axle);
   }
 }
 function release() {
   const { from } = pointer;
   if (!from) return;
-  if (tool === "place" && !poured()) { if (world.add({ ...shapeNow(), x: from.x, y: from.y, angle: turned() })) { touched = true; tint = (tint + 1) % tints.length; } else say("L’établi est plein : retire des objets avec la gomme."); }
+  if (tool === "place" && !poured()) { const made = world.add({ ...shapeNow(), x: from.x, y: from.y, angle: turned() }); if (made) {
+    // A motor comes with a wheel on its shaft.
+    if (form === "motor") { const wheel = world.add({ shape: "wheel", size: [2.1 * made.look[1], 6], material: "wood", x: from.x, y: from.y }); if (wheel) world.hinge(wheel, made, from.x, from.y); }
+    touched = true; tint = (tint + 1) % tints.length; } else say("L’établi est plein : retire des objets avec la gomme."); }
   if (tool === "chain") releaseChain();
   endPress(); world.release(); pointer.from = null;
 }
 // ---- Chains. `draft`: the start of a chain that waits for its arrival. `chosen`: the chain shown in the bar. `moving`: the end that follows the pointer.
 const notLink = item => !item.chain, canLight = item => !item.chain || item.chain.cord;
-let draft = null, cord = false, chosen = null, moving = null;
-const holderAt = (x, y) => world.at(x, y, .1, notLink);
+let draft = null, kind = "chain", chosen = null, moving = null;
+const kindOf = chain => chain.wire ? "wire" : chain.cord ? "cord" : "chain", make = () => ({ cord: kind === "cord", wire: kind === "wire" });
+// A wire goes to the terminal near the finger, even when the finger falls beside the body.
+const terminalAt = (x, y) => { let best = null, near = Math.max(.2, 14 * eye.css); for (const item of world.bodies) for (const [px, py] of item.poles ?? []) { const p = world.chains.place({ item, x: px, y: py }), d = Math.hypot(p.x - x, p.y - y); if (d < near) { near = d; best = item; } } return best; };
+const holderAt = (x, y) => (kind === "wire" && terminalAt(x, y)) || world.at(x, y, .1, notLink);
 function dropDraft() { draft = null; moving = null; chosen = null; }
 function pressChain() {
   const { x, y } = pointer;
   if (draft) return; // this press gives the arrival
-  const end = world.chains.endAt(x, y, Math.max(.2, 20 * eye.css)), link = world.at(x, y, .12, item => !!item.chain);
-  if (end) { chosen = end.chain; cord = chosen.cord; moving = { ...end, x, y, started: false }; }
-  else if (link) { chosen = link.chain; cord = chosen.cord; }
-  else { chosen = null; draft = { ...world.chains.hook(pointer.from.item, x, y), waits: false }; }
+  const reach = Math.max(.2, 20 * eye.css), end = (chosen && world.chains.endAt(x, y, reach, [chosen])) || world.chains.endAt(x, y, reach), link = world.at(x, y, .12, item => !!item.chain);
+  // A terminal takes several wires: a drag from it starts a new one. To move a wire, first choose it with a click on it.
+  const near = kind === "wire" ? holderAt(x, y) : null, fresh = kind === "wire" && terminalAt(x, y) && (!end || end.chain !== chosen);
+  if (end && !fresh) { chosen = end.chain; kind = kindOf(chosen); moving = { ...end, x, y, started: false }; }
+  else if (link && !fresh) { chosen = link.chain; kind = kindOf(chosen); }
+  else { chosen = null; draft = { ...world.chains.hook(near || pointer.from.item, x, y, kind === "wire"), waits: false }; }
 }
 function dragChain() {
   if (moving && !world.chains.list.includes(moving.chain)) moving = null; // cut meanwhile
@@ -160,16 +175,17 @@ function releaseChain() {
   const start = world.chains.place(draft), way = Math.hypot(x - start.x, y - start.y);
   if (way < SHORTEST) { if (draft.waits) draft = null; else { draft.waits = true; say("Clique maintenant le point d’arrivée. Échap annule."); } return; }
   const to = holderAt(x, y);
-  chosen = world.chains.make({ ...start, item: draft.item }, { x, y, item: to === draft.item ? null : to }, { cord }); draft = null;
+  chosen = world.chains.make({ ...start, item: draft.item }, { x, y, item: to === draft.item ? null : to }, make()); draft = null;
   if (chosen) touched = true; else say("L’établi est plein : retire des objets avec la gomme.");
+  if (kind === "wire") chosen = null; // the next wire often starts where this one ends
 }
 function dropChain() { remember(); world.chains.remove(chosen); }
-function chooseCord(on) { cord = on; if (chosen) { remember(); world.chains.setCord(chosen, on); } }
+function chooseKind(key) { kind = key; if (chosen && kindOf(chosen) !== key) { remember(); world.chains.setKind(chosen, { cord: key === "cord", wire: key === "wire" ? 1 : 0 }); } }
 function toggleEnd(which) {
   const end = chosen.ends[which], at = world.chains.endPlace(chosen, which); remember();
   world.chains.setFree(chosen, which, !end.free, end.free ? holderAt(at.x, at.y) : null);
 }
-let marks = "", bar = "";
+let marks = "", bar = ""; const kinds = [["kindChain", "chain"], ["kindCord", "cord"], ["kindWire", "wire"]];
 function showChains() {
   if (chosen && !world.chains.list.includes(chosen)) chosen = null;
   const on = tool === "chain", px = (x, y) => `${((x - eye.x) / eye.css).toFixed(1)} ${((y - eye.y) / eye.css).toFixed(1)}`, path = (list, name) => `<path class="${name}" d="M${list.map(p => px(...p)).join("L")}"/>`;
@@ -186,7 +202,7 @@ function showChains() {
   }
   if (now !== marks) el("marks").innerHTML = marks = now;
   el("chainBar").hidden = !on; for (const id of ["chainStart", "chainEnd", "chainDelete"]) el(id).hidden = !chosen; el("chainLength").parentElement.hidden = !chosen;
-  el("kindChain").setAttribute("aria-pressed", String(!cord)); el("kindCord").setAttribute("aria-pressed", String(cord));
+  for (const [id, key] of kinds) el(id).setAttribute("aria-pressed", String(kind === key));
   if (!on || !chosen) { bar = ""; return; }
   const where = end => end.free ? "libre" : end.item ? "objet" : "mur", least = Math.ceil(world.chains.least(chosen) * 20) / 20, state = [...chosen.ends.map(where), chosen.wanted.toFixed(2), least].join();
   if (state === bar) return;
@@ -281,7 +297,7 @@ function buildPage() {
   });
   // The scene keeps its content: only the sides move.
   addEventListener("resize", () => { W = fit(); world.setRoom(W); placeLabels(); });
-  el("kindChain").onclick = () => chooseCord(false); el("kindCord").onclick = () => chooseCord(true);
+  for (const [id, key] of kinds) el(id).onclick = () => chooseKind(key);
   el("chainStart").onclick = () => toggleEnd(0); el("chainEnd").onclick = () => toggleEnd(1); el("chainDelete").onclick = dropChain;
   el("chainLength").oninput = e => { rememberSeries("length"); world.chains.setLength(chosen, Number(e.target.value), paused); };
   buildPanel(el("image"), () => { W = fit(); }); el("imageButton").onclick = () => showImage(el("image").hidden);

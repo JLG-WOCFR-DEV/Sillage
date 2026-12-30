@@ -1,8 +1,11 @@
 // Chains of the workbench. A chain keeps its two ends, 0 (start) and 1 (arrival), and its length, so that all three can be changed later.
 // `cord`: true for a fuse, which burns from link to link (powder.js).
+// `wire`: 0, or the colour of an electric wire. It holds to the terminals of electric things, and goes in front of all bodies.
 // An end holds to the wall behind (item null), to a body (item), or hangs free (free). x, y: place on the wall, or on the body from its middle.
+import { poleAt } from "./electric.js";
 const PITCH = .24, THICK = .045, REEL = 2.5, MOVE = 9; // metres of one link, half thickness, metres per second of the winch and of a moved end
 export const SHORTEST = .4, LONGEST = 25;
+const COLOURS = [[.80, .15, .12], [.10, .11, .13], [.14, .36, .76], [.93, .70, .16], [.18, .52, .30]];
 
 // n + 1 points at equal distances along a line of points.
 function share(points, n) {
@@ -56,7 +59,7 @@ export function makeChains({ R, world, walls, add, discard, step: STEP, ground, 
     release(chain);
     const p = share(points, n);
     for (let i = 0; i < n; i++) {
-      const link = add({ ...(chain.cord ? { shape: "cord", size: [half * 1.1, .028], material: "cord" } : { shape: "link", size: [half * 1.12, THICK, i & 1], material: "steel", color: [.62, .66, .72] }), x: (p[i][0] + p[i + 1][0]) / 2, y: (p[i][1] + p[i + 1][1]) / 2, angle: Math.atan2(p[i + 1][1] - p[i][1], p[i + 1][0] - p[i][0]), group: 0x0002fffd, hooks: true });
+      const link = add({ ...(chain.wire ? { shape: "wire", size: [half * 1.05, .02], material: "wire", color: COLOURS[(chain.wire - 1) % COLOURS.length] } : chain.cord ? { shape: "cord", size: [half * 1.1, .028], material: "cord" } : { shape: "link", size: [half * 1.12, THICK, i & 1], material: "steel", color: [.62, .66, .72] }), x: (p[i][0] + p[i + 1][0]) / 2, y: (p[i][1] + p[i + 1][1]) / 2, angle: Math.atan2(p[i + 1][1] - p[i][1], p[i + 1][0] - p[i][0]), group: 0x0002fffd, hooks: true });
       link.body.setAngularDamping(.6); link.half = half; link.chain = chain; if (chain.cord && burns.length) setFire(link, burns[Math.floor((i + .5) / n * burns.length)]);
       if (speeds) { const v = speeds((i + .5) / n); link.body.setLinvel({ x: v[0], y: v[1] }, true); }
       ownerOf.set(link.body.handle, chain);
@@ -82,26 +85,27 @@ export function makeChains({ R, world, walls, add, discard, step: STEP, ground, 
   }
 
   // ends: { item, x, y } in metres of the canvas; free: true to let it hang.
-  function make(from, to, { length = null, cord = false } = {}) {
-    const chain = { cord, links: [], joints: [null, null], rope: null, ends: [{}, {}], length: 0, wanted: 0, built: 0, moving: null };
+  function make(from, to, { length = null, cord = false, wire = 0 } = {}) {
+    if (wire === true) wire = 1 + chains.filter(c => c.wire).length % COLOURS.length;
+    const chain = { cord, wire, links: [], joints: [null, null], rope: null, ends: [{}, {}], length: 0, wanted: 0, built: 0, moving: null };
     const way = Math.hypot(from.x - to.x, from.y - to.y);
     // Between two firm points a little slack makes it hang; a load is held as it is.
-    [from, to].forEach((e, i) => { chain.ends[i] = { ...hook(e.item, e.x, e.y), free: false }; });
-    chain.length = chain.wanted = Math.min(LONGEST, Math.max(SHORTEST, length ?? way * (firm(chain.ends[0]) && firm(chain.ends[1]) ? 1.06 : 1)));
+    [from, to].forEach((e, i) => { chain.ends[i] = { ...hook(e.item, e.x, e.y, wire), free: false }; });
+    chain.length = chain.wanted = Math.min(LONGEST, Math.max(SHORTEST, length ?? way * (wire ? 1.2 : firm(chain.ends[0]) && firm(chain.ends[1]) ? 1.06 : 1)));
     if (!lay(chain)) return null;
     [from, to].forEach((e, i) => { if (e.free) setFree(chain, i, true); });
     chains.push(chain);
     return chain;
   }
-  function hook(item, x, y) {
+  function hook(item, x, y, wire = 0) {
     if (!item || item.chain) return { item: null, x, y }; // the links of a chain change too often to hold another one
     const p = item.body.translation(), a = item.body.rotation(), c = Math.cos(a), s = Math.sin(a), dx = x - p.x, dy = y - p.y;
-    return { item, x: dx * c + dy * s, y: dy * c - dx * s };
+    const at = { item, x: dx * c + dy * s, y: dy * c - dx * s }; if (wire && item.poles) [at.x, at.y] = item.poles[poleAt(item, at.x, at.y)]; return at;
   }
   function setFree(chain, which, free, item = null) {
     const at = endPlace(chain, which);
     if (chain.moving?.which === which) chain.moving = null; // it stops where it is
-    chain.ends[which] = { ...hook(free ? null : item, at.x, at.y), free };
+    chain.ends[which] = { ...hook(free ? null : item, at.x, at.y, chain.wire), free };
     tie(chain, which);
   }
   // Moves an end; it leaves what it held to. With `now` (pause), the chain is laid again at once; otherwise it follows with its weight.
@@ -117,15 +121,15 @@ export function makeChains({ R, world, walls, add, discard, step: STEP, ground, 
   // Lets go of a moved end: it holds to this body, or to the wall, as soon as it gets there.
   function dropEnd(chain, which, item, x, y, now = false) {
     moveEnd(chain, which, x, y, now);
-    if (now) land(chain, which, hook(item, x, y)); else chain.moving.goal = hook(item, x, y);
+    const goal = hook(item, x, y, chain.wire); if (now) land(chain, which, goal); else chain.moving.goal = goal;
   }
   function land(chain, which, goal) { chain.moving = null; if (goal.item) { chain.ends[which] = { ...goal, free: false }; tie(chain, which); } }
   function setLength(chain, length, now = false) {
     chain.wanted = Math.min(LONGEST, Math.max(length, least(chain)));
     if (now) { chain.length = Math.max(chain.wanted, Math.min(chain.length, apart(chain))); lay(chain); } // the winch does the rest later
   }
-  // A chain becomes a fuse, or the other way.
-  function setCord(chain, cord) { if (chain.cord === cord) return; chain.cord = cord; refit(chain); }
+  // A chain becomes a fuse or a wire, or the other way.
+  function setKind(chain, { cord = false, wire = 0 }) { chain.cord = cord; chain.wire = wire; if (wire) chain.ends.forEach((e, i) => { if (e.item?.poles) { [e.x, e.y] = e.item.poles[poleAt(e.item, e.x, e.y)]; } }); refit(chain); }
   function step() {
     for (const chain of chains) {
       const { moving, ends } = chain;
@@ -151,7 +155,7 @@ export function makeChains({ R, world, walls, add, discard, step: STEP, ground, 
     if (chain.rope) world.removeImpulseJoint(chain.rope, true);
     ownerOf.delete(link.body.handle); discard(link);
     const open = () => ({ item: null, x: 0, y: 0, free: true });
-    const part = (links, ends, joints) => { const c = { cord: chain.cord, links, ends, joints, rope: null, length: links.length * unit, moving: null }; c.wanted = c.built = c.length; for (const l of links) { l.chain = c; ownerOf.set(l.body.handle, c); } return c; };
+    const part = (links, ends, joints) => { const c = { cord: chain.cord, wire: chain.wire, links, ends, joints, rope: null, length: links.length * unit, moving: null }; c.wanted = c.built = c.length; for (const l of links) { l.chain = c; ownerOf.set(l.body.handle, c); } return c; };
     const rest = [left.length && part(left, [chain.ends[0], open()], [chain.joints[0], null]), right.length && part(right, [open(), chain.ends[1]], [null, chain.joints[1]])].filter(Boolean);
     chains.splice(chains.indexOf(chain), 1, ...rest);
   }
@@ -160,18 +164,18 @@ export function makeChains({ R, world, walls, add, discard, step: STEP, ground, 
   function forget(item) { for (const chain of chains) { if (chain.moving?.goal?.item === item) chain.moving.goal = { item: null, x: chain.moving.x, y: chain.moving.y }; chain.ends.forEach((end, i) => { if (end.item === item) { chain.joints[i] = null; chain.rope = null; chain.ends[i] = { item: null, x: 0, y: 0, free: true }; } }); } }
   // A chain goes through the bodies that hold it, so it can start from their middle.
   const hooks = {
-    filterContactPair(c1, c2, b1, b2) { const chain = ownerOf.get(b1) ?? ownerOf.get(b2), other = ownerOf.has(b1) ? b2 : b1; return chain?.ends.some(e => e.item && e.item.body.handle === other) ? null : R.SolverFlags.COMPUTE_IMPULSE; },
+    filterContactPair(c1, c2, b1, b2) { const chain = ownerOf.get(b1) ?? ownerOf.get(b2), other = ownerOf.has(b1) ? b2 : b1; if (chain?.wire && other !== walls.handle) return null; return chain?.ends.some(e => e.item && e.item.body.handle === other) ? null : R.SolverFlags.COMPUTE_IMPULSE; },
     filterIntersectionPair: () => true
   };
-  function endAt(x, y, reach) { let best = null, near = reach; for (const chain of chains) for (const which of [0, 1]) { const p = endPlace(chain, which), d = Math.hypot(p.x - x, p.y - y); if (d < near) { near = d; best = { chain, which }; } } return best; }
+  function endAt(x, y, reach, list = chains) { let best = null, near = reach; for (const chain of list) for (const which of [0, 1]) { const p = endPlace(chain, which), d = Math.hypot(p.x - x, p.y - y); if (d < near) { near = d; best = { chain, which }; } } return best; }
 
-  const save = indexOf => chains.map(({ cord, links, ends, length, wanted }) => ({ cord, length, wanted, ends: ends.map(({ item, x, y, free }) => ({ item: item ? indexOf(item) : -1, x, y, free })), links: links.map(l => { const p = l.body.translation(), v = l.body.linvel(); return [p.x, p.y, l.body.rotation(), l.half, v.x, v.y, ...fireOf(l)]; }) }));
+  const save = indexOf => chains.map(({ cord, wire, links, ends, length, wanted }) => ({ cord, wire, length, wanted, ends: ends.map(({ item, x, y, free }) => ({ item: item ? indexOf(item) : -1, x, y, free })), links: links.map(l => { const p = l.body.translation(), v = l.body.linvel(); return [p.x, p.y, l.body.rotation(), l.half, v.x, v.y, ...fireOf(l)]; }) }));
   function load(list, items) {
-    for (const { cord, length, wanted, ends, links } of list) {
-      const chain = { cord, links: [], joints: [null, null], rope: null, ends: ends.map(e => ({ ...e, item: items[e.item] ?? null })), length, wanted, built: 0, moving: null };
+    for (const { cord, wire = 0, length, wanted, ends, links } of list) {
+      const chain = { cord, wire, links: [], joints: [null, null], rope: null, ends: ends.map(e => ({ ...e, item: items[e.item] ?? null })), length, wanted, built: 0, moving: null };
       const points = [...links, null].map((l, i) => { const [x, y, a, h] = l ?? links[i - 1], s = l ? -h : h; return [x + s * Math.cos(a), y + s * Math.sin(a)]; });
       if (build(chain, points, t => links[Math.min(links.length - 1, Math.floor(t * links.length))].slice(4, 6), links.map(l => l.slice(6)))) chains.push(chain);
     }
   }
-  return { list: chains, make, setCord, remove, cut, forget, moveEnd, dropEnd, setFree, setLength, least, endPlace, endAt, line, place, hook, hooks, step, save, load, clear() { for (const c of [...chains]) remove(c); } };
+  return { list: chains, make, setKind, remove, cut, forget, moveEnd, dropEnd, setFree, setLength, least, endPlace, endAt, line, place, hook, hooks, step, save, load, clear() { for (const c of [...chains]) remove(c); } };
 }

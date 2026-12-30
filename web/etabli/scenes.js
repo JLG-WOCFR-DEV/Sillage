@@ -21,6 +21,9 @@ const anything = r => pick([
   () => ({ shape: "polygon", size: [.26 + .14 * r(), 3] }), () => ({ shape: "polygon", size: [.22 + .12 * r(), 6] }), () => ({ shape: "star", size: [.28 + .14 * r()] }),
   () => ({ shape: "ring", size: [.24 + .14 * r()] }), () => ({ shape: "box", size: [.45, .07] })], r)();
 
+// A wire between terminal i of a and terminal j of b.
+const plug = (world, a, i, b, j, length) => { const at = (o, k) => { const [x, y] = o.poles[k]; return { item: o, x: o.x + x * o.cos - y * o.sin, y: o.y + x * o.sin + y * o.cos }; }; return world.chains.make(at(a, i), at(b, j), { wire: true, length }); };
+
 export const scenes = {
   matieres: {
     name: "Dix matériaux", hint: "Des gouttes tombent sur dix surfaces. Le verre les étale, le caoutchouc les renvoie, la brique et le sable les boivent.", light: 2,
@@ -339,6 +342,51 @@ export const scenes = {
         if (time < next) return; next = time + 3.2;
         const x = b - .75, one = balloon(x, 8.1, .38, tints[turn++ % 7]), ball = world.add({ shape: "ball", size: [.15], material: "wood", x, y: 9.5 }); if (one && ball) { string({ x, y: 9.35, item: ball }, { x, y: 8.62, item: one }); balls.push(ball); }
         while (balls.length > 9) { const old = balls.shift(); if (!old.gone) { for (const s of world.chains.list.filter(s => s.ends.some(e => e.item === old))) world.chains.remove(s); world.remove(old); } }
+      } };
+    }
+  },
+  electricite: {
+    name: "Pile, lampes et dynamo", hint: "Les points de lumière montrent le courant. L’outil Lampe ouvre et ferme les interrupteurs. L’outil Chaîne, réglé sur Fil, relie les bornes. À droite, le vent fait la lumière.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const [a, b, c] = [.17, .50, .84].map(k => W * k), cell = (x, y) => world.add({ shape: "cell", size: [.42, .2], material: "steel", x, y, fixed: true }), lamp = (x, y) => world.add({ shape: "bulb", size: [.24], material: "glass", color: [1, .80, .50], x, y });
+      const key = (x, y) => world.add({ shape: "switch", size: [.34], material: "steel", x, y, beam: 1 }), motor = (x, y) => world.add({ shape: "motor", size: [.42], material: "steel", x, y });
+      // Two lamps side by side, and two in a row: the same cell for all.
+      { const own = cell(a, 9.1), k = key(a + 1.05, 8), [p, q, r, s] = [[-.75, 6.3], [.75, 6.3], [-.75, 4], [.75, 4]].map(([x, y]) => lamp(a + x, y));
+        plug(world, own, 1, k, 1); plug(world, k, 0, q, 1, 1.9); plug(world, own, 0, p, 0, 3); plug(world, p, 0, q, 0); plug(world, p, 1, q, 1);
+        plug(world, p, 0, r, 0, 2.6); plug(world, r, 1, s, 0); plug(world, s, 1, q, 1, 2.6); }
+      // A motor with a small gear on its shaft, and a large one.
+      { const own = cell(b, 9.1), k = key(b + .95, 8), m = motor(b - .55, 6.2), size = .13, n1 = 11, n2 = 24, way = -1.2, d = 1.03 * gearDistance(size, n1, n2), x = m.x + d * Math.cos(way), y = m.y + d * Math.sin(way);
+        const small = world.add({ shape: "gear", size: [size, n1], material: "plastic", x: m.x, y: m.y, color: tints[1], friction: .08, safe: true }), big = world.add({ shape: "gear", size: [size, n2], material: "plastic", x, y, angle: gearPhase(way, 0, n1, n2), color: tints[5], friction: .08, safe: true });
+        world.hinge(small, m, m.x, m.y); world.hinge(big, null, x, y); plug(world, own, 1, k, 1); plug(world, k, 0, m, 1, 2.1); plug(world, m, 0, own, 0, 2.9); }
+      // The wind turns a wheel, the wheel turns a motor: it lights a lamp.
+      { const m = motor(c, 5), wheel = world.add({ shape: "wheel", size: [1.15, 8], material: "plastic", x: c, y: 5, color: tints[4], safe: true }), l = lamp(c, 8.2); world.hinge(wheel, m, c, 5);
+        world.add({ shape: "fan", size: [.22, .62], material: "steel", x: c - 2.05, y: 5.95, color: [.52, .56, .62], beam: 1 }); plug(world, m, 0, l, 0, 3.2); plug(world, m, 1, l, 1, 3.2); }
+      return { labels: [{ text: "En file", x: a, y: 3.2 }, { text: "Côte à côte", x: a, y: 5.55 }, { text: "Moteur", x: b - .55, y: 7.25 }, { text: "Dynamo", x: c, y: 7.45 }] };
+    }
+  },
+  aimants: {
+    name: "Aimants et grue", hint: "La grue attire l’acier, pas le bois. Quand l’interrupteur s’ouvre, l’électroaimant lâche tout. À droite, prends un aimant : deux bouts de même couleur se repoussent.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const r = dice(11), left = W * .12, right = W * .43, dark = [.24, .25, .29], tub = x => world.add({ shape: "pan", size: [1.15, .42], material: "ceramic", x, y: 9.44, fixed: true, color: [.80, .78, .72] }); tub(left); tub(right);
+      for (let i = 0; i < 16; i++) world.add({ shape: "ball", size: [.13], material: i % 4 === 3 ? "wood" : "steel", x: left - .7 + .28 * (i % 6), y: 9.5 - .29 * (i / 6 | 0) });
+      world.add({ shape: "box", size: [.5 * (right - left) + .7, .07], material: "steel", x: .5 * (left + right), y: 1.25, fixed: true, color: dark });
+      const coil = world.add({ shape: "coil", size: [.34, .30], material: "steel", x: left, y: 6 }), rope = world.chains.make({ x: left, y: 1.33 }, { x: left, y: 5.72, item: coil }, { length: 4.4 });
+      const mid = .5 * (left + right), own = world.add({ shape: "cell", size: [.42, .2], material: "steel", x: mid, y: 9.3, fixed: true }), k = world.add({ shape: "switch", size: [.34], material: "steel", x: mid, y: 8.2, beam: 0 });
+      const far = 4.6 + .5 * (right - left); plug(world, own, 1, k, 1, 1.4); plug(world, k, 0, coil, 1, far); plug(world, own, 0, coil, 0, far + .6); coil.body.setLinearDamping(1.2);
+      // Magnets and steel to play with.
+      const x = W * .80, table = world.add({ shape: "box", size: [Math.min(2.3, W * .15), .1], material: "wood", x, y: 7.6, fixed: true, safe: true });
+      for (const [dx, y, angle] of [[-1.1, 7.3, 0], [.9, 7.3, Math.PI]]) world.add({ shape: "magnet", size: [.46], material: "steel", x: x + dx, y, angle });
+      const hung = world.add({ shape: "magnet", size: [.5], material: "steel", x, y: 4.6, angle: Math.PI / 2 }); world.chains.make({ x, y: 2.2 }, { x, y: 4.12, item: hung }, { cord: true });
+      for (let i = 0; i < 14; i++) world.add({ ...pick([{ shape: "ball", size: [.1] }, { shape: "box", size: [.12, .09] }, { shape: "polygon", size: [.13, 6] }], r), material: "steel", x: x - 1.5 + .23 * i, y: 9.6 - .3 * (i % 2) });
+      // One turn of the crane, by seconds: down, catch, up, across, down, let go, up. The next turn brings the steel back.
+      let at = left, goal = left, from = 0; const low = 7.35, high = 4.3;
+      return { labels: [{ text: "Électroaimant", x: mid, y: 1.75 }], update(time) {
+        if (!world.chains.list.includes(rope) || coil.gone) return;
+        const t = (time - from) % 12, there = goal === left ? right : left; if (time - from >= 12) { from = time; goal = there; }
+        k.beam = t > 2.2 && t < 8.6 ? 1 : 0; const deep = t < 3 || t > 7.6 && t < 9.4; world.chains.setLength(rope, deep ? low : high);
+        const aim = t > 4 ? there : goal, pace = (right - left) / 340; at += Math.max(-pace, Math.min(pace, aim - at)); if (Math.abs(aim - rope.ends[0].x) > 1e-3) world.chains.moveEnd(rope, 0, at, 1.33);
       } };
     }
   },

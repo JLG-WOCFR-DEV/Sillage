@@ -148,6 +148,16 @@ fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
       let neck = max(abs(q.x - 0.5 * (hole + out)) - t, max(-p.y - look.z - ${NECK.high.toFixed(3)}, p.y + look.z - 2.0 * t)); let shell = max(max(tank, -inside), -max(q.x - hole, p.y));
       let dial = p - vec2f(0.66 * look.y, -look.z - 0.20); return vec2f(min(min(shell, neck), min(length(dial) - 0.155, max(abs(dial.x) - 0.03, max(-dial.y, dial.y - 0.22)))), 9.0);
     }
+    case 21u: { // cell: a can and its button
+      let can = length(max(abs(p) - look.yz + 0.03, vec2f(0.0))) - 0.03; return vec2f(min(can, max(abs(p.x - look.y - 0.02) - 0.03, abs(p.y) - 0.4 * look.z)), 9.0);
+    }
+    case 22u: { // lamp: a globe on a screw
+      let y = p.y / look.y; let foot = max(abs(p.x) - look.y * (0.46 + 0.02 * sin(y * 28.0)), abs(p.y - 1.22 * look.y) - 0.43 * look.y); let neck = max(abs(p.x) - look.y * (0.46 + 0.35 * smoothstep(1.0, 0.55, y)), max(0.5 * look.y - p.y, p.y - 0.9 * look.y));
+      return vec2f(min(min(r - look.y, neck), foot), 9.0);
+    }
+    case 23u: { return vec2f(r - look.y, 9.0); } // motor
+    case 27u: { return vec2f(length(vec2f(max(abs(p.x) - look.y, 0.0), p.y)) - look.z, 9.0); } // wire
+    case 24u, 25u, 26u: { return vec2f(length(max(abs(p) - look.yz + 0.03, vec2f(0.0))) - 0.03, 9.0); } // switch, coil, magnet
     case 19u: { // balloon, and its knot
       let q = vec2f(p.x, select(p.y, p.y / ${LONG}, p.y > 0.0)); let k = p.y - ${LONG} * look.y;
       return vec2f(min(length(q) - look.y, max(abs(p.x) * 0.9 - 0.55 * (k + 0.02), k - 0.07)), 9.0);
@@ -286,6 +296,8 @@ fn gloss(kind: u32) -> vec2f {
 }
 struct Two { @location(0) scene: vec4f, @location(1) medium: vec4f }
 struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(2) solid: vec4f }
+// Half of a lightning sign; the other half is the same one turned round.
+fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0.52 * (p.y + 1.0), 0.99 * (p.x - 0.25) + 0.13 * (p.y + 1.0))); }
 @fragment fn fsBody(b: Body) -> Three {
   let c = cards[b.i]; let pixel = view.map.w / view.room.y; var far = distanceTo(b.at, c.look);
   // Pinches of sand run into each other, with a rough edge.
@@ -353,6 +365,40 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
       face = mix(face, vec3f(0.75, 0.10, 0.06), smoothstep(0.004, -0.002, min(needle, r - 0.018))); color = mix(face, vec3f(0.78, 0.60, 0.26) * (0.7 + 0.5 * n.x + 0.3), smoothstep(0.126, 0.132, r));
     }
   }
+  if (c.look.x >= 21.0) { // electric things and magnets
+    let q = b.at; let L = c.look; let round = clamp(dot(n, sun) / sun.z, 0.35, 1.5); let brass = vec3f(0.86, 0.62, 0.28);
+    if (L.x == 21.0) { // black can, copper head on the side of the button, and a plus
+      let v = q.y / L.z; let curve = (1.0 - 0.55 * v * v) * (1.0 + 0.45 * smoothstep(0.25, 0.0, abs(v + 0.45))); let head = smoothstep(-0.004, 0.004, q.x - 0.36 * L.y);
+      color = mix(vec3f(0.10, 0.11, 0.13), vec3f(0.84, 0.50, 0.20), head) * curve * 1.05; color = select(color, vec3f(0.80, 0.82, 0.86) * curve, q.x > L.y - 0.01);
+      let s = 0.10 * min(1.0, L.z / 0.2); let a = abs(q - vec2f(0.68 * L.y, 0.0)); let e = abs(q - vec2f(-0.62 * L.y, 0.0)); let plus = min(max(a.x - s, a.y - 0.22 * s), max(a.y - s, a.x - 0.22 * s)); let minus = max(e.x - s, e.y - 0.22 * s);
+      color = mix(color, vec3f(0.98, 0.96, 0.90), smoothstep(0.004, -0.004, min(plus, minus))); let p = (q + vec2f(0.12 * L.y, 0.0)) / (0.66 * L.z); color = mix(color, vec3f(0.98, 0.80, 0.22), smoothstep(0.03, -0.03, min(spark(p), spark(-p))));
+    }
+    if (L.x == 22.0) {
+      let y = q.y / L.y; if (y < 0.80) { // glass, and the thread inside
+        let s = min(dot(q, q) / (L.y * L.y), 1.0); let wave = abs(q.y + 0.10 * L.y - 0.10 * L.y * sin(q.x / L.y * 22.0)) - 0.022 * L.y; let thread = min(max(wave, abs(q.x) - 0.36 * L.y), max(abs(abs(q.x) - 0.36 * L.y + 0.16 * max(q.y, 0.0)) - 0.018 * L.y, -q.y - 0.10 * L.y));
+        let hot = min(glow, 7.0) / 5.0; color = mix(vec3f(0.62, 0.70, 0.76) * (0.45 + 0.65 * s), c.tint.rgb * (1.0 + 0.5 * (1.0 - s)), min(1.0, 1.2 * hot)); color = mix(color, mix(vec3f(0.24, 0.20, 0.18), vec3f(1.7, 1.5, 1.1), min(1.0, 2.0 * hot)), smoothstep(0.006, -0.002, thread)) + hit + 0.35 * smoothstep(0.16, 0.0, length(q / L.y - vec2f(-0.42, -0.46)));
+        emit *= 0.22 * hot; alpha *= mix(0.42 + 0.55 * min(1.0, 1.5 * hot), 0.95, smoothstep(0.72, 1.0, s)); dim = 0.10;
+      } else { color = brass * (0.55 + 0.35 * sin(y * 28.0)) * (1.25 - 1.1 * abs(q.x) / L.y); emit = vec3f(0.0); if (y > 1.52) { color = vec3f(0.16, 0.16, 0.18); } }
+    }
+    if (L.x == 23.0) { // motor: ribs around, copper windings behind three windows, and its shaft
+      let r = length(q) / L.y; let turn = atan2(q.y, q.x); let rib = 0.80 + 0.20 * smoothstep(0.2, 0.5, abs(fract(turn * 5.093) - 0.5)); color = vec3f(0.26, 0.38, 0.50) * mix(1.0, rib, step(0.80, r)) * round;
+      let window = max(max(abs(r - 0.56) - 0.15, 0.0), 1.2 * (abs(fract(turn * 0.4775 + 0.25) - 0.5) - 0.30)); let coil_ = vec3f(0.82, 0.42, 0.16) * (0.60 + 0.45 * sin(r * 95.0)); color = mix(color, coil_, smoothstep(0.02, 0.0, window)); color = mix(color, vec3f(0.80, 0.82, 0.86) * (0.7 + 0.3 * n.x), smoothstep(0.24, 0.22, r));
+    }
+    if (L.x == 24.0) { // switch: a blade that lies on two clips when it is shut
+      color = vec3f(0.30, 0.31, 0.35) * round; let from_ = vec2f(-0.52 * L.y, 0.0); let a = mix(-0.62, 0.0, wet); let way = vec2f(cos(a), sin(a)); let e = q - from_; let along = clamp(dot(e, way), 0.0, 1.06 * L.y); let blade = length(e - way * along) - 0.20 * L.z;
+      let clips = min(length(q - from_), length(q - vec2f(0.52 * L.y, 0.0))) - 0.34 * L.z; color = mix(color, brass * 0.9, smoothstep(0.004, -0.004, clips)); color = mix(color, select(vec3f(0.94, 0.30, 0.20), vec3f(0.36, 0.86, 0.46), wet > 0.5), smoothstep(0.004, -0.004, blade));
+    }
+    if (L.x == 25.0) { // coil: copper around an iron core
+      let v = q.x / L.y; let core = step(0.80 * L.z, abs(q.y)); let row = fract(q.y / 0.045 + 0.10 * v); color = mix(vec3f(0.86, 0.44, 0.17) * (0.55 + 0.75 * sin(row * 3.1416)), vec3f(0.46, 0.49, 0.54), core) * (1.12 - 0.62 * v * v);
+      color = mix(color, vec3f(1.0, 0.72, 0.40), 0.22 * wet * (1.0 - core));
+    }
+    if (L.x == 26.0) { // magnet: red and blue, with bare ends
+      let tip = smoothstep(-0.004, 0.004, abs(q.x) - L.y + 0.11); color = mix(select(vec3f(0.16, 0.34, 0.80), vec3f(0.84, 0.13, 0.12), q.x > 0.0), vec3f(0.74, 0.77, 0.82), tip) * round * (1.0 - 0.10 * fbm(q * 9.0)) + 0.5 * hit;
+      let s = (abs(q.x) - 0.52 * L.y) / (0.55 * L.z) * sign(q.x); let t = q.y / (0.55 * L.z); let N = max(max(abs(s) - 0.55, abs(t) - 0.75), -max(0.22 - min(abs(s - 0.42), min(abs(s + 0.42), abs(s - 0.62 * t) * 0.8)), -9.0)); let S = max(max(abs(s) - 0.5, abs(t) - 0.75), min(min(abs(t), abs(abs(t) - 0.62)) - 0.13, max(abs(s + 0.38 * sign(-t)) - 0.13, abs(abs(t) - 0.31) - 0.31)));
+      let sign_ = select(S, max(max(abs(s) - 0.55, abs(t) - 0.75), min(abs(abs(s) - 0.42) - 0.13, abs(s - 0.56 * t) - 0.15)), q.x > 0.0); color = mix(color, vec3f(0.97), smoothstep(0.08, -0.02, sign_));
+    }
+    if (L.x == 27.0) { color = c.tint.rgb * (1.20 - 0.8 * abs(q.y) / L.z) + 0.25 * smoothstep(0.35, 0.0, abs(q.y / L.z + 0.4)); dim = 0.8; }
+  }
   if (c.look.x == 19.0) { // balloon: thin rubber that the light goes through, with a window of light on its shoulder
     let q = vec2f(b.at.x, select(b.at.y, b.at.y / ${LONG}, b.at.y > 0.0)) / c.look.y; let s = min(dot(q, q), 0.985); let m = normalize(vec3f(vec2f(q.x * c.place.z - q.y * c.place.w, q.x * c.place.w + q.y * c.place.z), sqrt(1.0 - s)));
     let shine = pow(max(dot(m, normalize(sun + vec3f(0.0, 0.0, 1.0))), 0.0), 70.0) + 0.16 * smoothstep(0.80, 0.98, dot(m, normalize(vec3f(0.62, 0.55, 0.55))));
@@ -392,7 +438,7 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   // For a projector, wet says that it shines: see frame().
   if (c.look.x == 11.0 && b.at.x > 0.84 * c.look.y && abs(b.at.y) < 0.88 * c.look.z) { color = mix(vec3f(0.30, 0.32, 0.36), vec3f(1.0, 0.98, 0.90), wet); emit = vec3f(1.0, 0.95, 0.86) * 1.6 * wet * view.light.x; }
   if (far.y < 0.0 && glow <= 0.0) { let deep = smoothstep(0.0, 0.05, -far.y); color *= mix(1.0, 0.16, deep); dim = mix(dim, 0.5, deep); }
-  if (glow > 0.0) { color = mix(c.tint.rgb, vec3f(1.0), 0.45 + 0.35 * smoothstep(0.0, 0.14, -d)); emit *= select(1.0, 0.45, far.y < 0.0); }
+  if (glow > 0.0 && c.look.x != 22.0) { color = mix(c.tint.rgb, vec3f(1.0), 0.45 + 0.35 * smoothstep(0.0, 0.14, -d)); emit *= select(1.0, 0.45, far.y < 0.0); }
   color += vec3f(1.5, 0.42, 0.06) * ember; emit += vec3f(0.55, 0.14, 0.02) * ember * view.light.x;
   if (mark == 2u) { return Three(vec4f(mix(color, vec3f(1.0), 0.15), 0.5 * alpha), vec4f(0.0), vec4f(0.0)); }
   if (outline > 0.0) { let line = clamp((outline - d) / pixel, 0.0, 1.0); color = mix(vec3f(1.0, 0.95, 0.66), color, cover); alpha = max(alpha, line); }
@@ -626,7 +672,7 @@ export async function makeRenderer(device, canvas) {
     count = 0; for (let i = 0; i < SLOTS; i++) if (slots[i] && !world.bodies.some(b => b.cells === slots[i])) slots[i] = null;
     for (const b of world.bodies) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
-      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.shape === "boiler" ? Math.min(1, (b.press ?? 0) / 40) : b.shape === "aerostat" ? (b.fire ? 1 : 0) : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
+      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.shape === "boiler" ? Math.min(1, (b.press ?? 0) / 40) : b.shape === "aerostat" ? (b.fire ? 1 : 0) : b.shape === "switch" ? b.beam : b.shape === "coil" ? Math.min(1, .5 * Math.abs(b.power ?? 0)) : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
     }
     for (const l of world.links) if (!l.b && l.a.look[0] > 3) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.
@@ -664,6 +710,11 @@ export async function makeRenderer(device, canvas) {
     // Each spot of light shines on its surroundings. Before the fire: a red point.
     const optics = world.optics;
     for (const f of world.oilfire.balls) if (f.age > 0) { const r = .26 + .34 * f.old; puffAt(f.x, f.y, r, r, 5, f.seed, f.old, 0); }
+    // The current: points of light that run along the wires, faster when it is stronger.
+    for (const c of world.chains.list) if (c.wire && Math.abs(c.amps ?? 0) > .02) {
+      const line = world.chains.line(c), all = c.length, gap = .42, bright = Math.min(1, .45 + .4 * Math.abs(c.amps)); let done = 0, next = ((c.flow ?? 0) % gap + gap) % gap;
+      for (let i = 1; i < line.length; i++) { const [ax, ay] = line[i - 1], [bx, by] = line[i], long = Math.hypot(bx - ax, by - ay) || 1e-6; for (; next < done + long; next += gap) { const t = (next - done) / long; puffAt(ax + t * (bx - ax), ay + t * (by - ay), .042, .042, 4, 2 * bright, 1.7 * bright, .7 * bright); } done += long; if (done > 2 * all) break; }
+    }
     // A balloon that bursts: only a small shock.
     for (const p of world.air.pops) { const old = p.age / .25, r = p.r * (1 + 1.1 * Math.sqrt(old)); puffAt(p.x, p.y, r, r, 6, 0, old, 0); }
     // A blast: a flash that lights the room, and its shock. A fuse: a white point and sparks.
