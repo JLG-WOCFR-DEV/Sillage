@@ -484,6 +484,22 @@ export const scenes = {
       } };
     }
   },
+  moule: {
+    name: "Moule à gelée", hint: "Le feu fait couler la gelée dans le moule, où le sirop reprend. Quand il ne bouge plus, soulève le moule par le haut : la gelée garde sa forme. Repose-la sur la pente chaude pour recommencer.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const dark = [.24, .25, .29], steel = (x, y, w, h, angle = 0) => world.add({ shape: "box", size: [w, h], material: "steel", x, y, angle, fixed: true, color: dark }), mould = (x, foot, w, h) => world.add({ shape: "mould", size: [w, h], material: "glass", x, y: foot - h - .045, safe: true });
+      // Left: syrup runs into a mould from the start.
+      const left = W * .15; world.add({ shape: "box", size: [1.3, .1], material: "ceramic", x: left, y: 9.78, fixed: true, color: [.92, .90, .85] }); mould(left, 9.68, .92, .7); let next = 0, poured = 0;
+      // Middle: a jelly on a warm slope. A post holds it, what melts runs below the post into a mould on a cold plate.
+      const mid = W * .44, tilt = .36, on = (along, up) => [mid + along * Math.cos(tilt) + up * Math.sin(tilt), 6.6 + along * Math.sin(tilt) - up * Math.cos(tilt)];
+      steel(mid, 6.6, 1.1, .05, tilt); steel(...on(.5, .62), .04, .30, tilt); steel(...on(-1.06, .40), .04, .40, tilt); world.add({ shape: "burner", size: [.75, .2], material: "steel", x: mid - .1, y: 7.5, color: dark, fixed: true, fire: 1 }); steel(mid - .4, 8.79, .07, 1.09); world.add({ shape: "box", size: [.6, .44], material: "jelly", x: on(-.2, .52)[0], y: on(-.2, .52)[1], angle: tilt, color: tints[3] });
+      const cold_ = mid + 1.06; steel(cold_, 7.42, .03, .5); world.add({ shape: "cooler", size: [1.05, .12], material: "steel", x: cold_, y: 9.76, fixed: true, chill: 1 }); mould(cold_, 9.64, .68, .54);
+      // Right: a blade to cut what comes out.
+      const right = W * .86; world.add({ shape: "blade", size: [.05, .75], material: "steel", x: right, y: 7.9, fixed: true }); steel(right, 9.26, .07, .62);
+      return { labels: [{ text: "Soulève le moule", x: left, y: 6.8 }, { text: "Fondue", x: mid, y: 5.1 }, { text: "Plaque froide", x: cold_ + 1.5, y: 8.9 }, { text: "Lame", x: right, y: 6.6 }], update(time) { if (time < next || poured >= 310) return; next = time + .016; if (world.water.add(left + .03 * (poured % 3 - 1), 7.2, 0, 2.5, 42, 4, ...tints[0].map(v => 1.3 * v))) poured++; } };
+    }
+  },
   toile: {
     name: "Toile et trampoline", hint: "La toile plie, claque au vent, retient l’eau et renvoie ce qui tombe dessus. Pose-la avec « Fixe » pour tenir ses deux bouts. L’outil Axe tient un seul point.", light: 1,
     build(world, W) {

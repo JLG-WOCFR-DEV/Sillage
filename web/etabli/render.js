@@ -6,7 +6,8 @@ import { SPOT, SPOT_TOP, SURFACE } from "./water.js";
 import { MAX_LINES } from "./optics.js";
 import { GRID, drawCells } from "./cells.js";
 import { CUTS } from "./breaking.js";
-import { NECK, LONG, BASKET } from "./shapes.js";
+import { FIELD } from "./form.js";
+import { NECK, LONG, BASKET, mouldWall } from "./shapes.js";
 import { makeSmoke } from "./smoke.js";
 import { LIMIT as EMBERS } from "./embers.js";
 
@@ -121,6 +122,13 @@ struct Body { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1
 }
 // A soft body: the same picture, stretched by the grid of soft.js.
 @vertex fn vsSoft(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Body { let s = skin[n]; return Body(screen(s.at), s.rest, i, s.burnt); }
+// Between the two sides of a mould: its back wall, seen through.
+const WALL = array(${mouldWall(1, 1).map(([x, y]) => `vec2f(${x.toFixed(4)}, ${y.toFixed(4)})`).join(", ")});
+fn behind(p: vec2f, size: vec2f) -> bool {
+  var wall = WALL; var inside = false; let q = vec2f(abs(p.x), p.y) / size;
+  for (var k = 0u; k < ${mouldWall(1, 1).length - 1}u; k++) { let a = wall[k]; let b = wall[k + 1u]; if ((a.y > q.y) != (b.y > q.y) && q.x < a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x)) { inside = !inside; } }
+  return inside;
+}
 fn sector(p: vec2f, n: f32, shift: f32) -> vec2f { let part = TAU / n; let a = (fract(atan2(p.y, p.x) / part + shift) - 0.5) * part; return length(p) * vec2f(cos(a), sin(a)); }
 // x: distance to the outline (negative inside), y: distance to a hollow part drawn darker.
 fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
@@ -160,6 +168,11 @@ fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
       return vec2f(min(min(r - look.y, neck), foot), 9.0);
     }
     case 23u: { return vec2f(r - look.y, 9.0); } // motor
+    case 29u: { // mould: two sides of the same bent wall, see mouldWall in shapes.js
+      let q = vec2f(abs(p.x), p.y); var wall = WALL; var near = 9.0;
+      for (var k = 0u; k < ${mouldWall(1, 1).length - 1}u; k++) { let a = wall[k] * look.yz; let along = wall[k + 1u] * look.yz - a; near = min(near, length(q - a - along * clamp(dot(q - a, along) / dot(along, along), 0.0, 1.0))); }
+      return vec2f(near - look.w, 9.0);
+    }
     case 27u: { return vec2f(length(vec2f(max(abs(p.x) - look.y, 0.0), p.y)) - look.z, 9.0); } // wire
     case 28u: { // blade: a wedge, and its handle
       let q = abs(p.x); let wedge = max(max(q - look.y, (q - (p.y + look.z) / 7.0) * 0.99), p.y - 0.5 * look.z); let grip = length(max(abs(p - vec2f(0.0, 0.75 * look.z)) - vec2f(2.0 * look.y, 0.25 * look.z) + 0.03, vec2f(0.0))) - 0.03; return vec2f(min(wedge, grip), 9.0);
@@ -312,6 +325,8 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
   let c = cards[b.i]; let pixel = view.map.w / view.room.y; var far = distanceTo(b.at, c.look);
   let bends = c.tint.w == 18.0 || c.tint.w == 19.0;
   if (bends && c.look.x == 0.0) { let r = min(0.09, 0.6 * min(c.look.y, c.look.z)); let q = abs(b.at) - c.look.yz + r; far.x = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r; } // no sharp corner
+  // A jelly that has set in a mould: form.js gives how deep each place is.
+  if (c.tint.w == 18.0 && c.eaten.x > 0.0) { far.x = ${FIELD.OUT} - ${FIELD.DEEP} * textureSampleLevel(cells, smooth_, clamp((b.at - c.grid.xy) / c.grid.zw, vec2f(0.5), c.eaten.yz - 0.5) / ${GRID}.0, i32(c.eaten.x) - 1, 0.0).r; }
   // Pinches of sand run into each other, with a rough edge.
   if (u32(c.tint.w) == 8u) { far.x += 0.007 * hash(floor(b.at * 95.0) + fract(c.state.z) * 97.0) - 0.55 * c.look.y; }
   // Where a shock has cut the body: a clean line in glass, a rough one in clay and stone, splinters in wood. Two neighbours keep the same line.
@@ -324,7 +339,7 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
     far.x = max(far.x, side) + near * near / 0.28;
   }
   // Where fire has eaten the body, a rough edge takes the place of its outline.
-  var ate = vec4f(1.0, 0.0, 0.0, 0.0); let eaten = c.eaten.x > 0.0;
+  var ate = vec4f(1.0, 0.0, 0.0, 0.0); let eaten = c.eaten.x > 0.0 && c.tint.w != 18.0;
   if (eaten) {
     let rough = 0.35 * c.grid.zw * (vec2f(noise(b.at * 31.0), noise(b.at * 31.0 + 40.0)) + 0.6 * vec2f(noise(b.at * 73.0), noise(b.at * 73.0 + 40.0)) - 0.8);
     ate = textureSampleLevel(cells, smooth_, clamp((b.at + rough - c.grid.xy) / c.grid.zw, vec2f(0.5), c.eaten.yz - 0.5) / ${GRID}.0, i32(c.eaten.x) - 1, 0.0);
@@ -337,7 +352,10 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
   let d = far.x;
   let slope = vec2f(dpdx(d), dpdy(d)) / pixel; // towards the outside, in the scene
   let mark = u32(c.state.w) & 3u; let burns = c.state.w >= 4.0; let char_ = fract(c.state.w); let outline = select(0.0, 0.035, mark == 1u);
-  if (d > pixel + outline) { discard; }
+  if (d > pixel + outline) {
+    if (c.look.x == 29.0 && behind(b.at, c.look.yz)) { return Three(vec4f(mix(c.tint.rgb, vec3f(1.0), 0.3), 0.13), vec4f(0.0), vec4f(0.0)); }
+    discard;
+  }
   let cover = clamp(0.5 - d / pixel, 0.0, 1.0);
   let kind = u32(c.tint.w); let glow = c.state.x; let wet = select(c.state.y, 0.0, burns); let fed = select(0.0, c.state.y, burns); let seed = fract(c.state.z);
   let turned = vec2f(b.at.x * c.place.z - b.at.y * c.place.w, b.at.x * c.place.w + b.at.y * c.place.z);
@@ -699,13 +717,13 @@ export async function makeRenderer(device, canvas) {
     viewData.set([eye.x, eye.y, w * eye.scale, h * eye.scale, w, h, world.floor ? 9.88 : 99, time,
       image.lamps, image.shadow, image.wall, image.detail, image.relief, image.clear, image.shine, image.exposure, image.contrast, image.colour, image.corners, 0]);
     device.queue.writeBuffer(view, 0, viewData);
-    count = 0; for (let i = 0; i < SLOTS; i++) if (slots[i] && !world.bodies.some(b => b.cells === slots[i])) slots[i] = null;
+    count = 0; for (let i = 0; i < SLOTS; i++) if (slots[i] && ![...world.bodies, ...world.soft.list].some(b => b.cells === slots[i])) slots[i] = null;
     for (const b of world.bodies) if (!b.node) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
       card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.shape === "boiler" ? Math.min(1, (b.press ?? 0) / 40) : b.shape === "aerostat" ? (b.fire ? 1 : 0) : b.shape === "switch" ? b.beam : b.shape === "coil" ? Math.min(1, .5 * Math.abs(b.power ?? 0)) : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
     }
     const stiff = count; let corners = 0; bends.length = 0;
-    for (const b of world.soft.list) { const [cos, sin] = world.soft.turnOf(b), n = world.soft.draw(b, skinData, corners, ahead); if (!n) continue; bends.push([count, corners, n]); corners += n; card(b.x, b.y, cos, sin, b.look, b.reach, b.color, b.nodes[0].kind, b.glow, b.wet ?? 0, b.seed, (b === marked?.soft ? 1 : 0) + (b.flames?.length ? 4 : 0), null, false, b.spec.cut); }
+    for (const b of world.soft.list) { const [cos, sin] = world.soft.turnOf(b), n = world.soft.draw(b, skinData, corners, ahead); if (!n) continue; bends.push([count, corners, n]); corners += n; card(b.x, b.y, cos, sin, b.look, b.reach, b.color, b.nodes[0].kind, b.glow, b.wet ?? 0, b.seed, (b === marked?.soft ? 1 : 0) + (b.flames?.length ? 4 : 0), b.cells, false, b.spec.cut); }
     if (corners) device.queue.writeBuffer(skin, 0, skinData, 0, 6 * corners);
     const pins = count;
     for (const l of world.links) if (!l.b && (l.a.look[0] > 3 || l.a.soft)) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);

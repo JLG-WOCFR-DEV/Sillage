@@ -2,6 +2,7 @@
 // The balls are bodies like the others: water, wind, chains, axles and the hand need nothing more.
 // `jelly` wobbles and swells on the sides when it is pressed, `foam` keeps the print for a while, a `sheet` is one row of balls held by springs.
 import { DROP } from "./water.js";
+import { formCells } from "./form.js";
 import { solidOf, cutParts, within, areaOf, CUTS } from "./breaking.js";
 
 const KINDS = { // pull: share of the way back at each round; rounds: how far a push goes in one step; swell: 0 to 1, how much it keeps its area; print, back: how fast a print goes in and out, each second; calm: share of the inner motion lost each second
@@ -13,7 +14,7 @@ const thin = { box: ([w, h = w]) => 2 * Math.min(w, h), ring: ([r, inside = .6 *
 
 // Places of the balls in the outline of a shape, each one at least `r` inside. Gives [x, y] and the distance to the outline of any point (negative inside).
 function layOut(parts, gap, r) {
-  const inside = (x, y, skip) => parts.some(p => p !== skip && (p.ball ? Math.hypot(x, y) < p.ball : p.edges.every(e => x * e[0] + y * e[1] < e[2]))), edge = [];
+  const inside = (x, y, skip) => parts.some(p => p !== skip && (p.ball ? Math.hypot(x, y) < p.ball : p.edges.every(e => x * e[0] + y * e[1] < e[2] + 1e-6))), edge = [];
   const mark = (x, y, nx, ny, part) => { if (!inside(x + .004 * nx, y + .004 * ny, part)) edge.push([x, y]); };
   for (const part of parts) {
     if (part.ball) { const n = Math.ceil(TAU * part.ball / (.25 * gap)); for (let i = 0; i < n; i++) { const a = TAU * i / n; mark(part.ball * Math.cos(a), part.ball * Math.sin(a), Math.cos(a), Math.sin(a), part); } continue; }
@@ -32,10 +33,10 @@ const TAU = 2 * Math.PI;
 
 export function makeSoft({ R, world, add, discard, forget, rehang, room, shapes, readPart, walls }) {
   const list = []; let turn = 0;
-  function make({ shape, size, material, x, y, angle = 0, fixed = false, color = null, glow = 0, seed = list.length * .618 % 1, nodes = null, keep = null, cut = null }, m, from = null) {
-    const dims = [size].flat(), slender = (thin[shape]?.(dims) ?? 9) < .4, sheet = shape === "sheet", form = shapes[shape](...dims), outline = solidOf({ shape, size }, null), parts = (cut ? cutParts(outline, cut) : outline).map(p => ({ ...p, ...readPart(p) })), c = Math.cos(angle), s = Math.sin(angle);
+  function make({ shape, size, material, x, y, angle = 0, fixed = false, color = null, glow = 0, seed = list.length * .618 % 1, nodes = null, keep = null, cut = null, form: free = null }, m, from = null) {
+    const dims = [size].flat(), slender = (thin[shape]?.(dims) ?? 9) < .4, sheet = shape === "sheet", form = shapes[shape](...dims), outline = solidOf({ shape, size, form: free }, null), parts = (cut ? cutParts(outline, cut) : outline).map(p => ({ ...p, ...readPart(p) })), c = Math.cos(angle), s = Math.sin(angle);
     const sizeOf = list => list.reduce((a, p) => a + (p.ball ? Math.PI * p.ball ** 2 : areaOf(p.points)), 0), area = sizeOf(parts); if (!parts.length) return null;
-    const spots = cut && parts.flatMap(p => p.points), thick = cut ? area / Math.max(...spots.flatMap(a => spots.map(b => Math.hypot(a[0] - b[0], a[1] - b[1])))) : 9; // a slice is as thin as its area for its length
+    const spots = (cut || free) && parts.flatMap(p => p.points).filter((_, i) => !free || i % 4 === 0), thick = spots ? area / spots.reduce((far, a) => spots.reduce((far, b) => Math.max(far, Math.hypot(a[0] - b[0], a[1] - b[1])), far), .01) : 9; // a slice is as thin as its area for its length
     const kind = sheet ? null : { ...KINDS[m.key], ...(slender || thick < .16 ? SLENDER : {}) };
     if (kind && !slender) kind.pull *= Math.max(.8, Math.min(2.4, Math.sqrt(2.5 / area))); // a small one falls from as high as a big one, and would crumple
     let places, far, gap, r;
@@ -50,9 +51,9 @@ export function makeSoft({ R, world, add, discard, forget, rehang, room, shapes,
     if (places.length < 2 || room() < places.length) return null;
     // One bit of the collision groups for each soft body: its own balls do not push each other.
     const bit = 3 + turn++ % 13, group = ((1 << bit) << 16 | 0xffff & ~(1 << bit)) >>> 0, low = Math.max(...all.map(p => p[1])), row = all.every(p => Math.abs(p[1] - low) < .01);
-    const body = { shape, size: dims, ball: r, drops: area * m.density / DROP / all.length, spec: { shape, size: dims, material, fixed, cut }, material: m, look: form.look, reach: form.reach, color: color ?? m.color, glow, seed, kind, sheet, gap, far, bit, whole: all, own: keep ?? all.map((_, i) => i), rest: places, still: 0, since: null, asleep: false, nodes: [], angle, x, y };
+    const body = { shape, size: dims, ball: r, drops: area * (free?.dense ?? m.density) / DROP / all.length, cells: free && formCells(free), spec: { shape, size: dims, material, fixed, cut, form: free ?? undefined }, material: m, look: form.look, reach: form.reach, color: color ?? m.color, glow, seed, kind, sheet, gap, far, bit, whole: all, own: keep ?? all.map((_, i) => i), rest: places, still: 0, since: null, asleep: false, nodes: [], angle, x, y };
     if (from) nodes = places.map(p => follow(from, p));
-    const lowest = Math.max(...outline.flatMap(p => p.ball ? [p.ball] : p.points.map(q => q[1]))), density = (sheet ? 1 : m.density) * (sheet ? 4 * dims[0] * .05 / (Math.round(2 * dims[0] / gap) + 1) : area / all.length) / (Math.PI * r * r);
+    const lowest = Math.max(...outline.flatMap(p => p.ball ? [p.ball] : p.points.map(q => q[1]))), density = (sheet ? 1 : free?.dense ?? m.density) * (sheet ? 4 * dims[0] * .05 / (Math.round(2 * dims[0] / gap) + 1) : area / all.length) / (Math.PI * r * r);
     places.forEach(([px, py], i) => {
       const held = fixed && (cut ? sheet ? Math.abs(px) > dims[0] - .01 : py > lowest - 1.6 * r : row ? body.own[i] === 0 || body.own[i] === all.length - 1 : py > low - .5 * r), at = nodes?.[i];
       const item = add({ shape: "node", size: [r], material, x: at?.x ?? x + px * c - py * s, y: at?.y ?? y + px * s + py * c, fixed: held, density, group, color: body.color, seed }); item.soft = body; item.index = i; item.node = true; body.nodes.push(item);

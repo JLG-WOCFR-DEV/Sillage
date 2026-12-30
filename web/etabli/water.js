@@ -126,7 +126,7 @@ export function makeWater(limit = 5000, cold = 20) {
         let mx, my;
         if (far > RADIUS) {
           // The surface holds the drops that come close.
-          const pull = hold * m.pull * dt * dt * (stick - far) / (stick - RADIUS);
+          const pull = hold * (solid.slick ?? m.pull) * dt * dt * (stick - far) / (stick - RADIUS);
           mx = -wx * pull; my = -wy * pull;
         } else {
           const push = Math.min(most, RADIUS - far), sx = solid.vx - solid.spin * ry, sy = solid.vy + solid.spin * rx;

@@ -407,7 +407,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **L’eau chaude.** Elle dissout la gelée : pas de sirop, mais de l’eau colorée.
 - **Fichier.** Les coupes s’enregistrent. Une coupe ou une sorte de goutte abîmée est refusée.
 - **Scène « Gelée coupée et fondue ».**
-- **Limites.** La coupe est complète, jamais une entaille. Le sirop ne reprend pas en gelée. La lame ne coupe ni chaîne ni mèche.
+- **Limites.** La coupe est complète, jamais une entaille. La lame ne coupe ni chaîne ni mèche.
 
 ### 8a duoquadragies. Une image ou une vidéo de l’Établi
 
@@ -418,10 +418,19 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Départ sans gel.** L’enregistreur de Chrome met environ 0,6 s à se réveiller et jette les images de ce temps. Un premier enregistreur, jeté, le réveille. Le temps ne compte qu’à partir de là : le bouton montre « … » puis « 0:00 ».
 - **Limites.** Pas de son. Changer d’onglet arrête le film et l’enregistre, car la scène ne bouge plus.
 
+### 8a tertioquadragies. Le moule à gelée
+
+- **Le sirop reprend.** Sous 31 degrés, un sirop calme redevient une gelée ([softmelt.js](web/etabli/softmelt.js)). Il attend 4 secondes sans nouvelle goutte : un moule que l’on remplit donne une seule gelée. Moins de 20 gouttes, ou une couche de moins de 22 cm, restent du sirop.
+- **La forme du moule.** Le contour suit le sirop et s’arrête aux parois ([form.js](web/etabli/form.js)). C’est une grille qui dit, pour chaque place, à quelle profondeur elle est sous la surface. La physique, le dessin, la lame et le fichier lisent la même grille.
+- **Rien ne se perd.** La gelée garde le nombre de gouttes et leur couleur moyenne. Elle fond et reprend autant de fois que l’on veut.
+- **La forme « Moule à gelée »** dans « Poser » : trois pointes, ouvert en bas et en haut. Il est graissé, donc le sirop n’y colle pas. On le remplit par l’entonnoir, puis on le soulève. Une gamelle sert aussi de moule.
+- **Scène « Moule à gelée ».** À gauche, un filet de sirop remplit un moule. Au milieu, une gelée fond sur une pente et remplit un moule posé sur une plaque froide. À droite, une lame.
+- **Limites.** Une gelée de plus de 4,5 mètres ne se forme pas. Deux couleurs versées ensemble donnent une seule teinte. Une gelée neuve ne se soude pas à une ancienne.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Établi, suite.** Pistes : moule où le sirop reprend en gelée, poids de l’eau bue. À choisir après essai.
+2. **Établi, suite.** Pistes : loupe qui allume l’huile, poids de l’eau bue. À choisir après essai.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.

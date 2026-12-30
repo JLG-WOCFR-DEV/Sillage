@@ -3,6 +3,7 @@ import { materialIndex } from "./materials.js";
 import { shapes } from "./shapes.js";
 import { CUTS } from "./breaking.js";
 import { KINDS } from "./water.js";
+import { goodForm } from "./form.js";
 
 const FORMAT = "etabli-creation", VERSION = 1, HEAVY = 30e6, BODIES = 1400, DROPS = 6000; // bytes, bodies, drops of each kind
 const LISTS = { water: 10, steam: 6, embers: 8 }; // how many lists of the same length each kind of drop has
@@ -22,7 +23,7 @@ export function unpack(text, scenes) {
   const place = b => need(b && typeof b === "object" && real(b.x) && real(b.y) && real(b.angle) && Object.hasOwn(shapes, b.shape) && Object.hasOwn(materialIndex, b.material) && list([b.size].flat(), 6) && [b.size].flat().every(v => real(v) && Math.abs(v) <= 200) && (b.color === null || list(b.color, 3) && b.color.length === 3 && b.color.every(real)) && (b.cut == null || list(b.cut, CUTS) && b.cut.every(l => list(l, 3) && l.length === 3 && l.every(real))));
   need(list(data.bodies, BODIES) && list(data.links, BODIES) && list(data.chains, BODIES) && list(data.soft ?? [], BODIES));
   data.bodies.forEach(b => { place(b); need([b.vx, b.vy, b.spin].every(v => v === undefined || real(v))); });
-  for (const b of data.soft ?? []) { place(b); need(list(b.nodes, BODIES) && b.nodes.every(n => n && real(n.x) && real(n.y) && real(n.vx) && real(n.vy))); need(b.keep === undefined || list(b.keep, BODIES) && b.keep.length === b.nodes.length && b.keep.every((k, i) => Number.isInteger(k) && k > (i ? b.keep[i - 1] : -1))); }
+  for (const b of data.soft ?? []) { place(b); need(b.form === undefined || goodForm(b.form)); need(list(b.nodes, BODIES) && b.nodes.every(n => n && real(n.x) && real(n.y) && real(n.vx) && real(n.vy))); need(b.keep === undefined || list(b.keep, BODIES) && b.keep.length === b.nodes.length && b.keep.every((k, i) => Number.isInteger(k) && k > (i ? b.keep[i - 1] : -1))); }
   const many = data.bodies.length + (data.soft ?? []).reduce((sum, b) => sum + b.nodes.length, 0), one = (i, least) => Number.isInteger(i) && i >= least && i < many; need(many <= BODIES);
   for (const l of data.links) need(l && one(l.a, 0) && one(l.b, -1) && real(l.x) && real(l.y));
   for (const c of data.chains) need(c && real(c.length) && list(c.ends, 2) && c.ends.length === 2 && c.ends.every(e => e && one(e.item, -1) && real(e.x) && real(e.y)) && list(c.links, BODIES) && c.links.length && c.links.every(l => list(l, 20) && l.slice(0, 6).every(real)));

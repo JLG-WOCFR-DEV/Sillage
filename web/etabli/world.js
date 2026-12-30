@@ -125,7 +125,7 @@ export function makeWorld(R, { width = 16 } = {}) {
     const base = cutParts(form.parts, cut), whole = base.map(readPart), rest = cells ? makeCells(whole, form.parts, seed, cells) : null, solid = rest ? solidOf({ cut }, rest) : base, area = fill(body, solid, { density, friction, group, hooks }, m);
     // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines or a fan that blows. `burning`: 1 while the body itself burns, `char`: share already burnt; `fed`: 0 to 1, how much the wind feeds its fire; `safe`: a scene needs it, it never burns. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
     // `chill`: 1 for a cold plate that runs. `stock`: drops that a body gives when it melts.
-    const item = { body, fire, beam, chill, stock: m.melts ? stock || area * m.density / DROP : 0, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: form.node && m.burns ? .008 : storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe: safe || shape === "aerostat", cut }, shape, look: form.look, poles: form.poles, reach: cut ? reachOf(solid) : rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[m.key], color: color ?? m.color, glow, fixed,
+    const item = { body, fire, beam, chill, stock: m.melts ? stock || area * m.density / DROP : 0, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: form.node && m.burns ? .008 : storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe: safe || shape === "aerostat", cut }, shape, look: form.look, poles: form.poles, slick: form.slick, reach: cut ? reachOf(solid) : rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[m.key], color: color ?? m.color, glow, fixed,
       x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, ux: 0, uy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, room: m.room * area, seed };
     bodies.push(item); body.userData = item;
     return item;
@@ -163,7 +163,7 @@ export function makeWorld(R, { width = 16 } = {}) {
   const burning = makeBurning({ R, world, heat, wind, water, bodies, embers, remove, divide, quick: (item, x, y) => powder.light(item, x, y) });
   const melting = makeMelt({ world, water, bodies, add, remove, reshape, divide, at }); water.enter = melting.enter; heat.melting = melting;
   const softfire = makeSoftFire({ soft, heat, wind, embers, burning });
-  const softmelt = makeSoftMelt({ soft, water, melting }), blade = makeBlade({ world, bodies, soft, now: () => time });
+  const softmelt = makeSoftMelt({ soft, water, melting, bodies, room: () => ({ ...edges, ground: floor ? HEIGHT - .12 : Infinity }) }), blade = makeBlade({ world, bodies, soft, now: () => time });
   const oilfire = makeOilFire({ R, world, heat, water, bodies, burning });
   const breaking = makeBreaking({ world, bodies, split, now: () => time }), struck = [];
   const powder = makePowder({ R, world, heat, water, bodies, embers, burning, oilfire, chains, breaking, remove });

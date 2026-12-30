@@ -10,6 +10,8 @@ const tub = (w, h, t) => [hull([[-w, h - 2 * t], [w, h - 2 * t], [w, h], [-w, h]
 
 export const NECK = { half: .15, high: .22, wall: .05 }; // of a boiler, in metres
 export const LONG = 1.28, BASKET = { w: .38, h: .25, y: 2.04 }; // lower half of a balloon, for a radius of one; basket of a hot-air balloon: half width, half height, middle
+// Wall of a mould, its right half from the foot to the funnel, for a half width and a half height: a crown with three points, open at the bottom and at the top.
+export const mouldWall = (w, h) => [[1, 1], [.9, -.05], [.64, -.48], [.40, -.12], [.22, -.62], [.22, -.80], [.42, -1]].map(([x, y]) => [x * w, y * h]);
 export const shapes = {
   // Half width and half height. A box says that it is one: Rapier piles its cuboids well, but a wall of convex outlines side by side bursts.
   box: (w, h = w) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [0, w, h, 0], reach: Math.hypot(w, h) }),
@@ -24,6 +26,8 @@ export const shapes = {
   keg: (w, h) => ({ parts: [hull([[-.82 * w, -h], [.82 * w, -h], [.955 * w, -.5 * h], [w, 0], [.955 * w, .5 * h], [.82 * w, h], [-.82 * w, h], [-.955 * w, .5 * h], [-w, 0], [-.955 * w, -.5 * h]])], look: [16, w, h, 0], reach: Math.hypot(.82 * w, h) }),
   // Half width, half height, half thickness: open at the top. A burner has the same outline: the fire sits at the bottom, and a pan rests on the two sides.
   pan: (w, h, t = .05) => ({ parts: tub(w, h, t), look: [8, w, h, t], reach: Math.hypot(w, h) }),
+  // Half width, half height, half thickness. Syrup goes in by the top and sets; the mould is then lifted off. It is greased (`slick`: its own pull on the drops, in place of the one of its material).
+  mould: (w, h, t = .045) => { const wall = mouldWall(w, h); return { parts: [1, -1].flatMap(s => wall.slice(1).map(([bx, by], i) => { const [ax, ay] = wall[i], l = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / l * t, uy = (by - ay) / l * t; return hull([[ax - .6 * ux - uy, ay - .6 * uy + ux], [bx + .6 * ux - uy, by + .6 * uy + ux], [bx + .6 * ux + uy, by + .6 * uy - ux], [ax - .6 * ux + uy, ay - .6 * uy - ux]].map(([x, y]) => [s * x, y])); })), look: [29, w, h, t], reach: Math.hypot(w, h) + t, slick: 20 }; },
   burner: (w, h, t = .06) => ({ parts: tub(w, h, t), look: [9, w, h, t], reach: Math.hypot(w, h) }),
   // A lid for a pan of the same width: two lips keep it in place, a knob stands on top.
   lid: (w, t = .05) => ({ parts: [hull(box(w, t)), ...[-1, 1].map(s => hull([[s * (w - .15), t], [s * (w - .23), t], [s * (w - .23), t + .12], [s * (w - .15), t + .12]])), hull([[-.1, -t], [.1, -t], [.13, -t - .1], [-.13, -t - .1]])], look: [17, w, t, 0], reach: Math.hypot(w, t + .12) }),

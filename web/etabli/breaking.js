@@ -2,6 +2,7 @@
 // A piece is the same shape as before, cut by straight lines: `cut`, a list of [nx, ny, far], keeps the side where x * nx + y * ny < far. So it has the same frame, the same picture and the same marks, and can break again.
 import { shapes } from "./shapes.js";
 import { cellParts } from "./cells.js";
+import { formParts } from "./form.js";
 
 export const CUTS = 8; // most lines of one piece, see Card in render.js
 const SHOCK = 1.2, YOUNG = .15, CRUMB = .0012, SMALL = .006, CROWD = 420, MOST = 18, GAP = .001; // metres per second lost in one step; seconds a new piece cannot break; square metres: a smaller piece is dust, and the mean size of the smallest pieces; bodies on the bench that make breaks coarser; pieces of one break; half width of a crack, in metres: pieces that just touch would push each other away too hard
@@ -29,7 +30,7 @@ export function cutParts(parts, cut) {
   }
   return out;
 }
-export const solidOf = (spec, cells) => cutParts(cells ? cellParts(cells) : shapes[spec.shape](...[spec.size].flat()).parts, spec.cut);
+export const solidOf = (spec, cells) => cutParts(cells ? cellParts(cells) : spec.form ? formParts(spec.form) : shapes[spec.shape](...[spec.size].flat()).parts, spec.cut);
 export const within = (cut, x, y, more = 0) => cut.every(([nx, ny, far]) => x * nx + y * ny < far + more);
 
 // Two convex outlines touch when no side of one keeps the other one away.
