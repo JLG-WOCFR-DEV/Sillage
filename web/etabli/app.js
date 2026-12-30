@@ -6,7 +6,8 @@ import { scenes, grain } from "./scenes.js";
 import { shapes } from "./shapes.js";
 import { hanging, SHORTEST, LONGEST } from "./chains.js";
 import { materials, dyeOf } from "./materials.js";
-import { pack, unpack, fileName } from "./file.js";
+import { pack, unpack, fileName, keepFile } from "./file.js";
+import { picture, startFilm, finer, canFilm, LONGEST as LONGEST_FILM } from "./shot.js";
 import { image, buildPanel, qualities } from "./image.js";
 
 const el = id => document.getElementById(id), canvas = el("canvas");
@@ -75,8 +76,7 @@ function takeBack() {
 function widen(metres = NARROW) { if (metres === least) return; least = metres; W = fit(); world.setRoom(W); placeLabels(); }
 // ---- A creation in a file.
 function saveFile() {
-  const name = fileName(), link = document.createElement("a"), url = URL.createObjectURL(new Blob([pack({ scene: sceneKey, light, width: Math.round(100 * world.edges.right) / 100, ...world.save() })], { type: "application/json" }));
-  link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 10000); say(`Création enregistrée dans tes téléchargements : ${name}`);
+  const name = fileName(); keepFile(new Blob([pack({ scene: sceneKey, light, width: Math.round(100 * world.edges.right) / 100, ...world.save() })], { type: "application/json" }), name); say(`Création enregistrée dans tes téléchargements : ${name}`);
 }
 async function openFile(file) {
   if (!file || pointer.down) return; const now = snap(), lit = light;
@@ -86,6 +86,30 @@ async function openFile(file) {
     try { bring({ ...data, least: Math.max(NARROW, data.width) }, data.light); world.step(); } catch (error) { console.warn("Établi : fichier refusé.", error); bring(now, lit); throw Error("Fichier non ouvert : il est abîmé. Ta construction n’a pas changé."); }
     remember(now); say(`Création ouverte : ${file.name}. Annuler rend ta construction d’avant.`);
   } catch (error) { say(error.message); }
+}
+// ---- A picture or a film of the scene, without what the page draws over it.
+let film = null;
+async function takePicture() {
+  const { width, height } = canvas, usual = eye, k = finer(canvas); let taken;
+  renderer.resize(k * width, k * height); eye = { ...usual, scale: usual.scale / k };
+  try { paint(performance.now(), true); taken = picture(canvas); } finally { renderer.resize(width, height); eye = usual; paint(performance.now()); }
+  try { const name = fileName("png"); keepFile(await taken, name); say(`Image enregistrée dans tes téléchargements : ${name}`); } catch (error) { say(error.message); }
+}
+function toggleFilm() {
+  if (film) { film.stop(); return; }
+  if (!canFilm) { say("Ce navigateur ne sait pas enregistrer de vidéo."); return; }
+  paint(performance.now(), true);
+  try {
+    const began = () => say(`La vidéo tourne. Le bouton rouge ou la touche V l’arrête. ${LONGEST_FILM} secondes au plus.`);
+    film = startFilm(canvas, began, (blob, seconds, extension) => { film = null; showFilm(); if (!blob) { say("Aucune vidéo enregistrée."); return; } const name = fileName(extension); keepFile(blob, name); say(`Vidéo de ${Math.round(seconds)} s enregistrée dans tes téléchargements : ${name}`); });
+  } catch (error) { console.warn("Établi : vidéo refusée.", error); say("La vidéo n’a pas pu démarrer."); }
+  showFilm();
+}
+let clock = "";
+function showFilm() {
+  const at = film ? Math.floor(film.seconds) : 0, now = film?.waits ? "…" : film ? `${Math.floor(at / 60)}:${String(at % 60).padStart(2, "0")}` : ""; if (now === clock) return;
+  if (!now !== !clock) { const b = el("shot"), name = film ? "Arrêter la vidéo (V)" : "Garder une image ou une vidéo"; b.title = name; b.setAttribute("aria-label", name); b.classList.toggle("filming", !!film); b.querySelector("use").setAttribute("href", film ? "#i-stop" : "#i-camera"); }
+  el("filmTime").textContent = clock = now;
 }
 // ---- Undo. Each action first keeps the whole bench as it is; undoing puts it back as it was just before the action.
 const past = [], future = [], STEPS = 40;
@@ -252,6 +276,7 @@ function tick() { live.update?.(world.time); if (pointer.from) hold(); world.ste
 let last = 0, owed = 0;
 document.addEventListener("visibilitychange", () => {
   last = 0; owed = 0;
+  if (document.hidden) film?.stop(); // nothing is drawn any more: the film would freeze
   if (!document.hidden) { shown = performance.now(); pictures = 0; }
 });
 function draw(now) {
@@ -267,15 +292,19 @@ function draw(now) {
     stepMs += .05 * (performance.now() - from - stepMs);
   }
   if (!paused) world.water.settle(passed);
-  paint(now);
+  showChains();
+  if (film) { paint(now, true); film.take(); showFilm(); }
+  if (!film || ghost() || under()) paint(now);
   pictures++;
   if (now - shown > 500) { el("stats").textContent = `${Math.round(1000 * pictures / (now - shown))} IPS · ${world.bodies.filter(b => !b.node).length + world.soft.list.length} objets · ${world.water.count} gouttes${world.heat.count ? ` · ${world.heat.count} en vapeur` : ""}${world.embers.count ? ` · ${world.embers.count} ${world.embers.powder ? "grains" : "braises"}` : ""} · calcul ${stepMs.toFixed(1)} ms${renderer.gpuMs === null ? "" : ` · image ${renderer.gpuMs.toFixed(2)} ms`}`; shown = now; pictures = 0; }
 }
-function paint(now) {
-  showChains();
-  const seen = pointer.inside || pointer.down, marked = seen && ["hand", "axle", "lamp", "erase", "chain"].includes(tool) ? world.held?.item ?? world.at(pointer.x, pointer.y, .1, tool === "lamp" ? canLight : ["axle", "chain"].includes(tool) ? notLink : null) : null;
+// What the pointer is about to act on: it gets a yellow edge.
+function under() {
+  return (pointer.inside || pointer.down) && ["hand", "axle", "lamp", "erase", "chain"].includes(tool) ? world.held?.item ?? world.at(pointer.x, pointer.y, .1, tool === "lamp" ? canLight : ["axle", "chain"].includes(tool) ? notLink : null) : null;
+}
+function paint(now, clean = false) { // clean: only the scene, for a file
   const l = lights[light][1], wide = canvas.width * eye.scale, high = canvas.height * eye.scale;
-  renderer.frame(world, { eye, light: { ...l, x: (pointer.x - eye.x) / wide, y: (pointer.y - eye.y) / high }, ghostOf: ghost(), marked, ahead: paused ? 0 : owed, image, time: now / 1000 });
+  renderer.frame(world, { eye, light: { ...l, x: (pointer.x - eye.x) / wide, y: (pointer.y - eye.y) / high }, ghostOf: clean ? null : ghost(), marked: clean ? null : under(), ahead: paused ? 0 : owed, image, time: now / 1000 });
 }
 
 function choose(name) {
@@ -303,6 +332,9 @@ function buildPage() {
   el("scene").onchange = e => { change(e.target.value); canvas.focus(); }; el("light").onchange = e => { light = Number(e.target.value); canvas.focus(); };
   el("pause").onclick = () => pause(); el("step").onclick = oneStep; el("reset").onclick = () => change(sceneKey); el("undo").onclick = () => travel(true); el("redo").onclick = () => travel(false);
   el("saveFile").onclick = saveFile; el("openFile").onclick = () => el("file").click(); el("file").onchange = e => { openFile(e.target.files[0]); e.target.value = ""; };
+  // While a film runs, the button stops it instead of opening its menu.
+  el("shot").onclick = e => { if (film) { e.preventDefault(); toggleFilm(); canvas.focus(); } };
+  for (const [id, act] of [["shotPicture", takePicture], ["shotFilm", toggleFilm]]) el(id).onclick = () => { el("shotMenu").hidePopover(); act(); canvas.focus(); };
   addEventListener("dragover", e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }); addEventListener("drop", e => { if (e.dataTransfer.files.length) { e.preventDefault(); openFile(e.dataTransfer.files[0]); } });
   const read = e => { pointer.x = eye.x + e.clientX * eye.css; pointer.y = eye.y + e.clientY * eye.css; pointer.inside = true; world.move(pointer.x, pointer.y); if (pointer.down) dragChain(); };
   canvas.onpointerdown = e => { if (e.button || pointer.down) return; canvas.setPointerCapture(e.pointerId); read(e); pointer.id = e.pointerId; pointer.oldX = pointer.x; pointer.oldY = pointer.y; pointer.down = true; press(); };
@@ -321,6 +353,7 @@ function buildPage() {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && "so".includes(e.key.toLowerCase())) { e.preventDefault(); if (e.key.toLowerCase() === "s") saveFile(); else el("file").click(); return; }
     if (e.target.matches("input,select") || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === " " && !e.target.matches("button")) { e.preventDefault(); pause(); } else if (e.key === "ArrowRight") oneStep(); else if (e.key.toLowerCase() === "r") change(sceneKey);
+    else if (e.key.toLowerCase() === "p") { if (!e.repeat) takePicture(); } else if (e.key.toLowerCase() === "v") { if (!e.repeat) toggleFilm(); }
     else if ((e.key === "Delete" || e.key === "Backspace") && chosen) dropChain();
     else if (tools[Number(e.key) - 1]) choose(tools[Number(e.key) - 1][0]);
   });

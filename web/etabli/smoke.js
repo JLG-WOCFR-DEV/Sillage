@@ -117,16 +117,23 @@ export async function makeSmoke(device) {
 
   // `w`, `h`: metres that the screen shows. `solid`: the picture of the bodies.
   function resize(w, h, solid) {
+    if (!size || Math.abs(size.w - w) > 1e-3 || Math.abs(size.h - h) > 1e-3) renew(w, h);
+    bind(solid);
+  }
+  function renew(w, h) {
     for (const t of textures) t.destroy();
     const cell = Math.max(FINE, w / LARGEST, h / LARGEST), small = [Math.ceil(w / cell / 2), Math.ceil(h / cell / 2)], fine = small.map(v => 2 * v); textures = []; size = { w, h, small, fine };
     const make = (many, format = "rgba16float", more = 0) => { const t = device.createTexture({ size: many, format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | more }); textures.push(t); return t.createView(); };
     views = { speed: make(small), speedB: make(small), guide: make(small, undefined, GPUTextureUsage.RENDER_ATTACHMENT), born: make(small, undefined, GPUTextureUsage.RENDER_ATTACHMENT), flow: make(small), press: make(small, "r32float"), pressB: make(small, "r32float"), light: make(small) };
     views.matter = make(fine, undefined, GPUTextureUsage.COPY_DST); size.matter = textures.at(-1); views.matterB = make(fine, undefined, GPUTextureUsage.COPY_SRC); size.matterB = textures.at(-1);
+    forget = true;
+  }
+  // Only the picture of the bodies changed: finer pixels, same room. The smoke stays.
+  function bind(solid) {
     const group = (pipe, list) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: Object.entries(list).map(([binding, resource]) => ({ binding: Number(binding), resource: resource instanceof GPUBuffer ? { buffer: resource } : resource })) }), v = views;
     groups = { splat: group(splat, { 0: setting, 2: puffs }), carry: group(pipes.carry, { 0: setting, 1: sampler, 3: v.speed, 4: v.matter, 5: v.guide, 7: solid, 8: v.flow, 10: v.speedB }), measure: group(pipes.measure, { 0: setting, 1: sampler, 3: v.speedB, 7: solid, 10: v.flow }),
       relax: [[v.press, v.pressB], [v.pressB, v.press]].map(([a, b]) => group(pipes.relax, { 0: setting, 8: v.flow, 9: a, 11: b })), release: group(pipes.release, { 3: v.speedB, 8: v.flow, 9: v.press, 10: v.speed }),
       drift: group(pipes.drift, { 0: setting, 1: sampler, 3: v.speed, 4: v.matter, 5: v.guide, 6: v.born, 7: solid, 10: v.matterB }), shine: group(pipes.shine, { 0: setting, 1: sampler, 3: v.speed, 4: v.matter, 10: v.light }) };
-    forget = true;
   }
   // `there`: how much of it is left; `born`: smoke it gives each second, inside `core` metres.
   function puff(x, y, r, core, vx, vy, there, born, dark, hot) { if (count < MOST) data.set([x, y, r, core, vx, vy, there, 0, born, dark, hot, 0], FLOATS * count++); }

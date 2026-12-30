@@ -409,10 +409,19 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scène « Gelée coupée et fondue ».**
 - **Limites.** La coupe est complète, jamais une entaille. Le sirop ne reprend pas en gelée. La lame ne coupe ni chaîne ni mèche.
 
+### 8a duoquadragies. Une image ou une vidéo de l’Établi
+
+- **Un bouton, deux choix.** L’appareil photo ouvre un petit menu : **Garder une image** (touche P) et **Filmer la scène** (touche V). Pendant le film, le bouton devient rouge avec le temps qui passe. Un clic ou V l’arrête et enregistre le fichier. Une minute au plus ([shot.js](web/etabli/shot.js)).
+- **Seulement la scène.** Ni boutons, ni étiquettes, ni contour jaune, ni objet fantôme sous la souris. La page, elle, continue de les montrer.
+- **L’image** est redessinée plus finement que l’écran quand c’est possible, jusqu’à 3840 pixels de long. La fumée garde sa place quand la finesse change (`bind` dans [smoke.js](web/etabli/smoke.js)).
+- **La vidéo** reprend les réglages de Sillage (`recordingOptions`, `withDuration`) : MP4, ou WebM si le navigateur ne sait pas faire de MP4. 2560 pixels de long au plus.
+- **Départ sans gel.** L’enregistreur de Chrome met environ 0,6 s à se réveiller et jette les images de ce temps. Un premier enregistreur, jeté, le réveille. Le temps ne compte qu’à partir de là : le bouton montre « … » puis « 0:00 ».
+- **Limites.** Pas de son. Changer d’onglet arrête le film et l’enregistre, car la scène ne bouge plus.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Établi, suite.** Pistes : image ou vidéo de la scène, moule où le sirop reprend en gelée, poids de l’eau bue. À choisir après essai.
+2. **Établi, suite.** Pistes : moule où le sirop reprend en gelée, poids de l’eau bue. À choisir après essai.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.

@@ -1254,6 +1254,12 @@ scenarios.etabli = async () => {
     await page.ev(`document.getElementById("sillage").click()`); await until(`!!window.__sillage`); const there = await page.ev(`!!window.__sillage`);
     await page.ev(`document.getElementById("etabliLink").click()`); await until(`!!window.__etabli`);
     t.check("établi : aller à Sillage et revenir garde la construction", there && await read(`w.bodies.length`) === before, `${before} objets`);
+    // A WebGPU canvas empties as soon as the browser takes its image: the files must show the scene, not black.
+    await catchDownloads(page); await page.ev(`__etabli.open("engrenages")`); await wait(600);
+    const light = async (tag, from) => page.ev(`(async()=>{const {blob,name}=window.__dl.shift(),e=document.createElement("${tag}"),c=new OffscreenCanvas(32,20),x=c.getContext("2d");e.muted=true;e.src=URL.createObjectURL(blob);${from};x.drawImage(e,0,0,32,20);const d=x.getImageData(0,0,32,20).data;let s=0;for(let i=0;i<d.length;i+=4)s+=d[i]+d[i+1]+d[i+2];return {name,wide:e.naturalWidth||e.videoWidth,long:e.duration||0,light:s/1920}})()`);
+    await page.key("p"); await downloaded(page); const shot = await light("img", "await e.decode()");
+    await page.key("v"); await wait(2000); await page.key("v"); await downloaded(page); const film = await light("video", `await new Promise((r,j)=>{e.onloadeddata=r;e.onerror=()=>j(Error("vidéo illisible"))});await new Promise(r=>{e.requestVideoFrameCallback(r);e.play()})`);
+    t.check("établi : garder une image et une vidéo de la scène", shot.wide === 3200 && shot.light > 20 && film.wide === 1600 && film.light > 20 && film.long > 1 && film.long < 6, `${shot.name} ${shot.wide} px, ${film.name} ${film.wide} px ${film.long.toFixed(1)} s, clarté ${shot.light.toFixed(0)} et ${film.light.toFixed(0)}`);
     t.check("établi : aucune erreur JavaScript ou WebGPU", page.errors.length === 0, page.errors.slice(0, 2).join(" | "));
   } finally { await page.close(); }
 };

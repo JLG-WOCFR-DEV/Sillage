@@ -8,7 +8,8 @@ const FORMAT = "etabli-creation", VERSION = 1, HEAVY = 30e6, BODIES = 1400, DROP
 const LISTS = { water: 10, steam: 6, embers: 8 }; // how many lists of the same length each kind of drop has
 
 export const pack = state => JSON.stringify({ format: FORMAT, version: VERSION, savedAt: new Date().toISOString(), ...state });
-export const fileName = (now = new Date()) => { const two = v => String(v).padStart(2, "0"); return `Etabli-${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}h${two(now.getMinutes())}.etabli.json`; };
+export const fileName = (ending = "etabli.json", now = new Date()) => { const two = v => String(v).padStart(2, "0"); return `Etabli-${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}h${two(now.getMinutes())}.${ending}`; };
+export function keepFile(blob, name) { const link = document.createElement("a"), url = URL.createObjectURL(blob); link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 30000); }
 
 // Gives the state, or throws an error whose message is for the user.
 export function unpack(text, scenes) {
