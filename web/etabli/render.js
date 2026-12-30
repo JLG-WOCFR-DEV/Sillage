@@ -311,9 +311,20 @@ fn matter(kind: u32, p: vec2f, at: vec2f, look: vec4f, tint: vec3f, seed: f32) -
     case 15u: { return tint * (0.72 + 0.42 * smoothstep(-0.3, 0.7, sin((p.x + 1.1 * p.y) * 190.0)) * fine(30.0)); } // cord: twisted strands
     case 13u: { return tint * (0.95 + 0.14 * fbm(q * 2.5)); } // wax: even, soft
     case 16u: { return select(tint, tint * (0.72 + 0.40 * smoothstep(-0.5, 0.5, sin(p.x * 80.0)) * fine(13.0) + 0.14 * step(0.0, sin(p.x * 13.0))), look.x == 0.0); } // cloth seen from its edge
-    case 20u: { let a = noise(q * 15.0); let b = noise(q * 34.0 + 5.0); return tint * (1.06 - (0.42 * smoothstep(0.64, 0.80, a) + 0.26 * smoothstep(0.62, 0.80, b)) * fine(34.0)) * (0.93 + 0.14 * fbm(q * 3.0)); } // sponge: large holes and small ones
+    case 20u: { let a = noise(q * 15.0); let b = noise(q * 34.0 + 5.0); return tint * (1.06 - 0.42 * smoothstep(0.64, 0.80, a) * fine(15.0) - 0.26 * smoothstep(0.62, 0.80, b) * fine(34.0)) * (0.93 + 0.14 * fbm(q * 3.0)); } // sponge: large holes and small ones
     case 19u: { let a = noise(q * 24.0); let b = noise(q * 41.0 + 9.0); return tint * (1.02 - (0.42 * smoothstep(0.66, 0.80, a) + 0.30 * smoothstep(0.68, 0.80, b)) * fine(24.0)) * (0.95 + 0.10 * fbm(q * 3.0)); } // foam: pores of two sizes
     default: { return tint; }
+  }
+}
+// How low a place of a thirsty material lies, 0 to 1: the hollows drink first.
+fn hollow(kind: u32, p: vec2f, look: vec4f, seed: f32) -> f32 {
+  let q = p + seed * 37.0;
+  switch kind {
+    case 1u: { return smoothstep(0.3, 0.7, noise((alongGrain(p, look) + seed * 37.0) * vec2f(5.0, 60.0))); }
+    case 6u: { return 1.0 - smoothstep(0.3, 0.7, fbm(q * 7.0)); }
+    case 7u: { return max(1.0 - smoothstep(0.0, 0.022, bricks(p, look, seed).x), 1.0 - smoothstep(0.3, 0.7, fbm(q * 17.0))); }
+    case 20u: { return max(smoothstep(0.45, 0.75, noise(q * 15.0)), smoothstep(0.45, 0.75, noise(q * 34.0 + 5.0))); }
+    default: { return 0.5; }
   }
 }
 // Strength and sharpness of the reflection of the workshop light.
@@ -364,15 +375,15 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
   let turned = vec2f(b.at.x * c.place.z - b.at.y * c.place.w, b.at.x * c.place.w + b.at.y * c.place.z);
   var color = mix(c.tint.rgb, matter(kind, b.at, c.place.xy + turned, c.look, c.tint.rgb, seed), view.light.w);
   // Water darkens what drinks it.
-  color = mix(color, color * color * 0.85, select(0.75 * wet, 0.0, c.look.x == 11.0 || c.look.x >= 13.0));
+  let damp = select(wet, 0.0, c.look.x == 11.0 || c.look.x >= 13.0); if (damp > 0.0) { color = mix(color, color * color * 0.70, 0.75 * clamp(damp + select(1.4, 4.0, kind == 20u) * damp * (1.0 - damp) * (hollow(kind, b.at, c.look, seed) - 0.5), 0.0, 1.0)); }
   // The workshop light comes from the top left: it catches rounded edges, grain and joints.
   let e = max(pixel, 0.004); let h = height(kind, b.at, c.look, seed);
   let dh = vec2f(height(kind, b.at + vec2f(e, 0.0), c.look, seed) - h, height(kind, b.at + vec2f(0.0, e), c.look, seed) - h) / e * view.light.w;
   let round_ = select(clamp(1.0 + d / select(select(0.045, 0.026, kind == 6u || kind == 7u), 0.13, bends), 0.0, 1.0), 0.0, kind == 8u);
   let n = normalize(vec3f((slope * round_ * round_ * 1.1 - vec2f(dh.x * c.place.z - dh.y * c.place.w, dh.x * c.place.w + dh.y * c.place.z)) * view.water.x, 1.0));
-  let sun = vec3f(-0.38, -0.62, 0.686); let g = gloss(kind);
+  let sun = vec3f(-0.38, -0.62, 0.686); let g = mix(gloss(kind), vec2f(0.34, 30.0), smoothstep(0.3, 1.0, damp)); // a film of water shines wide and soft
   let hit = g.x * pow(max(dot(n, normalize(sun + vec3f(0.0, 0.0, 1.0))), 0.0), g.y) * min(view.water.x, 1.0);
-  color = color * clamp(dot(n, sun) / sun.z, 0.30, 1.75) + hit * (1.0 + wet);
+  color = color * clamp(dot(n, sun) / sun.z, 0.30, 1.75) + hit;
   // Fire eats the surface from place to place: black first, with red cracks as long as it burns.
   var ember = 0.0;
   if ((char_ > 0.0 || eaten) && kind < 12u) {
@@ -614,6 +625,13 @@ fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
   c = mix(c, light * vec3f(0.62, 0.86, 0.94), 0.45 * min(view.water.z, 1.0) * smoothstep(0.0, 0.03, depth) * smoothstep(0.16, 0.0, depth) * (0.5 + noise(vec2f(p.x * 3.0 + 0.6 * t, p.y * 22.0 - 0.5 * t))));
   let n = normalize(vec3f(out * edge * 1.3, 0.55)); let glint = pow(max(dot(n, normalize(vec3f(-0.38, -0.62, 1.686))), 0.0), 40.0);
   let ripple = 0.35 + 0.9 * noise(vec2f(p.x * 5.0 - 0.8 * t, 0.7 * t));
+  // A drop or a trickle in the air: narrow, unlike a pool. It catches the lamps above it, even in front of a dark wall, and gathers their light on its far side.
+  let near = 0.22 / size; let side = max(textureSampleLevel(field, smooth_, uv + vec2f(near.x, 0.0), 0.0).r, textureSampleLevel(field, smooth_, uv - vec2f(near.x, 0.0), 0.0).r);
+  let free = smoothstep(SURFACE, 0.5 * SURFACE, side) * smoothstep(0.05, 0.0, depth) * (1.0 - melted);
+  if (free > 0.0) {
+    let above = max(textureSampleLevel(lit, smooth_, uv - vec2f(0.6, 1.0) / size, 0.0).rgb, textureSampleLevel(lit, smooth_, uv - vec2f(1.6, 2.4) / size, 0.0).rgb); let lamp = max(light, dot(above, vec3f(0.3, 0.5, 0.2))); let faces = dot(out, vec2f(-0.52, -0.85));
+    c += free * edge * lamp * view.water.z * vec3f(0.95, 1.05, 1.10) * (0.9 * pow(max(faces, 0.0), 3.0) + 0.45 * pow(max(-faces, 0.0), 2.0));
+  }
   c += shine * (vec3f(0.95, 1.05, 1.10) * (1.15 * pow(edge, 2.0) * up * ripple + 0.35 * pow(edge, 4.0)) + 0.6 * glint);
   // Foam: many small bubbles, white because they send all the light back.
   let bubbles = 0.6 * noise(p * 15.0 + vec2f(0.0, 0.8 * t)) + 0.4 * noise(p * 38.0 - vec2f(0.5 * t, 0.0)); let white = smoothstep(0.95 - 0.9 * foam, 1.30 - 0.9 * foam, bubbles + 0.25) * smoothstep(0.03, 0.25, foam);

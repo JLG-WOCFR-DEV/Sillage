@@ -70,9 +70,9 @@ La première livraison (lots 0 à 3) demande environ **2 heures** de travail de 
 
 Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en vol. `throughWater` lie leur éclat à la clarté du fond. `fsBody` assombrit les matières humides et renforce leur reflet.
 
-- [ ] Essayer un reflet court du côté éclairé et une légère réfraction du côté opposé. Moduler cet effet avec le bord et la faible épaisseur du liquide. Le couper contre les parois. Garder la silhouette et la trajectoire.
-- [ ] Pour l’éponge, faire foncer les creux avant les reliefs avec les mêmes motifs dans `height` et `matter`. Atténuer séparément les pores fins et les gros pores à distance. Garder la mousse plus régulière. Comparer ensuite bois et brique.
-- [ ] Utiliser le taux d’humidité réel de [world.js](web/etabli/world.js). Il est global à l’objet. Une tache qui progresse depuis le point d’impact demanderait une donnée locale supplémentaire. Reporter cet effet.
+- [x] Essayer un reflet court du côté éclairé et une légère réfraction du côté opposé. Moduler cet effet avec le bord et la faible épaisseur du liquide. Le couper contre les parois. Garder la silhouette et la trajectoire.
+- [x] Pour l’éponge, faire foncer les creux avant les reliefs avec les mêmes motifs dans `height` et `matter`. Atténuer séparément les pores fins et les gros pores à distance. Garder la mousse plus régulière. Comparer ensuite bois et brique.
+- [x] Utiliser le taux d’humidité réel de [world.js](web/etabli/world.js). Il est global à l’objet. Une tache qui progresse depuis le point d’impact demanderait une donnée locale supplémentaire. Reporter cet effet.
 
 **Accepter si** on suit le filet sur fond clair et sombre, si l’on classe trois éponges identiques de la plus sèche à la plus humide à l’air libre, et si le séchage restitue la teinte initiale. Vérifier aussi `bassin` pour exclure un bord blanc autour de toute l’eau.
 
@@ -86,6 +86,8 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 6. Contrôler avec une rangée de quatre éponges fixes à 0, 33, 66 et 100 %. La clarté moyenne doit baisser à chaque pas.
 
 **Piège** · Un reflet trop fort transforme un filet d’eau en perles blanches. Juger en mouvement, à taille réelle.
+
+**Résultat** · Une goutte ou un filet se reconnaît à sa faible largeur (moins de 44 cm), pas seulement à sa profondeur nulle : le haut d’un bassin a aussi une profondeur nulle. La lumière est lue à 1,2 m et à 2,9 m, en haut à gauche. Clarté par rapport à la même matière sèche, à 28, 61 et 95 % d’eau : éponge 88, 83, 75 % ; bois 86, 73, 55 % ; brique 86, 76, 60 % ; pierre 86, 76, 62 %. `bassin` ne montre aucun bord blanc.
 
 ### 2. Distinguer une ombre au mur d’un point d’appui
 
