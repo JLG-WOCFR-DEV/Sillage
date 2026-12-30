@@ -442,6 +442,13 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scène « Éponge et balance ».** Un filet d’eau remplit une éponge pendue : la balance penche, puis revient quand l’éponge sèche. À droite, deux radeaux portent le même acier : celui d’éponge coule, celui de bois flotte.
 - **Limites.** L’eau qui sèche disparaît sans vapeur. Le sable ne change pas de poids. L’éponge ne se plie pas et ne se presse pas.
 
+### 8a sexquadragies. La physique de l’Établi, un quart plus rapide
+
+- **Même mouvement, moins de calcul.** L’eau range les gouttes voisines côte à côte et ne cherche plus que le long des parois ([water.js](web/etabli/water.js)). Le résultat est le même au bit près sur toutes les scènes, à 16 et 21 m.
+- **La lumière sort du verre sans le moteur physique** ([optics.js](web/etabli/optics.js)). Au départ des trois scènes éclairées, les rayons tracés s’écartent de moins de 0,03 mm.
+- **Mesure (12900K, ms par image, médiane) :** Loupe et huile 8,3 à 6,0 ; Sable, huile, colorant 7,1 à 5,1 ; Éponge et balance 5,3 à 3,9 ; Vent et vagues à 21 m 7,0 à 4,9 ; Miroir et eau 7,4 à 5,9.
+- **L’essai de vitesse** prend l’image habituelle (médiane) au lieu de la moyenne, et refait une scène trop lente. La limite reste 12 ms.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.

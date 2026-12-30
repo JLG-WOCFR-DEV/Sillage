@@ -17,10 +17,19 @@ export const SPOT = 1.75 * SPACING, SPOT_TOP = .36, SURFACE = .46;
 // One drop stands for this much water, in square metres (density 1).
 export const DROP = .866 * SPACING * SPACING;
 
+// The corners of a convex outline once each side is pushed out by `far`.
+function rimOf(edges, far) {
+  const at = edges.map(e => Math.atan2(e[1], e[0])), turn = edges.map((e, i) => i).sort((a, b) => at[a] - at[b]);
+  return turn.flatMap((a, i) => {
+    const [ax, ay, ad] = edges[a], [bx, by, bd] = edges[turn[(i + 1) % turn.length]], k = ax * by - ay * bx;
+    return Math.abs(k) < 1e-6 ? [] : [[((ad + far) * by - (bd + far) * ay) / k, (ax * (bd + far) - bx * (ad + far)) / k]];
+  });
+}
+
 export function makeWater(limit = 5000, cold = 20) {
   const x = new Float32Array(limit), y = new Float32Array(limit), vx = new Float32Array(limit), vy = new Float32Array(limit);
   const oldX = new Float32Array(limit), oldY = new Float32Array(limit), kickX = new Float32Array(limit), kickY = new Float32Array(limit);
-  const dense = new Float32Array(limit), close = new Float32Array(limit), sandy = new Uint8Array(limit), cellOf = new Int32Array(limit), order = new Int32Array(limit), dead = new Uint8Array(limit);
+  const dense = new Float32Array(limit), close = new Float32Array(limit), sandy = new Uint8Array(limit), cellOf = new Int32Array(limit), order = new Int32Array(limit), rowX = new Float32Array(limit), rowY = new Float32Array(limit), dead = new Uint8Array(limit);
   // `heat`: degrees. Above 100, what the drop has already received to become steam (heat.js). `alone`: 1 for a drop far from all others.
   const heat = new Float32Array(limit), alone = new Float32Array(limit);
   // Only for the picture. `foam`: 0 to 1, air caught where drops run into each other.
@@ -63,26 +72,25 @@ export function makeWater(limit = 5000, cold = 20) {
     for (let i = count - 1; i >= 0; i--) order[--starts[cellOf[i]]] = i;
   }
   function findPairs() {
-    let n = 0;
-    const near = (i, from, to) => {
-      for (let k = from; k < to; k++) {
-        const j = order[k], dx = x[j] - x[i], dy = y[j] - y[i], d2 = dx * dx + dy * dy;
+    // The drops of one cell lie side by side here: the processor reads them much faster than through `order`.
+    for (let k = 0; k < count; k++) { rowX[k] = x[order[k]]; rowY[k] = y[order[k]]; }
+    const across = columns, first = starts; let n = 0, A = pairA, B = pairB, Q = pairQ, X = pairX, Y = pairY;
+    for (let k = 0; k < count; k++) {
+      const i = order[k], c = cellOf[i], px = rowX[k], py = rowY[k];
+      if (n + count > pairs) {
+        const grow = (list, Type) => { const next = new Type(2 * pairs + count); next.set(list); return next; };
+        A = pairA = grow(pairA, Int32Array); B = pairB = grow(pairB, Int32Array); Q = pairQ = grow(pairQ, Float32Array); X = pairX = grow(pairX, Float32Array); Y = pairY = grow(pairY, Float32Array); pairs = A.length;
+      }
+      // The rest of this cell and the next one, then the three below.
+      for (let below = 0; below < 2; below++) for (let l = below ? first[c + across - 1] : k + 1, end = below ? first[c + across + 2] : first[c + 2]; l < end; l++) {
+        const dx = rowX[l] - px, dy = rowY[l] - py, d2 = dx * dx + dy * dy;
         if (d2 >= REACH * REACH) continue;
-        if (n === pairs) {
-          const grow = (list, Type) => { const next = new Type(2 * pairs); next.set(list); return next; };
-          pairA = grow(pairA, Int32Array); pairB = grow(pairB, Int32Array); pairQ = grow(pairQ, Float32Array); pairX = grow(pairX, Float32Array); pairY = grow(pairY, Float32Array); pairs *= 2;
-        }
-        const d = Math.sqrt(d2), w = 1 - d / REACH;
-        pairA[n] = i; pairB[n] = j; pairQ[n] = w;
+        const d = Math.sqrt(d2);
+        A[n] = i; B[n] = order[l]; Q[n] = 1 - d / REACH;
         // Two drops at the same place part in any direction.
-        if (d > 1e-6) { pairX[n] = dx / d; pairY[n] = dy / d; } else { const a = 6.283 * random(); pairX[n] = Math.cos(a); pairY[n] = Math.sin(a); }
+        if (d > 1e-6) { X[n] = dx / d; Y[n] = dy / d; } else { const a = 6.283 * random(); X[n] = Math.cos(a); Y[n] = Math.sin(a); }
         n++;
       }
-    };
-    for (let k = 0; k < count; k++) {
-      const i = order[k], c = cellOf[i];
-      near(i, k + 1, starts[c + 2]); // the rest of this cell and the next one
-      near(i, starts[c + columns - 1], starts[c + columns + 2]); // the three below
     }
     return n;
   }
@@ -108,15 +116,22 @@ export function makeWater(limit = 5000, cold = 20) {
     const grain = solid.room < 1 && m.soak > 0, thirsty = m.soak && !(grain && (solid.touched > .7 * solid.edge || Math.abs(solid.vy) > .4 || inPool(solid.x, solid.y))), most = grain ? 12 * dt : m.melts && (!solid.node || solid.char) ? 2 * dt : 1; // ice that forms among the drops parts them gently, and jelly that melts lets its own drops out
     solid.touched = solid.doused = 0; // doused: drops that can put a fire out
     for (const part of solid.parts) {
-      const cx = solid.x + part.x * cos - part.y * sin, cy = solid.y + part.x * sin + part.y * cos, r = part.reach + stick;
-      const i0 = Math.max(0, Math.floor((cx - r - left) / REACH)), i1 = Math.min(columns - 1, Math.floor((cx + r - left) / REACH));
-      const j0 = Math.max(0, Math.floor((cy - r - top) / REACH)), j1 = Math.min(rows - 1, Math.floor((cy + r - top) / REACH));
+      const cx = solid.x + part.x * cos - part.y * sin, cy = solid.y + part.x * sin + part.y * cos, r = part.reach + stick, edges = part.edges, sides = edges?.length;
+      let x0 = cx - r, x1 = cx + r, y0 = cy - r, y1 = cy + r;
+      if (!part.ball) { // a long wall is thin: only the drops along it, not all those of the tank. One cell more, as the drops have moved since they were sorted
+        let l = 1e9, t = 1e9, right = -1e9, low = -1e9;
+        for (const [px, py] of part.rim ??= rimOf(part.edges, stick + REACH)) { const wx = solid.x + px * cos - py * sin, wy = solid.y + px * sin + py * cos; if (wx < l) l = wx; if (wx > right) right = wx; if (wy < t) t = wy; if (wy > low) low = wy; }
+        x0 = Math.max(x0, l); x1 = Math.min(x1, right); y0 = Math.max(y0, t); y1 = Math.min(y1, low);
+      }
+      const i0 = Math.max(0, Math.floor((x0 - left) / REACH)), i1 = Math.min(columns - 1, Math.floor((x1 - left) / REACH));
+      const j0 = Math.max(0, Math.floor((y0 - top) / REACH)), j1 = Math.min(rows - 1, Math.floor((y1 - top) / REACH));
+      if (i1 < i0) continue;
       for (let j = j0; j <= j1; j++) for (let k = starts[j * columns + i0], end = starts[j * columns + i1 + 1]; k < end; k++) {
         const i = order[k], rx = x[i] - solid.x, ry = y[i] - solid.y;
         const px = rx * cos + ry * sin, py = ry * cos - rx * sin;
         let far = -1e9, nx = 0, ny = 0;
         if (part.ball) { const dx = px - part.x, dy = py - part.y, d = Math.hypot(dx, dy) || 1e-6; far = d - part.ball; nx = dx / d; ny = dy / d; }
-        else for (const e of part.edges) { const d = px * e[0] + py * e[1] - e[2]; if (d > far) { far = d; nx = e[0]; ny = e[1]; if (d > stick) break; } }
+        else for (let q = 0; q < sides; q++) { const e = edges[q], d = px * e[0] + py * e[1] - e[2]; if (d > far) { far = d; nx = e[0]; ny = e[1]; if (d > stick) break; } }
         if (far > stick) continue;
         if (far < SPACING) {
           solid.touched++; if (!oil[i]) solid.doused++;
@@ -151,21 +166,21 @@ export function makeWater(limit = 5000, cold = 20) {
       oldX[i] = x[i]; oldY[i] = y[i]; x[i] += vx[i] * dt; y[i] += vy[i] * dt; dense[i] = close[i] = kickX[i] = kickY[i] = sandy[i] = 0;
     }
     sort();
-    const n = met = findPairs();
-    for (let p = 0; p < n; p++) { const w = pairQ[p], a = pairA[p], b = pairB[p], w2 = w * w; dense[a] += w2; dense[b] += w2; close[a] += w2 * w; close[b] += w2 * w; }
+    const n = met = findPairs(), A = pairA, B = pairB, Q = pairQ, X = pairX, Y = pairY, mixed = oils > 0;
+    for (let p = 0; p < n; p++) { const w = Q[p], a = A[p], b = B[p], w2 = w * w; dense[a] += w2; dense[b] += w2; close[a] += w2 * w; close[b] += w2 * w; }
     for (const solid of solids) if (solid.room < 1 && solid.material.soak && solid.touched) fillUp(solid);
     const unit = .5 * dt * dt;
     for (let i = 0; i < count; i++) { alone[i] = Math.max(0, 1 - 2 * dense[i]); dense[i] = unit * STIFF * (dense[i] - REST) * (dense[i] < REST ? HOLD : 1); close[i] *= unit * NEAR; }
     for (let p = 0; p < n; p++) {
-      const w = pairQ[p], a = pairA[p], b = pairB[p];
-      if (oils && oil[a] !== oil[b]) { const wa = KINDS[oil[a]].weight, wb = KINDS[oil[b]].weight; kickY[wa < wb ? a : b] -= RISE * dt * w * Math.min(1, 3 * Math.abs(wa - wb)); // oil and water push each other away, and the lighter one moves more
-        if ((wa - wb) * pairY[p] > .15 && w > .08 && random() < SINK * dt) trades.push(a, b);
+      const w = Q[p], a = A[p], b = B[p];
+      if (mixed && oil[a] !== oil[b]) { const wa = KINDS[oil[a]].weight, wb = KINDS[oil[b]].weight; kickY[wa < wb ? a : b] -= RISE * dt * w * Math.min(1, 3 * Math.abs(wa - wb)); // oil and water push each other away, and the lighter one moves more
+        if ((wa - wb) * Y[p] > .15 && w > .08 && random() < SINK * dt) trades.push(a, b);
         const move = Math.min(Math.max(0, dense[a] + dense[b]) * w + (close[a] + close[b]) * w * w + APART * dt * dt * w, .25 * SPACING), ka = 2 * wb / (wa + wb), kb = 2 - ka;
-        x[a] -= ka * move * pairX[p]; y[a] -= ka * move * pairY[p]; x[b] += kb * move * pairX[p]; y[b] += kb * move * pairY[p];
+        x[a] -= ka * move * X[p]; y[a] -= ka * move * Y[p]; x[b] += kb * move * X[p]; y[b] += kb * move * Y[p];
         continue;
       }
       const move = Math.min((dense[a] + dense[b]) * w + (close[a] + close[b]) * w * w, .25 * SPACING);
-      const mx = move * pairX[p], my = move * pairY[p];
+      const mx = move * X[p], my = move * Y[p];
       x[a] -= mx; y[a] -= my; x[b] += mx; y[b] += my;
     }
     for (const solid of solids) touch(solid, dt);
@@ -174,7 +189,7 @@ export function makeWater(limit = 5000, cold = 20) {
       if (sandy[i]) { const speed = Math.hypot(vx[i], vy[i]); if (speed > SEEP) { vx[i] *= SEEP / speed; vy[i] *= SEEP / speed; } }
     }
     for (let p = 0; p < n; p++) {
-      const a = pairA[p], b = pairB[p], w = pairQ[p] * (oils && oil[a] && oil[a] === oil[b] ? flung[a] || flung[b] ? 0 : KINDS[oil[a]].thick : THICK), mx = (vx[b] - vx[a]) * w, my = (vy[b] - vy[a]) * w;
+      const a = A[p], b = B[p], w = Q[p] * (mixed && oil[a] && oil[a] === oil[b] ? flung[a] || flung[b] ? 0 : KINDS[oil[a]].thick : THICK), mx = (vx[b] - vx[a]) * w, my = (vy[b] - vy[a]) * w;
       vx[a] += mx; vy[a] += my; vx[b] -= mx; vy[b] -= my;
     }
     // Without this, water poured on oil would lie on it for ever, as in a hammock.

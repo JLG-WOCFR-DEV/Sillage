@@ -33,6 +33,19 @@ export function makeOptics({ R, world, water, bodies, light, oilfire }) {
     normal.x = nx * item.cos - ny * item.sin; normal.y = nx * item.sin + ny * item.cos;
     return true;
   }
+  // Where a ray leaves the piece of glass it is in. Half of all the faces met are of this kind, and asking the physics engine for each one cost more than the bending itself.
+  const out = { timeOfImpact: 0, normal: { x: 0, y: 0 } };
+  function leave(collider, x, y, dx, dy) {
+    const body = collider.parent(), item = body?.userData, n = item?.parts.length; let k = 0;
+    if (!n || body.numColliders() !== n) return collider.castRayAndGetNormal(ray, FAR, false);
+    while (k < n - 1 && body.collider(k).handle !== collider.handle) k++;
+    const { cos, sin } = item, part = item.parts[k], rx = x - item.x, ry = y - item.y, px = rx * cos + ry * sin, py = ry * cos - rx * sin, ux = dx * cos + dy * sin, uy = dy * cos - dx * sin;
+    let far = FAR, nx = 0, ny = 0;
+    if (part.ball) { const qx = px - part.x, qy = py - part.y, b = qx * ux + qy * uy; far = Math.max(0, Math.sqrt(Math.max(0, b * b - qx * qx - qy * qy + part.ball * part.ball)) - b); nx = (qx + far * ux) / part.ball; ny = (qy + far * uy) / part.ball; }
+    else for (const [ex, ey, d] of part.edges) { const along = ux * ex + uy * ey; if (along > 1e-9) { const t = Math.max(0, (d - px * ex - py * ey) / along); if (t < far) { far = t; nx = ex; ny = ey; } } }
+    out.timeOfImpact = far; out.normal.x = nx * cos - ny * sin; out.normal.y = nx * sin + ny * cos;
+    return out;
+  }
   // `inside`: the piece of glass the ray is in, or null. `wet`: the ray is in water. Only a ray that is still white splits.
   function trace(x, y, dx, dy, tone, power, from, inside, wet, left, hits) {
     const normal = { x: 0, y: 0 };
@@ -48,7 +61,7 @@ export function makeOptics({ R, world, water, bodies, light, oilfire }) {
     const bounce = () => { const along = dx * normal.x + dy * normal.y, side = along > 0 ? -1 : 1; dx -= 2 * along * normal.x; dy -= 2 * along * normal.y; x += side * 1e-4 * normal.x; y += side * 1e-4 * normal.y; };
     for (let skip = 0; left > 0 && power > .02; left--) {
       ray.origin.x = x; ray.origin.y = y; ray.dir.x = dx; ray.dir.y = dy;
-      const hit = inside ? inside.castRayAndGetNormal(ray, FAR, false) : world.castRayAndGetNormal(ray, FAR, true, undefined, undefined, undefined, from), far = hit?.timeOfImpact ?? FAR;
+      const hit = inside ? leave(inside, x, y, dx, dy) : world.castRayAndGetNormal(ray, FAR, true, undefined, undefined, undefined, from), far = hit?.timeOfImpact ?? FAR;
       const shore = inside ? -1 : surface.cross(x, y, dx, dy, far, wet, skip); skip = 0;
       // Drops never quite touch what holds them: this thin gap is not a surface.
       if (shore >= 0 && !(wet && hit && far - shore < .09)) {
