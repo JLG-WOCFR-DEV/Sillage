@@ -8,7 +8,7 @@ import { shapes } from "./shapes.js";
 const LASTS = .40, CRUMB = .006; // LASTS: share of the time of the material that one cell takes; CRUMB: square metres
 const LIMIT = 1100, TURNS = 3, SKIN = .05, NEAR = .12, HEAT = 9, FULL = 3, SPARKS = 3, FALLS = .55, KEEP = { wood: .85, plastic: .3, rubber: .45 }, TICK = .1, BIN = .2, DRIP = .16; // FALLS: share burnt that makes a body too weak to hold: it falls into embers; KEEP: share of a burnt cell that falls as embers; DRIP: share of the burnt cells of plastic that fall as melted drops; TICK: seconds between two steps of the cells; BIN: metres from one flame to the next; FULL: metres per second that feed a fire fully; SPARKS: metres they fly then; HEAT: same unit as FIRE in heat.js, for one metre of body
 
-export function makeBurning({ R, world, heat, wind, water, bodies, embers, remove, divide }) {
+export function makeBurning({ R, world, heat, wind, water, bodies, embers, remove, divide, quick }) {
   const x = new Float32Array(LIMIT), y = new Float32Array(LIMIT), vx = new Float32Array(LIMIT), vy = new Float32Array(LIMIT), age = new Float32Array(LIMIT), life = new Float32Array(LIMIT), seed = new Float32Array(LIMIT), soot = new Float32Array(LIMIT);
   const lists = [x, y, vx, vy, age, life, seed, soot], spot = { x: 0, y: 0 }, ray = new R.Ray({ x: 0, y: 0 }, { x: 1, y: 0 });
   let count = 0, turn = 0, time = 0;
@@ -17,6 +17,7 @@ export function makeBurning({ R, world, heat, wind, water, bodies, embers, remov
   // `px`, `py`: where the fire starts, if it is known.
   function light(item, px, py) {
     if (!item.material.burns || item.spec.safe || item.burning) return;
+    if (item.material.quick) return quick(item, px, py);
     item.burning = 1; item.hot = Math.max(item.hot, item.material.burns.at + 60); item.cells ??= makeCells(item.parts, shapes[item.spec.shape](...[item.spec.size].flat()).parts, item.seed);
     if (px !== undefined) { item.struck = []; heat.struck(item, px, py); }
     const c = item.cells; if (!item.struck?.length) { const top = topAt(item, item.x); item.struck = []; heat.struck(item, item.x, top === top ? top : item.y); }
@@ -110,7 +111,7 @@ export function makeBurning({ R, world, heat, wind, water, bodies, embers, remov
       const item = bodies[k]; if (!item) continue;
       if (item.drunk > 0 && item.hot > BOIL) dry(item, dt);
       if (!item.material.burns) continue;
-      if (item.burning) burn(item, dt);
+      if (item.burning) { if (!item.material.quick) burn(item, dt); }
       else if (item.hot > item.material.burns.at && !(item.edge && item.doused > .1 * item.edge)) light(item);
       // Before the flames, and after them, a hot body smokes.
       else if (item.hot > .5 * item.material.burns.at && !item.spec.safe && Math.random() < 5 * dt) { const px = item.x + (Math.random() - .5) * item.reach, py = topAt(item, px); if (py === py) puff(px, py, .5 * item.material.burns.soot); }

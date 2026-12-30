@@ -329,6 +329,16 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scène.** « Huile en feu ».
 - **Limites.** Un objet qui trempe dans l’eau ne prend pas feu, même au milieu de la nappe. Le vent couche les flammes mais ne pousse pas le feu plus vite. La loupe n’allume pas l’huile.
 
+### 8a quatertricies. Poudre et mèche
+
+- **La mèche.** Outil Chaîne, bouton « Mèche ». Elle se tend, s’accroche et se règle comme une chaîne, et porte une charge. Elle brûle de maillon en maillon, à 50 cm par seconde, puis allume ce que son bout tient. Allumée au milieu, elle brûle des deux côtés. L’eau l’éteint.
+- **La poudre.** Une matière à verser. Les grains utilisent le calcul des braises, avec un `fuel` en plus ([embers.js](web/etabli/embers.js)). Une traînée brûle à 2 ou 3 m par seconde. Mouillée, elle ne prend plus feu, puis sèche en 25 s.
+- **Le tonneau.** Dans Poser. Une mèche, une flamme, la poudre, la loupe ou un autre tonneau l’allume. [powder.js](web/etabli/powder.js) envoie 240 rayons depuis son centre. Chaque rayon s’arrête sur le premier objet : un mur protège ce qui est derrière. Le souffle casse, pousse, éclabousse, disperse les braises et met le feu tout près.
+- **Deux temps.** Le souffle casse d’abord les corps. Il pousse les morceaux au pas suivant, quand Rapier les connaît.
+- **Lampe.** Elle allume une mèche, un tonneau ou de la poudre.
+- **Scène.** « Poudre et mèche ».
+- **Limites.** Un tas de poudre enfermé dans une boîte brûle, il n’explose pas : seul le tonneau explose. Un choc ne fait pas sauter un tonneau. Un souffle casse 16 corps au plus.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.

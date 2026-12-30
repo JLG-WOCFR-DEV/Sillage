@@ -107,5 +107,5 @@ export function makeBreaking({ world, bodies, split, now }) {
     }
     return true;
   }
-  return { step, crack, SHOCK, get broken() { return broken; }, set from(t) { from = t; }, clear() { broken = from = 0; } };
+  return { step, crack, can, SHOCK, get broken() { return broken; }, set from(t) { from = t; }, clear() { broken = from = 0; } };
 }

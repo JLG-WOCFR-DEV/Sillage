@@ -16,6 +16,10 @@ export const shapes = {
   lump: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [0, w, h, 0], reach: Math.hypot(w, h) }),
   cooler: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [14, w, h, 0], reach: Math.hypot(w, h) }),
   link: (w, h, side = 0) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [7, w, side ? .55 * h : 1.35 * h, side], reach: Math.hypot(w, 1.35 * h) }),
+  // One link of a fuse. The two last numbers: what the fire has left of it, along its length.
+  cord: (w, h) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [15, w, -w, w], reach: w + h }),
+  // A keg of powder.
+  keg: (w, h) => ({ parts: [hull([[-.82 * w, -h], [.82 * w, -h], [.955 * w, -.5 * h], [w, 0], [.955 * w, .5 * h], [.82 * w, h], [-.82 * w, h], [-.955 * w, .5 * h], [-w, 0], [-.955 * w, -.5 * h]])], look: [16, w, h, 0], reach: Math.hypot(.82 * w, h) }),
   // Half width, half height, half thickness: open at the top. A burner has the same outline: the fire sits at the bottom, and a pan rests on the two sides.
   pan: (w, h, t = .05) => ({ parts: tub(w, h, t), look: [8, w, h, t], reach: Math.hypot(w, h) }),
   burner: (w, h, t = .06) => ({ parts: tub(w, h, t), look: [9, w, h, t], reach: Math.hypot(w, h) }),

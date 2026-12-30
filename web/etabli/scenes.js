@@ -281,6 +281,26 @@ export const scenes = {
       world.add({ shape: "fan", size: [.3, .95], material: "steel", x: mid - 3.8, y: 6.2, angle: .5, color: [.52, .56, .62], beam: 0 });
     }
   },
+  poudre: {
+    name: "Poudre et mèche", hint: "La mèche brûle, allume la traînée de poudre, puis les tonneaux sautent. Pose les tiens, relie-les avec l’outil Chaîne réglé sur Mèche, et allume avec l’outil Lampe. L’eau éteint.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const x0 = W / 2 - 7, wall = x0 + 8.4, r = dice(5);
+      // Left: a shelf with a trail of powder, up to a first keg.
+      const shelf = world.add({ shape: "box", size: [1.9, .1], material: "stone", x: x0 + 2.7, y: 7.5, fixed: true });
+      for (let i = 0; i < 520; i++) world.embers.pour(x0 + 1.25 + 2.85 * r(), 7.36 - .16 * r());
+      const first = world.add({ shape: "keg", size: [.22, .28], material: "powder", x: x0 + 4.3, y: 7.11 });
+      const start = world.chains.make({ x: x0 + .25, y: 5 }, { x: x0 + 1.4, y: 7.38, item: shelf }, { length: 2.8, cord: true });
+      // Right: a second keg against a wall of bricks, with things to break on top and a shelter behind.
+      for (let row = 0; row < 10; row++) for (let i = 0; i < 3; i++) world.add({ shape: "box", size: row & 1 ? i ? [.245, .12] : [.12, .12] : i < 2 ? [.245, .12] : [.12, .12], material: "brick", x: wall + (row & 1 ? [.125, .5, 1][i] : [.25, .75, 1.125][i]), y: 9.76 - .24 * row });
+      const second = world.add({ shape: "keg", size: [.34, .44], material: "powder", x: wall - .5, y: 9.44 });
+      world.add({ shape: "box", size: [.8, .08], material: "wood", x: wall + .62, y: 7.4 });
+      for (const [dx, m, s] of [[.1, "glass", .22], [.62, "ceramic", .22], [1.14, "glass", .22]]) world.add({ shape: "box", size: [s, s], material: m, x: wall + dx, y: 7.32 - s });
+      for (const [dx, y] of [[2.2, 9.6], [2.8, 9.6], [2.5, 9.04]]) world.add({ shape: "box", size: [.28, .28], material: "wood", x: wall + dx, y });
+      world.chains.make({ x: first.x, y: first.y - .2, item: first }, { x: second.x, y: 9.1, item: second }, { length: 4.6, cord: true });
+      let lit = false; return { update(time) { if (!lit && time > 1.5) { lit = true; if (world.chains.list.includes(start)) world.powder.light(start.links[0], undefined, undefined, -1); } } };
+    }
+  },
   ventilateur: {
     name: "Fumée et ventilateur", hint: "Le vent couche les flammes, attise le feu et emporte la fumée. Ses étincelles allument la caisse plus loin. Prends le ventilateur par un bout, ou tourne la molette, pour l’orienter. L’outil Lampe l’arrête.", light: 1,
     build(world, W) {

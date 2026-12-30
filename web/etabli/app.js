@@ -11,9 +11,9 @@ import { image, buildPanel, qualities } from "./image.js";
 const el = id => document.getElementById(id), canvas = el("canvas");
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const tools = [
-  ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir, projecteur et ventilateur flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile et le colorant se versent."],
-  ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler."], ["axle", "Axe", "center", "Clique sur un objet : axe, puis moteur, puis libre."],
-  ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, une plaque froide, un projecteur ou un ventilateur pour l’allumer ou l’éteindre."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
+  ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir, projecteur et ventilateur flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile, le colorant et la poudre se versent."],
+  ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler. La mèche brûle : allume-la avec l’outil Lampe."], ["axle", "Axe", "center", "Clique sur un objet : axe, puis moteur, puis libre."],
+  ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, une plaque froide, un projecteur ou un ventilateur pour l’allumer ou l’éteindre. Une mèche, un tonneau ou de la poudre prend feu."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
 ];
 const forms = { // name, drawing in a 24 px square, size from the slider
   box: ["Bloc", '<rect x="4" y="6" width="16" height="12"/>', s => [s, s * .62]], ball: ["Boule", '<circle cx="12" cy="12" r="8"/>', s => [s]],
@@ -25,6 +25,7 @@ const forms = { // name, drawing in a 24 px square, size from the slider
   projector: ["Projecteur", '<path d="M2 8h9l4-3v14l-4-3H2zM17 6l5-2v2l-5 2zM17 11h6v2h-6zM17 16l5 2v2l-5-2z"/>', s => [s * 1.1, s * 1.15]], lens: ["Loupe", '<path d="M12 2c4.500 6 4.500 14 0 20-4.500-6-4.500-14 0-20z"/>', s => [s * 1.25]], prism: ["Prisme", '<path fill-rule="evenodd" d="M12 3l10 18H2zm0 4.200L5.400 19h13.200z"/>', s => [s * 2]],
   fan: ["Ventilateur", '<path d="M10 2h5v20h-5zM3 9h6v6H3zM17 6h5v1.500h-5zM17 11.200h6v1.500h-6zM17 16.500h5V18h-5z"/>', s => [s * .5, s * 1.4]],
   mirror: ["Miroir", '<path d="M3.500 18.700L17.700 4.500l1.800 1.800L5.300 20.500zM9 21l1.500-1.500 1.200 1.200-1.500 1.500zM13 17l1.500-1.500 1.200 1.200-1.500 1.500zM17 13l1.500-1.500 1.200 1.200-1.500 1.500z"/>', s => [s * 1.4], "mirror"],
+  keg: ["Tonneau de poudre", '<path fill-rule="evenodd" d="M6 2h12c2.700 6.500 2.700 13.500 0 20H6C3.300 15.500 3.300 8.500 6 2zm-.8 5l-.5 2h14.600l-.5-2zm-.5 8l.5 2h13.600l.5-2z"/>', s => [s * .72, s * .92]],
   gear: ["Engrenage", '<path d="M10 2h4l.6 3 2.500 1 2.600-1.700 2 3.500-2 2.200v3.900l2 2.300-2 3.500-2.600-1.700-2.500 1-.6 3h-4l-.6-3-2.500-1-2.600 1.700-2-3.500 2-2.300V10l-2-2.200 2-3.500L6.900 6l2.500-1z"/>', s => [.2, Math.max(7, Math.round(s * 30))]]
 };
 const lights = [["Lampes de la scène", { lamps: 0, strength: .6 }], ["Chaud et froid", { lamps: 1, strength: .42 }], ["Plafond d’atelier", { lamps: 2, strength: .24 }], ["Lampe à la souris", { lamps: 3, strength: .7 }]];
@@ -53,7 +54,7 @@ function open(key) {
 }
 function placeLabels() { (live.labels ?? []).forEach((l, i) => { const s = el("labels").children[i]; s.style.left = (l.x - eye.x) / eye.css + "px"; s.style.top = (l.y - eye.y) / eye.css + "px"; }); }
 // The bench as it was left comes back after a visit to Sillage or a reload, for as long as the tab lives.
-const KEPT = "etabli.bench.v6";
+const KEPT = "etabli.bench.v7";
 function keep() { try { sessionStorage.setItem(KEPT, JSON.stringify({ scene: sceneKey, light, ...world.save() })); } catch {} }
 function takeBack() {
   let kept = null; try { kept = JSON.parse(sessionStorage.getItem(KEPT)); } catch {}
@@ -94,6 +95,7 @@ function shapeNow() {
   if (form === "mirror") return { shape, size: dims, material: "steel", fixed: el("fixed").checked };
   if (form === "lens" || form === "prism") return { shape, size: dims, material: "glass", fixed: el("fixed").checked };
   if (form === "cooler") return { shape, size: dims, material: "steel", color: [.60, .68, .76], fixed: el("fixed").checked, chill: 1 };
+  if (form === "keg") return { shape, size: dims, material: "powder", fixed: el("fixed").checked };
   if (form === "burner") return { shape, size: dims, material: "steel", color: [.24, .25, .29], fixed: el("fixed").checked, fire: 1 };
   return { shape, size: dims, material, color: coloured && material !== "rubber" ? tints[tint] : null, fixed: el("fixed").checked, ...(form === "gear" ? { friction: .08 } : {}) };
 }
@@ -105,12 +107,13 @@ function ghost() {
 const turned = () => pointer.from && Math.hypot(pointer.x - pointer.from.x, pointer.y - pointer.from.y) > .15 ? Math.atan2(pointer.y - pointer.from.y, pointer.x - pointer.from.x) : 0;
 
 function press() {
-  // Lamps and axles are not for the links of a chain.
-  pointer.from = { x: pointer.x, y: pointer.y, item: world.at(pointer.x, pointer.y, .1, notLink) };
+  // Lamps and axles are not for the links of a chain. A fuse can be lit.
+  pointer.from = { x: pointer.x, y: pointer.y, item: world.at(pointer.x, pointer.y, .1, tool === "lamp" ? canLight : notLink) };
   before = snap(); touched = tool === "lamp" && !!pointer.from.item || tool === "axle" && !!pointer.from.item && !pointer.from.item.fixed;
   if (tool === "hand") { world.grab(pointer.x, pointer.y); pointer.took = !!world.held; }
   if (tool === "chain") pressChain();
-  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.shape === "burner") b.fire = b.fire ? 0 : 1; else if (b.shape === "cooler") b.chill = b.chill ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
+  if (tool === "lamp" && !pointer.from.item && world.embers.powder) { world.embers.kindle(pointer.x, pointer.y, .15); touched = true; }
+  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.material.quick) { if (b.burning) b.burning = 0; else world.powder.light(b, pointer.x, pointer.y); } else if (b.shape === "burner") b.fire = b.fire ? 0 : 1; else if (b.shape === "cooler") b.chill = b.chill ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && !b.material.quick && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
   if (tool === "axle" && pointer.from.item && !pointer.from.item.fixed) {
     const b = pointer.from.item, axle = world.axleOf(b), middle = b.body.translation();
     // Round things turn on their middle; the others on the clicked point.
@@ -126,16 +129,16 @@ function release() {
   endPress(); world.release(); pointer.from = null;
 }
 // ---- Chains. `draft`: the start of a chain that waits for its arrival. `chosen`: the chain shown in the bar. `moving`: the end that follows the pointer.
-const notLink = item => !item.chain;
-let draft = null, chosen = null, moving = null;
+const notLink = item => !item.chain, canLight = item => !item.chain || item.chain.cord;
+let draft = null, cord = false, chosen = null, moving = null;
 const holderAt = (x, y) => world.at(x, y, .1, notLink);
 function dropDraft() { draft = null; moving = null; chosen = null; }
 function pressChain() {
   const { x, y } = pointer;
   if (draft) return; // this press gives the arrival
   const end = world.chains.endAt(x, y, Math.max(.2, 20 * eye.css)), link = world.at(x, y, .12, item => !!item.chain);
-  if (end) { chosen = end.chain; moving = { ...end, x, y, started: false }; }
-  else if (link) chosen = link.chain;
+  if (end) { chosen = end.chain; cord = chosen.cord; moving = { ...end, x, y, started: false }; }
+  else if (link) { chosen = link.chain; cord = chosen.cord; }
   else { chosen = null; draft = { ...world.chains.hook(pointer.from.item, x, y), waits: false }; }
 }
 function dragChain() {
@@ -153,10 +156,11 @@ function releaseChain() {
   const start = world.chains.place(draft), way = Math.hypot(x - start.x, y - start.y);
   if (way < SHORTEST) { if (draft.waits) draft = null; else { draft.waits = true; say("Clique maintenant le point d’arrivée. Échap annule."); } return; }
   const to = holderAt(x, y);
-  chosen = world.chains.make({ ...start, item: draft.item }, { x, y, item: to === draft.item ? null : to }); draft = null;
+  chosen = world.chains.make({ ...start, item: draft.item }, { x, y, item: to === draft.item ? null : to }, { cord }); draft = null;
   if (chosen) touched = true; else say("L’établi est plein : retire des objets avec la gomme.");
 }
 function dropChain() { remember(); world.chains.remove(chosen); }
+function chooseCord(on) { cord = on; if (chosen) { remember(); world.chains.setCord(chosen, on); } }
 function toggleEnd(which) {
   const end = chosen.ends[which], at = world.chains.endPlace(chosen, which); remember();
   world.chains.setFree(chosen, which, !end.free, end.free ? holderAt(at.x, at.y) : null);
@@ -177,7 +181,8 @@ function showChains() {
     }
   }
   if (now !== marks) el("marks").innerHTML = marks = now;
-  el("chainBar").hidden = !on || !chosen;
+  el("chainBar").hidden = !on; for (const id of ["chainStart", "chainEnd", "chainDelete"]) el(id).hidden = !chosen; el("chainLength").parentElement.hidden = !chosen;
+  el("kindChain").setAttribute("aria-pressed", String(!cord)); el("kindCord").setAttribute("aria-pressed", String(cord));
   if (!on || !chosen) { bar = ""; return; }
   const where = end => end.free ? "libre" : end.item ? "objet" : "mur", least = Math.ceil(world.chains.least(chosen) * 20) / 20, state = [...chosen.ends.map(where), chosen.wanted.toFixed(2), least].join();
   if (state === bar) return;
@@ -196,6 +201,7 @@ function hold() {
     const j = () => (Math.random() - .5) * .3;
     if (material === "dye") world.water.add(x + .2 * j(), y, 0, 1.5, undefined, 0, ...dyeOf(inks[ink][1]).map(v => 9 * v));
     else if (material === "water" || material === "oil") { for (let i = 0; i < 3; i++) world.water.add(x + (i - 1) * .08 + j() * .05, y, 0, 2, undefined, material === "oil" ? 1 : 0); }
+    else if (material === "powder") for (let i = 0; i < 7; i++) world.embers.pour(x + 1.2 * j(), y + .5 * j(), 0, 1);
     else for (let i = 0; i < 3; i++) world.add({ shape: "ball", size: [grain()], material: "sand", x: x + j(), y: y + .5 * j() });
   }
   pointer.oldX = x; pointer.oldY = y;
@@ -217,11 +223,11 @@ function draw(now) {
   if (!paused) world.water.settle(passed);
   paint(now);
   pictures++;
-  if (now - shown > 500) { el("stats").textContent = `${Math.round(1000 * pictures / (now - shown))} IPS · ${world.bodies.length} objets · ${world.water.count} gouttes${world.heat.count ? ` · ${world.heat.count} en vapeur` : ""}${world.embers.count ? ` · ${world.embers.count} braises` : ""} · calcul ${stepMs.toFixed(1)} ms${renderer.gpuMs === null ? "" : ` · image ${renderer.gpuMs.toFixed(2)} ms`}`; shown = now; pictures = 0; }
+  if (now - shown > 500) { el("stats").textContent = `${Math.round(1000 * pictures / (now - shown))} IPS · ${world.bodies.length} objets · ${world.water.count} gouttes${world.heat.count ? ` · ${world.heat.count} en vapeur` : ""}${world.embers.count ? ` · ${world.embers.count} ${world.embers.powder ? "grains" : "braises"}` : ""} · calcul ${stepMs.toFixed(1)} ms${renderer.gpuMs === null ? "" : ` · image ${renderer.gpuMs.toFixed(2)} ms`}`; shown = now; pictures = 0; }
 }
 function paint(now) {
   showChains();
-  const seen = pointer.inside || pointer.down, marked = seen && ["hand", "axle", "lamp", "erase", "chain"].includes(tool) ? world.held?.item ?? world.at(pointer.x, pointer.y, .1, ["axle", "lamp", "chain"].includes(tool) ? notLink : null) : null;
+  const seen = pointer.inside || pointer.down, marked = seen && ["hand", "axle", "lamp", "erase", "chain"].includes(tool) ? world.held?.item ?? world.at(pointer.x, pointer.y, .1, tool === "lamp" ? canLight : ["axle", "chain"].includes(tool) ? notLink : null) : null;
   const l = lights[light][1], wide = canvas.width * eye.scale, high = canvas.height * eye.scale;
   renderer.frame(world, { eye, light: { ...l, x: (pointer.x - eye.x) / wide, y: (pointer.y - eye.y) / high }, ghostOf: ghost(), marked, ahead: paused ? 0 : owed, image, time: now / 1000 });
 }
@@ -244,7 +250,7 @@ function showImage(on) { el("image").hidden = !on; el("imageButton").setAttribut
 
 function buildPage() {
   el("tools").append(...tools.map(([key, name, picture, hint], i) => button(key, name, `${icon(picture)}<span class="word">${name}</span>`, `${name} (${i + 1}) : ${hint}`, () => choose(key))));
-  el("materials").append(...[...materials].sort((a, b) => !!a.poured - !!b.poured).map(m => button(m.key, m.name, `<i style="background:rgb(${m.color.map(v => Math.round(255 * v))})"></i><span class="word">${m.name}</span>`, m.name, () => { material = m.key; refresh(); })));
+  el("materials").append(...materials.filter(m => !m.hidden).sort((a, b) => !!a.poured - !!b.poured).map(m => button(m.key, m.name, `<i style="background:rgb(${m.color.map(v => Math.round(255 * v))})"></i><span class="word">${m.name}</span>`, m.name, () => { material = m.key; refresh(); })));
   el("shapes").append(...Object.entries(forms).map(([key, [name, path]]) => button(key, name, `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`, name, () => { form = key; refresh(); })));
   el("inks").append(...inks.map(([name, color], i) => button(String(i), "Colorant " + name.toLowerCase(), `<i style="background:rgb(${color.map(v => Math.round(255 * v))})"></i><span class="word">${name}</span>`, name, () => { ink = i; refresh(); })));
   el("scene").append(...Object.entries(scenes).map(([key, s]) => new Option(s.name, key))); el("light").append(...lights.map(([name], i) => new Option(name, i)));
@@ -271,6 +277,7 @@ function buildPage() {
   });
   // The scene keeps its content: only the sides move.
   addEventListener("resize", () => { W = fit(); world.setRoom(W); placeLabels(); });
+  el("kindChain").onclick = () => chooseCord(false); el("kindCord").onclick = () => chooseCord(true);
   el("chainStart").onclick = () => toggleEnd(0); el("chainEnd").onclick = () => toggleEnd(1); el("chainDelete").onclick = dropChain;
   el("chainLength").oninput = e => { rememberSeries("length"); world.chains.setLength(chosen, Number(e.target.value), paused); };
   buildPanel(el("image"), () => { W = fit(); }); el("imageButton").onclick = () => showImage(el("image").hidden);

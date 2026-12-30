@@ -83,6 +83,9 @@ struct Soft { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1
     let c = mix(vec3f(0.92, 0.24, 0.03), mix(vec3f(1.0, 0.46, 0.07), vec3f(1.0, 0.86, 0.46), smoothstep(0.45, 0.95, hot)), smoothstep(0.05, 0.45, hot)) * 1.25;
     return Two(vec4f(c, 0.88 * smoothstep(0.02, 0.62, full) * smoothstep(1.0, 0.60, old)), vec4f(vec3f(1.0, 0.36, 0.08) * 0.10 * hot * view.light.x, 0.0));
   }
+  if (kind == 6u) { // the shock of a blast: a thin ring that goes away (p.state.z: its age, 0 to 1)
+    let old = p.state.z; let wide = mix(0.16, 0.05, old); let ring = smoothstep(wide, 0.0, abs(r - 1.0 + wide)); return Two(vec4f(vec3f(1.0, 0.95, 0.86), 0.38 * ring * ring * (1.0 - old) * (1.0 - old)), vec4f(0.0));
+  }
   if (kind > 2u) { let soft = max(1.0 - r * r, 0.0); return Two(vec4f(p.state.yzw, select(0.0, soft * soft, kind == 4u)), vec4f(p.state.yzw * soft * soft * view.light.x, 0.0)); }
   if (kind == 2u) {
     let a = smoothstep(1.0, 0.86, r) * (0.18 + 0.72 * smoothstep(0.55, 0.85, r)) + 0.7 * smoothstep(0.30, 0.0, length(s.at - vec2f(-0.35, -0.40)));
@@ -132,6 +135,8 @@ fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
       let out = length(vec2f(max(abs(p.x) - look.y + look.z, 0.0), p.y)) - look.z;
       return vec2f(select(abs(out + 0.020) - 0.020, out, look.w > 0.5), 9.0);
     }
+    case 15u: { let m = 0.5 * (look.z + look.w); return vec2f(length(vec2f(max(abs(p.x - m) - 0.5 * (look.w - look.z), 0.0), p.y)) - 0.026, 9.0); } // fuse: what is left of it
+    case 16u: { let t = p.y / look.z; return vec2f(max((abs(p.x) - look.y * (1.0 - 0.18 * t * t)) * 0.95, abs(p.y) - look.z), 9.0); } // keg
     case 10u: { // lens: two arcs, cut by the rim
       let q = abs(p); let deep = sqrt(look.w * look.w - look.y * look.y);
       return vec2f(max(length(vec2f(q.x - look.z + deep, q.y)) - look.w, q.y - look.y), 9.0);
@@ -241,6 +246,14 @@ fn matter(kind: u32, p: vec2f, at: vec2f, look: vec4f, tint: vec3f, seed: f32) -
       let cell = floor(q * 26.0); let air_ = smoothstep(0.30, 0.16, length(fract(q * 26.0) - 0.5)) * step(0.90, hash(cell)) * fine(26.0);
       return mix(tint * vec3f(0.80, 0.92, 1.0), vec3f(0.93, 0.98, 1.0), 0.55 * milk) + 0.32 * crack + 0.25 * air_;
     }
+    case 14u: { // keg: red staves, dark hoops, and a pale sign with a flame
+      let t = p.y / look.z; let u = p.x / (look.y * (1.0 - 0.18 * t * t)); let turn = asin(clamp(u, -1.0, 1.0)) * 2.6; let stave = floor(turn + 0.5); let joint = smoothstep(0.05, 0.0, abs(fract(turn) - 0.5) * 0.55);
+      var c = vec3f(0.66, 0.13, 0.09) * (0.86 + 0.20 * hash(vec2f(stave, seed)) + 0.24 * (noise(q * vec2f(60.0, 5.0)) - 0.5) * fine(60.0)) * (1.0 - 0.5 * joint);
+      let hoop = min(abs(abs(t) - 0.52), abs(abs(t) - 0.95)) * look.z; c = mix(c, vec3f(0.20, 0.21, 0.24) * (1.25 - 0.4 * abs(u)), smoothstep(0.030, 0.022, hoop));
+      let s = p / min(look.y, 0.75 * look.z); let sign_ = abs(s.x) + abs(s.y) - 0.56; let f = s * vec2f(1.0, 1.0) - vec2f(0.0, 0.10); let flame = length(vec2f(f.x * (1.0 + 1.4 * max(-f.y * 3.2, 0.0)), max(f.y, 0.45 * f.y))) - 0.15;
+      c = mix(c, vec3f(0.95, 0.80, 0.42), smoothstep(0.02, -0.02, sign_)); return mix(c, vec3f(0.10, 0.07, 0.06), smoothstep(0.02, -0.02, min(flame, abs(sign_ + 0.07) - 0.018))) * (1.0 - 0.30 * u * u);
+    }
+    case 15u: { return tint * (0.72 + 0.42 * smoothstep(-0.3, 0.7, sin((p.x + 1.1 * p.y) * 190.0)) * fine(30.0)); } // cord: twisted strands
     case 13u: { return tint * (0.95 + 0.14 * fbm(q * 2.5)); } // wax: even, soft
     default: { return tint; }
   }
@@ -336,18 +349,19 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
   return Three(vec4f(color, alpha), vec4f(emit, dim) * cover, vec4f(vec3f(select(1.0, 0.45, burns)), max(cover, step(0.001, outline) * alpha)));
 }
 
-// ---- Embers: small broken squares, white hot, then red, then ash.
-struct Grain { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) look: vec3f }
+// ---- Embers: small broken squares, white hot, then red, then ash. Grains of powder: the same, dark.
+struct Grain { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) look: vec4f }
 @vertex fn vsGrain(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Grain {
   let g = grains[i]; let seed = fract(g.w); let c = corner(n) * 1.25; let a = seed * 40.0 + g.x * 2.0; let turn = vec2f(cos(a), sin(a));
-  return Grain(screen(g.xy + g.z * vec2f(c.x * turn.x - c.y * turn.y, c.x * turn.y + c.y * turn.x)), c, vec3f(floor(g.w) / 255.0, seed, g.z));
+  return Grain(screen(g.xy + g.z * vec2f(c.x * turn.x - c.y * turn.y, c.x * turn.y + c.y * turn.x)), c, vec4f(floor(g.w) % 256.0 / 255.0, seed, g.z, step(256.0, g.w)));
 }
 @fragment fn fsGrain(g: Grain) -> Three {
   let seed = g.look.y; let pixel = view.map.w / view.room.y / g.look.z; let q = abs(g.at) - vec2f(0.92, 0.72 + 0.25 * fract(seed * 7.0)) + 0.35;
   let d = length(max(q, vec2f(0.0))) - 0.35 + 0.16 * (noise(g.at * 2.3 + seed * 50.0) - 0.5); if (d > pixel) { discard; }
   // Each one has its own heat, and breathes.
   let heat = g.look.x * (0.42 + 0.78 * fract(seed * 13.7)) * (0.86 + 0.28 * noise(vec2f(seed * 90.0, view.room.w * 2.2))); let rim = smoothstep(-0.55, 0.0, d);
-  let ash = mix(vec3f(0.11, 0.085, 0.07), vec3f(0.40, 0.37, 0.35), pow(fract(seed * 5.3), 3.0)) * (1.0 - 0.45 * rim) * (1.0 + 0.5 * dot(g.at, vec2f(-0.3, -0.5)));
+  var ash = mix(vec3f(0.11, 0.085, 0.07), vec3f(0.40, 0.37, 0.35), pow(fract(seed * 5.3), 3.0)) * (1.0 - 0.45 * rim) * (1.0 + 0.5 * dot(g.at, vec2f(-0.3, -0.5)));
+  if (g.look.w > 0.5) { ash = vec3f(0.075, 0.078, 0.095) * (0.7 + 0.9 * fract(seed * 5.3)) * (1.0 + 0.9 * dot(g.at, vec2f(-0.3, -0.5))) + 0.22 * step(0.86, fract(seed * 9.1)) * smoothstep(0.5, 0.0, length(g.at + vec2f(0.3, 0.4))); }
   var fire_ = mix(vec3f(0.55, 0.07, 0.01), vec3f(1.25, 0.36, 0.04), smoothstep(0.18, 0.50, heat)); fire_ = mix(fire_, vec3f(1.55, 1.05, 0.42), smoothstep(0.55, 0.95, heat));
   let on = smoothstep(0.06, 0.34, heat); let cover = clamp(0.5 - d / pixel, 0.0, 1.0);
   return Three(vec4f(ash * (1.0 - 0.6 * on) + fire_ * on * (1.0 - 0.35 * rim), cover), vec4f(vec3f(1.0, 0.36, 0.08) * heat * heat * 2.2 * view.light.x, max(6.0 * pow(view.light.y, 2.5), 0.02) * 0.5) * cover, vec4f(vec3f(1.0), cover));
@@ -583,6 +597,7 @@ export async function makeRenderer(device, canvas) {
     for (const f of heat.flames) if (f.item.fire || f.item.burning) { const low = f.tall < 1 ? .1 : .06, tall = (f.height + low) / 2; puffAt(f.x, f.y + low - tall, Math.max(.13, f.gap), tall, Math.min(.99, 1 - f.tall), f.lean, f.room + low, f.free); }
     // The hottest embers still burn, with small flames.
     const embers = world.embers; for (let i = 0; i < embers.count; i++) { const strong = (embers.hot[i] - .70) / .3; if (strong > 0 && embers.seed[i] < .09) puffAt(embers.x[i], embers.y[i] - .10 - .16 * strong, .13, .13 + .16 * strong, .72, 0, .26 + .32 * strong, 1); }
+    if (embers.powder) for (let i = 0; i < embers.count; i++) if (embers.fuel[i] > 0 && embers.fuel[i] < 1 && embers.seed[i] < .45) { const tall = .13 + .22 * embers.seed[i]; puffAt(embers.x[i], embers.y[i] - tall, .11, tall, .6, 0, 2 * tall, 1); }
     const flames = soft;
     // Steam, smoke, and the smoke of what is about to catch fire. `born`: a puff gives its smoke in its first moments.
     if (!smoke.size || targets.gasFor !== targets.solid || Math.abs(smoke.size.w - w * eye.scale) > 1e-3) { smoke.resize(w * eye.scale, h * eye.scale, targets.solid); targets.gasFor = targets.solid; targets.lit = null; g.back = group(back, [[0, view], [3, targets.field], [4, sampler], [15, smoke.views.matter]]); }
@@ -599,6 +614,12 @@ export async function makeRenderer(device, canvas) {
     // Each spot of light shines on its surroundings. Before the fire: a red point.
     const optics = world.optics;
     for (const f of world.oilfire.balls) if (f.age > 0) { const r = .26 + .34 * f.old; puffAt(f.x, f.y, r, r, 5, f.seed, f.old, 0); }
+    // A blast: a flash that lights the room, and its shock. A fuse: a white point and sparks.
+    for (const f of world.powder.flashes) { const big = 1.6 + 2.5 * f.power, glow = .24 * Math.max(0, 1 - f.age / .30) ** 2; if (glow > 0) puffAt(f.x, f.y, big, big, 3, glow, .72 * glow, .38 * glow); const old = f.age / (.30 + .2 * f.power), r = .3 + (2.6 + 4 * f.power) * Math.sqrt(old); if (old < 1) puffAt(f.x, f.y, r, r, 6, 0, old, 0); }
+    for (const s of world.powder.sparks) {
+      const shake = .85 + .3 * Math.sin(61 * time + 9 * s.x); puffAt(s.x, s.y, .075 * s.strong * shake, .075 * s.strong * shake, 4, 2, 1.45, .7); puffAt(s.x, s.y, .34, .34, 3, .20 * shake, .13 * shake, .05 * shake);
+      for (let k = 0; k < 9; k++) { const clock_ = 2.6 * time + .377 * k, turn = Math.floor(clock_), old = clock_ - turn, a = 91.7 * Math.sin(12.9 * turn + 4.1 * k), far = (.10 + .34 * Math.abs(Math.sin(a * 1.7))) * s.strong * old, r = .016 * (1 - .8 * old); puffAt(s.x + far * Math.cos(a), s.y + far * Math.sin(a) + .30 * old * old, r, r, 4, 1.9, 1.1 - .6 * old, .4 * (1 - old)); }
+    }
     for (const s of optics.spots) puffAt(s.x, s.y, .07, .07, 3, ...s.rgb.map(v => .055 * v * s.power));
     for (const b of world.bodies) if (b.ember > .05) {
       const near = Math.min(1, b.ember); puffAt(b.emberX, b.emberY, .05 + .07 * near, .05 + .07 * near, 4, 1.5 * near, .42 * near * near, .05 * near);
@@ -614,7 +635,7 @@ export async function makeRenderer(device, canvas) {
         }
       }
     }
-    for (let i = 0; i < embers.count; i++) grainData.set([embers.x[i] + embers.vx[i] * ahead, embers.y[i] + embers.vy[i] * ahead, embers.size[i], Math.floor(255 * embers.hot[i]) + .99 * embers.seed[i]], 4 * i);
+    for (let i = 0; i < embers.count; i++) grainData.set([embers.x[i] + embers.vx[i] * ahead, embers.y[i] + embers.vy[i] * ahead, embers.size[i], Math.floor(255 * embers.hot[i]) + (embers.fuel[i] > 0 ? 256 : 0) + .99 * embers.seed[i]], 4 * i);
     if (embers.count) device.queue.writeBuffer(grains, 0, grainData, 0, 4 * embers.count);
     if (optics.count) device.queue.writeBuffer(lines, 0, optics.lines, 0, 8 * optics.count);
     if (soft) device.queue.writeBuffer(puffs, 0, puffData, 0, 8 * soft);

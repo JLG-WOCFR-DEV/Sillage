@@ -195,6 +195,17 @@ const floor = 9.88;
   let inside = 0; for (let k = 0; k < q.count; k++) if (q.fire[k] > 0 && q.y[k] > 8 && Math.abs(q.x[k] - 8) < 1.96) inside++; // what was thrown out goes on burning outside
   check("huile en feu : très chaude, elle s’allume seule, l’eau la projette, un couvercle l’étouffe", alone > 25 && high < 8.2 && inside < 5, `${alone} gouttes en feu, jet à ${(9.88 - high).toFixed(1)} m du sol, puis ${inside} sous le couvercle`);
 }
+{ // A fuse burns at its own speed, holds a load until then, and dies in water. A keg goes off, lights the next one, breaks glass, but not behind a wall. Powder keeps its state in a saved bench.
+  const keg = (w, x, y = 9.55) => w.add({ shape: "keg", size: [.26, .33], material: "powder", x, y }), kegs = w => w.bodies.filter(b => b.shape === "keg").length, glass = w => w.add({ shape: "box", size: [.3, .3], material: "glass", x: 7.4, y: 9.58 });
+  const w = makeWorld(R), load = w.add({ shape: "box", size: [.3, .3], material: "steel", x: 8, y: 6 }), cord = w.chains.make({ x: 3, y: 4 }, { x: 7, y: 4 }, { length: 5, cord: true }); w.chains.make({ x: 8, y: 3 }, { x: 8, y: 5.7, item: load }, { cord: true }); run(w, 1);
+  const high = load.y; w.powder.light(cord.links[0]); w.powder.light(w.chains.list[1].links[2]); let lasts = 0; for (let i = 0; i < 20 * 120 && w.chains.list.length; i++) { w.step(); lasts += w.STEP; }
+  check("mèche : cinq mètres brûlent en dix secondes, et la charge tenue tombe", Math.abs(lasts - 10) < 1.5 && high < 6.6 && load.y > 9.3, `${lasts.toFixed(1)} s, charge à ${high.toFixed(1)} puis ${load.y.toFixed(1)} m`);
+  const wet = makeWorld(R); wet.add({ shape: "pan", size: [1.5, .8, .06], material: "steel", x: 8, y: 9.05 }); wet.water.fill(6.7, 8.6, 9.3, 9.7); const dips = wet.chains.make({ x: 5, y: 7 }, { x: 8, y: 9.5 }, { length: 4.4, cord: true }); run(wet, 3); wet.powder.light(dips.links[0]); run(wet, 13);
+  const left = wet.bodies.filter(b => b.chain).length, out = !wet.bodies.some(b => b.burning), open = makeWorld(R), shut = makeWorld(R); for (const v of [open, shut]) { keg(v, 3.4); keg(v, 5); glass(v); } shut.add({ shape: "box", size: [.08, 1.2], material: "steel", x: 6.4, y: 8.68, fixed: true }); for (const v of [open, shut]) { run(v, .5); v.powder.light(v.bodies[0]); run(v, 2); }
+  check("tonneau : il allume son voisin et casse le verre, pas derrière un mur ; l’eau éteint la mèche", left > 2 && out && !kegs(open) && !kegs(shut) && open.breaking.broken > 0 && !shut.breaking.broken, `${left} maillons mouillés restent, verre cassé ${open.breaking.broken} fois à découvert, ${shut.breaking.broken} à l’abri`);
+  const v = makeWorld(R); for (let i = 0; i < 300; i++) v.embers.pour(6 + 2 * Math.random(), 9.7); const fuse = v.chains.make({ x: 3, y: 7 }, { x: 6.1, y: 9.8 }, { length: 4.3, cord: true }); keg(v, 8.3); run(v, 1); v.powder.light(fuse.links[0]); run(v, 3); const kept = makeWorld(R); kept.load(JSON.parse(JSON.stringify(v.save()))); const lit = kept.bodies.filter(b => b.burning).length; run(kept, .1); const grains = kept.embers.powder; run(kept, 10);
+  check("poudre : l’établi gardé reprend la mèche en feu, la traînée puis le tonneau", lit === 1 && grains === 300 && !kept.bodies.length && kept.embers.powder < 60, `${lit} maillon en feu, ${grains} grains, puis ${kept.embers.powder} grains et ${kept.bodies.length} objet`);
+}
 { // A shock breaks brittle bodies: the matter is kept, a light shock does nothing, and a kept bench gives the same pieces.
   const area = w => w.bodies.reduce((s, b) => s + b.area, 0), fall = (material, height) => { const w = makeWorld(R), b = w.add({ shape: "box", size: [.3, .2], material, x: 8, y: 9.68 - height, angle: .2 }), all = b.area; run(w, 3); return { n: w.bodies.length, kept: area(w) / all, w }; };
   const [low, high, brick, steel] = [fall("glass", .3), fall("glass", 5), fall("brick", 8), fall("steel", 9)];
@@ -246,10 +257,10 @@ const floor = 9.88;
 }
 for (const [key, scene] of Object.entries(scenes)) { // Every scene, at two widths: finite, inside, and fast enough for 60 pictures a second.
   for (const W of [16, 21]) {
-    const w = makeWorld(R, { width: W }), made = scene.build(w, W) ?? {}, start = w.bodies.length, from = performance.now();
+    const w = makeWorld(R, { width: W }), made = scene.build(w, W) ?? {}, solid = () => w.bodies.filter(b => b.shape !== "cord").length, start = solid(), from = performance.now();
     run(w, 6, made.update);
     const ms = (performance.now() - from) / 360, sane = w.bodies.every(b => Number.isFinite(b.x + b.y + b.vx + b.vy)) && w.water.x.subarray(0, w.water.count).every(Number.isFinite);
-    check(`${scene.name} · ${W} m`, sane && w.bodies.length >= start && ms < 12, `${w.bodies.length}/${start} corps, ${w.water.count} gouttes, ${w.asleep} endormis, ${ms.toFixed(1)} ms par image`);
+    check(`${scene.name} · ${W} m`, sane && solid() >= start && ms < 12, `${solid()}/${start} corps, ${w.water.count} gouttes, ${w.asleep} endormis, ${ms.toFixed(1)} ms par image`);
   }
 }
 console.log(`\n${total - failed}/${total} vérifications de l’Établi réussies`);

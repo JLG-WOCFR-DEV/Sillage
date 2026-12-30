@@ -45,7 +45,10 @@ select {height:36px;border:0;border-radius:7px;background:#14151b;padding:0 6px;
 #chainBar button[aria-pressed=false]::before {background:none!important;border:2px solid #c6c7cb}
 #chainBar button[aria-pressed=true] {background:none;color:inherit}
 #chainBar button:hover {background:#35353c}
-#chainBar #chainDelete::before {content:none}
+#chainBar #chainDelete::before,#chainBar .kind::before {content:none}
+#chainBar .kind {color:#9a9ca3}
+#chainBar .kind[aria-pressed=true] {background:#35353c;color:var(--text)}
+#chainBar [hidden] {display:none}
 #materials,#shapes,#inks {display:flex;flex-wrap:wrap;gap:2px;justify-content:center}
 #shapes,#inks {border-left:1px solid var(--line);padding-left:4px}
 #materials button {padding:0 4px;font-size:12px}
