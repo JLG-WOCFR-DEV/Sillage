@@ -170,7 +170,7 @@ export function makeWorld(R, { width = 16 } = {}) {
   const pressure = makePressure({ world, heat, water, bodies, wind, breaking, edges: () => edges, ground: () => floor ? HEIGHT - .12 : Infinity, linked: item => links.some(l => l.a === item || l.b === item) }); heat.shut = pressure.shut; heat.held = pressure.held;
   const air = makeAir({ world, bodies, heat, wind, add, remove });
   const electric = makeElectric({ world, bodies, links, chains, burning }), magnet = makeMagnet({ bodies, nearest: burning.nearest });
-  const optics = makeOptics({ R, world, water, bodies, light: burning.light });
+  const optics = makeOptics({ R, world, water, bodies, light: burning.light, oilfire });
   const axleOf = item => links.find(l => l.a === item && !l.b);
   function motor(link, speed, strength = 400) { link.speed = speed; link.strength = strength; link.joint.configureMotorVelocity(speed, speed ? strength : 0); link.a.body.wakeUp(); }
   function unpin(link) { world.removeImpulseJoint(link.joint, true); drop(link); }

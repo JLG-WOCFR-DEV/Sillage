@@ -7,6 +7,7 @@ import { makeSurface } from "./surface.js";
 const RAYS = 56, BOUNCES = 20, FAR = 40, LIGHT = 9; // rays of one projector, faces met by one ray, metres, heat per metre of beam (same unit as FIRE in heat.js)
 const WATER = 1.33, DULL = new Set(["burner", "pan", "projector", "fan", "link"]); // how much water bends light; steel too dark or too rough to be a mirror
 const SPOT = .04, GATHERED = 5.5, WAIT = 1.6; // half width of the spot that starts a fire, how many times the plain beam it needs, seconds at a perfect focus
+const DRIFT = .15; // oil moves: a hot place this near the one before is still the same place
 // White is the sum of these colours. `index`: how much ordinary glass bends each one, wider apart than in nature so that a rainbow fits on the bench.
 const hill = (at, middle, wide) => Math.max(0, 1 - ((at - middle) / wide) ** 2), TONES = 14;
 const COLOURS = Array.from({ length: TONES }, (_, i) => i / (TONES - 1)).map(t => [hill(t, .12, .36) + .45 * hill(t, 1, .22), hill(t, .45, .33), hill(t, .80, .36)]);
@@ -15,9 +16,10 @@ const split = COLOURS.map((c, i) => ({ rgb: c.map((v, k) => v / sums[k]), index:
 const WHOLE = white.rgb[0] + white.rgb[1] + white.rgb[2];
 export const MAX_LINES = 9000;
 
-export function makeOptics({ R, world, water, bodies, light }) {
+export function makeOptics({ R, world, water, bodies, light, oilfire }) {
   const surface = makeSurface(water);
   const lines = new Float32Array(8 * MAX_LINES), spots = []; // from, to, colour, unused · { x, y, rgb }
+  let shores = [], glows = []; // where light enters a liquid from the air { x, y, share } · places on the oil that heat up { x, y, ember }
   const ray = new R.Ray({ x: 0, y: 0 }, { x: 1, y: 0 });
   let count = 0, clock = 0;
   let bright = 1; // rays further apart are drawn stronger: a wide beam is as bright as a narrow one
@@ -51,6 +53,7 @@ export function makeOptics({ R, world, water, bodies, light }) {
       // Drops never quite touch what holds them: this thin gap is not a surface.
       if (shore >= 0 && !(wet && hit && far - shore < .09)) {
         const x0 = x, y0 = y; x += shore * dx; y += shore * dy; line(x0, y0, x, y, tone.rgb, power); from = undefined; skip = .06;
+        if (!wet && water.oils) shores.push({ x, y, share: power * (tone.rgb[0] + tone.rgb[1] + tone.rgb[2]) / WHOLE });
         if (!surface.normal(x, y, normal) || bend(wet ? WATER : 1, wet ? 1 : WATER)) wet = !wet;
         continue;
       }
@@ -82,11 +85,12 @@ export function makeOptics({ R, world, water, bodies, light }) {
     clock++; if (clock & 1) return;
     count = 0; spots.length = 0; dt *= 2;
     for (const item of bodies) if (item.ember) item.ember = Math.max(0, item.ember - .4 * dt);
+    for (const g of glows) g.ember -= .4 * dt; glows = glows.filter(g => g.ember > 0);
     // Two projectors have all their rays; more of them share the same number.
     const shining = bodies.filter(b => b.beam && b.shape === "projector"), rays = Math.max(14, Math.round(RAYS * Math.min(1, 2 / shining.length)));
     if (shining.length) surface.build();
     for (const item of shining) {
-      const [, w, h] = item.look, half = .86 * h, hits = [], part = 2 * half / rays;
+      const [, w, h] = item.look, half = .86 * h, hits = [], part = 2 * half / rays; shores.length = 0;
       bright = part / .01;
       for (let k = 0; k < rays; k++) { const v = (2 * (k + .5) / rays - 1) * half, x = item.x + w * item.cos - v * item.sin, y = item.y + w * item.sin + v * item.cos; trace(x, y, item.cos, item.sin, white, 1, item.body, null, surface.inside(x, y), BOUNCES, hits); }
       for (const hit of hits) {
@@ -94,9 +98,10 @@ export function makeOptics({ R, world, water, bodies, light }) {
         hit.share = share; spots.push({ share, x: hit.x - .01 * hit.dx, y: hit.y - .01 * hit.dy, rgb: hit.rgb, power: bright * hit.power });
         if (hit.item) hit.item.hot += LIGHT * part * share * Math.max(0, 1 - hit.item.hot / 500) * dt / hit.item.store;
       }
-      kindle(hits, part, dt);
+      kindle(hits, part, dt); kindleOil(part, dt);
     }
   }
+  const warming = gain => .4 + Math.min(1, (gain - GATHERED) / 2 + .15) / WAIT; // each second; .4 of it is lost again
   // A burner that is off, or a body that can burn, lights up when enough light meets on one small spot for long enough.
   function kindle(hits, part, dt) {
     const best = new Map();
@@ -107,9 +112,18 @@ export function makeOptics({ R, world, water, bodies, light }) {
     }
     for (const [item, { gain, x, y }] of best) {
       if (gain < GATHERED) continue;
-      item.ember = (item.ember ?? 0) + dt * (.4 + Math.min(1, (gain - GATHERED) / 2 + .15) / WAIT); item.emberX = x; item.emberY = y;
+      item.ember = (item.ember ?? 0) + warming(gain) * dt; item.emberX = x; item.emberY = y;
       if (item.ember >= 1) { item.ember = 0; if (item.shape !== "burner") light(item, item.emberX, item.emberY); else { item.fire = 1; item.hot = Math.max(item.hot, COLD + 100); } }
     }
   }
-  return { lines, spots, step, clear() { count = 0; spots.length = 0; }, get count() { return count; } };
+  // The same for oil, at its surface: it smokes, then burns. The light still goes through it.
+  function kindleOil(part, dt) {
+    let gain = 0, best = null;
+    for (const a of shores) { let sum = 0; for (const b of shores) if (Math.hypot(a.x - b.x, a.y - b.y) < SPOT) sum += b.share; if (sum * part / (2 * SPOT) > gain) { gain = sum * part / (2 * SPOT); best = a; } }
+    if (gain < GATHERED || !oilfire.ready(best.x, best.y)) return;
+    let glow = glows.find(g => Math.hypot(g.x - best.x, g.y - best.y) < DRIFT); if (!glow) glows.push(glow = { ember: 0 });
+    glow.x = best.x; glow.y = best.y; glow.ember += warming(gain) * dt; oilfire.smoke(best.x, best.y, dt);
+    if (glow.ember >= 1) { glow.ember = 0; oilfire.light(best.x, best.y); }
+  }
+  return { lines, spots, step, clear() { count = 0; spots.length = glows.length = 0; }, get count() { return count; } };
 }

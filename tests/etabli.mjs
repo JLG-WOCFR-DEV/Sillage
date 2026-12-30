@@ -117,6 +117,11 @@ const floor = 9.88;
   check("loupe : elle flotte, et n’allume rien hors du foyer", moved < .01 && !early, `écart ${(100 * moved).toFixed(1)} cm`);
   check("loupe : au foyer, elle allume le feu, aussi sur l’établi gardé", burner.fire === 1 && kept.bodies.find(b => b.shape === "burner").fire === 1);
 }
+{ // The same lens lights oil, only at the right distance. Never water, even with the light at its smallest.
+  const w = makeWorld(R); scenes.loupehuile.build(w, 16); const lens = w.bodies.filter(b => b.shape === "lens")[1], { x, y } = lens;
+  run(w, 5); const early = w.oilfire.lit; w.grab(x, y); w.move(x, y - .8); run(w, 1); w.release(); run(w, 5); let wet = 0; for (let i = 0; i < w.water.count; i++) if (w.water.fire[i] > 0 && w.water.x[i] < 8) wet++;
+  check("loupe : elle allume l’huile au foyer, pas l’eau", !early && w.oilfire.lit > 10 && !wet, `${early} puis ${w.oilfire.lit} gouttes en feu`);
+}
 { // A prism bends violet more than red. No light is made on the way.
   const w = makeWorld(R); w.setRoom(16, false); w.add({ shape: "projector", size: [.4, .2], material: "steel", x: 2, y: 5.2, angle: -.42, fixed: true, beam: 1 }); w.add({ shape: "prism", size: [.75], material: "glass", x: 5, y: 3.8, angle: -Math.PI / 2, fixed: true }); run(w, .1);
   const wall = w.optics.spots.filter(s => s.x > 15.9 && s.y > 0), mean = k => wall.reduce((s, p) => s + p.y * p.rgb[k], 0) / wall.reduce((s, p) => s + p.rgb[k], 0);

@@ -11,6 +11,10 @@ export function makeOilFire({ R, world, heat, water, bodies, burning }) {
   function open(i) { let free = true; const x = water.x[i], y = water.y[i]; water.around(x, y - .07, .075, j => { if (j !== i && water.y[j] < y - .035 && Math.abs(water.x[j] - x) < .055) free = false; }); return free; }
   const keyOf = i => 1e4 * Math.floor(water.y[i] / ROW) + Math.floor(water.x[i] / BIN);
   function closed(px, py) { ray.origin.x = px; ray.origin.y = py - .02; return CROWN.every(a => { ray.dir.x = Math.sin(a); ray.dir.y = -Math.cos(a); return world.castRay(ray, 6, true); }); }
+  // For the light that a lens gathers. Ready: the nearest drop is oil that does not burn yet, with air above.
+  function ready(px, py) { let near = 1, best = -1; water.around(px, py, .12, (j, d) => { if (d < near) { near = d; best = j; } }); return best >= 0 && water.oil[best] === 1 && water.fire[best] <= 0 && !closed(px, py); }
+  function light(px, py) { water.around(px, py, .12, j => { if (open(j)) water.light(j); }); }
+  function smoke(px, py, dt) { if (Math.random() < 7 * dt) burning.puff(px, py - .05, .15); }
   // Flames, burning oil and heat light the oil that they reach.
   function look() {
     for (const f of heat.flames) if (f.item !== stove) {
@@ -62,5 +66,5 @@ export function makeOilFire({ R, world, heat, water, bodies, burning }) {
     }
     if (gone.length) water.take(gone);
   }
-  return { balls, step, clear() { places.clear(); balls.length = 0; lit = 0; }, get lit() { return lit; } };
+  return { balls, step, ready, light, smoke, clear() { places.clear(); balls.length = 0; lit = 0; }, get lit() { return lit; } };
 }

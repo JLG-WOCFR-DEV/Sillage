@@ -202,6 +202,22 @@ export const scenes = {
       return { labels: [{ text: "L’eau courbe la lumière", x: (left + right) / 2 + .8, y: top - 3.6 }, { text: "Miroir", x: x + 1.1, y: 1.7 }, { text: "Loupe", x: x + 1, y: top - 1.4 }, { text: "Brûleur", x: x + 1.5, y: top - .4 }] };
     }
   },
+  loupehuile: {
+    name: "Loupe et huile", hint: "Monte la loupe de droite : quand la tache est la plus petite sur l’huile, l’huile fume, puis prend feu. À gauche, la même lumière traverse l’eau sans rien allumer.", light: 0,
+    build(world, W) {
+      world.setRoom(W, true);
+      const top = 8.8, xs = [.28, .70].map(k => W * k), wide = Math.min(3.6, W * .28), full = top - 1.3, dark = [.24, .25, .29];
+      world.add({ shape: "box", size: [W * .42, .12], material: "stone", x: W * .49, y: top + .12, fixed: true });
+      for (const side of [-1, 1]) world.add({ shape: "box", size: [.3, .42], material: "brick", x: W * .49 + side * W * .34, y: 9.88 - .42, fixed: true });
+      xs.forEach((x, oil) => {
+        tank(world, x, top - .12, wide, 1.7); world.water.fill(x - wide / 2, full, x + wide / 2, top - .12, oil);
+        world.add({ shape: "projector", size: [.4, .32], material: "steel", x, y: 2.6, angle: Math.PI / 2, color: dark, fixed: true, beam: 1 });
+        // Left: at the right distance. Right: too low at the start, the light is still spread.
+        world.add({ shape: "lens", size: [.42], material: "glass", x, y: full - (oil ? .6 : 1.35), angle: Math.PI / 2 });
+      });
+      return { labels: [{ text: "Eau", x: xs[0] - wide / 2 - .5, y: full + .5 }, { text: "Huile", x: xs[1] + wide / 2 + .6, y: full + .5 }, { text: "Loupe", x: xs[1] + 1.1, y: full - .6 }] };
+    }
+  },
   melanges: {
     name: "Sable, huile, colorant", hint: "Le sable fait déborder le bac plein. L’huile remonte sur l’eau. Le colorant se répand : brasse avec la Main.", light: 2,
     build(world, W) {

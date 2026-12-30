@@ -327,7 +327,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **De l’eau dans l’huile très chaude.** Elle bout d’un coup, projette l’huile à 1,5 ou 2 m et fait une boule de feu.
 - **Eau sur huile.** Avant, l’eau versée sur l’huile restait posée dessus. Une goutte lourde échange maintenant sa place avec la goutte légère du dessous (`SINK` dans [water.js](web/etabli/water.js)).
 - **Scène.** « Huile en feu ».
-- **Limites.** Un objet qui trempe dans l’eau ne prend pas feu, même au milieu de la nappe. Le vent couche les flammes mais ne pousse pas le feu plus vite. La loupe n’allume pas l’huile.
+- **Limites.** Un objet qui trempe dans l’eau ne prend pas feu, même au milieu de la nappe. Le vent couche les flammes mais ne pousse pas le feu plus vite.
 
 ### 8a quatertricies. Poudre et mèche
 
@@ -427,10 +427,17 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Scène « Moule à gelée ».** À gauche, un filet de sirop remplit un moule. Au milieu, une gelée fond sur une pente et remplit un moule posé sur une plaque froide. À droite, une lame.
 - **Limites.** Une gelée de plus de 4,5 mètres ne se forme pas. Deux couleurs versées ensemble donnent une seule teinte. Une gelée neuve ne se soude pas à une ancienne.
 
+### 8a quaterquadragies. La loupe allume l’huile
+
+- **Au foyer, l’huile fume, puis prend feu.** Il faut environ 2,3 secondes quand la tache est au plus petit. La règle est la même que pour le bois : 5,5 fois la lumière du rayon seul (`kindleOil` dans [optics.js](web/etabli/optics.js)). Avec la grande loupe, cela marche à une distance de 1,2 à 1,6 mètre.
+- **Seulement l’huile, à l’air libre.** L’eau et le sirop ne s’allument pas. L’huile sous un couvercle de verre non plus. Une couche d’huile sur l’eau, oui.
+- **Scène « Loupe et huile ».** À gauche, la lumière au plus petit traverse l’eau. À droite, la loupe est trop basse : on la monte.
+- **Limites.** La lumière chauffe l’huile seulement là où elle entre par la surface, depuis l’air. Un rayon qui arrive à travers la paroi d’un bac de verre ne l’allume pas. Avant le feu, la température de l’huile ne monte pas.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Établi, suite.** Pistes : loupe qui allume l’huile, poids de l’eau bue. À choisir après essai.
+2. **Établi, suite.** Piste : poids de l’eau bue. À choisir après essai.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.
