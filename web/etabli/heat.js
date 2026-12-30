@@ -82,7 +82,7 @@ export function makeHeat({ R, world, water, bodies, wind, limit = 3000 }) {
     time += dt; flames.length = 0;
     let any = false;
     for (const item of bodies) {
-      if (item.fire) burn(item, dt);
+      if (item.fire && item.shape === "burner") burn(item, dt);
       if (!item.material.melts || item.burning) item.hot += (COLD - item.hot) * .08 * dt;
       if (Math.abs(item.hot - COLD) > 1) any = true;
     }

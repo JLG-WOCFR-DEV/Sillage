@@ -351,6 +351,15 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Matière.** Une goutte donne toujours une vapeur, et une vapeur une goutte. Dans une cuve fermée, la vapeur qui se condense réchauffe la paroi.
 - **Limites.** Un trou de moins de 7 cm est fermé pour la vapeur. Un trou de plus de 32 cm est une ouverture : la pression ne monte pas. La pression ne change pas la température à laquelle l’eau bout. L’air enfermé n’a pas de pression, seule la vapeur compte.
 
+### 8a sextricies. Ballons et air chaud
+
+- **Le ballon.** [air.js](web/etabli/air.js) : l’air le pousse vers le haut, selon sa taille. Trois ballons lèvent une petite caisse. L’air de l’établi est bien plus lourd que le vrai, sinon un ballon ne porterait rien. Le vent l’emporte. En haut de la scène, il s’arrête.
+- **Ce qui l’éclate.** Un coin pointu (triangle, étoile, prisme, éclat de verre), une flamme, un objet très chaud, un souffle ou un choc. Un bloc ou une boule ne l’éclate pas. Le caoutchouc ne pique pas. Les lambeaux partent après 8 secondes.
+- **La ficelle.** C’est la mèche de l’outil Chaîne. Une chaîne en acier est trop lourde pour un ballon. Si la mèche brûle jusqu’au ballon, il éclate.
+- **La montgolfière.** Son brûleur chauffe l’air de l’enveloppe, et plus il est chaud, plus elle porte. Éteinte, elle refroidit et redescend. L’outil Lampe commande le brûleur. On pose des objets dans la nacelle.
+- **Scène.** « Ballons et montgolfière » : un pilote rallume le brûleur près du sol et l’éteint en haut.
+- **Limites.** Un ballon ne se déforme pas. Il ne se dégonfle pas. La toile de la montgolfière ne brûle pas et ne se perce pas. Le brûleur n’allume pas ce qui est dans la nacelle.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.

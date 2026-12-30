@@ -6,7 +6,7 @@ import { SPOT, SPOT_TOP, SURFACE } from "./water.js";
 import { MAX_LINES } from "./optics.js";
 import { GRID, drawCells } from "./cells.js";
 import { CUTS } from "./breaking.js";
-import { NECK } from "./shapes.js";
+import { NECK, LONG, BASKET } from "./shapes.js";
 import { makeSmoke } from "./smoke.js";
 import { LIMIT as EMBERS } from "./embers.js";
 
@@ -147,6 +147,17 @@ fn distanceTo(p: vec2f, look: vec4f) -> vec2f {
       let tank = length(max(abs(p) - look.yz + 0.07, vec2f(0.0))) - 0.07; let inside = length(max(abs(p) - look.yz + 2.0 * t + 0.04, vec2f(0.0))) - 0.04;
       let neck = max(abs(q.x - 0.5 * (hole + out)) - t, max(-p.y - look.z - ${NECK.high.toFixed(3)}, p.y + look.z - 2.0 * t)); let shell = max(max(tank, -inside), -max(q.x - hole, p.y));
       let dial = p - vec2f(0.66 * look.y, -look.z - 0.20); return vec2f(min(min(shell, neck), min(length(dial) - 0.155, max(abs(dial.x) - 0.03, max(-dial.y, dial.y - 0.22)))), 9.0);
+    }
+    case 19u: { // balloon, and its knot
+      let q = vec2f(p.x, select(p.y, p.y / ${LONG}, p.y > 0.0)); let k = p.y - ${LONG} * look.y;
+      return vec2f(min(length(q) - look.y, max(abs(p.x) * 0.9 - 0.55 * (k + 0.02), k - 0.07)), 9.0);
+    }
+    case 20u: { // hot-air balloon: envelope, ropes, burner, basket
+      let a = look.y; let q = vec2f(abs(p.x), p.y); let line = dot(q, vec2f(0.841, 0.541)); let cloth = max(select(line, r, q.x * 0.541 > q.y * 0.841) - a, p.y - 1.35 * a);
+      let w = ${BASKET.w} * a; let h = ${BASKET.h} * a; let b = vec2f(q.x, p.y - ${BASKET.y} * a); let wall = max(max(b.x - w, abs(b.y) - h), -max(b.x - w + 0.06, b.y - h + 0.06));
+      let up = vec2f(0.30 * a, 1.33 * a); let along = vec2f(w - 0.02, ${BASKET.y} * a - h) - up; let t = clamp(dot(q - up, along) / dot(along, along), 0.0, 1.0); let rope = length(q - up - along * t) - 0.012;
+      let e = abs(vec2f(p.x, p.y - 1.72 * a)); let gas = min(max(e.x - 0.12 * a, e.y - 0.035 * a), max(e.x - 0.355 * a, e.y - 0.010));
+      return vec2f(min(min(cloth, wall), min(rope, gas)), 9.0);
     }
     case 10u: { // lens: two arcs, cut by the rim
       let q = abs(p); let deep = sqrt(look.w * look.w - look.y * look.y);
@@ -341,6 +352,25 @@ struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(
       let tick_ = abs(fract((turn + 2.2) / 0.55 + 0.5) - 0.5) * 0.55 * r; face = mix(face, vec3f(0.12), step(abs(turn), 2.25) * smoothstep(0.008, 0.004, tick_) * step(0.088, r) * step(r, 0.12));
       face = mix(face, vec3f(0.75, 0.10, 0.06), smoothstep(0.004, -0.002, min(needle, r - 0.018))); color = mix(face, vec3f(0.78, 0.60, 0.26) * (0.7 + 0.5 * n.x + 0.3), smoothstep(0.126, 0.132, r));
     }
+  }
+  if (c.look.x == 19.0) { // balloon: thin rubber that the light goes through, with a window of light on its shoulder
+    let q = vec2f(b.at.x, select(b.at.y, b.at.y / ${LONG}, b.at.y > 0.0)) / c.look.y; let s = min(dot(q, q), 0.985); let m = normalize(vec3f(vec2f(q.x * c.place.z - q.y * c.place.w, q.x * c.place.w + q.y * c.place.z), sqrt(1.0 - s)));
+    let shine = pow(max(dot(m, normalize(sun + vec3f(0.0, 0.0, 1.0))), 0.0), 70.0) + 0.16 * smoothstep(0.80, 0.98, dot(m, normalize(vec3f(0.62, 0.55, 0.55))));
+    let through = 0.30 * smoothstep(0.35, 1.0, s) * max(m.y, 0.0); let skin = c.tint.rgb * (0.50 + 0.62 * max(dot(m, sun), 0.0) + through);
+    color = select(skin + 0.75 * shine * min(view.water.x, 1.0), c.tint.rgb * 0.55, b.at.y > ${LONG} * c.look.y); alpha *= mix(0.86, 0.97, s); dim = 0.35;
+  }
+  if (c.look.x == 20.0) { // hot-air balloon: gores sewn side by side, warm from inside when the burner is on
+    let a = c.look.y; let y = b.at.y / a;
+    if (y < 1.35) {
+      let half_ = select((1.0 - 0.541 * y) / 0.841, sqrt(max(1.0 - y * y, 0.0004)), y < 0.541); let u = clamp(b.at.x / a / half_, -1.0, 1.0); let turn = asin(u) * 2.5465 + 4.0; let gore = floor(turn); let seam = smoothstep(0.10, 0.0, min(fract(turn), 1.0 - fract(turn)) * sqrt(1.0 - 0.95 * u * u));
+      let m = normalize(vec3f(u * half_ * c.place.z - 0.8 * min(y, 0.7) * c.place.w, u * half_ * c.place.w + 0.8 * min(y, 0.7) * c.place.z, sqrt(max(1.0 - u * u, 0.02))));
+      var dye = select(c.tint.rgb, vec3f(0.95, 0.91, 0.82), (i32(gore) & 1) == 1); dye = mix(dye, c.tint.rgb * 0.62, max(smoothstep(0.045, 0.035, abs(y - 0.62)), smoothstep(1.24, 1.26, y)));
+      let puffed = 0.90 + 0.12 * sin(fract(turn) * 3.1416); color = dye * (0.46 + 0.66 * max(dot(m, sun), 0.0)) * puffed * (1.0 - 0.30 * seam);
+      let lamp_ = wet * exp(-1.9 * max(1.45 - y, 0.0)) * (0.92 + 0.08 * noise(vec2f(view.room.w * 7.0, seed * 9.0))); color += dye * vec3f(1.0, 0.62, 0.28) * 1.15 * lamp_; emit = dye * vec3f(1.0, 0.55, 0.20) * 0.16 * lamp_ * view.light.x; dim = 0.10;
+    } else if (y > ${(BASKET.y - BASKET.h).toFixed(3)} && abs(b.at.x) > 0.0) { // wicker
+      let g = vec2f(b.at.x, b.at.y) * vec2f(26.0, 34.0); let weave = 0.5 + 0.5 * sin(g.x * 3.1416 + 3.1416 * floor(g.y)) * sin(fract(g.y) * 3.1416); color = vec3f(0.60, 0.40, 0.20) * (0.55 + 0.60 * weave) * clamp(dot(n, sun) / sun.z, 0.4, 1.5);
+      color = mix(color, vec3f(0.34, 0.20, 0.10), smoothstep(0.045, 0.035, b.at.y - ${(BASKET.y - BASKET.h).toFixed(3)} * a));
+    } else { color = select(vec3f(0.30, 0.24, 0.18), vec3f(0.42, 0.45, 0.50) * (0.8 + 0.4 * n.x), abs(b.at.y - 1.72 * a) < 0.036 * a && abs(b.at.x) < 0.125 * a); dim = 0.6; }
   }
   // The light of the fire goes out between the feet of the burner.
   if (c.look.x == 9.0 && b.at.y < c.look.z - 2.0 * c.look.w) { dim *= 0.04; }
@@ -596,7 +626,7 @@ export async function makeRenderer(device, canvas) {
     count = 0; for (let i = 0; i < SLOTS; i++) if (slots[i] && !world.bodies.some(b => b.cells === slots[i])) slots[i] = null;
     for (const b of world.bodies) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
-      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.shape === "boiler" ? Math.min(1, (b.press ?? 0) / 40) : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
+      card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.shape === "boiler" ? Math.min(1, (b.press ?? 0) / 40) : b.shape === "aerostat" ? (b.fire ? 1 : 0) : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
     }
     for (const l of world.links) if (!l.b && l.a.look[0] > 3) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
     // Each held end of a chain shows its nail or its ring.
@@ -634,6 +664,8 @@ export async function makeRenderer(device, canvas) {
     // Each spot of light shines on its surroundings. Before the fire: a red point.
     const optics = world.optics;
     for (const f of world.oilfire.balls) if (f.age > 0) { const r = .26 + .34 * f.old; puffAt(f.x, f.y, r, r, 5, f.seed, f.old, 0); }
+    // A balloon that bursts: only a small shock.
+    for (const p of world.air.pops) { const old = p.age / .25, r = p.r * (1 + 1.1 * Math.sqrt(old)); puffAt(p.x, p.y, r, r, 6, 0, old, 0); }
     // A blast: a flash that lights the room, and its shock. A fuse: a white point and sparks.
     for (const f of world.powder.flashes) { const big = 1.6 + 2.5 * f.power, glow = .24 * Math.max(0, 1 - f.age / .30) ** 2; if (glow > 0) puffAt(f.x, f.y, big, big, 3, glow, .72 * glow, .38 * glow); const old = f.age / (.30 + .2 * f.power), r = .3 + (2.6 + 4 * f.power) * Math.sqrt(old); if (old < 1) puffAt(f.x, f.y, r, r, 6, 0, old, 0); }
     for (const s of world.powder.sparks) {

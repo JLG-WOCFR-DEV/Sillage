@@ -9,6 +9,7 @@ const hull = points => ({ points });
 const tub = (w, h, t) => [hull([[-w, h - 2 * t], [w, h - 2 * t], [w, h], [-w, h]]), ...[-1, 1].map(side => hull([[side * w, -h], [side * (w - 2 * t), -h], [side * (w - 2 * t), h], [side * w, h]]))];
 
 export const NECK = { half: .15, high: .22, wall: .05 }; // of a boiler, in metres
+export const LONG = 1.28, BASKET = { w: .38, h: .25, y: 2.04 }; // lower half of a balloon, for a radius of one; basket of a hot-air balloon: half width, half height, middle
 export const shapes = {
   // Half width and half height. A box says that it is one: Rapier piles its cuboids well, but a wall of convex outlines side by side bursts.
   box: (w, h = w) => ({ parts: [{ ...hull(box(w, h)), half: [w, h] }], look: [0, w, h, 0], reach: Math.hypot(w, h) }),
@@ -28,6 +29,11 @@ export const shapes = {
   lid: (w, t = .05) => ({ parts: [hull(box(w, t)), ...[-1, 1].map(s => hull([[s * (w - .15), t], [s * (w - .23), t], [s * (w - .23), t + .12], [s * (w - .15), t + .12]])), hull([[-.1, -t], [.1, -t], [.13, -t - .1], [-.13, -t - .1]])], look: [17, w, t, 0], reach: Math.hypot(w, t + .12) }),
   // A closed tank with a narrow neck on top, and a dial that shows its pressure. Half width and half height of the tank.
   boiler: (w, h) => { const t = NECK.wall, n = NECK.half + 2 * t, high = NECK.high; return { parts: [...tub(w, h, t), ...[-1, 1].flatMap(s => [hull([[s * w, -h], [s * (n - 2 * t), -h], [s * (n - 2 * t), -h + 2 * t], [s * w, -h + 2 * t]]), hull([[s * n, -h - high], [s * (n - 2 * t), -h - high], [s * (n - 2 * t), -h + 2 * t], [s * n, -h + 2 * t]])])], look: [18, w, h, t], reach: Math.hypot(w, h + high) }; },
+  // A balloon: round on top, longer below, with its knot. Radius.
+  balloon: r => ({ parts: [hull(Array.from({ length: 24 }, (_, i) => { const a = i * TAU / 24, y = r * Math.sin(a); return [r * Math.cos(a), y > 0 ? LONG * y : y]; })), hull([[0, LONG * r - .02], [.045, LONG * r + .07], [-.045, LONG * r + .07]])], look: [19, r, 0, 0], reach: LONG * r + .07, airy: true }),
+  // A hot-air balloon: radius of its envelope. The burner sits below the mouth, the basket is open at the top. `heavy`: how much denser than the cloth.
+  aerostat: r => { const w = BASKET.w * r, h = BASKET.h * r, at = ([x, y]) => [x, y + BASKET.y * r], round = Array.from({ length: 21 }, (_, i) => { const a = .572 - i / 20 * (Math.PI + 2 * .572); return [r * Math.cos(a), r * Math.sin(a)]; });
+    return { parts: [hull([...round, [-.32 * r, 1.35 * r], [.32 * r, 1.35 * r]]), ...tub(w, h, .03).map(p => ({ ...hull(p.points.map(at)), heavy: 6 }))], look: [20, r, 0, 0], reach: (BASKET.y + BASKET.h) * r + .05, airy: true }; },
   // Five things that stay in the air where the hand leaves them (`floats`). Half height of the lens: its focus is about three times that far.
   lens: h => { const radius = 3.2 * h, rim = .02, deep = Math.sqrt(radius * radius - h * h), face = Array.from({ length: 13 }, (_, i) => { const y = h * (i / 6 - 1); return [rim + Math.sqrt(radius * radius - y * y) - deep, y]; });
     return { parts: [hull([...face, ...face.map(([x, y]) => [-x, -y])])], look: [10, h, rim, radius], reach: h, floats: true }; },

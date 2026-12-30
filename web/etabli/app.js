@@ -13,7 +13,7 @@ const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}
 const tools = [
   ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir, projecteur et ventilateur flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile, le colorant et la poudre se versent."],
   ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler. La mèche brûle : allume-la avec l’outil Lampe."], ["axle", "Axe", "center", "Clique sur un objet : axe, puis moteur, puis libre."],
-  ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, une plaque froide, un projecteur ou un ventilateur pour l’allumer ou l’éteindre. Une mèche, un tonneau ou de la poudre prend feu."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
+  ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, une plaque froide, un projecteur, un ventilateur ou une montgolfière pour l’allumer ou l’éteindre. Une mèche, un tonneau ou de la poudre prend feu."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
 ];
 const forms = { // name, drawing in a 24 px square, size from the slider
   box: ["Bloc", '<rect x="4" y="6" width="16" height="12"/>', s => [s, s * .62]], ball: ["Boule", '<circle cx="12" cy="12" r="8"/>', s => [s]],
@@ -27,6 +27,7 @@ const forms = { // name, drawing in a 24 px square, size from the slider
   fan: ["Ventilateur", '<path d="M10 2h5v20h-5zM3 9h6v6H3zM17 6h5v1.500h-5zM17 11.200h6v1.500h-6zM17 16.500h5V18h-5z"/>', s => [s * .5, s * 1.4]],
   mirror: ["Miroir", '<path d="M3.500 18.700L17.700 4.500l1.800 1.800L5.300 20.500zM9 21l1.500-1.500 1.200 1.200-1.500 1.500zM13 17l1.500-1.500 1.200 1.200-1.500 1.500zM17 13l1.500-1.500 1.200 1.200-1.500 1.500z"/>', s => [s * 1.4], "mirror"],
   keg: ["Tonneau de poudre", '<path fill-rule="evenodd" d="M6 2h12c2.700 6.500 2.700 13.500 0 20H6C3.300 15.500 3.300 8.500 6 2zm-.8 5l-.5 2h14.600l-.5-2zm-.5 8l.5 2h13.600l.5-2z"/>', s => [s * .72, s * .92]],
+  balloon: ["Ballon", '<path d="M12 1.500c4.200 0 7 3.200 7 7.200 0 4.500-3.300 8.300-6 9.600l1.300 2.200h-1.500V23h-1.600v-2.500H9.700l1.300-2.200c-2.700-1.300-6-5.100-6-9.600 0-4 2.800-7.200 7-7.200z"/>', s => [s * .84]], aerostat: ["Montgolfière", '<path d="M12 1c4.800 0 8 3.300 8 7.400 0 3.200-2.600 5.600-5 7.600H9c-2.400-2-5-4.400-5-7.600C4 4.300 7.200 1 12 1zM8.500 18.500h7V23h-7z"/>', s => [s * 1.6]],
   gear: ["Engrenage", '<path d="M10 2h4l.6 3 2.500 1 2.600-1.700 2 3.500-2 2.200v3.900l2 2.300-2 3.500-2.600-1.700-2.500 1-.6 3h-4l-.6-3-2.500-1-2.600 1.700-2-3.500 2-2.300V10l-2-2.200 2-3.500L6.900 6l2.500-1z"/>', s => [.2, Math.max(7, Math.round(s * 30))]]
 };
 const lights = [["Lampes de la scène", { lamps: 0, strength: .6 }], ["Chaud et froid", { lamps: 1, strength: .42 }], ["Plafond d’atelier", { lamps: 2, strength: .24 }], ["Lampe à la souris", { lamps: 3, strength: .7 }]];
@@ -96,6 +97,8 @@ function shapeNow() {
   if (form === "mirror") return { shape, size: dims, material: "steel", fixed: el("fixed").checked };
   if (form === "lens" || form === "prism") return { shape, size: dims, material: "glass", fixed: el("fixed").checked };
   if (form === "cooler") return { shape, size: dims, material: "steel", color: [.60, .68, .76], fixed: el("fixed").checked, chill: 1 };
+  if (form === "balloon") return { shape, size: dims, material: "rubber", density: .05, color: tints[tint] };
+  if (form === "aerostat") return { shape, size: dims, material: "cloth", color: tints[tint], fixed: el("fixed").checked, fire: 1 };
   if (form === "keg") return { shape, size: dims, material: "powder", fixed: el("fixed").checked };
   if (form === "burner") return { shape, size: dims, material: "steel", color: [.24, .25, .29], fixed: el("fixed").checked, fire: 1 };
   return { shape, size: dims, material, color: coloured && material !== "rubber" ? tints[tint] : null, fixed: el("fixed").checked, ...(form === "gear" ? { friction: .08 } : {}) };
@@ -114,7 +117,7 @@ function press() {
   if (tool === "hand") { world.grab(pointer.x, pointer.y); pointer.took = !!world.held; }
   if (tool === "chain") pressChain();
   if (tool === "lamp" && !pointer.from.item && world.embers.powder) { world.embers.kindle(pointer.x, pointer.y, .15); touched = true; }
-  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.material.quick) { if (b.burning) b.burning = 0; else world.powder.light(b, pointer.x, pointer.y); } else if (b.shape === "burner") b.fire = b.fire ? 0 : 1; else if (b.shape === "cooler") b.chill = b.chill ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && !b.material.quick && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
+  if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item; if (b.material.quick) { if (b.burning) b.burning = 0; else world.powder.light(b, pointer.x, pointer.y); } else if (b.shape === "burner" || b.shape === "aerostat") b.fire = b.fire ? 0 : 1; else if (b.shape === "cooler") b.chill = b.chill ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && !b.material.quick && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
   if (tool === "axle" && pointer.from.item && !pointer.from.item.fixed) {
     const b = pointer.from.item, axle = world.axleOf(b), middle = b.body.translation();
     // Round things turn on their middle; the others on the clicked point.

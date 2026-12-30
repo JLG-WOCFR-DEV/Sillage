@@ -1,4 +1,4 @@
-// The materials of the workbench: nine solids, three liquids, two solids that melt, then powder and the cord of the fuses. Solids: density (water = 1), friction, bounce.
+// The materials of the workbench: nine solids, three liquids, two solids that melt, then powder, the cord of the fuses and the cloth of the hot-air balloons. Solids: density (water = 1), friction, bounce.
 // Water on them: pull (how strongly the surface draws a drop, or repels it when negative), drag (how much it slows the drop), splash (bounce of a drop),
 // soak (share of the touching drops swallowed each second) and room (drops held by one square metre before it is full).
 // burns: catches fire at `at` degrees, lasts `time` seconds for a middle-sized body, `soot`: from pale smoke (0) to black (1).
@@ -23,7 +23,8 @@ export const materials = [
   { key: "ice", name: "Glace", density: .92, friction: .04, bounce: .08, pull: 40, drag: .03, splash: .06, soak: 0, room: 0, heat: .5, melts: { at: 0, kind: 0, fusion: 80 }, breaks: { at: 12, many: 6 }, color: [.70, .87, .96] },
   { key: "wax", name: "Cire", density: .9, friction: .5, bounce: .1, pull: 10, drag: .06, splash: .08, soak: 0, room: 0, heat: .3, melts: { at: 55, kind: 2, fusion: 30 }, breaks: { at: 60, many: 2, spread: 1 }, color: [.93, .80, .52] },
   { key: "powder", name: "Poudre", density: 1.1, friction: .6, bounce: .1, pull: 20, drag: .1, splash: .06, soak: 0, room: 0, heat: .1, burns: { at: 250, time: 1, soot: .4 }, quick: true, color: [.13, .13, .15], poured: true },
-  { key: "cord", name: "Mèche", density: .6, friction: .8, bounce: 0, pull: 20, drag: .1, splash: .02, soak: 0, room: 0, heat: .1, burns: { at: 250, time: 1, soot: .2 }, quick: true, color: [.80, .68, .46], hidden: true }
+  { key: "cord", name: "Mèche", density: .6, friction: .8, bounce: 0, pull: 20, drag: .1, splash: .02, soak: 0, room: 0, heat: .1, burns: { at: 250, time: 1, soot: .2 }, quick: true, color: [.80, .68, .46], hidden: true },
+  { key: "cloth", name: "Toile", density: .07, friction: .5, bounce: .1, pull: 5, drag: .1, splash: .05, soak: 0, room: 0, heat: .02, color: [.90, .22, .20], hidden: true }
 ];
 // What a dye takes from the light, for red, green and blue: 1 for the colour it stops best.
 export function dyeOf(color) { const stops = color.map(v => -Math.log(Math.max(.03, v))), most = Math.max(...stops); return stops.map(v => v / most); }

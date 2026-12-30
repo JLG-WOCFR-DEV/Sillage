@@ -317,6 +317,31 @@ export const scenes = {
       return { update(time) { if (time < next) return; next = time + .5; const p = put(0, -1.5); if (left && Math.hypot(ball.x - p.x, ball.y - p.y) > 2.2 && world.bodies.length < 200) { left--; ball = load(); } } };
     }
   },
+  ballons: {
+    name: "Ballons et montgolfière", hint: "Quatre ballons portent la caisse. Une pointe, une flamme ou un choc les éclate. L’outil Lampe éteint le brûleur : la montgolfière redescend.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const r = dice(9), [a, b, c] = [.15, .46, .84].map(k => W * k), balloon = (x, y, size, color) => world.add({ shape: "balloon", size: [size], material: "rubber", density: .05, x, y, color }), string = (from, to, length) => world.chains.make(from, to, { length, cord: true });
+      // A crate that hangs from four balloons, and a string to the floor that keeps it.
+      const crate = world.add({ shape: "box", size: [.34, .3], material: "wood", x: a, y: 6.2 });
+      [[-.9, 3.5], [-.32, 2.9], [.32, 3.5], [.9, 2.9]].forEach(([dx, y], i) => { const one = balloon(a + dx, y, .42, tints[[0, 2, 5, 3][i]]); string({ x: a + .2 * dx, y: 5.95, item: crate }, { x: one.x, y: y + .56, item: one }); });
+      string({ x: a, y: 9.86 }, { x: a, y: 6.45, item: crate }, 3.6);
+      // A fan blows each new balloon under the points. Its ball falls on a wheel.
+      world.add({ shape: "fan", size: [.24, .8], material: "steel", x: b - 1.6, y: 6.4, color: [.52, .56, .62], beam: 1 });
+      const end = b + 1.75; for (let i = 0; i < 5; i++) world.add({ shape: "polygon", size: [.24, 3], material: "steel", x: end - .7 + .35 * i, y: 1.3, angle: Math.PI / 2, fixed: true }); world.add({ shape: "box", size: [1, .06], material: "steel", x: end, y: 1.13, fixed: true });
+      const wheel = world.add({ shape: "wheel", size: [1, 8], material: "wood", x: end - .55, y: 7.9, color: tints[4], safe: true }); world.hinge(wheel, null, wheel.x, wheel.y);
+      const balls = []; let next = 0, turn = 0;
+      // A hot-air balloon with a load.
+      const ship = world.add({ shape: "aerostat", size: [.85], material: "cloth", x: c, y: 7.85, color: tints[1], fire: 1 }); world.add({ shape: "box", size: [.17, .15], material: "wood", x: c, y: 9.42 });
+      return { labels: [{ text: "Ventilateur", x: b - 1.6, y: 7.5 }], update(time) {
+        // The pilot: it only acts when the ship is too low or too high.
+        if (!ship.gone) { if (ship.y > 7.7) ship.fire = 1; else if (ship.y < 2.4) ship.fire = 0; }
+        if (time < next) return; next = time + 3.2;
+        const x = b - .75, one = balloon(x, 8.1, .38, tints[turn++ % 7]), ball = world.add({ shape: "ball", size: [.15], material: "wood", x, y: 9.5 }); if (one && ball) { string({ x, y: 9.35, item: ball }, { x, y: 8.62, item: one }); balls.push(ball); }
+        while (balls.length > 9) { const old = balls.shift(); if (!old.gone) { for (const s of world.chains.list.filter(s => s.ends.some(e => e.item === old))) world.chains.remove(s); world.remove(old); } }
+      } };
+    }
+  },
   poudre: {
     name: "Poudre et mèche", hint: "La mèche brûle, allume la traînée de poudre, puis les tonneaux sautent. Pose les tiens, relie-les avec l’outil Chaîne réglé sur Mèche, et allume avec l’outil Lampe. L’eau éteint.", light: 1,
     build(world, W) {

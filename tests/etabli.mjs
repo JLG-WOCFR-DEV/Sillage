@@ -273,6 +273,18 @@ const floor = 9.88;
   const own = w.pressure.of(x - .4, 7.2), kept = makeWorld(R, { width: 16 }); kept.load(JSON.parse(JSON.stringify(w.save()))); run(kept, .05); const same = kept.pressure.of(x - .4, 7.2);
   check("vapeur : l’établi gardé reprend avec la même pression", own > 2 && Math.abs(same - own) < .25 * own + 1, `${own.toFixed(1)}, puis ${same.toFixed(1)}`);
 }
+{ // Lighter than the air: balloons lift a crate, sharp things burst them, and a hot-air balloon obeys its burner.
+  const balloon = (w, x, y) => w.add({ shape: "balloon", size: [.42], material: "rubber", density: .05, x, y });
+  const w = makeWorld(R), crate = w.add({ shape: "box", size: [.3, .3], material: "wood", x: 8, y: 9.5 }); for (let i = 0; i < 3; i++) { const b = balloon(w, 7.5 + .5 * i, 7.8 - .3 * (i % 2)); w.chains.make({ x: 8, y: 9.22, item: crate }, { x: b.x, y: b.y + .54, item: b }, { cord: true }); }
+  run(w, 6); const high = crate.y, kept = makeWorld(R); kept.load(JSON.parse(JSON.stringify(w.save()))); run(kept, 1); const goes = kept.bodies[0].y < high - .2; for (const b of w.bodies.filter(b => b.shape === "balloon")) w.air.pop(b); run(w, 3); const low = crate.y; run(w, 8);
+  check("ballons : trois ballons lèvent une caisse, qui retombe quand ils éclatent", high < 7.5 && goes && low > 9.4 && !w.bodies.some(b => b.material.key === "rubber"), `à ${(9.58 - high).toFixed(1)} m, puis ${Math.abs(9.58 - low).toFixed(1)} m`);
+  const meets = made => { const v = makeWorld(R); v.add({ x: 8, y: 3, fixed: true, ...made }); balloon(v, 8, 5); run(v, 4); return v.air.popped; };
+  const burst = [meets({ shape: "polygon", size: [.4, 3], material: "steel", angle: Math.PI / 2 }), meets({ shape: "star", size: [.4], material: "wood" })], safe = [meets({ shape: "box", size: [.4, .2], material: "steel", angle: .6 }), meets({ shape: "ball", size: [.4], material: "steel" })];
+  const fire = makeWorld(R); fire.add({ shape: "burner", size: [1, .42], material: "steel", x: 8, y: 9.46, fixed: true, fire: 1 }); balloon(fire, 8, 8.4); fire.add({ shape: "box", size: [1, .1], material: "steel", x: 8, y: 7.85, fixed: true }); run(fire, 4);
+  check("ballons : une pointe ou une flamme les éclate, pas un bloc ni une boule", burst.join() === "1,1" && safe.join() === "0,0" && fire.air.popped === 1, `${burst} · ${safe} · ${fire.air.popped}`);
+  const v = makeWorld(R), ship = v.add({ shape: "aerostat", size: [.85], material: "cloth", x: 8, y: 7.9, fire: 1 }), load = v.add({ shape: "box", size: [.2, .18], material: "wood", x: 8, y: 9.4 }); run(v, 9); const up = ship.y, held = load.y - ship.y; ship.fire = 0; run(v, 26);
+  check("montgolfière : elle monte avec sa charge, puis redescend quand le brûleur est éteint", up < 4.5 && held > 1 && held < 2 && ship.y > 6.5 && Math.abs(ship.body.rotation()) < .2, `${(7.9 - up).toFixed(1)} m plus haut, puis ${Math.abs(7.9 - ship.y).toFixed(1)} m`);
+}
 for (const [key, scene] of Object.entries(scenes)) { // Every scene, at two widths: finite, inside, and fast enough for 60 pictures a second.
   for (const W of [16, 21]) {
     const w = makeWorld(R, { width: W }), made = scene.build(w, W) ?? {}, solid = () => w.bodies.filter(b => b.shape !== "cord").length, start = solid(), from = performance.now();
