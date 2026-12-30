@@ -217,6 +217,27 @@ export const scenes = {
       } };
     }
   },
+  friture: {
+    name: "Huile en feu", hint: "À gauche, l’huile chauffe, fume, puis prend feu toute seule. Un filet d’eau tombe dedans : écarte-toi ! Pose le couvercle pour l’étouffer. À droite, la nappe brûle sur l’eau.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const x = W * .27, dark = [.24, .25, .29], mid = W * .70, half = Math.min(3.1, W * .20);
+      world.add({ shape: "burner", size: [1.15, .42], material: "steel", x, y: 9.88 - .42, color: dark, fixed: true, fire: 1 });
+      world.add({ shape: "pan", size: [1.35, .62], material: "steel", x, y: 9.04 - .62, fixed: true });
+      world.water.fill(x - 1.28, 8.5, x + 1.28, 8.98, 1); world.water.heat.fill(235, 0, world.water.count); world.water.warm = true; // already hot, so that the wait is short
+      // The lid waits on a shelf.
+      world.add({ shape: "box", size: [1.6, .08], material: "stone", x, y: 4.3, fixed: true });
+      world.add({ shape: "box", size: [1.5, .07], material: "steel", x, y: 4.14, color: [.62, .66, .72] });
+      tank(world, mid, 9.88 - .12, 2 * half, 1.9); world.water.fill(mid - half, 9.88 - 1.45, mid + half, 9.88 - .12); world.water.fill(mid - half, 9.88 - 1.72, mid + half, 9.88 - 1.46, 1);
+      const log = world.add({ shape: "box", size: [.3, .1], material: "wood", x: mid - half + .7, y: 5.2 }); world.burning.light(log, log.x, log.y);
+      // Once the oil burns, a little water falls in it now and then.
+      let next = 1e9, left = 0;
+      return { labels: [{ text: "Couvercle", x: x - 2.3, y: 4.2 }], update(time) {
+        const W = world.water; if (next > 1e8) { for (let i = 0; i < W.count; i++) if (W.fire[i] > 0 && W.x[i] < x + 1.3) { next = time + 6; break; } return; }
+        if (time < next) return; if (!left) left = 26; next = time + (--left ? .03 : 14); W.add(x - .35 + .06 * Math.random(), 5.4, 0, 2);
+      } };
+    }
+  },
   fumee: {
     name: "Bois et plastique au feu", hint: "Le bois fait une fumée claire, le plastique et le caoutchouc une fumée noire. Verse de l’eau pour éteindre.", light: 1,
     build(world, W) {

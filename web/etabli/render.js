@@ -77,6 +77,12 @@ struct Soft { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1
 @vertex fn vsPuff(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Soft { let c = corner(n); let p = puffs[i].place; return Soft(screen(p.xy + c * p.zw), c, i); }
 @fragment fn fsPuff(s: Soft) -> Two {
   let p = puffs[s.i]; let kind = u32(p.state.x); let seed = p.state.y; let t = view.room.w; let r = length(s.at);
+  if (kind == 5u) { // a ball of burning mist, eaten by the air as it gets old (p.state.z)
+    let q = p.place.xy + s.at * p.place.zw; let old = p.state.z; let n = 0.62 * noise(q * 4.2 + vec2f(0.6 * seed, t * 3.2)) + 0.38 * noise(q * 10.0 + vec2f(1.1 * seed, t * 6.0));
+    let full = 1.15 * (1.0 - r * r) + 1.5 * n - 0.72 - 0.75 * old; let hot = clamp(full * (1.25 - 0.8 * old), 0.0, 1.0);
+    let c = mix(vec3f(0.92, 0.24, 0.03), mix(vec3f(1.0, 0.46, 0.07), vec3f(1.0, 0.86, 0.46), smoothstep(0.45, 0.95, hot)), smoothstep(0.05, 0.45, hot)) * 1.25;
+    return Two(vec4f(c, 0.88 * smoothstep(0.02, 0.62, full) * smoothstep(1.0, 0.60, old)), vec4f(vec3f(1.0, 0.36, 0.08) * 0.10 * hot * view.light.x, 0.0));
+  }
   if (kind > 2u) { let soft = max(1.0 - r * r, 0.0); return Two(vec4f(p.state.yzw, select(0.0, soft * soft, kind == 4u)), vec4f(p.state.yzw * soft * soft * view.light.x, 0.0)); }
   if (kind == 2u) {
     let a = smoothstep(1.0, 0.86, r) * (0.18 + 0.72 * smoothstep(0.55, 0.85, r)) + 0.7 * smoothstep(0.30, 0.0, length(s.at - vec2f(-0.35, -0.40)));
@@ -566,7 +572,7 @@ export async function makeRenderer(device, canvas) {
     device.queue.writeBuffer(cards, 0, cardData, 0, count * FLOATS);
     const water = world.water, n = water.count;
     // A drop on its own is drawn stronger: its spot alone would stay below the surface level, and a rain of single drops would not be seen.
-    for (let i = 0; i < n; i++) dropData.set([water.x[i] + water.vx[i] * ahead, water.y[i] + water.vy[i] * ahead + water.lift(i), water.vx[i], water.vy[i], SPOT_TOP * (1 + .55 * water.alone[i]), water.depth(i), water.foam[i], water.alone[i], water.dye[0][i], water.dye[1][i], water.dye[2][i], Math.min(2, water.oil[i])], 12 * i);
+    for (let i = 0; i < n; i++) dropData.set([water.x[i] + water.vx[i] * ahead, water.y[i] + water.vy[i] * ahead + water.lift(i), water.vx[i], water.vy[i], SPOT_TOP * (1 + (water.fire[i] > 0 ? .34 : .55) * water.alone[i]), water.depth(i), water.foam[i], water.alone[i], water.dye[0][i], water.dye[1][i], water.dye[2][i], Math.min(2, water.oil[i])], 12 * i);
     if (n) device.queue.writeBuffer(drops, 0, dropData, 0, 12 * n);
     const columns = water.pools(poolData.subarray(4), COLUMNS); poolData.set([water.poolStart, water.WIDE, columns, 0]);
     // Water also fills the sand below it.
@@ -592,6 +598,7 @@ export async function makeRenderer(device, canvas) {
     const behind = soft; // what follows is drawn over the bodies
     // Each spot of light shines on its surroundings. Before the fire: a red point.
     const optics = world.optics;
+    for (const f of world.oilfire.balls) if (f.age > 0) { const r = .26 + .34 * f.old; puffAt(f.x, f.y, r, r, 5, f.seed, f.old, 0); }
     for (const s of optics.spots) puffAt(s.x, s.y, .07, .07, 3, ...s.rgb.map(v => .055 * v * s.power));
     for (const b of world.bodies) if (b.ember > .05) {
       const near = Math.min(1, b.ember); puffAt(b.emberX, b.emberY, .05 + .07 * near, .05 + .07 * near, 4, 1.5 * near, .42 * near * near, .05 * near);

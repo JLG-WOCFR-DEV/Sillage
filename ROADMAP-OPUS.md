@@ -258,7 +258,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Brûler.** [burning.js](web/etabli/burning.js) : le bois, le plastique et le caoutchouc prennent feu au-dessus d'une flamme, au contact d'un objet en feu ou sous la loupe. Ils noircissent, fument, puis tombent en braises. L'eau les éteint, et un objet mouillé sèche d'abord. `safe` protège les plateaux en bois des scènes.
 - **Image.** Vapeur et fumée passent par un même gaz (8a novovicies). Les objets immergés sont teintés et bougent avec les vagues (`sunk`).
 - **Scènes.** « Sable, huile, colorant » et « Bois et plastique au feu ».
-- **Limites.** L'huile ne brûle pas et ne bout pas. La lumière des projecteurs traverse l'huile et l'eau colorée comme de l'eau claire.
+- **Limites.** L'huile ne bout pas. La lumière des projecteurs traverse l'huile et l'eau colorée comme de l'eau claire.
 
 ### 8a sexvicies. Ventilateur
 
@@ -318,6 +318,16 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Un objet brûlé à moitié tombe d’un coup.** S’il est en feu partout et qu’il a perdu 55 % de sa matière, il s’effondre en braises.
 - **Scène.** « Brasero ».
 - **Limites.** Les objets poussent les braises, mais les braises ne poussent pas les objets et ne les portent pas. Au-delà de 4 000, les plus vieilles partent.
+
+### 8a tertricies. Huile en feu
+
+- **Le feu court sur l’huile.** [oilfire.js](web/etabli/oilfire.js) : chaque goutte d’huile garde son feu et ce qui lui reste à brûler. Le feu passe de goutte en goutte, mais seulement à l’air libre. Une goutte brûle 12 à 24 s, donc une nappe s’use couche par couche. Fumée noire, flammes plus hautes sur une grande nappe.
+- **Ce qui l’allume.** Une flamme, un objet en feu, une braise, ou sa propre chaleur vers 310 °C. L’huile monte maintenant jusqu’à 380 °C, et fume dès 190 °C.
+- **Ce qui l’éteint.** Pas l’eau : elle passe à travers et coule. Un couvercle, oui : sans air au-dessus, le feu meurt en 5 à 15 secondes. Si l’huile est encore très chaude, elle se rallume quand on l’enlève.
+- **De l’eau dans l’huile très chaude.** Elle bout d’un coup, projette l’huile à 1,5 ou 2 m et fait une boule de feu.
+- **Eau sur huile.** Avant, l’eau versée sur l’huile restait posée dessus. Une goutte lourde échange maintenant sa place avec la goutte légère du dessous (`SINK` dans [water.js](web/etabli/water.js)).
+- **Scène.** « Huile en feu ».
+- **Limites.** Un objet qui trempe dans l’eau ne prend pas feu, même au milieu de la nappe. Le vent couche les flammes mais ne pousse pas le feu plus vite. La loupe n’allume pas l’huile.
 
 ### 8b · Ensuite, dans l’ordre
 

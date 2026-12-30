@@ -184,6 +184,17 @@ const floor = 9.88;
   w.water.fill(4, 7.5, 6.4, 8.6); run(w, 4); const wet = heat(w, 4, 6.4), dry = heat(w, 9.4, 12.6); run(kept, 100);
   check("braises : l’eau les éteint, l’établi gardé les retrouve, puis elles disparaissent", same && wet < .5 * dry && !kept.embers.count, `chaleur ${wet.toFixed(2)} dans l’eau, ${dry.toFixed(2)} au sec`);
 }
+{ // Oil burns where it meets the air. Water sinks through it and does not put it out; a lid does. Water in very hot oil throws it up.
+  const S = w => w.water, oils = w => [...S(w).oil.subarray(0, S(w).count)].filter(k => k === 1).length, lit = w => S(w).fire.subarray(0, S(w).count).filter(v => v > 0).length, pan = (w, material = "glass") => w.add({ shape: "pan", size: [2, 1], material, x: 8, y: 8.86, fixed: true });
+  const w = makeWorld(R); pan(w); S(w).fill(6.1, 8.7, 9.9, 9.8); S(w).fill(6.1, 8.45, 9.9, 8.7, 1); run(w, 1); const oil = oils(w), water = S(w).count - oil; w.embers.add(8, 7, 0, 0, .03, 1, 90); run(w, 5); const on = lit(w);
+  for (let i = 0; i < 240; i++) { if (i % 3 === 0) S(w).add(7 + 2 * Math.random(), 6, 0, 2); w.step(); } run(w, 4); const wet = lit(w), kept = makeWorld(R); kept.load(JSON.parse(JSON.stringify(w.save())));
+  check("huile en feu : une braise l’allume, le feu gagne la nappe, l’eau versée ne l’éteint pas", on > 40 && wet > .7 * on && lit(kept) === wet, `${on} gouttes en feu, ${wet} après l’eau`);
+  run(w, 90); check("huile en feu : elle se consume, l’eau reste", oils(w) < .4 * oil && Math.abs(S(w).count - oils(w) + w.heat.count + w.lost - water - 80) < 2, `${oil} → ${oils(w)} gouttes d’huile, ${water + 80} d’eau`);
+  const f = makeWorld(R), q = S(f); pan(f, "steel"); q.fill(6.1, 9.2, 9.9, 9.8, 1); q.heat.fill(330, 0, q.count); q.warm = true; run(f, 3); const alone = lit(f); let high = 9; for (let i = 0; i < 240; i++) { if (i < 60 && i % 4 === 0) q.add(8, 6.5, 0, 2); f.step(); for (let k = 0; k < q.count; k++) if (q.oil[k]) high = Math.min(high, q.y[k]); }
+  f.add({ shape: "box", size: [2.2, .07], material: "steel", x: 8, y: 7.78 }); run(f, 16);
+  let inside = 0; for (let k = 0; k < q.count; k++) if (q.fire[k] > 0 && q.y[k] > 8 && Math.abs(q.x[k] - 8) < 1.96) inside++; // what was thrown out goes on burning outside
+  check("huile en feu : très chaude, elle s’allume seule, l’eau la projette, un couvercle l’étouffe", alone > 25 && high < 8.2 && inside < 5, `${alone} gouttes en feu, jet à ${(9.88 - high).toFixed(1)} m du sol, puis ${inside} sous le couvercle`);
+}
 { // A shock breaks brittle bodies: the matter is kept, a light shock does nothing, and a kept bench gives the same pieces.
   const area = w => w.bodies.reduce((s, b) => s + b.area, 0), fall = (material, height) => { const w = makeWorld(R), b = w.add({ shape: "box", size: [.3, .2], material, x: 8, y: 9.68 - height, angle: .2 }), all = b.area; run(w, 3); return { n: w.bodies.length, kept: area(w) / all, w }; };
   const [low, high, brick, steel] = [fall("glass", .3), fall("glass", 5), fall("brick", 8), fall("steel", 9)];

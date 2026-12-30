@@ -7,6 +7,7 @@ import { makeChains } from "./chains.js";
 import { makeHeat, COLD } from "./heat.js";
 import { makeOptics } from "./optics.js";
 import { makeBurning } from "./burning.js";
+import { makeOilFire } from "./oilfire.js";
 import { makeWind } from "./wind.js";
 import { makeEmbers } from "./embers.js";
 import { makeMelt } from "./melt.js";
@@ -137,6 +138,7 @@ export function makeWorld(R, { width = 16 } = {}) {
   const embers = makeEmbers({ world: { heat, wind, water }, bodies, ground: () => floor ? HEIGHT - .12 : Infinity, sides: () => [edges.left, edges.right] });
   const burning = makeBurning({ R, world, heat, wind, water, bodies, embers, remove, divide });
   const melting = makeMelt({ world, water, bodies, add, remove, reshape, divide, at }); water.enter = melting.enter; heat.melting = melting;
+  const oilfire = makeOilFire({ R, world, heat, water, bodies, burning });
   const breaking = makeBreaking({ world, bodies, split, now: () => time }), struck = [];
   const optics = makeOptics({ R, world, water, bodies, light: burning.light });
   const axleOf = item => links.find(l => l.a === item && !l.b);
@@ -228,7 +230,7 @@ export function makeWorld(R, { width = 16 } = {}) {
         if (item.wet && !item.touched) item.wet = Math.max(0, item.wet - STEP / 60);
       }
     }
-    wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); burning.step(STEP); melting.step(STEP); optics.step(STEP); embers.step(STEP);
+    wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); burning.step(STEP); oilfire.step(STEP); melting.step(STEP); optics.step(STEP); embers.step(STEP);
     world.step(events, chains.hooks);
     // `ux`, `uy`: speed before this step. A body that loses much of it at once has met something hard.
     struck.length = 0;
@@ -245,7 +247,7 @@ export function makeWorld(R, { width = 16 } = {}) {
     return {
       floor, chains: chains.save(item => own.indexOf(item)), bodies: own.map(({ spec, body, color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells }) => { const p = body.translation(), v = body.linvel(); return { ...spec, x: p.x, y: p.y, angle: body.rotation(), color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells: cells && packCells(cells), vx: v.x, vy: v.y, spin: body.angvel(), damping: body.angularDamping() }; }),
       links: links.map(({ joint, a, b, speed, strength, touching }) => { const p = joint.anchor2(), at = a.body.translation(), c = Math.cos(a.body.rotation()), s = Math.sin(a.body.rotation()), q = b ? { x: at.x + p.x * c - p.y * s, y: at.y + p.x * s + p.y * c } : joint.anchor1(); return { a: own.indexOf(a), b: b ? own.indexOf(b) : -1, x: q.x, y: q.y, speed, strength, touching }; }),
-      water: [water.x, water.y, water.vx, water.vy, water.heat, water.oil, ...water.dye].map(a => list(a, water.count)), steam: [heat.x, heat.y, heat.vx, heat.vy, heat.hot, heat.age].map(a => list(a, heat.count)),
+      water: [water.x, water.y, water.vx, water.vy, water.heat, water.oil, ...water.dye, water.fire].map(a => list(a, water.count)), steam: [heat.x, heat.y, heat.vx, heat.vy, heat.hot, heat.age].map(a => list(a, heat.count)),
       embers: [embers.x, embers.y, embers.vx, embers.vy, embers.size, embers.hot, embers.life].map(a => list(a, embers.count))
     };
   }
@@ -262,10 +264,10 @@ export function makeWorld(R, { width = 16 } = {}) {
     for (const [to, lists] of [[water, data.water], [heat, data.steam], [embers, data.embers]]) lists[0].forEach((_, i) => to.add(...lists.map(list => list[i])));
   }
   let lost = 0;
-  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); embers.clear(); burning.clear(); melting.clear(); breaking.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
+  function clear() { held = null; chains.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); embers.clear(); burning.clear(); oilfire.clear(); melting.clear(); breaking.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
   setRoom(width, true);
 
-  return { bodies, links, water, heat, embers, burning, breaking, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
+  return { bodies, links, water, heat, embers, burning, oilfire, breaking, wind, optics, turn, add, remove, hinge, axleOf, motor, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
     move(x, y) { if (held) { held.x = x; held.y = y; } }, release() { held = null; },
     get held() { return held; }, get time() { return time; }, get edges() { return edges; }, get floor() { return floor; }, get lost() { return lost; }, get asleep() { return bodies.filter(b => !b.fixed && b.body.isSleeping()).length; } };
 }

@@ -5,12 +5,12 @@ const REACH = 2.1 * SPACING, RADIUS = .5 * SPACING, TOP_SPEED = 14;
 // Pressure, short-range pressure, density at rest, viscosity. HOLD: share of the pressure kept below the density at rest, where it pulls the drops together.
 // Harder and stickier drops line up like a crystal, and a basin then keeps its slopes for ever.
 // Oil: weight of one drop (water = 1), how strongly it parts from water, how fast it rises in it, and how thick it is.
-const OIL = .65, APART = 4, RISE = 5, OILY = .12, MIX = 1.1; // MIX: share of a difference of dye that two close drops exchange each second
+const OIL = .65, APART = 4, RISE = 5, SINK = 3, OILY = .12, MIX = 1.1; // SINK: a heavy drop above a light one trades places with it, so many times each second; MIX: share of a difference of dye that two close drops exchange each second
 // Kinds of drops: water, oil, melted wax, melted plastic. weight: water = 1; thick: viscosity; cools: share of its heat that the air takes each second; most: degrees; sets: degrees below which it turns solid, into `solid`, `dense` times water.
 // Water first gives FUSION degrees below zero, as it receives LATENT above 100 (heat.js).
 const FUSION = 80;
-export const KINDS = [{ weight: 1, thick: .06, cools: .008, sets: -FUSION, solid: "ice", dense: .95 }, { weight: OIL, thick: OILY, cools: .008, most: 100 }, { weight: .9, thick: .28, cools: .035, most: 110, sets: 50, solid: "wax", dense: 1 }, { weight: .9, thick: .4, cools: .25, most: 260, sets: 150, solid: "plastic", dense: 1 }];
-const SEEP = 1.5; // metres per second
+export const KINDS = [{ weight: 1, thick: .06, cools: .008, sets: -FUSION, solid: "ice", dense: .95 }, { weight: OIL, thick: OILY, cools: .008, most: 380 }, { weight: .9, thick: .28, cools: .035, most: 110, sets: 50, solid: "wax", dense: 1 }, { weight: .9, thick: .4, cools: .25, most: 260, sets: 150, solid: "plastic", dense: 1 }];
+const SEEP = 1.5, BURST = 14, FLY = 8, FRY = 160; // metres per second (BURST: next to the drop that boils, before the oil around holds it back; FLY: at most), degrees
 const STIFF = 260, NEAR = 500, REST = 3.5, THICK = .06, HOLD = .3;
 // The soft spot that draws one drop (render.js): its radius, its height, and the sum of spots where the drawn surface lies.
 export const SPOT = 1.75 * SPACING, SPOT_TOP = .36, SURFACE = .46;
@@ -26,16 +26,18 @@ export function makeWater(limit = 5000, cold = 20) {
   // Only for the picture. `foam`: 0 to 1, air caught where drops run into each other.
   const foam = new Float32Array(limit), shock = new Float32Array(limit); let met = 0;
   // `oil`: 1 for a drop of oil. `dye`: what the drop takes from red, green and blue. Dye goes from drop to drop, never into oil.
-  const oil = new Uint8Array(limit), dye = [0, 1, 2].map(() => new Float32Array(limit)); let oils = 0, dyed = false, beat = 0;
+  // `flung`: steps during which a drop thrown up by a burst does not stick to the others.
+  // `fire`, for oil: what is left to burn, from 1 to 0, and below zero when the fire is out; 0 for a drop that never burnt.
+  const oil = new Uint8Array(limit), fire = new Float32Array(limit), flung = new Uint8Array(limit), dye = [0, 1, 2].map(() => new Float32Array(limit)); let oils = 0, dyed = false, beat = 0;
   let warm = false, hottest = cold, coldest = cold; // nothing about heat is computed as long as everything is cold
   let pairs = 1 << 16, pairA = new Int32Array(pairs), pairB = new Int32Array(pairs), pairQ = new Float32Array(pairs), pairX = new Float32Array(pairs), pairY = new Float32Array(pairs);
   let starts = new Int32Array(0), columns = 0, rows = 0, left = 0, top = 0, count = 0, seed = 1;
   const random = () => { seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9 | 0; return ((seed ^ (seed >>> 13)) >>> 0) / 4294967296; };
 
-  let enter = null; // heat that a drop gives to a body that melts, see melt.js
-  function add(px, py, sx = 0, sy = 0, degrees = cold, oily = 0, red = 0, green = 0, blue = 0) {
+  const trades = [], bursts = []; let enter = null; // heat that a drop gives to a body that melts, see melt.js
+  function add(px, py, sx = 0, sy = 0, degrees = cold, oily = 0, red = 0, green = 0, blue = 0, burns = 0) {
     if (count >= limit) return false;
-    x[count] = px; y[count] = py; vx[count] = sx; vy[count] = sy; dead[count] = 0; heat[count] = degrees; alone[count] = foam[count] = 0; oil[count] = oily; if (oily) oils++; dye[0][count] = red; dye[1][count] = green; dye[2][count] = blue; if (red + green + blue > 0) dyed = true; if (Math.abs(degrees - cold) > 1) { warm = true; hottest = Math.max(hottest, degrees); coldest = Math.min(coldest, degrees); } count++;
+    x[count] = px; y[count] = py; vx[count] = sx; vy[count] = sy; dead[count] = 0; heat[count] = degrees; alone[count] = foam[count] = 0; oil[count] = oily; fire[count] = burns; if (oily) oils++; dye[0][count] = red; dye[1][count] = green; dye[2][count] = blue; if (red + green + blue > 0) dyed = true; if (Math.abs(degrees - cold) > 1) { warm = true; hottest = Math.max(hottest, degrees); coldest = Math.min(coldest, degrees); } count++;
     return true;
   }
   // A filled rectangle, for tanks.
@@ -143,7 +145,7 @@ export function makeWater(limit = 5000, cold = 20) {
   function step(dt, gravity, solids) {
     if (!count) return;
     for (let i = 0; i < count; i++) {
-      vy[i] += gravity * dt;
+      vy[i] += gravity * dt; if (flung[i]) flung[i]--;
       const speed = Math.hypot(vx[i], vy[i]);
       if (speed > TOP_SPEED) { vx[i] *= TOP_SPEED / speed; vy[i] *= TOP_SPEED / speed; }
       oldX[i] = x[i]; oldY[i] = y[i]; x[i] += vx[i] * dt; y[i] += vy[i] * dt; dense[i] = close[i] = kickX[i] = kickY[i] = sandy[i] = 0;
@@ -157,6 +159,7 @@ export function makeWater(limit = 5000, cold = 20) {
     for (let p = 0; p < n; p++) {
       const w = pairQ[p], a = pairA[p], b = pairB[p];
       if (oils && oil[a] !== oil[b]) { const wa = KINDS[oil[a]].weight, wb = KINDS[oil[b]].weight; kickY[wa < wb ? a : b] -= RISE * dt * w * Math.min(1, 3 * Math.abs(wa - wb)); // oil and water push each other away, and the lighter one moves more
+        if ((wa - wb) * pairY[p] > .15 && w > .08 && random() < SINK * dt) trades.push(a, b);
         const move = Math.min(Math.max(0, dense[a] + dense[b]) * w + (close[a] + close[b]) * w * w + APART * dt * dt * w, .25 * SPACING), ka = 2 * wb / (wa + wb), kb = 2 - ka;
         x[a] -= ka * move * pairX[p]; y[a] -= ka * move * pairY[p]; x[b] += kb * move * pairX[p]; y[b] += kb * move * pairY[p];
         continue;
@@ -171,9 +174,12 @@ export function makeWater(limit = 5000, cold = 20) {
       if (sandy[i]) { const speed = Math.hypot(vx[i], vy[i]); if (speed > SEEP) { vx[i] *= SEEP / speed; vy[i] *= SEEP / speed; } }
     }
     for (let p = 0; p < n; p++) {
-      const a = pairA[p], b = pairB[p], w = pairQ[p] * (oils && oil[a] && oil[a] === oil[b] ? KINDS[oil[a]].thick : THICK), mx = (vx[b] - vx[a]) * w, my = (vy[b] - vy[a]) * w;
+      const a = pairA[p], b = pairB[p], w = pairQ[p] * (oils && oil[a] && oil[a] === oil[b] ? flung[a] || flung[b] ? 0 : KINDS[oil[a]].thick : THICK), mx = (vx[b] - vx[a]) * w, my = (vy[b] - vy[a]) * w;
       vx[a] += mx; vy[a] += my; vx[b] -= mx; vy[b] -= my;
     }
+    // Without this, water poured on oil would lie on it for ever, as in a hammock.
+    for (let k = 0; k < trades.length; k += 2) for (const l of [x, y, vx, vy]) { const a = trades[k], b = trades[k + 1], v = l[a]; l[a] = l[b]; l[b] = v; }
+    trades.length = 0;
     if (warm) exchange(n, dt);
     // Dye is slow: one step out of eight is enough.
     if (dyed && (beat = (beat + 1) % 8) === 0) blend(n, 8 * dt);
@@ -197,7 +203,28 @@ export function makeWater(limit = 5000, cold = 20) {
     for (let i = 0; i < count; i++) { const k = KINDS[oil[i]]; heat[i] += (cold - degreesOf(i)) * k.cools * dt; if (heat[i] > k.most) heat[i] = k.most; hottest = Math.max(hottest, heat[i]); coldest = Math.min(coldest, heat[i]); }
   }
   // Drops that received enough heat leave the water, if `take(x, y, vx, vy)` has room for them. Their dye stays behind; oil never boils here.
-  function boil(enough, take) { for (let i = count - 1; i >= 0; i--) if (heat[i] > enough && !oil[i] && take(x[i], y[i], .3 * vx[i], .3 * vy[i])) { if (dyed) leave(i); removeAt(i); } }
+  function boil(enough, take) { for (let i = count - 1; i >= 0; i--) if ((heat[i] > enough || oils && heat[i] > 110 && !oil[i] && flash(i, enough)) && !oil[i] && take(x[i], y[i], .3 * vx[i], .3 * vy[i])) { if (oils) burst(i); if (dyed) leave(i); removeAt(i); } }
+  // Water in oil hotter than FRY takes at once from the oil around it all the heat it still needs.
+  function flash(i, enough) {
+    let rest = 0; around(x[i], y[i], 1.6 * REACH, j => { if (oil[j] === 1 && heat[j] > FRY) rest += heat[j] - FRY; });
+    const share = (enough - heat[i]) / rest; if (!(share < 1)) return false;
+    around(x[i], y[i], 1.6 * REACH, j => { if (oil[j] === 1 && heat[j] > FRY) heat[j] -= share * (heat[j] - FRY); });
+    return true;
+  }
+  // A drop of water that boils inside hot oil throws it up.
+  function burst(i) {
+    const px = x[i], py = y[i]; let lit = false; around(px, py, .5, j => { if (fire[j] > 0) lit = true; });
+    around(px, py, 1.6 * REACH, (j, d) => { if (oil[j] !== 1 || heat[j] < 130) return; const push = BURST * (1 - d / (1.6 * REACH)) * (.3 + random()); vx[j] = Math.max(-2.5, Math.min(2.5, vx[j] + .5 * push * (x[j] - px) / (d + .02))); vy[j] = Math.max(-FLY, vy[j] - push); flung[j] = 30; if (lit) light(j); }); if (lit) bursts.push(px, py);
+  }
+  function light(i) { if (oil[i] === 1 && fire[i] <= 0) fire[i] = fire[i] < 0 ? -fire[i] : .5 + Math.random() / 2; }
+  // Each drop closer than `r`: `visit(i, distance)`.
+  function around(px, py, r, visit) {
+    if (!count || !starts.length) return;
+    const i0 = Math.max(0, Math.floor((px - r - left) / REACH)), i1 = Math.min(columns - 1, Math.floor((px + r - left) / REACH)); if (i1 < i0) return;
+    for (let j = Math.max(0, Math.floor((py - r - top) / REACH)), j1 = Math.min(rows - 1, Math.floor((py + r - top) / REACH)); j <= j1; j++) for (let k = starts[j * columns + i0], end = starts[j * columns + i1 + 1]; k < end; k++) {
+      const i = order[k]; if (i >= count) continue; const d = Math.hypot(x[i] - px, y[i] - py); if (d < r) visit(i, d);
+    }
+  }
   // Drops cold enough to be solid, and slow enough. `take` removes them once they are.
   function setting() { const list = []; for (let i = 0; i < count; i++) if (heat[i] < KINDS[oil[i]].sets && vx[i] * vx[i] + vy[i] * vy[i] < 1) list.push(i); return list; }
   function take(list) { for (const i of list.sort((a, b) => b - a)) removeAt(i); }
@@ -331,11 +358,11 @@ export function makeWater(limit = 5000, cold = 20) {
   function removeAt(i) {
     const last = --count;
     x[i] = x[last]; y[i] = y[last]; vx[i] = vx[last]; vy[i] = vy[last]; dead[i] = dead[last]; dead[last] = 0; heat[i] = heat[last]; alone[i] = alone[last]; foam[i] = foam[last];
-    if (oil[i]) oils--; oil[i] = oil[last]; for (const d of dye) d[i] = d[last];
+    if (oil[i]) oils--; oil[i] = oil[last]; fire[i] = fire[last]; for (const d of dye) d[i] = d[last];
   }
   // Removes the drops for which `gone(x, y)` is true; gives their number.
   function sweep(gone) { let n = 0; for (let i = count - 1; i >= 0; i--) if (gone(x[i], y[i])) { removeAt(i); n++; } return n; }
   function push(px, py, r, sx, sy) { for (let i = 0; i < count; i++) if (Math.hypot(x[i] - px, y[i] - py) < r) { vx[i] += .3 * (sx - vx[i]); vy[i] += .3 * (sy - vy[i]); } }
 
-  return { x, y, vx, vy, heat, alone, foam, oil, dye, limit, pools, WIDE, get poolStart() { return first * WIDE; }, get oils() { return oils; }, add, boil, setting, take, set enter(f) { enter = f; }, stir, fill, drop, step, sweep, push, settle, blow, lift, depth, clear() { count = oils = gale = 0; warm = dyed = false; hottest = coldest = cold; }, get hottest() { return count ? hottest : cold; }, get coldest() { return count ? coldest : cold; }, get warm() { return warm; }, set warm(on) { warm = on; }, get count() { return count; } };
+  return { x, y, vx, vy, heat, alone, foam, oil, fire, bursts, dye, limit, pools, WIDE, get poolStart() { return first * WIDE; }, get oils() { return oils; }, add, light, around, boil, setting, take, set enter(f) { enter = f; }, stir, fill, drop, step, sweep, push, settle, blow, lift, depth, clear() { bursts.length = 0; count = oils = gale = 0; warm = dyed = false; hottest = coldest = cold; }, get hottest() { return count ? hottest : cold; }, get coldest() { return count ? coldest : cold; }, get warm() { return warm; }, set warm(on) { warm = on; }, get count() { return count; } };
 }

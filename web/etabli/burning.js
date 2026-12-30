@@ -134,5 +134,5 @@ export function makeBurning({ R, world, heat, wind, water, bodies, embers, remov
     x[i] = near.point.x + nx * SKIN; y[i] = near.point.y + ny * SKIN; const into = vx[i] * nx + vy[i] * ny; if (into < 0) { vx[i] -= into * nx; vy[i] -= into * ny; }
   }
   function push(px, py, r, sx, sy) { for (let i = 0; i < count; i++) if (Math.hypot(x[i] - px, y[i] - py) < r) { vx[i] += .1 * (sx - vx[i]); vy[i] += .1 * (sy - vy[i]); } }
-  return { x, y, vx, vy, age, life, seed, soot, step, light, push, clear() { count = 0; }, get count() { return count; } };
+  return { x, y, vx, vy, age, life, seed, soot, step, light, puff, nearest, push, clear() { count = 0; }, get count() { return count; } };
 }

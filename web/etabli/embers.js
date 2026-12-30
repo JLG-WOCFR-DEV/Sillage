@@ -91,19 +91,23 @@ export function makeEmbers({ world: { heat, wind, water }, bodies, ground, sides
       if (++calm[i] >= REST) { if (held[i] && Math.hypot(x[i] - ax[i], y[i] - ay[i]) < STILL) { x[i] = ox[i]; y[i] = oy[i]; vx[i] = vy[i] = 0; continue; } wake(i); }
       if (far > 0) { const most = Math.min(near[i] > 1 ? THICK : 1, 14 * dt / far); vx[i] = dx * most / dt; vy[i] = dy * most / dt; }
     }
-    if (tick % 12 === 0) touch(12 * dt);
+    if (tick % 4 === 0 && water.count) soak(); if (tick % 12 === 0) touch(12 * dt);
   }
-  // What the embers do around them: they warm what can burn, and water puts them out.
+  // What the embers do around them: they warm what can burn.
   function touch(dt) {
     for (const item of bodies) if (item.material.burns && !item.burning && !item.spec.safe) {
       let sum = 0, at = -1; around(item, .05, i => { if (hot[i] > .45) { sum += hot[i]; if (at < 0 || Math.random() < .2) at = i; } });
       if (at >= 0) { item.hot += HEAT * Math.min(12, sum) * dt * Math.max(0, 1 - item.hot / 520) / Math.min(item.store, SPOT_STORE); heat.struck(item, x[at], y[at]); }
     }
+  }
+  // Water puts them out, oil catches fire from them.
+  function soak() {
     for (let k = 0; k < water.count; k++) {
-      const a = Math.floor((water.x[k] - left) / CELL), b = Math.floor((water.y[k] - top) / CELL); if (a < 1 || b < 1 || a >= columns - 1 || b >= rows - 1) continue;
-      for (let j = b - 1; j <= b + 1; j++) for (let q = starts[j * columns + a - 1]; q < starts[j * columns + a + 2]; q++) {
+      const a = Math.floor((water.x[k] - left) / CELL), b = Math.floor((water.y[k] - top) / CELL); if (a < 0 || b < 0 || a >= columns || b >= rows) continue;
+      for (let j = Math.max(0, b - 1); j <= Math.min(rows - 1, b + 1); j++) for (let q = starts[j * columns + Math.max(0, a - 1)], end = starts[j * columns + Math.min(columns, a + 2)]; q < end; q++) {
         const i = order[q]; if (Math.hypot(x[i] - water.x[k], y[i] - water.y[k]) > .08) continue;
-        if (hot[i] > .3 && Math.random() < .25) heat.add(x[i], y[i] - .05, 0, -.4, 95); hot[i] *= .3; vx[i] += .3 * (water.vx[k] - vx[i]); vy[i] += .3 * (water.vy[k] - vy[i]); if (Math.hypot(water.vx[k], water.vy[k]) > .5) wake(i);
+        if (water.oil[k] === 1) { if (hot[i] > .5) water.light(k); continue; }
+        if (hot[i] > .3 && Math.random() < .09) heat.add(x[i], y[i] - .05, 0, -.4, 95); hot[i] *= .67; vx[i] += .11 * (water.vx[k] - vx[i]); vy[i] += .11 * (water.vy[k] - vy[i]); if (Math.hypot(water.vx[k], water.vy[k]) > .5) wake(i);
       }
     }
   }
