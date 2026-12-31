@@ -121,15 +121,15 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 
 ### 3. Garder les repères près du geste
 
-- [ ] Dans [scenes.js](web/etabli/scenes.js), distinguer les noms attachés à un objet des consignes liées à un lieu. Dans `placeLabels` de [app.js](web/etabli/app.js), suivre la loupe et les radeaux. Masquer une consigne accomplie et retirer le nom d’un objet supprimé. Garder les étiquettes fixes existantes compatibles.
-- [ ] Éviter les recouvrements avec les outils, le foyer lumineux et le bord de l’écran. Déplacer les repères par transformation CSS. Si deux noms se gênent, privilégier l’objet manipulé. Ne jamais intercepter le pointeur.
-- [ ] Sous 760 px, [style.css](web/etabli/style.css) masque les étiquettes. Tester une indication unique à la sélection. Pour « Poser », afficher le nom du colorant choisi dans l’espace disponible, sans agrandir la rangée de pastilles. Garder les noms accessibles au clavier.
+- [x] Dans [scenes.js](web/etabli/scenes.js), distinguer les noms attachés à un objet des consignes liées à un lieu. Dans `placeLabels` de [app.js](web/etabli/app.js), suivre la loupe et les radeaux. Masquer une consigne accomplie et retirer le nom d’un objet supprimé. Garder les étiquettes fixes existantes compatibles.
+- [x] Éviter les recouvrements avec les outils, le foyer lumineux et le bord de l’écran. Déplacer les repères par transformation CSS. Si deux noms se gênent, privilégier l’objet manipulé. Ne jamais intercepter le pointeur.
+- [x] Sous 760 px, [style.css](web/etabli/style.css) masque les étiquettes. Tester une indication unique à la sélection. Pour « Poser », afficher le nom du colorant choisi dans l’espace disponible, sans agrandir la rangée de pastilles. Garder les noms accessibles au clavier.
 
 **Accepter si** le moule se soulève sans traverser sa consigne, si le nom de la loupe suit la lentille, et si l’on peut encore verser huile et colorant au point du test navigateur. Vérifier aussi le panneau ouvert en portrait et en paysage.
 
 **Comment faire**
 
-1. Permettre à une étiquette de porter une fonction `on` qui retrouve son objet dans la scène. Ne pas garder l’objet lui-même : Annuler, rouvrir un fichier ou recharger la page recrée tous les objets.
+1. Donner un nom à l’objet (`name`), gardé dans les fichiers et par Annuler. L’étiquette porte ce nom (`on`) et retrouve l’objet dans la scène avec `named`. Ne pas garder l’objet lui-même : Annuler, rouvrir un fichier ou recharger la page recrée tous les objets.
 2. Au passage, corriger le même défaut dans `eponge`. Après Annuler, son filet d’eau surveille encore l’ancienne éponge et ne coule plus.
 3. Déplacer les étiquettes mobiles à chaque image avec `transform`. Les étiquettes fixes gardent leur fonctionnement actuel.
 4. Essayer quatre places dans l’ordre : dessus, dessous, droite, gauche. Garder la place choisie tant qu’elle reste libre, sinon le texte saute d’un côté à l’autre.
@@ -138,6 +138,8 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 7. Convertir d’abord `eponge`, `moule`, `loupe` et `loupehuile`. Laisser les scènes où rien ne bouge.
 
 **Contrôle à garder** · Un seul test navigateur : le nom suit la loupe tirée à la souris, aussi après Annuler.
+
+**Résultat** · [labels.js](web/etabli/labels.js) place les étiquettes. Un nom essaie dessus, dessous, droite, gauche, et évite les barres, les bords et les autres noms. Sur téléphone, seul l’objet tenu est nommé, au-dessus du doigt. Le filet de `eponge` reprend après Annuler. Les autres scènes animées (`canon`, `toile`) surveillent encore leur premier objet : à reprendre au lot 7. Le foyer lumineux n’est pas détecté : dans `loupehuile`, le nom se place à droite pour le laisser libre.
 
 ### 4. Lire la surface de l’eau et l’épaisseur du verre
 
@@ -203,6 +205,7 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 - [ ] Comparer Léger, Normal et Ultra dans [image.js](web/etabli/image.js). Garder les mêmes indices essentiels sur les trois profils. Réduire d’abord les détails sous le pixel et les reflets secondaires. Vérifier les valeurs extrêmes et « Tout remettre ».
 - [ ] Avec [shot.js](web/etabli/shot.js), produire un PNG et une courte vidéo pendant un geste. Les rouvrir, contrôler les dimensions, la durée et les images de début, milieu et fin. Chercher une image noire, un gel, des outils visibles ou un déplacement de fumée au changement de résolution.
 - [ ] Repasser les scènes `engrenages`, `bricabrac`, `souple` et `toile`. Comparer les contours fins en mouvement et les textures sur une matière déformée. Vérifier qu’une création déjà enregistrée se rouvre avec les mêmes positions et les mêmes couleurs choisies.
+- [ ] Dans `canon` et `toile`, retrouver l’objet surveillé par son nom, comme dans `eponge`. Aujourd’hui, Annuler les laisse surveiller l’ancien objet.
 
 **Comment faire**
 

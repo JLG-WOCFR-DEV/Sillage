@@ -1257,6 +1257,10 @@ scenarios.etabli = async () => {
     await page.ev(`__etabli.open("loupe");__etabli.choose("hand")`); await wait(300); const [lx, ly] = await read(`(b=>[b.x*100,b.y*100])(w.bodies.find(b=>b.shape==="lens"))`), burning = `w.bodies.find(b=>b.shape==="burner").fire`;
     const early = await read(burning); await drag(lx, ly, lx - 70, ly, 3600);
     t.check("établi : la loupe, tirée à la souris jusqu’au foyer, allume le feu", !early && await read(burning) === 1, `${await read(`w.optics.count`)} segments de lumière`);
+    // The name of the lens follows it, and finds the new lens that Undo makes.
+    const apart = () => page.ev(`(()=>{const w=__etabli.world,b=w.bodies.find(b=>b.shape==="lens"),r=[...document.querySelectorAll("#labels span")].find(s=>s.textContent==="Loupe").getBoundingClientRect();return [Math.round((r.left+r.right)/2-100*b.x),Math.round(100*b.y-(r.top+r.bottom)/2),Math.round(100*b.x)]})()`);
+    const pulled = await apart(); await press("undo"); await wait(200); const undone = await apart(); await press("redo"); await wait(200);
+    t.check("établi : le nom suit la loupe, aussi après Annuler", [pulled, undone].every(a => Math.abs(a[0]) < 2 && a[1] > 40 && a[1] < 80) && undone[2] - pulled[2] > 50, [pulled, undone].join(" | "));
     await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: lx - 70, y: ly, deltaX: 0, deltaY: 100 }); await wait(200);
     t.check("établi : la molette incline la loupe", Math.abs(await read(`w.bodies.find(b=>b.shape==="lens").body.rotation()`) - .04) < .03);
     await page.ev(`__etabli.open("miroirs")`); await wait(400); const [mx, my] = await read(`(b=>[b.x*100,b.y*100])(w.bodies.find(b=>b.shape==="mirror"))`); await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: mx, y: my });

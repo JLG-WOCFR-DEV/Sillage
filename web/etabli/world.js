@@ -119,7 +119,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
     const m = materials[materialIndex[asked.material ?? "plastic"]]; if (asked.shape === "node" || !(m.soft && SOFT_SHAPES.has(asked.shape) || asked.shape === "sheet")) return addOne(asked);
     const body = soft.make(asked, m); if (!body) return null; const near = p => Math.hypot(...p); return body.nodes[body.rest.reduce((best, p, i) => near(p) < near(body.rest[best]) ? i : best, 0)];
   }
-  function addOne({ shape, size, material = "plastic", x, y, angle = 0, fixed = false, color = null, glow = 0, friction, density, group, hooks, fire = 0, hot = COLD, beam = 0, safe = false, burning = 0, char = 0, seed = bodies.length * .618 % 1, cells = null, cut = null, chill = 0, stock = 0 }) {
+  function addOne({ shape, size, material = "plastic", x, y, angle = 0, fixed = false, color = null, glow = 0, friction, density, group, hooks, fire = 0, hot = COLD, beam = 0, safe = false, name, burning = 0, char = 0, seed = bodies.length * .618 % 1, cells = null, cut = null, chill = 0, stock = 0 }) {
     if (bodies.length >= MAX_BODIES) return null;
     const m = materials[materialIndex[material]], form = shapes[shape](...[size].flat());
     const body = world.createRigidBody((fixed ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic()).setTranslation(x, y).setRotation(angle).setAngularDamping(.05));
@@ -131,8 +131,8 @@ export function makeWorld(R, { width = 16, impact } = {}) {
     // `cells`: what fire has left of it, see cells.js. `cut`: what a shock has left of it, see breaking.js.
     const base = cutParts(form.parts, cut), whole = base.map(readPart), rest = cells ? makeCells(whole, form.parts, seed, cells) : null, solid = rest ? solidOf({ cut }, rest) : base, area = fill(body, solid, { density, friction, group, hooks }, m);
     // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines or a fan that blows. `burning`: 1 while the body itself burns, `char`: share already burnt; `fed`: 0 to 1, how much the wind feeds its fire; `safe`: a scene needs it, it never burns. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
-    // `chill`: 1 for a cold plate that runs. `stock`: drops that a body gives when it melts.
-    const item = { body, fire, beam, chill, stock: m.melts ? stock || area * m.density / DROP : 0, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: form.node && m.burns ? .008 : storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe: safe || shape === "aerostat", cut }, shape, look: form.look, poles: form.poles, slick: form.slick, reach: cut ? reachOf(solid) : rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[m.key], color: color ?? m.color, glow, fixed,
+    // `name`: how a scene finds this body again after Undo or in a file. `chill`: 1 for a cold plate that runs. `stock`: drops that a body gives when it melts.
+    const item = { body, fire, beam, chill, stock: m.melts ? stock || area * m.density / DROP : 0, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: form.node && m.burns ? .008 : storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe: safe || shape === "aerostat", cut, name }, shape, look: form.look, poles: form.poles, slick: form.slick, reach: cut ? reachOf(solid) : rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[m.key], color: color ?? m.color, glow, fixed,
       x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, ux: 0, uy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, load: 1, room: m.room * area, seed };
     bodies.push(item); body.userData = item;
     return item;
@@ -322,7 +322,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
   function clear() { held = null; chains.clear(); soft.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); embers.clear(); powder.clear(); burning.clear(); oilfire.clear(); melting.clear(); softmelt.clear(); blade.clear(); breaking.clear(); pressure.clear(); air.clear(); electric.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
   setRoom(width, true);
 
-  return { bodies, links, soft, blade, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, electric, wind, optics, turn, add, remove, hinge, axleOf, motor, rest, pinAt, unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
+  return { bodies, links, soft, blade, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, electric, wind, optics, turn, add, remove, hinge, axleOf, motor, rest, pinAt, named: name => bodies.find(b => b.spec.name === name), unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
     move(x, y) { if (held) { held.x = x; held.y = y; } }, release() { held = null; },
     get held() { return held; }, get time() { return time; }, get edges() { return edges; }, get floor() { return floor; }, get lost() { return lost; }, get asleep() { return bodies.filter(b => !b.fixed && b.body.isSleeping()).length; } };
 }

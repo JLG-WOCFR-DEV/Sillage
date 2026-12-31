@@ -10,6 +10,7 @@ import { hanging, SHORTEST, LONGEST } from "./chains.js";
 import { materials, dyeOf } from "./materials.js";
 import { pack, unpack, fileName, keepFile } from "./file.js";
 import { picture, startFilm, finer, canFilm, LONGEST as LONGEST_FILM } from "./shot.js";
+import { makeLabels } from "./labels.js";
 import { image, buildPanel, qualities } from "./image.js";
 
 const el = id => document.getElementById(id), canvas = el("canvas");
@@ -65,11 +66,11 @@ function open(key) {
   sceneKey = key; least = NARROW; W = fit(); dropDraft(); world.clear();
   live = scenes[key].build(world, W) ?? {};
   light = scenes[key].light; el("light").value = light; el("scene").value = key;
-  el("labels").replaceChildren(...(live.labels ?? []).map(l => { const s = document.createElement("span"); s.textContent = l.text; return s; }));
-  placeLabels(); say(scenes[key].hint);
+  labels.show(live.labels); say(scenes[key].hint);
   try { history.replaceState(null, "", "#" + key); } catch {}
 }
-function placeLabels() { (live.labels ?? []).forEach((l, i) => { const s = el("labels").children[i]; s.style.left = (l.x - eye.x) / eye.css + "px"; s.style.top = (l.y - eye.y) / eye.css + "px"; }); }
+// A plain shape goes by its material: "Éponge", not "Bloc".
+const labels = makeLabels(el("labels"), item => item.chain ? kinds.find(k => k[1] === kindOf(item.chain))[2] : { ...forms, box: null, ball: null, star: null, ring: null }[(item.soft ?? item).shape]?.[0] ?? (item.soft ?? item).material.name);
 // The bench as it was left comes back after a visit to Sillage or a reload, for as long as the tab lives.
 const KEPT = "etabli.bench.v7";
 function keep() { try { sessionStorage.setItem(KEPT, JSON.stringify({ scene: sceneKey, light, least, ...world.save() })); } catch {} }
@@ -80,7 +81,7 @@ function takeBack() {
   if (kept?.scene !== asked) return;
   try { widen(kept.least); world.load(kept); light = kept.light; el("light").value = light; } catch (error) { console.warn("Établi : la scène gardée est illisible.", error); open(asked); }
 }
-function widen(metres = NARROW) { if (metres === least) return; least = metres; W = fit(); world.setRoom(W); placeLabels(); }
+function widen(metres = NARROW) { if (metres === least) return; least = metres; W = fit(); world.setRoom(W); }
 // ---- A creation in a file.
 function saveFile() {
   const name = fileName(); keepFile(new Blob([pack({ scene: sceneKey, light, width: Math.round(100 * world.edges.right) / 100, ...world.save() })], { type: "application/json" }), name); say(`Création enregistrée dans tes téléchargements : ${name}`);
@@ -256,7 +257,7 @@ function toggleEnd(which) {
   const end = chosen.ends[which], at = world.chains.endPlace(chosen, which); remember();
   world.chains.setFree(chosen, which, !end.free, end.free ? holderAt(at.x, at.y) : null);
 }
-let marks = "", bar = ""; const kinds = [["kindChain", "chain"], ["kindCord", "cord"], ["kindWire", "wire"]];
+let marks = "", bar = ""; const kinds = [["kindChain", "chain", "Chaîne"], ["kindCord", "cord", "Mèche"], ["kindWire", "wire", "Fil"]];
 function showChains() {
   if (chosen && !world.chains.list.includes(chosen)) chosen = null;
   const on = tool === "chain", px = (x, y) => `${((x - eye.x) / eye.css).toFixed(1)} ${((y - eye.y) / eye.css).toFixed(1)}`, path = (list, name) => `<path class="${name}" d="M${list.map(p => px(...p)).join("L")}"/>`;
@@ -319,7 +320,7 @@ function draw(now) {
     stepMs += .05 * (performance.now() - from - stepMs);
   }
   if (!paused) world.water.settle(passed);
-  showChains();
+  showChains(); labels.step(world, eye, now);
   if (film) { paint(now, true); film.take(); showFilm(); }
   if (!film || ghost() || under()) paint(now);
   pictures++;
@@ -343,7 +344,7 @@ function refresh() {
   for (const b of el("materials").children) b.setAttribute("aria-pressed", String(b.dataset.key === material));
   for (const b of el("shapes").children) b.setAttribute("aria-pressed", String(b.dataset.key === form));
   for (const b of el("inks").children) b.setAttribute("aria-pressed", String(b.dataset.key === String(ink)));
-  el("inks").hidden = material !== "dye"; el("shapes").hidden = poured(); el("size").parentElement.hidden = poured(); el("fixed").parentElement.hidden = poured();
+  el("inks").hidden = el("inkName").hidden = material !== "dye"; el("inkName").textContent = inks[ink][0]; el("shapes").hidden = poured(); el("size").parentElement.hidden = poured(); el("fixed").parentElement.hidden = poured();
 }
 function button(key, label, inside, title, act) { const b = document.createElement("button"); b.type = "button"; b.dataset.key = key; b.title = title; b.setAttribute("aria-label", label); b.innerHTML = inside; b.onclick = act; return b; }
 function pause(on = !paused) { if (on) sounds.clear(); paused = on; el("pause").setAttribute("aria-pressed", String(on)); el("pause").innerHTML = icon(on ? "play" : "pause"); el("pause").setAttribute("aria-label", on ? "Lecture" : "Pause"); }
@@ -385,7 +386,7 @@ function buildPage() {
     else if (tools[Number(e.key) - 1]) choose(tools[Number(e.key) - 1][0]);
   });
   // The scene keeps its content: only the sides move.
-  addEventListener("resize", () => { W = fit(); world.setRoom(W); placeLabels(); });
+  addEventListener("resize", () => { W = fit(); world.setRoom(W); });
   for (const [id, key] of kinds) el(id).onclick = () => chooseKind(key);
   for (const b of el("axleBar").children) b.onclick = () => { remember(); setTurn(b.dataset.key); canvas.focus(); };
   el("chainStart").onclick = () => toggleEnd(0); el("chainEnd").onclick = () => toggleEnd(1); el("chainDelete").onclick = dropChain;

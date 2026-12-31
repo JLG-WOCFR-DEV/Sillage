@@ -173,13 +173,13 @@ export const scenes = {
       for (const side of [-1, 1]) world.add({ shape: "box", size: [.3, .545], material: "brick", x: mid - .6 + side * 5.6, y: 9.88 - .545, fixed: true });
       world.add({ shape: "projector", size: [.4, .42], material: "steel", x: mid - 6.2, y, color: dark, beam: 1 });
       // Too close to the burner at the start: the light is still spread.
-      world.add({ shape: "lens", size: [.44], material: "glass", x: x - 1.6, y });
+      world.add({ shape: "lens", size: [.44], material: "glass", x: x - 1.6, y, name: "loupe" });
       world.add({ shape: "burner", size: [.95, .45], material: "steel", x, y: top - .45, color: dark, fixed: true });
       world.add({ shape: "pan", size: [1.15, .5], material: "steel", x, y: top - 1.4, fixed: true });
       world.water.fill(x - 1.05, top - 1.55, x + 1.05, top - 1);
       world.add({ shape: "projector", size: [.4, .3], material: "steel", x: mid - 6.4, y: 5.2, angle: -.42, color: dark, beam: 1 });
-      world.add({ shape: "prism", size: [.75], material: "glass", x: mid - 2.55, y: 3.45, angle: -1.57 });
-      return { labels: [{ text: "Loupe", x: x - 1.6, y: top - 1.25 }, { text: "Prisme", x: mid - 2.55, y: 4.1 }, { text: "Brûleur", x: x + 1.6, y: top - .5 }] };
+      world.add({ shape: "prism", size: [.75], material: "glass", x: mid - 2.55, y: 3.45, angle: -1.57, name: "prisme" });
+      return { labels: [{ text: "Loupe", on: "loupe" }, { text: "Prisme", on: "prisme", side: "below" }, { text: "Brûleur", x: x + 1.6, y: top - .5 }] };
     }
   },
   miroirs: {
@@ -213,9 +213,9 @@ export const scenes = {
         tank(world, x, top - .12, wide, 1.7); world.water.fill(x - wide / 2, full, x + wide / 2, top - .12, oil);
         world.add({ shape: "projector", size: [.4, .32], material: "steel", x, y: 2.6, angle: Math.PI / 2, color: dark, fixed: true, beam: 1 });
         // Left: at the right distance. Right: too low at the start, the light is still spread.
-        world.add({ shape: "lens", size: [.42], material: "glass", x, y: full - (oil ? .6 : 1.35), angle: Math.PI / 2 });
+        world.add({ shape: "lens", size: [.42], material: "glass", x, y: full - (oil ? .6 : 1.35), angle: Math.PI / 2, name: oil ? "loupe" : undefined });
       });
-      return { labels: [{ text: "Eau", x: xs[0] - wide / 2 - .5, y: full + .5 }, { text: "Huile", x: xs[1] + wide / 2 + .6, y: full + .5 }, { text: "Loupe", x: xs[1] + 1.1, y: full - .6 }] };
+      return { labels: [{ text: "Eau", x: xs[0] - wide / 2 - .5, y: full + .5 }, { text: "Huile", x: xs[1] + wide / 2 + .6, y: full + .5 }, { text: "Loupe", on: "loupe", side: "right" }] };
     }
   },
   melanges: {
@@ -504,16 +504,16 @@ export const scenes = {
     name: "Moule à gelée", hint: "Le feu fait couler la gelée dans le moule, où le sirop reprend. Quand il ne bouge plus, soulève le moule par le haut : la gelée garde sa forme. Repose-la sur la pente chaude pour recommencer.", light: 1,
     build(world, W) {
       world.setRoom(W, true);
-      const dark = [.24, .25, .29], steel = (x, y, w, h, angle = 0) => world.add({ shape: "box", size: [w, h], material: "steel", x, y, angle, fixed: true, color: dark }), mould = (x, foot, w, h) => world.add({ shape: "mould", size: [w, h], material: "glass", x, y: foot - h - .045, safe: true });
+      const dark = [.24, .25, .29], steel = (x, y, w, h, angle = 0) => world.add({ shape: "box", size: [w, h], material: "steel", x, y, angle, fixed: true, color: dark }), mould = (x, foot, w, h, name) => world.add({ shape: "mould", size: [w, h], material: "glass", x, y: foot - h - .045, safe: true, name });
       // Left: syrup runs into a mould from the start.
-      const left = W * .15; world.add({ shape: "box", size: [1.3, .1], material: "ceramic", x: left, y: 9.78, fixed: true, color: [.92, .90, .85] }); mould(left, 9.68, .92, .7); let next = 0, poured = 0;
+      const left = W * .15; world.add({ shape: "box", size: [1.3, .1], material: "ceramic", x: left, y: 9.78, fixed: true, color: [.92, .90, .85] }); mould(left, 9.68, .92, .7, "moule"); let next = 0, poured = 0;
       // Middle: a jelly on a warm slope. A post holds it, what melts runs below the post into a mould on a cold plate.
       const mid = W * .44, tilt = .36, on = (along, up) => [mid + along * Math.cos(tilt) + up * Math.sin(tilt), 6.6 + along * Math.sin(tilt) - up * Math.cos(tilt)];
       steel(mid, 6.6, 1.1, .05, tilt); steel(...on(.5, .62), .04, .30, tilt); steel(...on(-1.06, .40), .04, .40, tilt); world.add({ shape: "burner", size: [.75, .2], material: "steel", x: mid - .1, y: 7.5, color: dark, fixed: true, fire: 1 }); steel(mid - .4, 8.79, .07, 1.09); world.add({ shape: "box", size: [.6, .44], material: "jelly", x: on(-.2, .52)[0], y: on(-.2, .52)[1], angle: tilt, color: tints[3] });
       const cold_ = mid + 1.06; steel(cold_, 7.42, .03, .5); world.add({ shape: "cooler", size: [1.05, .12], material: "steel", x: cold_, y: 9.76, fixed: true, chill: 1 }); mould(cold_, 9.64, .68, .54);
       // Right: a blade to cut what comes out.
       const right = W * .86; world.add({ shape: "blade", size: [.05, .75], material: "steel", x: right, y: 7.9, fixed: true }); steel(right, 9.26, .07, .62);
-      return { labels: [{ text: "Soulève le moule", x: left, y: 6.8 }, { text: "Fondue", x: mid, y: 5.1 }, { text: "Plaque froide", x: cold_ + 1.5, y: 8.9 }, { text: "Lame", x: right, y: 6.6 }], update(time) { if (time < next || poured >= 310) return; next = time + .016; if (world.water.add(left + .03 * (poured % 3 - 1), 7.2, 0, 2.5, 42, 4, ...tints[0].map(v => 1.3 * v))) poured++; } };
+      return { labels: [{ text: "Soulève le moule", x: left, y: 6.8, until: w => { const m = w.named("moule"); return !m || Math.hypot(m.x - left, m.y - 8.935) > .3; } }, { text: "Fondue", x: mid, y: 5.1 }, { text: "Plaque froide", x: cold_ + 1.5, y: 8.9 }, { text: "Lame", x: right, y: 6.6 }], update(time) { if (time < next || poured >= 310) return; next = time + .016; if (world.water.add(left + .03 * (poured % 3 - 1), 7.2, 0, 2.5, 42, 4, ...tints[0].map(v => 1.3 * v))) poured++; } };
     }
   },
   eponge: {
@@ -524,15 +524,16 @@ export const scenes = {
       const x = W * .27, y = 3.1, arm = Math.min(2.2, W * .15), dark = [.24, .25, .29], hang = (item, side, up) => world.chains.make({ x: x + side * arm, y, item: beam }, { x: item.x, y: item.y - up, item }, { cord: true });
       const beam = world.add({ shape: "box", size: [arm + .12, .07], material: "wood", x, y, safe: true }); world.hinge(beam, world.add({ shape: "box", size: [.06, (9.88 - y) / 2], material: "steel", x, y: (9.88 + y) / 2, fixed: true, color: dark }), x, y);
       for (const side of [-1, 1]) world.add({ shape: "ball", size: [.09], material: "steel", x: x + .5 * arm * side, y: y + .42, fixed: true, color: dark });
-      const sponge = world.add({ shape: "box", size: [.7, .42], material: "sponge", x: x - arm, y: 6 }), stone = world.add({ shape: "box", size: [.26, .24], material: "stone", x: x + arm, y: 6 });
+      const sponge = world.add({ shape: "box", size: [.7, .42], material: "sponge", x: x - arm, y: 6, name: "éponge" }), stone = world.add({ shape: "box", size: [.26, .24], material: "stone", x: x + arm, y: 6, name: "pierre" });
       hang(sponge, -1, .36); hang(stone, 1, .18); tank(world, x - arm, 9.76, Math.min(3.4, 2 * (x - arm) - .4), .7);
       // Right: two rafts in the same water.
       const right = W * .74, wide = Math.min(5.6, W * .36), full = 7.4; tank(world, right, 9.76, wide, 3); world.water.fill(right - wide / 2, full, right + wide / 2, 9.76);
-      for (const [side, material] of [[-1, "sponge"], [1, "wood"]]) { world.add({ shape: "box", size: [.8, .28], material, x: right + side * .25 * wide, y: full - .4, density: side > 0 ? .5 : undefined }); world.add({ shape: "box", size: [.29, .135], material: "steel", x: right + side * .25 * wide, y: full - .83 }); }
+      for (const [side, material] of [[-1, "sponge"], [1, "wood"]]) { world.add({ shape: "box", size: [.8, .28], material, x: right + side * .25 * wide, y: full - .4, density: side > 0 ? .5 : undefined, name: side > 0 ? "radeau de bois" : "radeau d’éponge" }); world.add({ shape: "box", size: [.29, .135], material: "steel", x: right + side * .25 * wide, y: full - .83 }); }
       let pours = true, next = 2;
-      return { labels: [{ text: "Éponge", x: x - arm - 1.3, y: 6 }, { text: "Pierre", x: x + arm + .8, y: 6 }, { text: "Éponge", x: right - .25 * wide, y: 5.7 }, { text: "Bois", x: right + .25 * wide, y: 5.7 }], update(time) {
+      return { labels: [{ text: "Éponge", on: "éponge", side: "left" }, { text: "Pierre", on: "pierre", side: "right" }, { text: "Éponge", on: "radeau d’éponge" }, { text: "Bois", on: "radeau de bois" }], update(time) {
+        const sponge = world.named("éponge"); if (!sponge) return;
         if (sponge.wet > .75) pours = false; else if (sponge.wet < .2) pours = true;
-        if (pours && time >= next && !sponge.gone) { next = time + .03; world.water.add(x - arm + .5 * (Math.random() - .5), 4.4, 0, 1.5); }
+        if (pours && time >= next) { next = time + .03; world.water.add(x - arm + .5 * (Math.random() - .5), 4.4, 0, 1.5); }
       } };
     }
   },

@@ -72,6 +72,8 @@ select {height:36px;border:0;border-radius:7px;background:#14151b;padding:0 6px;
 #materials button {padding:0 4px;font-size:12px}
 #materials {gap:0}
 #inks .word {display:none}
+#inkName {min-width:42px;padding:0 6px;font-size:12px;color:var(--muted)}
+#labels .held {display:none}
 #options #materials button {gap:4px}
 #materials i,#inks i {width:13px;height:13px;border-radius:4px;border:1px solid #fff5}
 #shapes svg {width:18px;height:18px;fill:currentColor}
@@ -94,11 +96,11 @@ select {height:36px;border:0;border-radius:7px;background:#14151b;padding:0 6px;
 #image button[aria-pressed=true] {background:#eeeee3;color:#17171b}
 #hint {position:fixed;top:calc(max(var(--pad),env(safe-area-inset-top)) + 54px);left:50%;translate:-50% 0;margin:0;max-width:min(560px,calc(100% - 24px));padding:7px 13px;border-radius:9px;background:#14151bcc;font-size:13px;text-align:center;pointer-events:none;transition:opacity .6s}
 #hint.gone {opacity:0}
-#labels span {position:fixed;translate:-50% 0;font-size:clamp(10px,1vw,14px);font-weight:550;text-shadow:0 1px 5px #000;pointer-events:none}
+#labels span {position:fixed;left:0;top:0;white-space:nowrap;translate:-50% 0;font-size:clamp(10px,1vw,14px);font-weight:550;text-shadow:0 1px 5px #000;pointer-events:none}
 #stats {position:fixed;right:var(--pad);bottom:max(var(--pad),env(safe-area-inset-bottom));font:11px Consolas,monospace;color:var(--muted);text-shadow:0 1px 4px #000;pointer-events:none}
 #failure {position:fixed;inset:0;display:grid;place-content:center;gap:4px;padding:24px;text-align:center;background:#1b1c21}
 #failure h1 {margin:0;font-size:22px}#failure p {margin:0;color:var(--muted);max-width:52ch}
-@media (max-width:760px) {#shotMenu {position-area:none;inset:calc(max(var(--pad),env(safe-area-inset-top)) + 52px) var(--pad) auto auto;margin:0}#chainBar {flex-wrap:wrap;justify-content:center}#chainBar .size input {width:110px}#image {top:calc(max(var(--pad),env(safe-area-inset-top)) + 106px);max-height:46%}.bar .word,#stats {display:none}#hint {top:auto;bottom:calc(max(var(--pad),env(safe-area-inset-bottom)) + 200px)}#labels {display:none}header .app-button b {display:none}header {flex-wrap:wrap}select {max-width:38vw}header .bar+.bar .pick .icon {display:none}header .bar+.bar select {max-width:28vw}#materials button,#shapes button,#inks button {min-width:34px;padding:0 6px}}
+@media (max-width:760px) {#shotMenu {position-area:none;inset:calc(max(var(--pad),env(safe-area-inset-top)) + 52px) var(--pad) auto auto;margin:0}#chainBar {flex-wrap:wrap;justify-content:center}#chainBar .size input {width:110px}#image {top:calc(max(var(--pad),env(safe-area-inset-top)) + 106px);max-height:46%}.bar .word,#stats {display:none}#hint {top:auto;bottom:calc(max(var(--pad),env(safe-area-inset-bottom)) + 200px)}#labels span {display:none}#labels .held {display:block;padding:4px 9px;border-radius:7px;background:#14151bcc;font-size:13px}header .app-button b {display:none}header {flex-wrap:wrap}select {max-width:38vw}header .bar+.bar .pick .icon {display:none}header .bar+.bar select {max-width:28vw}#materials button,#shapes button,#inks button {min-width:34px;padding:0 6px}}
 /* Wide screens: materials on the first line, shapes and their settings on the second. */
 @media (min-width:761px) {#options:has(#shapes:not([hidden])) {display:grid;grid-template-columns:auto auto auto;justify-content:center}#materials {grid-column:1/-1}#shapes {border-left:0;padding-left:0}}
 @media (prefers-reduced-motion:reduce) {#hint {transition:none}}
