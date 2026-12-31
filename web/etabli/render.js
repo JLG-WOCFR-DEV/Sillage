@@ -78,7 +78,7 @@ struct Beam { @builtin(position) pos: vec4f, @location(0) side: f32, @location(1
 }
 
 // ---- Fire and bubbles: soft cards behind the bodies.
-struct Puff { place: vec4f, state: vec4f } // x, y, half width, half height · kind (0 flame, plus what its height lacks to that of a burner, and how much it leans in place of the seed; 2 bubble, 3 light on a surface, 4 ember: their colour follows), seed, strength (flame: free metres above), flame: 1 when nothing stops it
+struct Puff { place: vec4f, state: vec4f } // x, y, half width, half height · kind (0 flame, 1 flame of oil, plus what its height lacks to that of a burner, and how much it leans in place of the seed; 2 bubble, 3 light on a surface, 4 ember: their colour follows), seed, strength (flame: free metres above), flame: 1 when nothing stops it
 struct Soft { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) i: u32 }
 @vertex fn vsPuff(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Soft { let c = corner(n); let p = puffs[i].place; return Soft(screen(p.xy + c * p.zw), c, i); }
 @fragment fn fsPuff(s: Soft) -> Two {
@@ -100,20 +100,21 @@ struct Soft { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1
   // A flame here only gives its light: burning() draws it.
   let soft = max(1.0 - r * r, 0.0); return Two(vec4f(0.0), vec4f(vec3f(1.0, 0.33, 0.07) * 0.085 * soft * (0.7 + 0.6 * noise(vec2f(p.place.x * 13.0, t * 4.0))) * view.light.x, 0.0));
 }
-// The gas of each flame: how much, and, over blue, its height above the burner (green) and how much it leans (alpha). Hot air goes on above. Under a pan it spreads along the metal.
+// The gas of each flame: how much, and, over blue, its height above the burner (green) and how much it leans (alpha). The share of oil goes in the free place of the beams. Hot air goes on above. Under a pan it spreads along the metal.
 @vertex fn vsGas(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Soft {
   let p = puffs[i]; let c = corner(n); let low = p.place.y + p.place.w;
   // p.state.z is measured along the flame, which leans with the wind.
   let along = p.state.z * (0.5 - 0.5 * c.y) / length(vec2f(1.0, p.state.y));
   return Soft(screen(vec2f(p.place.x + c.x * (p.place.z * 2.2 + 0.24) + along * p.state.y, low - along)), c, i);
 }
-@fragment fn fsGas(s: Soft) -> @location(0) vec4f {
+struct Gas { @location(0) gas: vec4f, @location(1) oil: vec4f }
+@fragment fn fsGas(s: Soft) -> Gas {
   let p = puffs[s.i]; let share = 0.5 - 0.5 * s.at.y; let small = fract(p.state.x);
   // A body that burns has smaller flames, without the blue base of the gas.
   let up = share * p.state.z / (1.0 - small) + min(small, 0.2);
   let across = s.at.x * (p.place.z * 2.2 + 0.24) / (p.place.z * mix(1.0 + 1.2 * smoothstep(0.55, 1.0, share), 1.47, p.state.w));
   let w = max(1.0 - across * across, 0.0) * select(1.0, smoothstep(0.0, 0.28, share * p.state.z), small > 0.0); let side = max(1.0 - s.at.x * s.at.x, 0.0); let air = side * side; let low = smoothstep(1.7, 1.2, up);
-  return vec4f(w * w * low, air * up, air, air * p.state.y);
+  return Gas(vec4f(w * w * low, air * up, air, air * p.state.y), vec4f(0.0, 0.0, 0.0, air * step(1.0, p.state.x)));
 }
 
 // ---- Bodies.
@@ -680,12 +681,15 @@ fn burning(p: vec2f, uv: vec2f) -> vec4f {
   let puff = 0.84 + 0.26 * noise(vec2f(p.x * 0.7, 1.9 * t)); // the whole fire breathes
   let body = fuel * (0.98 - 1.05 * high / puff) + (tongues - 0.50) * (0.30 + 1.45 * grow) + (torn - 0.5) * (0.16 + 0.62 * grow) + (wisps - 0.5) * (0.08 + 0.24 * grow) - 0.06 - 1.1 * max(high - 0.95, 0.0);
   let threads = 0.72 + 0.56 * noise(vec2f(x * 17.0 + 40.0, climb * 1.5 - 3.4 * t));
-  let hot = clamp(body, 0.0, 1.0) * smoothstep(0.0, 0.4, fuel) * threads; let a = smoothstep(0.0, 0.42, hot);
+  // Oil burns badly: a redder flame, less bright in its middle, with sooty tips.
+  let oil = clamp(textureSampleLevel(beams, smooth_, uv, 0.0).a / near.b, 0.0, 1.0);
+  let hot = clamp(body, 0.0, 1.0) * smoothstep(0.0, 0.4, fuel) * threads * (1.0 - 0.18 * oil); let a = smoothstep(0.0, 0.42 - 0.14 * oil, hot);
   var color = mix(vec3f(0.80, 0.15, 0.02), vec3f(1.10, 0.42, 0.06), smoothstep(0.02, 0.22, hot)); color = mix(color, vec3f(1.30, 0.78, 0.22), smoothstep(0.18, 0.50, hot)); color = mix(color, vec3f(1.50, 1.24, 0.74), smoothstep(0.50, 0.95, hot));
+  color = mix(color, color * mix(vec3f(0.42, 0.34, 0.40), vec3f(1.0, 0.90, 0.72), smoothstep(0.02, 0.30, hot)), oil);
   // At the mouth of the burner the gas is not burning yet: blue, and nearly clear.
-  let blue = smoothstep(0.20, 0.03, high); color = mix(color, vec3f(0.16, 0.36, 1.0), blue);
+  let blue = smoothstep(0.20, 0.05, high) * (1.0 - oil); color = mix(color, vec3f(0.05, 0.33, 1.0), blue);
   // A faint glow fills the gaps between the tongues.
-  let glow = 0.16 * fuel * smoothstep(0.95, 0.1, high); return vec4f(mix(vec3f(1.05, 0.45, 0.10), color, smoothstep(0.0, 0.2, a)), max(a * mix(0.90, 0.40, blue), glow));
+  let glow = 0.16 * fuel * smoothstep(0.95, 0.1, high); return vec4f(mix(vec3f(1.05, 0.45, 0.10), color, smoothstep(0.0, 0.2, a)), max(a * mix(0.90, 0.58, blue), glow));
 }
 @fragment fn fsEnd(s: Full) -> @location(0) vec4f {
   let p = view.map.xy + s.uv * view.map.zw; let t = view.room.w; var uv = s.uv;
@@ -699,23 +703,23 @@ fn burning(p: vec2f, uv: vec2f) -> vec4f {
   let size = view.map.zw; let at = s.uv - textureSampleLevel(mistSpeed, smooth_, s.uv, 0.0).xy * view.tone.w / size;
   // On the wall behind, a soft shadow.
   if (view.light.z > 0.0 && bare > 0.0) { let o = 0.05 / size; let far = at - vec2f(0.16, 0.24) / size; let over = 0.25 * (textureSampleLevel(mist, smooth_, far + o, 0.0).r + textureSampleLevel(mist, smooth_, far - o, 0.0).r + textureSampleLevel(mist, smooth_, far + vec2f(o.x, -o.y), 0.0).r + textureSampleLevel(mist, smooth_, far + vec2f(-o.x, o.y), 0.0).r); c *= 1.0 - 0.45 * view.light.z * bare * (1.0 - exp(-0.8 * over)); }
-  let cloud = textureSampleLevel(mist, smooth_, at, 0.0);
+  let cloud = textureSampleLevel(mist, smooth_, at, 0.0); let dark = clamp(cloud.g / max(cloud.r, 1e-3), 0.0, 1.0);
   if (cloud.r > 0.003) {
-    let inner = textureSampleLevel(mistLight, smooth_, at, 0.0); let dark = clamp(cloud.g / cloud.r, 0.0, 1.0); let o = vec2f(0.022, 0.034) / size;
+    let inner = textureSampleLevel(mistLight, smooth_, at, 0.0); let o = vec2f(0.022, 0.034) / size;
     let relief = clamp((textureSampleLevel(mist, smooth_, at + o, 0.0).r - textureSampleLevel(mist, smooth_, at - o, 0.0).r) / (0.35 + cloud.r), -1.0, 1.0);
     // The colour of the room around it, so that a coloured lamp colours the smoke.
     let wide = 0.45 / size; let around = 0.25 * (textureSampleLevel(lit, smooth_, at + vec2f(wide.x, 0.0), 0.0).rgb + textureSampleLevel(lit, smooth_, at - vec2f(wide.x, 0.0), 0.0).rgb + textureSampleLevel(lit, smooth_, at + vec2f(0.0, wide.y), 0.0).rgb + textureSampleLevel(lit, smooth_, at - vec2f(0.0, wide.y), 0.0).rgb);
     let grey = dot(around, vec3f(0.3, 0.5, 0.2)); let room_ = max(mix(vec3f(grey), around, 0.55), vec3f(0.06));
-    let through = exp(-mix(1.0, 1.7, dark) * inner.r); let albedo = mix(vec3f(1.0, 1.01, 1.02), vec3f(0.135, 0.128, 0.125), smoothstep(0.0, 1.0, pow(dark, 0.8)));
+    let through = exp(-mix(1.0, 1.7, dark) * inner.r); let albedo = mix(vec3f(1.0, 1.01, 1.02), vec3f(0.135, 0.128, 0.125), smoothstep(0.0, 1.0, pow(dark, 0.65)));
     var tone = room_ * albedo * (0.62 + 0.98 * through) * (1.0 + 0.32 * relief);
     tone += vec3f(1.25, 0.42, 0.09) * min(inner.g, 1.2) * mix(0.34, 0.20, dark) * (1.0 + 0.5 * relief) * view.light.x;
-    c = mix(c, tone, (1.0 - exp(-1.45 * cloud.r)) * mix(0.45, 1.0, bare));
+    // Steam is thinner than smoke.
+    c = mix(c, tone, (1.0 - exp(-mix(0.95, 1.5, smoothstep(0.0, 0.2, dark)) * cloud.r)) * mix(0.45, 1.0, bare));
   }
-  if (bare > 0.0) {
-    let f = burning(p, s.uv); c = mix(c, f.rgb, f.a * bare);
-  }
-  // A beam shows better in smoke.
-  c += textureSampleLevel(beams, smooth_, s.uv, 0.0).rgb * view.light.x * (1.0 + 2.2 * (1.0 - exp(-cloud.r)));
+  var fired = 0.0; if (bare > 0.0) { let f = burning(p, s.uv); fired = f.a * bare; c = mix(c, f.rgb, fired); }
+  // A beam shows better in smoke, up to a limit: its narrowest place stays the brightest. Soot drinks it, a thick flame hides most of it, and what is bright already gets no more.
+  let veil = 1.0 - exp(-cloud.r); let ray = textureSampleLevel(beams, smooth_, s.uv, 0.0).rgb * view.light.x * (1.0 - 0.60 * veil * smoothstep(0.2, 0.9, dark)) * (1.0 - 0.60 * fired); let much = max(max(ray.r, max(ray.g, ray.b)), 1e-4);
+  c += ray * (1.0 + 0.22 * (1.0 - exp(-10.0 * veil * (1.0 - 0.7 * dark) * much)) / much * smoothstep(1.2, 0.5, dot(c, vec3f(0.3, 0.5, 0.2))));
   c *= view.water.w;
   c = mix(vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))), c, view.tone.y);
   c = max((c - 0.38) * view.tone.x + 0.38, vec3f(0.0));
@@ -733,7 +737,7 @@ export async function makeRenderer(device, canvas) {
   const two = [{ format: "rgba16float", blend: over }, { format: "rgba16float" }], still = { format: "r8unorm", writeMask: 0 };
   // The ghost of the shape about to be placed gives no light and casts no shadow.
   const [spots, gas, back, body, bent, ghost, puff, rays, grain, end, mask, across, down, radiance, smoke] = await Promise.all([
-    pipeline("vsSpot", "fsSpot", [{ format: "rgba16float", blend: plus }, { format: "rgba16float", blend: plus }]), pipeline("vsGas", "fsGas", [{ format: "rgba16float", blend: plus }]), pipeline("vsFull", "fsBack", [...two, still], "triangle-list"), pipeline("vsBody", "fsBody", [...two, { format: "r8unorm", blend: over }]), pipeline("vsSoft", "fsBody", [...two, { format: "r8unorm", blend: over }], "triangle-list"),
+    pipeline("vsSpot", "fsSpot", [{ format: "rgba16float", blend: plus }, { format: "rgba16float", blend: plus }]), pipeline("vsGas", "fsGas", [{ format: "rgba16float", blend: plus }, { format: "rgba16float", blend: plus }]), pipeline("vsFull", "fsBack", [...two, still], "triangle-list"), pipeline("vsBody", "fsBody", [...two, { format: "r8unorm", blend: over }]), pipeline("vsSoft", "fsBody", [...two, { format: "r8unorm", blend: over }], "triangle-list"),
     pipeline("vsBody", "fsBody", [two[0], { format: "rgba16float", writeMask: 0 }, still]), pipeline("vsPuff", "fsPuff", [two[0], { format: "rgba16float", blend: plus }, still]), pipeline("vsRay", "fsRay", [{ format: "rgba16float", blend: plus }]), pipeline("vsGrain", "fsGrain", [...two, { format: "r8unorm", blend: over }]), pipeline("vsFull", "fsEnd", [{ format }], "triangle-list"),
     ...["fsMask", "fsAcross", "fsDown"].map(name => pipeline("vsFull", name, [{ format: "r8unorm" }], "triangle-list")), makeRadiance(device), makeSmoke(device)
   ]);
@@ -801,7 +805,7 @@ export async function makeRenderer(device, canvas) {
     device.queue.writeBuffer(levels, 0, poolData, 0, 4 + 8 * columns);
     const heat = world.heat, g = targets.groups; let soft = 0;
     const puffAt = (...numbers) => { if (soft < PUFFS) puffData.set(numbers, 8 * soft++); };
-    for (const f of heat.flames) if (f.item.fire || f.item.burning) { const low = f.tall < 1 ? .1 : .06, tall = (f.height + low) / 2; puffAt(f.x, f.y + low - tall, Math.max(.13, f.gap), tall, Math.min(.99, 1 - f.tall), f.lean, f.room + low, f.free); }
+    for (const f of heat.flames) if (f.item.fire || f.item.burning) { const low = f.tall < 1 ? .1 : .06, tall = (f.height + low) / 2; puffAt(f.x, f.y + low - tall, Math.max(.13, f.gap), tall, (f.item.oil ? 1 : 0) + Math.min(.99, 1 - f.tall), f.lean, f.room + low, f.free); }
     // The hottest embers still burn, with small flames.
     const embers = world.embers; for (let i = 0; i < embers.count; i++) { const strong = (embers.hot[i] - .70) / .3; if (strong > 0 && embers.seed[i] < .09) puffAt(embers.x[i], embers.y[i] - .10 - .16 * strong, .13, .13 + .16 * strong, .72, 0, .26 + .32 * strong, 1); }
     if (embers.powder) for (let i = 0; i < embers.count; i++) if (embers.fuel[i] > 0 && embers.fuel[i] < 1 && embers.seed[i] < .45) { const tall = .13 + .22 * embers.seed[i]; puffAt(embers.x[i], embers.y[i] - tall, .11, tall, .6, 0, 2 * tall, 1); }
@@ -858,11 +862,11 @@ export async function makeRenderer(device, canvas) {
     const wet = encoder.beginRenderPass({ colorAttachments: [{ view: targets.field, loadOp: "clear", storeOp: "store" }, { view: targets.stain, loadOp: "clear", storeOp: "store" }], ...(timed ? { timestampWrites: { querySet: clock.set, beginningOfPassWriteIndex: 0 } } : {}) });
     if (n) { wet.setPipeline(spots); wet.setBindGroup(0, g.spots); wet.draw(4, n); }
     wet.end();
-    const smoking = encoder.beginRenderPass({ colorAttachments: [{ view: targets.fire, loadOp: "clear", storeOp: "store" }] });
+    const smoking = encoder.beginRenderPass({ colorAttachments: [{ view: targets.fire, loadOp: "clear", storeOp: "store" }, { view: targets.beams, loadOp: "clear", storeOp: "store" }] });
     if (flames) { smoking.setPipeline(gas); smoking.setBindGroup(0, g.gas); smoking.draw(4, flames); }
     smoking.end();
     device.queue.writeBuffer(view, 76, new Float32Array([smoke.step(encoder, eye, world.floor, world.time)]));
-    const shining = encoder.beginRenderPass({ colorAttachments: [{ view: targets.beams, loadOp: "clear", storeOp: "store" }] });
+    const shining = encoder.beginRenderPass({ colorAttachments: [{ view: targets.beams, loadOp: "load", storeOp: "store" }] });
     if (optics.count) { shining.setPipeline(rays); shining.setBindGroup(0, g.rays); shining.draw(4, optics.count); }
     shining.end();
     const pass = encoder.beginRenderPass({ colorAttachments: [{ view: targets.scene, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }, { view: targets.medium, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }, { view: targets.solid, loadOp: "clear", storeOp: "store" }] });

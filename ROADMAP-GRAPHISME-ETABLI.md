@@ -191,9 +191,9 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 
 ### 6. Préserver le foyer au milieu du feu
 
-- [ ] Dans `fsEnd`, comparer séparément le faisceau, la fumée et la flamme. Le faisceau s’ajoute après la flamme et se renforce dans la fumée. Limiter ce renfort dans les zones déjà très claires. Préserver la finesse du foyer avant l’allumage.
-- [ ] Comparer la base bleue du brûleur, le feu de surface de l’huile et les braises du bois. Utiliser la densité et la suie de [smoke.js](web/etabli/smoke.js) pour distinguer fumée et vapeur. Garder le métal visible à travers les volutes fines.
-- [ ] Rejouer `loupehuile`, `fumee`, `braises` et `ventilateur`. Conserver les décisions d’allumage de [optics.js](web/etabli/optics.js) et [oilfire.js](web/etabli/oilfire.js).
+- [x] Dans `fsEnd`, comparer séparément le faisceau, la fumée et la flamme. Le faisceau s’ajoute après la flamme et se renforce dans la fumée. Limiter ce renfort dans les zones déjà très claires. Préserver la finesse du foyer avant l’allumage.
+- [x] Comparer la base bleue du brûleur, le feu de surface de l’huile et les braises du bois. Utiliser la densité et la suie de [smoke.js](web/etabli/smoke.js) pour distinguer fumée et vapeur. Garder le métal visible à travers les volutes fines.
+- [x] Rejouer `loupehuile`, `fumee`, `braises` et `ventilateur`. Conserver les décisions d’allumage de [optics.js](web/etabli/optics.js) et [oilfire.js](web/etabli/oilfire.js).
 
 **Accepter si** on repère le foyer avant le feu, la lentille après le feu et le sens du vent dans la fumée. Le bac d’eau témoin reste sans flamme. Vérifier le mouvement sur une séquence de dix secondes.
 
@@ -207,6 +207,10 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 6. Contrôler une séquence de dix secondes. Une bonne image fixe peut clignoter en mouvement.
 
 **Piège** · Ne pas changer la force réelle des rayons. L’allumage du bois et de l’huile en dépend.
+
+**Résultat** · Sans nouvelle texture. Dans la fumée, le faisceau gagne au plus 0,22 de clarté : le foyer reste le point le plus clair. La fumée noire en absorbe jusqu’à 60 %, une flamme épaisse aussi. L’huile a une flamme plus rouge, avec des pointes de suie : sa part voyage dans la case libre de `beams`. La base du brûleur est bleue, celle de l’huile et du bois non. La vapeur est plus fine que la fumée. Près d’une paroi, la flamme d’huile est plus étroite et ne sort plus du bac (`thin` dans [oilfire.js](web/etabli/oilfire.js)). L’allumage ne change pas.
+
+**Mesures** · Dix secondes de `loupehuile`, 150 images : même variation moyenne d’une image à l’autre, 0,79 avant et après. Le seul saut est l’allumage, présent dans les deux versions. Carte graphique, médianes : `friture` 1,96 puis 1,94 ms (3 passages), `fumee` 1,81 puis 1,83 ms, `loupehuile` avant le feu 1,76 puis 1,82 ms (6 passages). La carte change de régime entre les passages : ces écarts restent dans le bruit.
 
 ### 7. Vérifier les réglages et les fichiers livrés
 

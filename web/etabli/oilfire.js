@@ -4,13 +4,14 @@ const TICK = .1, BIN = .2, ROW = .35, LASTS = 24, FLASH = 310, SMOKES = 190, HEA
 
 export function makeOilFire({ R, world, heat, water, bodies, burning }) {
   // balls: { x, y, old, seed }, old from 0 to 1, for the picture.
-  const stove = { seed: .37, fire: 1 }, balls = [], places = new Map(), ray = new R.Ray({ x: 0, y: 0 }, { x: 0, y: -1 });
+  const stove = { seed: .37, fire: 1, oil: true }, balls = [], places = new Map(), ray = new R.Ray({ x: 0, y: 0 }, { x: 0, y: -1 });
   let clock = 0, lit = 0;
 
   // Drops drawn above this one keep the air from it.
   function open(i) { let free = true; const x = water.x[i], y = water.y[i]; water.around(x, y - .07, .075, j => { if (j !== i && water.y[j] < y - .035 && Math.abs(water.x[j] - x) < .055) free = false; }); return free; }
   const keyOf = i => 1e4 * Math.floor(water.y[i] / ROW) + Math.floor(water.x[i] / BIN);
   function closed(px, py) { ray.origin.x = px; ray.origin.y = py - .02; return CROWN.every(a => { ray.dir.x = Math.sin(a); ray.dir.y = -Math.cos(a); return world.castRay(ray, 6, true); }); }
+  function beside(px, py) { ray.origin.x = px; ray.origin.y = py - .12; ray.dir.y = 0; return [-1, 1].some(side => { ray.dir.x = side; return world.castRay(ray, .3, true); }); }
   // For the light that a lens gathers. Ready: the nearest drop is oil that does not burn yet, with air above.
   function ready(px, py) { let near = 1, best = -1; water.around(px, py, .12, (j, d) => { if (d < near) { near = d; best = j; } }); return best >= 0 && water.oil[best] === 1 && water.fire[best] <= 0 && !closed(px, py); }
   function light(px, py) { water.around(px, py, .12, j => { if (open(j)) water.light(j); }); }
@@ -26,7 +27,8 @@ export function makeOilFire({ R, world, heat, water, bodies, burning }) {
         if (water.heat[i] > FLASH && Math.random() < .15 && !closed(water.x[i], water.y[i])) water.light(i); else if (Math.random() < .05) burning.puff(water.x[i], water.y[i] - .05, .1);
       }
     }
-    for (const p of places.values()) p.closed = closed(p.x, p.y);
+    // Beside a wall the flame is thin: it does not show on the other side.
+    for (const p of places.values()) { p.closed = closed(p.x, p.y); p.thin = beside(p.x, p.y); }
     for (const p of [...places.values(), ...balls]) {
       for (const b of bodies) if (b.material.burns && !b.burning && !b.spec.safe && Math.hypot(b.x - p.x, b.y - p.y) < b.reach + .2) { const q = burning.nearest(b, p); if (Math.hypot(q.x - p.x, q.y - p.y) < .16) { heat.struck(b, q.x, q.y); b.hot += 8 * TICK * Math.max(0, 1 - b.hot / 600) / Math.min(b.store, .05); } }
     }
@@ -48,7 +50,7 @@ export function makeOilFire({ R, world, heat, water, bodies, burning }) {
     const gone = []; lit = 0;
     for (let i = 0; i < water.count; i++) if (water.fire[i] > 0) {
       if (!open(i)) { if (Math.random() < dt / CHOKE) water.fire[i] *= -1; continue; }
-      lit++; const key = keyOf(i); let p = places.get(key); if (!p) places.set(key, p = { n: 0, sx: 0, sy: 0, high: 0, x: 0, y: 0, bin: key % 1e4, tall: 0, fresh: true, closed: false });
+      lit++; const key = keyOf(i); let p = places.get(key); if (!p) places.set(key, p = { n: 0, sx: 0, sy: 0, high: 0, x: 0, y: 0, bin: key % 1e4, tall: 0, fresh: true, closed: false, thin: false });
       p.n++; p.sx += water.x[i]; p.sy += water.y[i]; p.high += water.alone[i];
       if (p.closed && Math.random() < dt / CHOKE) { water.fire[i] *= -1; continue; }
       // A drop alone in the air burns faster.
@@ -61,7 +63,7 @@ export function makeOilFire({ R, world, heat, water, bodies, burning }) {
       let wide = 0; for (let k = -3; k <= 3; k++) if (places.has(key + k) || places.has(key + k + 1e4) || places.has(key + k - 1e4)) wide++;
       const tall = Math.min(.95, .42 + .08 * wide + .05 * Math.max(0, p.n - 3) + .3 * p.high / p.n) * (p.closed ? .5 : 1);
       p.x = p.sx / p.n; p.y = p.sy / p.n; p.tall += (tall - p.tall) * (p.fresh ? 1 : Math.min(1, 4 * dt)); p.fresh = false;
-      heat.blaze(stove, p.x, p.y, BIN, HEAT * BIN * Math.min(1, .4 * p.n), p.tall, p.bin, dt);
+      heat.blaze(stove, p.x, p.y, p.thin ? BIN / 2 : BIN, HEAT * BIN * Math.min(1, .4 * p.n), p.tall, p.bin, dt);
       if (Math.random() < 2.6 * p.tall * dt) burning.puff(p.x, p.y - .5 * p.tall, .8);
     }
     if (gone.length) water.take(gone);
