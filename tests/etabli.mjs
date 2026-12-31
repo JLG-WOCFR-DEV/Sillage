@@ -88,6 +88,17 @@ const floor = 9.88;
   const relief = Math.max(...tops) - Math.min(...tops);
   check("eau : au repos, la surface est plate", tops.length === 117 && relief < .03, `${(100 * relief).toFixed(1)} cm d’écart sur 6 m`);
 }
+{ // A splash in a bowl: the water lies flat again two seconds later, as drawn, however little there is. Bodies still float at their height.
+  const gaps = [9.1, 8.95].map(from => { const w = makeWorld(R, { width: 8 }), W = w.water, tops = []; w.add({ shape: "pan", size: [1.15, .75], material: "ceramic", x: 4, y: 8.6, fixed: true }); W.fill(2.95, from, 5.05, 9.2);
+    const settle = seconds => { for (let i = 0; i < seconds * 120; i++) { w.step(); if (i & 1) W.settle(1 / 60); } }; settle(3); W.drop(3.5, 7.6, .2, 0, 3); settle(2.5);
+    for (let px = 3.1; px < 4.9; px += .05) for (let y = 8.3; y < 9.3; y += .005) { let sum = 0; for (let i = 0; i < W.count; i++) { const d = 1 - ((W.x[i] - px) ** 2 + (W.y[i] + W.lift(i) - y) ** 2) / SPOT ** 2; if (d > 0) sum += d * d * SPOT_TOP; } if (sum > SURFACE) { tops.push(y); break; } }
+    return 100 * (Math.max(...tops) - Math.min(...tops)); });
+  check("eau : dans un bol, la surface redevient plate", Math.max(...gaps) < 4, gaps.map(g => g.toFixed(1)).join(" et ") + " cm d’écart");
+}
+{ // Each liquid runs at its own pace: water, oil, melted wax, melted jelly, melted plastic.
+  const far = [0, 1, 2, 4, 3].map(kind => { const w = makeWorld(R, { width: 14 }), W = w.water; W.fill(0, 8.4, 1.2, floor, kind); W.heat.fill([20, 20, 100, 250, 100][kind], 0, W.count); W.warm = true; run(w, 1.2); return Array.from(W.x.subarray(0, W.count)).sort((a, b) => a - b)[W.count * .9 | 0]; });
+  check("liquides : du plus fluide au plus épais", far.every((v, i) => !i || v < far[i - 1] - .05) && far[0] > 1.6 * far[4], far.map(v => v.toFixed(2)).join(" > ") + " m en 1,2 s");
+}
 { // The bench survives a visit to Sillage: same bodies, same water, and the gears still turn.
   const a = makeWorld(R), b = makeWorld(R); scenes.engrenages.build(a, 16); a.chains.make({ x: 2, y: 1 }, { x: 4, y: 1 }); a.water.fill(6, 8.5, 10, floor); run(a, 2);
   b.load(JSON.parse(JSON.stringify(a.save()))); b.step(); a.step();

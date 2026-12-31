@@ -455,6 +455,13 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Le piège.** Dans Rapier, un moteur ramené à une vitesse nulle bloque son axe au lieu de le libérer. `rest` dans [world.js](web/etabli/world.js) refait donc la charnière : tournante pour « libre », soudée pour « fixe ». L’axe fixe est gardé dans les fichiers et par Annuler.
 - **La barre.** Sur un écran large, les matières sont sur une ligne, les formes et leurs réglages sur la suivante. Les matières qui se versent gardent une seule ligne.
 
+### 8a octoquadragies. L’eau vraiment liquide, et la poignée qui tourne
+
+- **Viscosité.** L’eau échangeait 6 % de sa vitesse entre gouttes voisines à chaque pas : environ vingt fois le miel. Elle en échange 2 %. Du plus fluide au plus épais : eau, huile, cire, gelée fondue, plastique. Les liquides épais accrochent aussi à ce qu’ils touchent (sauf un moule graissé).
+- **À plat, même peu profonde.** La mise à plat ignorait l’eau de moins de 36 cm. Elle vaut partout, et une petite poussée suit la pente des eaux calmes (`LEVEL`, `CALM` dans [water.js](web/etabli/water.js)).
+- **Pièges.** Une colonne peut contenir deux eaux : celle du bol et celle qui pend sous une plaque. Il faut prendre celle qui repose sur quelque chose, sinon le bassin est coupé en deux et garde une marche. L’eau sous un corps flottant n’est pas une surface : la pousser soulève le corps. Moins de cohésion (`HOLD`) aplatit mieux, mais l’eau gonfle et le plastique coule.
+- **Poignée.** Outil Main : un clic sur un objet montre une poignée ronde qui le tourne, même fixe ou en pause. Maj avance de 15 en 15 degrés.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.

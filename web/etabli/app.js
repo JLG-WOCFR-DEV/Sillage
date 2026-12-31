@@ -16,7 +16,7 @@ import { image, buildPanel, qualities } from "./image.js";
 const el = id => document.getElementById(id), canvas = el("canvas");
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const tools = [
-  ["hand", "Main", "hand-grab", "Attrape un objet. Dans l’eau, brasse-la. Loupe, prisme, miroir, projecteur, ventilateur et lame flottent : prends un bout ou tourne la molette pour les incliner."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile, le colorant et la poudre se versent."],
+  ["hand", "Main", "hand-grab", "Attrape un objet. Pour le tourner, clique dessus puis tire la poignée ronde (Maj : de 15 en 15 degrés). La molette tourne aussi ce qui flotte ou qui est fixe. Dans l’eau, brasse-la."], ["place", "Poser", "presets", "Clique pour poser. Glisse pour tourner l’objet. Le sable, l’eau, l’huile, le colorant et la poudre se versent."],
   ["chain", "Chaîne", "link", "Glisse du départ à l’arrivée, ou clique les deux points. Tire une pastille pour la déplacer, touche une chaîne pour la régler. La mèche brûle. Le fil porte le courant : relie les bornes d’une pile à une ampoule."], ["axle", "Axe", "center", "Clique sur un objet pour lui donner un axe. Choisis ensuite : libre, sens horaire, sens antihoraire ou fixe. Devant un moteur électrique, l’objet se fixe à son arbre."],
   ["lamp", "Lampe", "sun", "Clique sur un objet, un feu, un interrupteur, une plaque froide, un projecteur, un ventilateur ou une montgolfière pour l’allumer ou l’éteindre. Une mèche, un tonneau ou de la poudre prend feu."], ["erase", "Gomme", "eraser", "Glisse sur les objets et sur l’eau pour les retirer."]
 ];
@@ -172,7 +172,8 @@ function press() {
   // Lamps and axles are not for the links of a chain. A fuse can be lit.
   pointer.from = { x: pointer.x, y: pointer.y, item: world.at(pointer.x, pointer.y, .1, tool === "lamp" ? canLight : notLink) };
   before = snap(); touched = tool === "lamp" && !!pointer.from.item ;
-  if (tool === "hand") { world.grab(pointer.x, pointer.y); pointer.took = !!world.held; }
+  if (tool === "hand" && onKnob()) { knob.from = knob.item.body.rotation() - Math.atan2(pointer.y - knob.item.y, pointer.x - knob.item.x); touched = true; return; }
+  if (tool === "hand") { world.grab(pointer.x, pointer.y); pointer.took = !!world.held; const b = pointer.from.item; knob = b && canTurn(b) ? { item: b } : null; }
   if (tool === "chain") pressChain();
   if (tool === "lamp" && !pointer.from.item && world.embers.powder) { world.embers.kindle(pointer.x, pointer.y, .15); touched = true; }
   if (tool === "lamp" && pointer.from.item) { const b = pointer.from.item.soft ?? pointer.from.item; if (b.material.quick) { if (b.burning) b.burning = 0; else world.powder.light(b, pointer.x, pointer.y); } else if (b.shape === "burner" || b.shape === "aerostat") b.fire = b.fire ? 0 : 1; else if (b.shape === "cooler") b.chill = b.chill ? 0 : 1; else if (b.shape === "projector" || b.shape === "fan" || b.shape === "switch") b.beam = b.beam ? 0 : 1; else b.glow = b.glow ? 0 : 5; if (b.glow && !b.material.quick && b.color[0] + b.color[1] + b.color[2] < .9) b.color = [1, .8, .5]; }
@@ -186,6 +187,27 @@ function press() {
     else if (axle !== chosenBefore) { pinned = axle; touched = false; say(turns[turnOf(axle)][1]); }
     else { pinned = axle; setTurn(b.soft ? "none" : { free: "right", right: "left", left: "fixed", fixed: "none" }[turnOf(axle)]); }
   }
+}
+// ---- The round handle that turns a body: `knob.item` is the last body touched by the hand, or a floating one under the pointer. `from`: while the handle is pulled, angle between the pointer and the body.
+let knob = null; const KNOB = 13, AWAY = 30; // pixels: radius, distance from the edge of the body
+const canTurn = item => !item.soft && !item.chain && item.material.key !== "sand", keepAngle = () => { const { item, from } = knob, angle = Math.atan2(pointer.y - item.y, pointer.x - item.x) + from, part = Math.PI / 12; return pointer.shift ? Math.round(angle / part) * part : angle; };
+// Above the body, as it is turned, or on its other side when the page has no room there. Gives pixels of the page.
+function knobAt() {
+  const { item } = knob, a = item.body.rotation(), up = Math.max(...item.parts.flatMap(p => p.points ? p.points.map(q => -q[1]) : p.ball - p.y)), x = (item.x - eye.x) / eye.css, y = (item.y - eye.y) / eye.css, far = (Number.isFinite(up) ? up : item.reach) / eye.css + AWAY;
+  const spot = way => [x + way * far * Math.sin(a), y - way * far * Math.cos(a)], free = ([px, py]) => px > 20 && py > 20 && px < innerWidth - 20 && py < innerHeight - 20;
+  if (knob.from === undefined) knob.way = free(spot(1)) || !free(spot(-1)) ? 1 : -1;
+  return { x, y, at: spot(knob.way) };
+}
+const inPage = () => [(pointer.x - eye.x) / eye.css, (pointer.y - eye.y) / eye.css];
+function onKnob() { if (!knob || !world.bodies.includes(knob.item)) return false; const { at } = knobAt(), [x, y] = inPage(); return Math.hypot(at[0] - x, at[1] - y) < KNOB + 9; }
+function showKnob() {
+  if (knob && (tool !== "hand" || !world.bodies.includes(knob.item))) knob = null;
+  if (tool !== "hand" || world.held?.item && world.held.item !== knob?.item) return "";
+  const free = !pointer.down && pointer.inside && !onKnob(), over = free ? world.at(pointer.x, pointer.y, .1) : null; if (over?.floats && canTurn(over)) knob = { item: over };
+  const cursor = knob && knob.from !== undefined ? "grabbing" : onKnob() ? "grab" : ""; if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+  if (!knob) return "";
+  const { x, y, at } = knobAt(), n = v => v.toFixed(1), degrees = ((Math.round(knob.item.body.rotation() * 180 / Math.PI) % 360) + 360) % 360;
+  return `<path class="stem" d="M${n(x)} ${n(y)}L${n(at[0])} ${n(at[1])}"/><circle class="knob" cx="${n(at[0])}" cy="${n(at[1])}" r="${KNOB}"/><use href="#i-redo" x="${n(at[0] - 8)}" y="${n(at[1] - 8)}" width="16" height="16"/>${knob.from === undefined ? "" : `<text x="${n(at[0])}" y="${n(at[1] - KNOB - 8)}">${degrees}°</text>`}`;
 }
 // ---- Axles. `pinned`: the axle shown in the bar.
 let pinned = null;
@@ -212,7 +234,7 @@ function release() {
     if (form === "motor") { const wheel = world.add({ shape: "wheel", size: [2.1 * made.look[1], 6], material: "wood", x: from.x, y: from.y }); if (wheel) world.hinge(wheel, made, from.x, from.y); }
     touched = true; tint = (tint + 1) % tints.length; } else say("L’établi est plein : retire des objets avec la gomme."); }
   if (tool === "chain") releaseChain();
-  endPress(); world.release(); pointer.from = null;
+  endPress(); world.release(); pointer.from = null; if (knob) knob.from = undefined;
 }
 // ---- Chains. `draft`: the start of a chain that waits for its arrival. `chosen`: the chain shown in the bar. `moving`: the end that follows the pointer.
 const notLink = item => !item.chain, canLight = item => !item.chain || item.chain.cord;
@@ -262,7 +284,7 @@ function showChains() {
   if (chosen && !world.chains.list.includes(chosen)) chosen = null;
   const on = tool === "chain", px = (x, y) => `${((x - eye.x) / eye.css).toFixed(1)} ${((y - eye.y) / eye.css).toFixed(1)}`, path = (list, name) => `<path class="${name}" d="M${list.map(p => px(...p)).join("L")}"/>`;
   const dot = (p, which, open, name) => { const [x, y] = px(p.x, p.y).split(" "), color = which ? "#ffb55e" : "#7fe3a1"; return `<circle cx="${x}" cy="${y}" r="8" fill="${color}"${open ? ` class="open" style="stroke:${color}"` : ""}/>${name ? `<text x="${x}" y="${y - 15}">${which ? "Arrivée" : "Départ"}</text>` : ""}`; };
-  let now = showAxles();
+  let now = showAxles() + showKnob();
   if (on) {
     if (chosen) now += path(world.chains.line(chosen), "chosen");
     for (const chain of world.chains.list) for (const which of [0, 1]) now += dot(world.chains.endPlace(chain, which), which, chain.ends[which].free, chain === chosen);
@@ -286,7 +308,8 @@ let pourClock = 0;
 // What a held button does over time, once per physics step.
 function hold() {
   const { x, y } = pointer, dx = x - pointer.oldX, dy = y - pointer.oldY;
-  if (tool === "hand" && !world.held) for (const w of [world.water, world.heat, world.burning]) w.push(x, y, .5, dx / world.STEP * .5, dy / world.STEP * .5);
+  if (knob && knob.from !== undefined) world.aim(knob.item, keepAngle());
+  else if (tool === "hand" && !world.held) for (const w of [world.water, world.heat, world.burning]) w.push(x, y, .5, dx / world.STEP * .5, dy / world.STEP * .5);
   if (tool === "erase") { const b = world.at(x, y, .04); if (b) { world.remove(b); touched = true; } for (const w of [world.water, world.heat, world.embers]) if (w.sweep((a, c) => Math.hypot(a - x, c - y) < .3)) touched = true; }
   if (tool === "place" && poured() && (pourClock += world.STEP) > .035) {
     pourClock = 0; touched = true;
@@ -328,6 +351,7 @@ function draw(now) {
 }
 // What the pointer is about to act on: it gets a yellow edge.
 function under() {
+  if (knob && (knob.from !== undefined || onKnob())) return knob.item;
   return (pointer.inside || pointer.down) && ["hand", "axle", "lamp", "erase", "chain"].includes(tool) ? world.held?.item ?? world.at(pointer.x, pointer.y, .1, tool === "lamp" ? canLight : ["axle", "chain"].includes(tool) ? notLink : null) : null;
 }
 function paint(now, clean = false) { // clean: only the scene, for a file
@@ -364,15 +388,15 @@ function buildPage() {
   el("shot").onclick = e => { if (film) { e.preventDefault(); toggleFilm(); canvas.focus(); } };
   for (const [id, act] of [["shotPicture", takePicture], ["shotFilm", toggleFilm]]) el(id).onclick = () => { el("shotMenu").hidePopover(); act(); canvas.focus(); };
   addEventListener("dragover", e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }); addEventListener("drop", e => { if (e.dataTransfer.files.length) { e.preventDefault(); openFile(e.dataTransfer.files[0]); } });
-  const read = e => { pointer.x = eye.x + e.clientX * eye.css; pointer.y = eye.y + e.clientY * eye.css; pointer.inside = true; world.move(pointer.x, pointer.y); if (pointer.down) dragChain(); };
+  const read = e => { pointer.x = eye.x + e.clientX * eye.css; pointer.y = eye.y + e.clientY * eye.css; pointer.inside = true; pointer.shift = e.shiftKey; world.move(pointer.x, pointer.y); if (pointer.down) dragChain(); if (paused && pointer.down && knob && knob.from !== undefined) world.turn(knob.item, keepAngle() - knob.item.body.rotation()); };
   canvas.onpointerdown = e => { if (e.button || pointer.down) return; canvas.setPointerCapture(e.pointerId); read(e); pointer.id = e.pointerId; pointer.oldX = pointer.x; pointer.oldY = pointer.y; pointer.down = true; press(); };
   canvas.onpointermove = e => { if (!pointer.down || e.pointerId === pointer.id) read(e); };
   canvas.onpointerup = e => { if (e.pointerId !== pointer.id) return; read(e); release(); pointer.down = false; };
-  canvas.onpointercancel = () => { if (moving?.started) releaseChain(); endPress(); dropDraft(); world.release(); pointer.from = null; pointer.down = false; };
+  canvas.onpointercancel = () => { if (moving?.started) releaseChain(); endPress(); dropDraft(); world.release(); pointer.from = null; pointer.down = false; if (knob) knob.from = undefined; };
   canvas.onpointerleave = () => { pointer.inside = false; };
   canvas.onwheel = e => {
     const over = tool === "hand" ? world.held?.item ?? world.at(pointer.x, pointer.y, .1) : null;
-    if (over?.floats) { e.preventDefault(); if (!pointer.down) rememberSeries("turn"); world.turn(over, Math.sign(e.deltaY) * .04); }
+    if (over?.floats || over?.fixed && canTurn(over)) { e.preventDefault(); if (!pointer.down) rememberSeries("turn"); world.turn(over, Math.sign(e.deltaY) * .04); }
     if (tool !== "place") return; e.preventDefault(); const s = el("size"); s.value = Number(s.value) - Math.sign(e.deltaY) * .04; };
   canvas.oncontextmenu = e => e.preventDefault();
   addEventListener("keydown", e => {

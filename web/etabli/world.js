@@ -217,6 +217,13 @@ export function makeWorld(R, { width = 16, impact } = {}) {
     const gap = turning ? angle + Math.atan2(held.y - p.y, held.x - p.x) - b.rotation() : 0; b.setAngvel(Math.max(-9, Math.min(9, 14 * Math.atan2(Math.sin(gap), Math.cos(gap)))), true);
   }
   function turn(item, by) { item.body.setRotation(item.body.rotation() + by, true); readBody(item); if (held?.angle !== undefined) hang(held.x, held.y); }
+  // Turns a body towards an angle, once per step. One that can fall stays where it is meanwhile, unless an axle or a chain holds it, and pushes what it meets.
+  function aim(item, angle) {
+    const b = item.body, gap = Math.atan2(Math.sin(angle - b.rotation()), Math.cos(angle - b.rotation()));
+    if (item.fixed) { turn(item, Math.max(-9 * STEP, Math.min(9 * STEP, gap))); return; }
+    if (!links.some(l => l.a === item || l.b === item) && !chains.list.some(c => c.ends.some(e => e.item === item))) b.setLinvel({ x: 0, y: -GRAVITY * STEP * b.gravityScale() }, true);
+    b.setAngvel(Math.max(-9, Math.min(9, 20 * gap)), true);
+  }
   function pull() {
     const { item, point } = held, b = item.body, p = b.translation(), a = b.rotation(), c = Math.cos(a), s = Math.sin(a);
     const hook = { x: p.x + point.x * c - point.y * s, y: p.y + point.x * s + point.y * c }, v = b.velocityAtPoint(hook), m = b.mass();
@@ -322,7 +329,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
   function clear() { held = null; chains.clear(); soft.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); embers.clear(); powder.clear(); burning.clear(); oilfire.clear(); melting.clear(); softmelt.clear(); blade.clear(); breaking.clear(); pressure.clear(); air.clear(); electric.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
   setRoom(width, true);
 
-  return { bodies, links, soft, blade, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, electric, wind, optics, turn, add, remove, hinge, axleOf, motor, rest, pinAt, named: name => bodies.find(b => b.spec.name === name), unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
+  return { bodies, links, soft, blade, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, electric, wind, optics, turn, aim, add, remove, hinge, axleOf, motor, rest, pinAt, named: name => bodies.find(b => b.spec.name === name), unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
     move(x, y) { if (held) { held.x = x; held.y = y; } }, release() { held = null; },
     get held() { return held; }, get time() { return time; }, get edges() { return edges; }, get floor() { return floor; }, get lost() { return lost; }, get asleep() { return bodies.filter(b => !b.fixed && b.body.isSleeping()).length; } };
 }

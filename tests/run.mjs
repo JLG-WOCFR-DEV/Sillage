@@ -1206,6 +1206,9 @@ scenarios.etabli = async () => {
     await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 500, y: y0 }); await mouse("mousePressed", 500, y0); for (let i = 1; i <= 20; i++) { await mouse("mouseMoved", 500 + 10 * i, y0 - 25 * i); await wait(16); } await wait(700);
     t.check("établi : Main porte le bloc", await read(`Math.hypot(w.bodies[0].x-7,w.bodies[0].y-(${y0 / 100}-5))<.6`), JSON.stringify(await read(`[w.bodies[0].x.toFixed(2),w.bodies[0].y.toFixed(2)]`)));
     await mouse("mouseReleased", 700, y0 - 500); await wait(1300);
+    await read(`w.add({shape:"mirror",size:[.6,.045],material:"steel",x:3,y:4})`+`&&1`); await click(300, 400);
+    const knob = await page.ev(`(()=>{const k=document.querySelector("#marks .knob");return k&&[+k.getAttribute("cx"),+k.getAttribute("cy")]})()`); if (knob) await drag(...knob, 300 + (400 - knob[1]), 400, 500);
+    t.check("établi : la poignée ronde tourne un miroir d’un quart de tour", !!knob && await read(`Math.abs(w.bodies.at(-1).body.rotation()-Math.PI/2)<.05`), JSON.stringify(knob)); await read(`(w.remove(w.bodies.at(-1)),1)`);
     await page.ev(`__etabli.choose("place");__etabli.pick("plastic","gear")`); await click(1100, 500); await page.ev(`__etabli.choose("axle")`);
     const [gx, gy] = await read(`[w.bodies.at(-1).x*100,w.bodies.at(-1).y*100]`); await click(gx, gy); await wait(400);
     const held = await read(`Math.hypot(w.bodies.at(-1).vx,w.bodies.at(-1).vy)<.2&&w.links.length===1`), [hx, hy] = await read(`[w.bodies.at(-1).x*100,w.bodies.at(-1).y*100]`); await click(hx, hy); await wait(900);
@@ -1236,7 +1239,7 @@ scenarios.etabli = async () => {
     await click(hx, hy, 0); await page.ev(`document.getElementById("imageButton").click();document.getElementById("light").value=2;document.getElementById("light").dispatchEvent(new Event("change"))`); await wait(200);
     const usual = await shine(); await slide("light", 0); await wait(200); const dim = await shine(); await slide("light", 1);
     t.check("établi : le panneau Image règle la lumière", dim < usual * .8, `${usual.toFixed(0)} → ${dim.toFixed(0)}`);
-    await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("dye")`); await page.ev(`document.querySelector('#inks [data-key="3"]').click()`); await click(800, 850, 300); await page.ev(`__etabli.pick("oil")`); await click(1100, 850, 300);
+    await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("dye")`); await page.ev(`document.querySelector('#inks [data-key="3"]').click()`); await click(800, 780, 300); await page.ev(`__etabli.pick("oil")`); await click(1100, 780, 300);
     const inks = await read(`[w.water.oils,w.water.count,w.water.dye.map(d=>d.reduce((s,v)=>s+v,0)|0)]`); t.check("établi : Poser verse l’huile et le colorant choisi", inks[0] > 5 && inks[1] > inks[0] && inks[2][0] > inks[2][2], inks.join(" · "));
     await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("steel","burner")`); await click(500, 800); await wait(900);
     await page.ev(`__etabli.pick("steel","pan")`); await click(500, 750); await wait(700); await page.ev(`__etabli.pick("water")`); await click(500, 700, 900); await wait(500);

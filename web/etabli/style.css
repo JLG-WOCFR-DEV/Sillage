@@ -54,6 +54,9 @@ select {height:36px;border:0;border-radius:7px;background:#14151b;padding:0 6px;
 #marks .chosen {stroke-width:11;opacity:.28}
 #marks circle {stroke:#14151b;stroke-width:2}
 #marks .open {fill:#14151bcc!important;stroke-width:3}
+#marks .stem {stroke-width:2;opacity:.55}
+#marks .knob {fill:#fff3a7}
+#marks use {color:#17171b;stroke:currentColor;fill:none}
 #marks text {fill:#f7f5f0;paint-order:stroke;stroke:#14151b;stroke-width:4px;text-anchor:middle}
 #axleBar button[data-key=none][aria-pressed] {background:none;color:inherit}
 #chainBar .size input {width:150px}
