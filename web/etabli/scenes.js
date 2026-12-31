@@ -537,6 +537,26 @@ export const scenes = {
       } };
     }
   },
+  essorage: {
+    name: "Presser l’éponge", hint: "Trois éponges pleines d’eau : plus le bloc est lourd, plus elles en rendent. À droite, la presse serre l’éponge, puis la laisse boire. Attrape une éponge et appuie-la contre le sol pour l’essorer.", light: 1,
+    build(world, W) {
+      world.setRoom(W, true);
+      const dark = [.24, .25, .29], steel = (x, y, w, h) => world.add({ shape: "box", size: [w, h], material: "steel", x, y, fixed: true, color: dark }), soaked = (x, y, name) => { const b = world.add({ shape: "box", size: [.7, .42], material: "sponge", x, y, name }); b.wet = 1; b.drunk = Math.floor(b.room); };
+      // Left: the same sponge on three racks, each one over its glass, and a block for each.
+      const blocks = [["wood", "Bois"], ["stone", "Pierre"], ["steel", "Acier"]], places = blocks.map((_, i) => W * (.11 + .185 * i));
+      for (const x of places) { tank(world, x, 9, 1.7, .8); steel(x, 9.5, .07, .38); for (const s of [-1, 0, 1]) steel(x + .5 * s, 7.6, .05, .05); soaked(x, 7.12); }
+      // Right: a wheel lifts a heavy block between two rails and lets it down on a sponge that lies in water.
+      const x = W * .80, wide = Math.min(3.6, W * .22); tank(world, x, 9.76, wide, 1); for (const s of [-1, 1]) world.water.fill(Math.min(x + .74 * s, x + wide / 2 * s), 9.3, Math.max(x + .74 * s, x + wide / 2 * s), 9.76); soaked(x, 9.34, "éponge");
+      for (const s of [-1, 1]) { steel(x + .90 * s, 7.2, .05, 1.5); steel(x + .87 * s, 9.68, .05, .08); } // the rails, and two stops for the sponge
+      const block = world.add({ shape: "box", size: [.8, .3], material: "steel", x, y: 7.4, name: "presse" }), wheel = world.add({ shape: "wheel", size: [1, 6], material: "wood", x, y: 2.4, safe: true });
+      world.motor(world.hinge(wheel, null, x, 2.4), .8, 4000); world.chains.make({ x, y: 1.55, item: wheel }, { x, y: 7.1, item: block }, { cord: true });
+      let next = 0, drop = 0;
+      return { labels: [...blocks.map(([key, text]) => ({ text, on: "bloc " + key })), { text: "Presse", on: "presse", side: "right" }], update(time) {
+        if (next < 3 && time >= 2 + 1.5 * next) { const [key] = blocks[next]; world.add({ shape: "box", size: [.55, .4], material: key, x: places[next++], y: 6, name: "bloc " + key }); }
+        const sponge = world.named("éponge"); if (time >= drop && sponge?.wet < .4 && sponge.flat[1] < .1) { drop = time + .06; world.water.add(x + .42 * wide, 8, 0, 1); } // the air dries it
+      } };
+    }
+  },
   toile: {
     name: "Toile et trampoline", hint: "La toile plie, claque au vent, retient l’eau et renvoie ce qui tombe dessus. Pose-la avec « Fixe » pour tenir ses deux bouts. L’outil Axe tient un seul point.", light: 1,
     build(world, W) {

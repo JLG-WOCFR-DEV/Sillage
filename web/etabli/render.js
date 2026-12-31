@@ -17,7 +17,7 @@ const shader = /* wgsl */ `
 // light: glowing objects, opacity of the bodies, shadow on the wall, detail · water: relief, clearness, reflections, exposure · tone: contrast, saturation, dark corners
 struct View { map: vec4f, room: vec4f, light: vec4f, water: vec4f, tone: vec4f } // tone.w: seconds the smoke is late
 struct Skin { at: vec2f, rest: vec2f, burnt: vec2f } // in the scene, at rest, share burnt and share on fire
-struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f, eaten: vec4f, cut: array<vec4f, ${CUTS / 2}> } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet (how much the wind feeds it when it burns), seed + 2 × reach, mark (+ 4 when it burns, + share burnt, or for a jelly how much it still looks like syrup) · grid of cells.js: left top corner, size of a cell · its layer + 1 or 0, cells across and down, number of cuts · for each cut of breaking.js: angle, distance
+struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f, eaten: vec4f, cut: array<vec4f, ${CUTS / 2}> } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet (how much the wind feeds it when it burns), seed + 2 × reach, mark (+ 4 when it burns, + share burnt, or for a jelly how much it still looks like syrup) · grid of cells.js: left top corner, size of a cell (for a sponge: how squeezed it is) · its layer + 1 or 0, cells across and down, number of cuts · for each cut of breaking.js: angle, distance
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> cards: array<Card>;
 @group(0) @binding(2) var<storage, read> drops: array<Drop>;
@@ -121,7 +121,8 @@ struct Gas { @location(0) gas: vec4f, @location(1) oil: vec4f }
 struct Body { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) i: u32, @location(2) burnt: vec2f }
 @vertex fn vsBody(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Body {
   let c = cards[i]; let q = corner(n) * (floor(c.state.z) * 0.01 + 0.06);
-  return Body(screen(c.place.xy + vec2f(q.x * c.place.z - q.y * c.place.w, q.x * c.place.w + q.y * c.place.z)), q, i, vec2f(0.0));
+  let s = q * select(vec2f(1.0), c.grid.zw, c.tint.w == 20.0); // a squeezed sponge: the same picture, flatter
+  return Body(screen(c.place.xy + vec2f(s.x * c.place.z - s.y * c.place.w, s.x * c.place.w + s.y * c.place.z)), q, i, vec2f(0.0));
 }
 // A soft body: the same picture, stretched by the grid of soft.js.
 @vertex fn vsSoft(@builtin(vertex_index) n: u32, @builtin(instance_index) i: u32) -> Body { let s = skin[n]; return Body(screen(s.at), s.rest, i, s.burnt); }
@@ -784,6 +785,7 @@ export async function makeRenderer(device, canvas) {
     for (const b of world.bodies) if (!b.node) {
       const turn = b.spin * ahead, cos = b.cos - b.sin * turn, sin = b.sin + b.cos * turn;
       card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.shape === "boiler" ? Math.min(1, (b.press ?? 0) / 40) : b.shape === "aerostat" ? (b.fire ? 1 : 0) : b.shape === "switch" ? b.beam : b.shape === "coil" ? Math.min(1, .5 * Math.abs(b.power ?? 0)) : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
+      if (b.squash) cardData.set(b.squash, FLOATS * (count - 1) + 18);
     }
     const stiff = count; let corners = 0; bends.length = 0;
     for (const b of world.soft.list) { const [cos, sin] = world.soft.turnOf(b), n = world.soft.draw(b, skinData, corners, ahead); if (!n) continue; bends.push([count, corners, n]); corners += n; card(b.x, b.y, cos, sin, b.look, b.reach, b.color, b.nodes[0].kind, b.glow, b.wet ?? 0, b.seed, (b === marked?.soft ? 1 : 0) + (b.flames?.length ? 4 : 0) + .99 * Math.max(0, b.fresh ?? 0), b.cells, false, b.spec.cut); }

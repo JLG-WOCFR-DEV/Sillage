@@ -152,7 +152,7 @@ export function makeWater(limit = 5000, cold = 20) {
           mx = wx * push + wy * grip; my = wy * push - wx * grip;
           if (hit > 1.2) { kickX[i] += wx * hit * m.splash; kickY[i] += wy * hit * m.splash; }
           // A pinch of sand has room for less than one drop: only some of them take one.
-          if (thirsty && !oil[i] && solid.wet < 1 && random() < m.soak * dt * (1 - solid.wet)) { solid.wet = Math.min(1, solid.wet + 1 / Math.max(1, solid.room)); if (solid.room >= 1 || random() < solid.room) { dead[i] = 1; solid.drunk++; } }
+          if (thirsty && !oil[i] && solid.wet < (solid.hold ?? 1) && random() < m.soak * dt * (1 - solid.wet)) { solid.wet = Math.min(1, solid.wet + 1 / Math.max(1, solid.room)); if (solid.room >= 1 || random() < solid.room) { dead[i] = 1; solid.drunk++; if (solid.ink) for (let k = 0; k < 3; k++) solid.ink[k] += (dye[k][i] - solid.ink[k]) / Math.max(1, solid.wet * solid.room); } }
         }
         x[i] += mx; y[i] += my;
         const heavy = KINDS[oil[i]].weight * away, jx = -mx * heavy, jy = -my * heavy;

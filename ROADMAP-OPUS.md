@@ -440,7 +440,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **L’éponge.** Un nouveau matériau dans « Poser ». Sèche, elle est très légère. Pleine, elle pèse environ huit fois plus, un peu plus que l’eau.
 - **Sécher.** Un objet sèche en une minute à l’air. Quelques gouttes posées dessus le ralentissent. Avant, une seule goutte l’arrêtait, et plus rien ne séchait quand il ne restait plus d’eau libre dans la scène.
 - **Scène « Éponge et balance ».** Un filet d’eau remplit une éponge pendue : la balance penche, puis revient quand l’éponge sèche. À droite, deux radeaux portent le même acier : celui d’éponge coule, celui de bois flotte.
-- **Limites.** L’eau qui sèche disparaît sans vapeur. Le sable ne change pas de poids. L’éponge ne se plie pas et ne se presse pas.
+- **Limites.** L’eau qui sèche disparaît sans vapeur. Le sable ne change pas de poids. L’éponge ne se plie pas. Elle se presse depuis le 31 décembre : voir plus bas.
 
 ### 8a sexquadragies. La physique de l’Établi, un quart plus rapide
 
@@ -462,10 +462,19 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Pièges.** Une colonne peut contenir deux eaux : celle du bol et celle qui pend sous une plaque. Il faut prendre celle qui repose sur quelque chose, sinon le bassin est coupé en deux et garde une marche. L’eau sous un corps flottant n’est pas une surface : la pousser soulève le corps. Moins de cohésion (`HOLD`) aplatit mieux, mais l’eau gonfle et le plastique coule.
 - **Poignée.** Outil Main : un clic sur un objet montre une poignée ronde qui le tourne, même fixe ou en pause. Maj avance de 15 en 15 degrés.
 
+### 8a novoquadragies. Presser l’éponge
+
+- **Ce qui presse.** Seule compte la force qui trouve une résistance en face : un poids et le sol, deux blocs, la main contre un mur ([sponge.js](web/etabli/sponge.js)). Une éponge posée ou pendue garde donc son eau.
+- **Ce qui sort.** Plus la pression est forte, moins l’éponge peut garder d’eau. Le reste sort en vraies gouttes, là où rien ne la couvre, le plus bas possible. Une couleur bue ressort. Aucune goutte ne se crée ni ne se perd.
+- **À l’œil.** L’éponge s’aplatit pour de vrai : le poids descend avec elle. Lâchée, elle reprend sa forme en quelques secondes et boit de nouveau. Elle reste un corps rigide.
+- **Scène « Presser l’éponge ».** Bois, pierre et acier sur trois éponges pareilles, et une presse qui serre puis relâche.
+- **Piège.** Changer la forme d’un objet sans refaire son `collider` : Rapier garde les anciens points de contact, et le poids reste en l’air.
+- **Limites.** Elle s’aplatit d’un bloc, même sous un petit poids posé dans un coin. Elle ne se plie pas.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Établi, suite.** Piste : presser l’éponge pour en faire sortir l’eau. À choisir après essai.
+2. **Établi, suite.** À choisir après essai.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.

@@ -1,6 +1,7 @@
 // The materials of the workbench: solids, liquids and the light things that bend. The place in the list is the number that the shader knows: a new one goes last. Solids: density (water = 1), friction, bounce.
 // Water on them: pull (how strongly the surface draws a drop, or repels it when negative), drag (how much it slows the drop), splash (bounce of a drop),
 // soak (share of the touching drops swallowed each second) and room (drops held by one square metre before it is full: they make the body heavier, see `weigh` in world.js).
+// squeeze: the newtons per metre of side that flatten it half way, and send half of its water out (sponge.js).
 // burns: catches fire at `at` degrees, lasts `time` seconds for a middle-sized body, `soot`: from pale smoke (0) to black (1). `runs`: metres per second of the fire in a soft body.
 // drips: when it burns, some of it falls as drops of this kind.
 // melts: at `at` degrees, into drops of this `kind` (water.js); `fusion`: heat it takes, in degrees of water for one drop.
@@ -28,7 +29,7 @@ export const materials = [
   { key: "wire", name: "Fil", density: .5, friction: .5, bounce: 0, pull: 0, drag: .05, splash: 0, soak: 0, room: 0, heat: 0, color: [.78, .16, .12], hidden: true },
   { key: "jelly", name: "Gelée", density: 1.02, friction: .8, bounce: .1, pull: 20, drag: .05, splash: .2, soak: 0, room: 0, heat: .3, melts: { at: 40, kind: 4, fusion: 18 }, soft: true, color: [.90, .16, .26] },
   { key: "foam", name: "Mousse", density: .22, friction: .9, bounce: 0, pull: 8, drag: .1, splash: .05, soak: 0, room: 0, heat: .3, burns: { at: 260, time: 7, soot: 1, runs: .07 }, soft: true, color: [.94, .80, .34] },
-  { key: "sponge", name: "Éponge", density: .12, friction: .9, bounce: .02, pull: 15, drag: .3, splash: 0, soak: 3, room: 160, heat: .1, color: [1, .84, .40] }
+  { key: "sponge", name: "Éponge", density: .12, friction: .9, bounce: .02, pull: 15, drag: .3, splash: 0, soak: 3, room: 160, squeeze: 15, heat: .1, color: [1, .84, .40] }
 ];
 // What a dye takes from the light, for red, green and blue: 1 for the colour it stops best.
 export function dyeOf(color) { const stops = color.map(v => -Math.log(Math.max(.03, v))), most = Math.max(...stops); return stops.map(v => v / most); }

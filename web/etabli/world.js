@@ -20,6 +20,7 @@ import { makeSoftFire } from "./softfire.js";
 import { makeSoftMelt } from "./softmelt.js";
 import { makeBlade } from "./blade.js";
 import { makeMelt } from "./melt.js";
+import { makeSponge } from "./sponge.js";
 import { makeBreaking, cutParts, solidOf, within } from "./breaking.js";
 import { makeCells, packCells, outline, nearestCell, pieces } from "./cells.js";
 
@@ -63,10 +64,10 @@ export function makeWorld(R, { width = 16, impact } = {}) {
     return area;
   }
   const storeOf = (area, m) => Math.max(.002, area * m.density * (m.key === "steel" ? .11 : .2));
-  // The water that a body drank weighs too. `load`: how many times heavier it is than when dry. A grain of sand holds less than a drop: it stays as it is.
+  // The water that a body drank weighs too. `load`: how many times denser it is than when dry and in its full shape (`squash`, see sponge.js). A grain of sand holds less than a drop: it stays as it is.
   function weigh(item) {
     if (item.room < 1) return;
-    const load = 1 + item.wet * item.material.room * DROP / (item.spec.density ?? item.material.density); if (load === item.load || load > 1 && Math.abs(load / item.load - 1) < .01) return;
+    const load = (1 + item.wet * item.material.room * DROP / (item.spec.density ?? item.material.density)) / (item.squash ? item.squash[0] * item.squash[1] : 1); if (load === item.load || load > 1 && Math.abs(load / item.load - 1) < .01) return;
     for (let k = item.body.numColliders(); k--;) { const c = item.body.collider(k); c.setDensity(c.density() * load / item.load); }
     item.load = load; if (!item.fixed) item.body.wakeUp();
   }
@@ -133,7 +134,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
     // `fire`: 1 for a burner that is lit. `beam`: 1 for a projector that shines or a fan that blows. `burning`: 1 while the body itself burns, `char`: share already burnt; `fed`: 0 to 1, how much the wind feeds its fire; `safe`: a scene needs it, it never burns. `hot`: degrees; `store`: heat it takes to gain one, compared to a square metre of water.
     // `name`: how a scene finds this body again after Undo or in a file. `chill`: 1 for a cold plate that runs. `stock`: drops that a body gives when it melts.
     const item = { body, fire, beam, chill, stock: m.melts ? stock || area * m.density / DROP : 0, burning, char, fed: 0, area, doused: 0, floats: !!form.floats, hot, store: form.node && m.burns ? .008 : storeOf(area, m), cells: rest, spec: { shape, size, material, fixed, friction, density, group, safe: safe || shape === "aerostat", cut, name }, shape, look: form.look, poles: form.poles, slick: form.slick, reach: cut ? reachOf(solid) : rest ? outline(rest).reach : form.reach, parts: rest ? solid.map(readPart) : whole, material: m, kind: materialIndex[m.key], color: color ?? m.color, glow, fixed,
-      x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, ux: 0, uy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, load: 1, room: m.room * area, seed };
+      x, y, cos: Math.cos(angle), sin: Math.sin(angle), vx: 0, vy: 0, ux: 0, uy: 0, spin: 0, jx: 0, jy: 0, jt: 0, touched: 0, wet: 0, drunk: 0, load: 1, room: m.room * area, seed, ...(m.squeeze ? { flat: [0, 0], shown: [0, 0], ink: [0, 0, 0] } : null) };
     bodies.push(item); body.userData = item;
     return item;
   }
@@ -189,6 +190,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
   const air = makeAir({ world, bodies, heat, wind, add, remove });
   const electric = makeElectric({ world, bodies, links, chains, burning }), magnet = makeMagnet({ bodies, nearest: burning.nearest });
   const optics = makeOptics({ R, world, water, bodies, light: burning.light, oilfire });
+  const sponge = makeSponge({ world, water, bodies, at, fill, weigh, readPart, inside: (x, y, far) => x > edges.left + far && x < edges.right - far && (!floor || y < HEIGHT - .12 - far), hand: item => held?.item === item ? held.force : null });
   const axleOf = item => links.find(l => l.a === item && !l.b);
   function motor(link, speed, strength = 400) { if (link.locked) rest(link, false); link.speed = speed; link.strength = strength; link.joint.configureMotorVelocity(speed, strength); link.a.body.wakeUp(); }
   function unpin(link) { world.removeImpulseJoint(link.joint, true); drop(link); }
@@ -232,6 +234,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
     const strong = Math.hypot(fx, fy), most = 260;
     if (strong > most) { fx *= most / strong; fy *= most / strong; }
     const rx = hook.x - b.worldCom().x, ry = hook.y - b.worldCom().y, ease = 1 / (1 + m * (rx * rx + ry * ry) * b.invPrincipalInertia());
+    held.force = { x: fx * m * ease, y: fy * m * ease };
     b.applyImpulseAtPoint({ x: fx * m * ease * STEP, y: fy * m * ease * STEP }, hook, true);
     b.applyImpulse({ x: 0, y: -GRAVITY * m * STEP }, true);
     b.setAngvel(b.angvel() * .985, true);
@@ -296,7 +299,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
     // `ux`, `uy`: speed before this step. A body that loses much of it at once has met something hard.
     struck.length = 0;
     for (const item of bodies) { item.ux = item.vx; item.uy = item.vy; if (item.node) { if (!item.fixed && !item.soft.asleep) { const p = item.body.translation(), v = item.body.linvel(); item.x = p.x; item.y = p.y; item.vx = v.x; item.vy = v.y; if (Math.hypot(v.x, v.y) > 30) calm(item); } } else if (item.fixed || !item.body.isSleeping()) { readBody(item); if (!item.fixed) calm(item); if (!item.fixed && Math.hypot(item.vx - item.ux, item.vy - item.uy - GRAVITY * STEP) > breaking.SHOCK) struck.push(item); } }
-    if (struck.length) breaking.step(struck);
+    if (struck.length) breaking.step(struck); sponge.step(STEP);
     const out = (x, y) => y > HEIGHT + 1.5 || y < -20 || x < edges.left - 1.5 || x > edges.right + 1.5;
     lost += water.sweep(out); embers.sweep(out);
     for (let i = bodies.length - 1; i >= 0; i--) { const b = bodies[i]; if (b && !b.fixed && out(b.x, b.y - b.reach)) remove(b); }
@@ -306,7 +309,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
     const own = bodies.filter(b => !b.chain && !b.soft); own.push(...soft.list.flatMap(b => b.nodes)); // the balls come last, in the order of `soft`
     const short = v => Math.round(v * 1e5) / 1e5, list = (a, n) => Array.from(a.subarray(0, n), short);
     return {
-      floor, chains: chains.save(item => own.indexOf(item)), soft: soft.save(), bodies: own.filter(b => !b.soft).map(({ spec, body, color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells }) => { const p = body.translation(), v = body.linvel(); return { ...spec, x: p.x, y: p.y, angle: body.rotation(), color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells: cells && packCells(cells), vx: v.x, vy: v.y, spin: body.angvel(), damping: body.angularDamping() }; }),
+      floor, chains: chains.save(item => own.indexOf(item)), soft: soft.save(), bodies: own.filter(b => !b.soft).map(({ spec, body, color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells, flat, ink }) => { const p = body.translation(), v = body.linvel(); return { ...spec, x: p.x, y: p.y, angle: body.rotation(), color, glow, wet, drunk, fire, hot, beam, chill, stock, burning, char, seed, cells: cells && packCells(cells), flat, ink, vx: v.x, vy: v.y, spin: body.angvel(), damping: body.angularDamping() }; }),
       links: links.map(link => { const { a, b, speed, strength, touching, locked } = link, { x, y } = pinAt(link); return { a: own.indexOf(a), b: b ? own.indexOf(b) : -1, x, y, speed, strength, touching, locked }; }),
       water: [water.x, water.y, water.vx, water.vy, water.heat, water.oil, ...water.dye, water.fire].map(a => list(a, water.count)), steam: [heat.x, heat.y, heat.vx, heat.vy, heat.hot, heat.age].map(a => list(a, heat.count)),
       embers: [embers.x, embers.y, embers.vx, embers.vy, embers.size, embers.hot, embers.life, embers.fuel].map(a => list(a, embers.count))
@@ -316,7 +319,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
     clear(); time = at; setRoom(edges.right, data.floor);
     const made = data.bodies.map(d => {
       const item = add(d);
-      item.wet = d.wet; item.drunk = d.drunk; item.body.setAngularDamping(d.damping);
+      item.wet = d.wet; item.drunk = d.drunk; if (item.flat && d.flat) { item.flat = [...d.flat]; item.ink = [...d.ink]; sponge.shape(item); } item.body.setAngularDamping(d.damping);
       if (!d.fixed) { item.body.setLinvel({ x: d.vx, y: d.vy }, true); item.body.setAngvel(d.spin, true); readBody(item); }
       return item;
     });
