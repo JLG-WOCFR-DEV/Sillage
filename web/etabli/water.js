@@ -6,10 +6,10 @@ const REACH = 2.1 * SPACING, RADIUS = .5 * SPACING, TOP_SPEED = 14;
 // Harder and stickier drops line up like a crystal, and a basin then keeps its slopes for ever.
 // Oil: weight of one drop (water = 1), how strongly it parts from water, how fast it rises in it, and how thick it is.
 const OIL = .65, APART = 4, RISE = 5, SINK = 3, OILY = .12, MIX = 1.1; // SINK: a heavy drop above a light one trades places with it, so many times each second; MIX: share of a difference of dye that two close drops exchange each second
-// Kinds of drops: water, oil, melted wax, melted plastic, melted jelly. weight: water = 1; thick: viscosity; cools: share of its heat that the air takes each second; most: degrees; sets: degrees below which it turns solid, into `solid`, `dense` times water.
+// Kinds of drops: water, oil, melted wax, melted plastic, melted jelly. weight: water = 1; thick: viscosity; cools: share of its heat that the air takes each second; most: degrees; sets: degrees below which it turns solid, into `solid`, `dense` times water. clear: how much light goes through it, for the picture of what has melted.
 // Water first gives FUSION degrees below zero, as it receives LATENT above 100 (heat.js).
 const FUSION = 80;
-export const KINDS = [{ weight: 1, thick: .06, cools: .008, sets: -FUSION, solid: "ice", dense: .95 }, { weight: OIL, thick: OILY, cools: .008, most: 380 }, { weight: .9, thick: .28, cools: .035, most: 110, sets: 50, solid: "wax", dense: 1 }, { weight: .9, thick: .4, cools: .25, most: 260, sets: 150, solid: "plastic", dense: 1 }, { weight: 1.02, thick: .13, cools: .03, most: 110 }];
+export const KINDS = [{ weight: 1, thick: .06, cools: .008, sets: -FUSION, solid: "ice", dense: .95 }, { weight: OIL, thick: OILY, cools: .008, most: 380 }, { weight: .9, thick: .28, cools: .035, most: 110, sets: 50, solid: "wax", dense: 1 }, { weight: .9, thick: .4, cools: .25, most: 260, sets: 150, solid: "plastic", dense: 1 }, { weight: 1.02, thick: .13, cools: .03, most: 110, clear: 1 }];
 const SEEP = 1.5, BURST = 14, FLY = 8, FRY = 160; // metres per second (BURST: next to the drop that boils, before the oil around holds it back; FLY: at most), degrees
 const STIFF = 260, NEAR = 500, REST = 3.5, THICK = .06, HOLD = .3;
 // The soft spot that draws one drop (render.js): its radius, its height, and the sum of spots where the drawn surface lies.
@@ -270,7 +270,7 @@ export function makeWater(limit = 5000, cold = 20) {
   // SKIN: metres of water that the wind moves; GUST: push of a gust for a wind of one metre per second; SWELL: for each length of wave, its turns in one metre, in one second, and its share.
   const SKIN = .6, GUST = 2.3, SWELL = [[2.6, .6], [1.7, .4]].map(([l, share]) => [6.283 / l, .9 * Math.sqrt(9.81 * 6.283 / l), share]);
   let gust = new Float32Array(0), drag = gust, white = gust, gale = 0, clock = 0; // gale: seconds during which the picture still takes the wind into account
-  let first = 0, across = 0, filled = new Uint8Array(0), heads = new Float32Array(0), above = new Float32Array(0), under = new Float32Array(0), bed = new Float32Array(0), stain = new Float32Array(0), feet = new Float32Array(0), rise = new Float32Array(0), unrest = new Float32Array(0);
+  let first = 0, across = 0, filled = new Uint8Array(0), heads = new Float32Array(0), above = new Float32Array(0), under = new Float32Array(0), bed = new Float32Array(0), stain = new Float32Array(0), feet = new Float32Array(0), rise = new Float32Array(0), unrest = new Float32Array(0), goo = new Float32Array(0);
   function settle(dt) {
     if (!count || !starts.length) { across = 0; return; }
     gale -= dt; whip(dt); if (dyed) { dyed = false; for (let i = 0; i < count && !dyed; i++) dyed = dye[0][i] + dye[1][i] + dye[2][i] > 1e-4; }
@@ -315,11 +315,12 @@ export function makeWater(limit = 5000, cold = 20) {
       strip.push([c, above[k], feet[c], Math.max(low[c], bed[k])]); break;
     }
     for (const [c, a, u, b] of strip) { above[c] = a; under[c] = u; bed[c] = b; }
-    // Mean dye of each column, for the bodies seen through the water.
-    stain = new Float32Array(3 * n); if (dyed) { weight.fill(0); for (let i = 0; i < count; i++) if (!oil[i]) { const c = columnOf(i); weight[c]++; for (let k = 0; k < 3; k++) stain[3 * c + k] += dye[k][i]; } for (let c = 0; c < n; c++) for (let k = 0; k < 3; k++) stain[3 * c + k] /= Math.max(1, weight[c]); }
+    // Mean dye of each column, for the bodies seen through the water, or colour of what has melted where it fills most of the column (`goo`: 1).
+    const inside = i => { const c = columnOf(i); return y[i] > above[c] - .1 && y[i] < under[c]; };
+    stain = new Float32Array(3 * n); goo = new Float32Array(n); if (dyed) { weight.fill(0); if (oils) { for (let i = 0; i < count; i++) if (inside(i)) goo[columnOf(i)] += oil[i] > 1 ? 1 : -1; for (let c = 0; c < n; c++) goo[c] = goo[c] > 0 ? 1 : 0; } for (let i = 0; i < count; i++) if (oil[i] !== 1 && inside(i)) { const c = columnOf(i); if (oil[i] > 1 !== goo[c] > 0) continue; weight[c]++; for (let k = 0; k < 3; k++) stain[3 * c + k] += dye[k][i]; } for (let c = 0; c < n; c++) for (let k = 0; k < 3; k++) stain[3 * c + k] /= Math.max(1, weight[c]); }
     // Where a body leaves no clear column of water, the pool goes on if it is as high on both sides.
     for (let c = 1, last = -1; c < n; c++) if (above[c] === above[c]) {
-      if (last >= 0 && c - last > 1 && c - last < 14 && Math.abs(above[c] - above[last]) < .4) for (let k = last + 1; k < c; k++) { above[k] = Math.min(above[c], above[last]); under[k] = Math.max(under[c], under[last]); bed[k] = Math.max(bed[c], bed[last]); if (dyed) for (let q = 0; q < 3; q++) stain[3 * k + q] ||= stain[3 * last + q]; }
+      if (last >= 0 && c - last > 1 && c - last < 14 && Math.abs(above[c] - above[last]) < .4) for (let k = last + 1; k < c; k++) { above[k] = Math.min(above[c], above[last]); under[k] = Math.max(under[c], under[last]); bed[k] = Math.max(bed[c], bed[last]); goo[k] ||= goo[last]; if (dyed) for (let q = 0; q < 3; q++) stain[3 * k + q] ||= stain[3 * last + q]; }
       last = c;
     }
     const ease = Math.min(1, 4 * dt), slow = Math.min(1, dt);
@@ -329,7 +330,7 @@ export function makeWater(limit = 5000, cold = 20) {
     }
   }
   // Pools as the picture needs them, without their very edge, where the walls stand: for each column of water its top, its bottom, and its dye. Gives the number of columns; the first one starts at `poolStart`.
-  function pools(to, most) { const n = count ? Math.min(most, across) : 0; for (let c = 0; c < n; c++) to.set([above[c] === above[c] && above[c - 1] < 1e6 && above[c + 1] < 1e6 ? above[c] : 1e6, bed[c] + .04, unrest[c], 0, stain[3 * c], stain[3 * c + 1], stain[3 * c + 2], 0], 8 * c); return n; }
+  function pools(to, most) { const n = count ? Math.min(most, across) : 0; for (let c = 0; c < n; c++) to.set([above[c] === above[c] && above[c - 1] < 1e6 && above[c + 1] < 1e6 ? above[c] : 1e6, bed[c] + .04, unrest[c], goo[c], stain[3 * c], stain[3 * c + 1], stain[3 * c + 2], 0], 8 * c); return n; }
   // Drops that meet fast catch air. The foam goes out in about a second, sooner in deep water, where there is no air to catch.
   function whip(dt) {
     shock.fill(0, 0, count);

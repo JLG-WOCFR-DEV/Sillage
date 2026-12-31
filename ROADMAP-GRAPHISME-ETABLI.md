@@ -168,9 +168,9 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 
 [water.js](web/etabli/water.js) distingue cire, plastique et sirop par les valeurs 2, 3 et 4. Dans `frame`, `Math.min(2, water.oil[i])` les rend identiques pour le dessin, à couleur égale. `fsSpot` les cumule ensuite dans une seule composante.
 
-- [ ] Transmettre d’abord la part de sirop séparément au rendu, dans une case déjà existante si possible. Accumuler les contributions pondérées de chaque goutte. Une moyenne des identifiants confondrait un mélange avec un autre liquide.
-- [ ] Donner au sirop une transmission teintée et un reflet plus large. Garder la cire opaque. Rapprocher sa version liquide de sa version solide dans `glace`. Différencier le plastique seulement après validation du coût du masque.
-- [ ] Aligner la teinte du sirop épais sur celle du bord de la gelée. Conserver les bulles dans les coordonnées de la matière et le contour fourni par [form.js](web/etabli/form.js). Contrôler le passage dans [softmelt.js](web/etabli/softmelt.js) sans déplacer la prise.
+- [x] Transmettre d’abord la part de sirop séparément au rendu, dans une case déjà existante si possible. Accumuler les contributions pondérées de chaque goutte. Une moyenne des identifiants confondrait un mélange avec un autre liquide.
+- [x] Donner au sirop une transmission teintée et un reflet plus large. Garder la cire opaque. Rapprocher sa version liquide de sa version solide dans `glace`. Différencier le plastique seulement après validation du coût du masque.
+- [x] Aligner la teinte du sirop épais sur celle du bord de la gelée. Conserver les bulles dans les coordonnées de la matière et le contour fourni par [form.js](web/etabli/form.js). Contrôler le passage dans [softmelt.js](web/etabli/softmelt.js) sans déplacer la prise.
 
 **Accepter si** deux coulées de même couleur, cire et sirop, se distinguent devant une mire. Au démoulage, les trois pointes restent en place. À la coupe et à la fonte, aucun double contour ni éclair d’une image. En cas de coût excessif, réserver le masque à Ultra et conserver le rendu actuel ailleurs.
 
@@ -184,6 +184,10 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 6. Finir par la cire : même teinte et même reflet, solide ou liquide.
 
 **Piège** · La gelée et l’eau ne se dessinent pas au même moment. La gelée ne peut pas lire ce qui est derrière elle : on accorde les couleurs, on ne partage pas le même calcul.
+
+**Résultat** · Sans nouvelle texture. La case de l’écume porte, en négatif, la transparence de ce qui a fondu : `clear` dans `KINDS`, 1 pour le sirop, rien pour la cire et le plastique. Le sirop laisse voir le mur à travers sa couleur et arrête la lumière comme la gelée (`soaks`). À la prise, `fresh` fait passer le dessin du sirop à la gelée en 0,3 s. La cire liquide a la clarté de la cire solide. Un objet plongé dans le sirop ou la cire prend leur couleur, plus celle de l’eau (`goo`). Le plastique fondu garde le dessin de la cire.
+
+**Mesures** · Clarté du liquide sur celle du solide, même place : sirop et gelée 0,92 (rouge) et 0,99 (jaune), cire 0,99 pour les deux. Carte graphique, médianes : `moule` 1,81 puis 1,79 ms, `bassin` 1,76 puis 1,77 ms.
 
 ### 6. Préserver le foyer au milieu du feu
 

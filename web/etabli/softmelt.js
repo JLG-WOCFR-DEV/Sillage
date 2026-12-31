@@ -9,7 +9,7 @@ import { dyeOf, materials } from "./materials.js";
 const TICK = .1, AIR = .08, INSIDE = .03, SLIM = .55, DYE = 3, SHINE = 1.3, SYRUP = 4; // seconds between two looks; share of its heat that a ball gives to the air each second; share of a difference of heat that two close balls exchange in one look; share of its radius that a ball loses before it goes; strength of the colour in water, and how much brighter the syrup is than the jelly, which light goes through; its kind of drop in water.js
 const JELLY = materials.find(m => m.key === "jelly");
 
-const LOOK = .5, SET = 31, CALM = .12, CLOSE = 1.6 * .08, THICK = 5, LEAST = 20, WIDEST = 4.5, REST = 4, FLAT = .22; // to set: seconds between two looks, degrees, metres per second, metres between two neighbours, neighbours of a drop inside the syrup (a thin film stays syrup), least drops, most metres, seconds without a new drop, least mean thickness in metres (syrup would seep through a thinner jelly)
+const LOOK = .5, SET = 31, CALM = .12, CLOSE = 1.6 * .08, THICK = 5, LEAST = 20, WIDEST = 4.5, REST = 4, FLAT = .22, FADE = .3; // to set: seconds between two looks, degrees, metres per second, metres between two neighbours, neighbours of a drop inside the syrup (a thin film stays syrup), least drops, most metres, seconds without a new drop, least mean thickness in metres (syrup would seep through a thinner jelly), seconds for the picture to go from syrup to jelly
 
 export function makeSoftMelt({ soft, water, melting, bodies, room }) {
   let clock = 0, pause = 0, resting = []; const owed = [0, 0]; // syrup and coloured water that do not make a whole drop yet
@@ -54,12 +54,13 @@ export function makeSoftMelt({ soft, water, melting, bodies, room }) {
       const wide = Math.max(...group.map(i => Math.hypot(x[i] - cx, y[i] - cy))) + .3; if (group.length * DROP < FLAT * 2 * (wide - .3)) continue;
       const made = formOf(group.map(i => [x[i], y[i]]), wallFrom(bodies.filter(b => Math.hypot(b.x - cx, b.y - cy) < b.reach + wide)), WIDEST); if (!made) continue;
       const body = soft.make({ ...made, shape: "lump", material: "jelly", color: water.dye.map(d => Math.min(1, group.reduce((s, i) => s + d[i], 0) / group.length / SHINE)) }, JELLY); if (!body) continue;
-      for (const b of body.nodes) b.hot = hot;
+      for (const b of body.nodes) b.hot = hot; body.fresh = 1;
       taken.push(...group); soft.lose(body, []); // what a wall parts is two jellies
     }
     if (taken.length) water.take(taken);
   }
   function step(dt) {
+    for (const b of soft.list) if (b.fresh > 0) b.fresh -= dt / FADE;
     if ((pause += dt) > LOOK) { pause = 0; if (water.oils) set(); }
     if ((clock += dt) < TICK) return; clock = 0; if (water.oils) dissolve();
     for (const body of [...soft.list]) {

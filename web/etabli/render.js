@@ -2,7 +2,7 @@
 // and radiance.js (shared with Sillage) spreads the light of the lamps through all of it.
 import { makeRadiance } from "../radiance.js";
 import { MAX_BODIES } from "./world.js";
-import { SPOT, SPOT_TOP, SURFACE } from "./water.js";
+import { SPOT, SPOT_TOP, SURFACE, KINDS } from "./water.js";
 import { MAX_LINES } from "./optics.js";
 import { GRID, drawCells } from "./cells.js";
 import { CUTS } from "./breaking.js";
@@ -17,7 +17,7 @@ const shader = /* wgsl */ `
 // light: glowing objects, opacity of the bodies, shadow on the wall, detail · water: relief, clearness, reflections, exposure · tone: contrast, saturation, dark corners
 struct View { map: vec4f, room: vec4f, light: vec4f, water: vec4f, tone: vec4f } // tone.w: seconds the smoke is late
 struct Skin { at: vec2f, rest: vec2f, burnt: vec2f } // in the scene, at rest, share burnt and share on fire
-struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f, eaten: vec4f, cut: array<vec4f, ${CUTS / 2}> } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet (how much the wind feeds it when it burns), seed + 2 × reach, mark (+ 4 when it burns, + share burnt) · grid of cells.js: left top corner, size of a cell · its layer + 1 or 0, cells across and down, number of cuts · for each cut of breaking.js: angle, distance
+struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f, eaten: vec4f, cut: array<vec4f, ${CUTS / 2}> } // x y cos sin · kind p0 p1 p2 · colour, material · glow, wet (how much the wind feeds it when it burns), seed + 2 × reach, mark (+ 4 when it burns, + share burnt, or for a jelly how much it still looks like syrup) · grid of cells.js: left top corner, size of a cell · its layer + 1 or 0, cells across and down, number of cuts · for each cut of breaking.js: angle, distance
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> cards: array<Card>;
 @group(0) @binding(2) var<storage, read> drops: array<Drop>;
@@ -34,7 +34,7 @@ struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f,
 @group(0) @binding(13) var solid: texture_2d<f32>; // 1 on a body
 @group(0) @binding(14) var stain: texture_2d<f32>; // dye of the water, share of oil
 @group(0) @binding(15) var mist: texture_2d<f32>; // steam and smoke of smoke.js: how much, the dark part of it, its heat
-@group(0) @binding(16) var<storage, read> pools: array<vec4f>; // first column, width, number · then for each column: top, bottom, agitation · dye
+@group(0) @binding(16) var<storage, read> pools: array<vec4f>; // first column, width, number · then for each column: top, bottom, agitation, 1 for melted matter · dye
 
 @group(0) @binding(17) var cells: texture_2d_array<f32>; // of the bodies that burn or have burnt: matter, black, embers
 @group(0) @binding(18) var mistLight: texture_2d<f32>; // smoke before the workshop light, glow of the fire
@@ -54,7 +54,7 @@ fn screen(p: vec2f) -> vec4f { let q = (p - view.map.xy) / view.map.zw; return v
 fn corner(n: u32) -> vec2f { return vec2f(f32(n & 1u), f32(n >> 1u)) * 2.0 - 1.0; }
 
 // ---- Water: soft spots that add up, with the depth and the foam of each drop.
-struct Drop { // stain: dye and 1 for oil, or colour and 2 for melted wax
+struct Drop { // stain: dye and 1 for oil, or colour and 2 for what has melted; foam: below zero, how clear the melted matter is
   at: vec2f, speed: vec2f, strength: f32, depth: f32, foam: f32, alone: f32, stain: vec4f }
 struct Spot { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) look: vec3f, @location(2) @interpolate(flat) stain: vec4f }
 struct Pool { @location(0) field: vec4f, @location(1) stain: vec4f }
@@ -332,6 +332,8 @@ fn hollow(kind: u32, p: vec2f, look: vec4f, seed: f32) -> f32 {
 fn gloss(kind: u32) -> vec2f {
   switch kind { case 0u: { return vec2f(0.34, 26.0); } case 1u: { return vec2f(0.07, 14.0); } case 2u: { return vec2f(0.42, 48.0); } case 3u: { return vec2f(0.80, 60.0); } case 4u: { return vec2f(0.55, 70.0); } case 5u: { return vec2f(0.10, 12.0); } case 12u: { return vec2f(0.75, 46.0); } case 13u: { return vec2f(0.22, 16.0); } case 18u: { return vec2f(0.85, 34.0); } default: { return vec2f(0.02, 8.0); } }
 }
+// What the drops here stop of the light: little for water, as much as a jelly for syrup and wax.
+fn soaks(uv: vec2f) -> f32 { let w = textureSampleLevel(field, smooth_, uv, 0.0); return smoothstep(SURFACE - 0.06, SURFACE + 0.06, w.r) * mix(mix(0.044, 0.008, view.water.y), 0.16, w.a / max(w.r, 1e-3)); }
 struct Two { @location(0) scene: vec4f, @location(1) medium: vec4f }
 struct Three { @location(0) scene: vec4f, @location(1) medium: vec4f, @location(2) solid: vec4f }
 // Half of a lightning sign; the other half is the same one turned round.
@@ -368,7 +370,7 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
   let slope = vec2f(dpdx(d), dpdy(d)) / pixel; // towards the outside, in the scene
   let mark = u32(c.state.w) & 3u; let burns = c.state.w >= 4.0; let char_ = fract(c.state.w); let outline = select(0.0, 0.035, mark == 1u);
   if (d > pixel + outline) {
-    if (c.look.x == 29.0 && behind(b.at, c.look.yz)) { return Three(vec4f(mix(c.tint.rgb, vec3f(1.0), 0.3), 0.13), vec4f(0.0), vec4f(0.0)); }
+    if (c.look.x == 29.0 && behind(b.at, c.look.yz)) { return Three(vec4f(mix(c.tint.rgb, vec3f(1.0), 0.3), 0.13), vec4f(0.0, 0.0, 0.0, soaks(b.pos.xy / view.room.xy)), vec4f(0.0)); }
     discard;
   }
   let cover = clamp(0.5 - d / pixel, 0.0, 1.0);
@@ -412,7 +414,7 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
   if (kind == 12u) { let edge = smoothstep(0.09, 0.0, -d); color += 0.10 * edge; alpha *= mix(0.74, 0.92, edge); dim = 0.10; }
   if (kind == 18u) { // jelly: the light goes in at the top left and comes out opposite, with a wet skin
     let edge = smoothstep(0.10, 0.0, -d); let deep = clamp(0.5 + 0.55 * dot(turned, vec2f(0.5, 0.75)) / max(c.look.y, 0.2), 0.0, 1.0); let q = b.at * 13.0; let bubble = smoothstep(0.10, 0.05, abs(length(fract(q) - 0.5 - 0.2 * (vec2f(hash(floor(q)), hash(floor(q) + 7.0)) - 0.5)) - 0.12 * hash(floor(q) + 3.0))) * step(0.90, hash(floor(q) + 11.0)) * fine(26.0) * view.light.w;
-    color = c.tint.rgb * (0.50 + 0.75 * deep + 0.30 * edge) * clamp(dot(n, sun) / sun.z, 0.55, 1.45) + 0.16 * bubble + vec3f(0.10) * edge + 1.1 * hit; alpha *= mix(0.80, 0.94, edge); dim = 0.16; emit = c.tint.rgb * (glow * view.light.x);
+    color = c.tint.rgb * (0.50 + 0.75 * deep + 0.30 * edge) * clamp(dot(n, sun) / sun.z, 0.55, 1.45) + 0.16 * bubble + vec3f(0.10) * edge + 1.1 * hit; color = mix(color, c.tint.rgb * (1.05 + 0.25 * edge), char_); alpha *= mix(0.80, 0.94, edge * (1.0 - char_)); dim = 0.16; emit = c.tint.rgb * (glow * view.light.x);
   }
   if (kind == 16u && c.look.x == 0.0) { dim = 0.45; } // light goes through cloth
   if (kind == 13u) { color *= 1.0 + 0.16 * smoothstep(0.12, 0.0, -d); }
@@ -539,8 +541,8 @@ struct Full { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
   if (p.y > view.room.z) { return Two(vec4f(vec3f(0.40, 0.41, 0.44) * (0.8 + 0.25 * noise(p * vec2f(5.0, 40.0))), 1.0), vec4f(0.0, 0.0, 0.0, 6.0)); }
   // Only what the water does to the light: throughWater() draws it.
   // Smoke stops some light too.
-  let cover = smoothstep(SURFACE - 0.06, SURFACE + 0.06, textureSampleLevel(field, smooth_, s.uv, 0.0).r); let cloud = textureSampleLevel(mist, smooth_, s.uv, 0.0); if (cover <= 0.0 && cloud.r < 0.01) { discard; }
-  return Two(vec4f(0.0), vec4f(0.0, 0.0, 0.0, mix(0.044, 0.008, view.water.y) * cover + view.light.y * (0.006 * cloud.r + 0.020 * cloud.g)));
+  let wet = soaks(s.uv); let cloud = textureSampleLevel(mist, smooth_, s.uv, 0.0); if (wet <= 0.0 && cloud.r < 0.01) { discard; }
+  return Two(vec4f(0.0), vec4f(0.0, 0.0, 0.0, wet + view.light.y * (0.006 * cloud.r + 0.020 * cloud.g)));
 }
 // Shadow of the bodies on the wall behind them: their outline on a quarter of the size, softened across then down.
 @fragment fn fsMask(s: Full) -> @location(0) vec4f {
@@ -604,6 +606,7 @@ fn rim(uv: vec2f) -> f32 {
 }
 fn sunk(c: vec3f, uv: vec2f, p: vec2f) -> vec3f {
   let pool = poolAt(p.x); let depth = p.y - pool[0].x; let cover = smoothstep(0.0, 0.05, depth) * step(p.y, pool[0].y); if (cover <= 0.0) { return c; }
+  if (pool[0].w > 0.5) { return mix(c, c * mix(vec3f(1.0), pool[1].rgb / max(max(pool[1].r, max(pool[1].g, pool[1].b)), 0.05), 0.35), cover); }
   let t = view.room.w; let stir = stirAt(p.x); let seen = uv + 0.055 * mix(0.35, 1.0, stir) * smoothstep(0.0, 0.2, depth) * mix(0.12, 1.0, rim(uv)) * (vec2f(noise(p * vec2f(2.2, 4.0) + vec2f(0.5 * t, t)), noise(p * vec2f(3.0, 2.4) + vec2f(7.0 - 0.6 * t, 0.8 * t))) - 0.5) / view.map.zw;
   let b = select(c, room(seen), solidAt(seen) > 0.95); let light = dot(c, vec3f(0.3, 0.5, 0.2));
   return mix(c, drink(b, light, (0.22 + 0.45 * depth) * mix(1.5, 0.12, view.water.y), 0.6 * pool[1].rgb, 0.0) + light * view.water.z * exp(-0.55 * depth) * vec3f(0.55, 0.85, 0.90) * 0.35 * dance(p, stir), cover);
@@ -619,7 +622,7 @@ fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
   // Round where the water ends in the air, flat against a wall.
   let out = -grad / max(steep, 1e-4); let inner = clamp((f - SURFACE) / 0.46, 0.0, 1.0);
   let edge = (1.0 - inner) * smoothstep(0.5, 3.0, steep) * (1.0 - max(solidAt(uv + out * 0.07 / size), solidAt(uv + out * 0.13 / size)));
-  let depth = pool.g / pool.r; let foam = pool.b / pool.r; let melted = pool.a / pool.r; let mixed = textureSampleLevel(stain, smooth_, uv, 0.0) / pool.r * vec4f(vec3f(1.0 - melted), 1.0); let oily = smoothstep(0.38, 0.62, mixed.a); let deep = smoothstep(0.0, 0.30, depth);
+  let depth = pool.g / pool.r; let foam = max(pool.b, 0.0) / pool.r; let melted = pool.a / pool.r; let mixed = textureSampleLevel(stain, smooth_, uv, 0.0) / pool.r * vec4f(vec3f(1.0 - melted), 1.0); let oily = smoothstep(0.38, 0.62, mixed.a); let deep = smoothstep(0.0, 0.30, depth);
   // What is behind, moved by the slope of the surface and by the waves.
   let wave = vec2f(noise(p * vec2f(2.2, 4.0) + vec2f(0.5 * t, t)), noise(p * vec2f(3.0, 2.4) + vec2f(7.0 - 0.6 * t, 0.8 * t))) - 0.5;
   let seen = uv + (0.10 * mix(0.35, 1.0, stir) * wave * inner - 0.16 * edge * out) / size;
@@ -650,8 +653,18 @@ fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
   // Foam: many small bubbles, white because they send all the light back.
   let bubbles = 0.6 * noise(p * 15.0 + vec2f(0.0, 0.8 * t)) + 0.4 * noise(p * 38.0 - vec2f(0.5 * t, 0.0)); let white = smoothstep(0.95 - 0.9 * foam, 1.30 - 0.9 * foam, bubbles + 0.25) * smoothstep(0.12, 0.42, foam);
   c = mix(c, light * vec3f(1.42, 1.52, 1.56) * (0.78 + 0.40 * bubbles), 0.90 * white);
-  // Melted wax lets no light through: its own colour, thick and shiny.
-  if (melted > 0.05) { let wax = textureSampleLevel(stain, smooth_, uv, 0.0).rgb / max(pool.a, 1e-3); let lightness = max(light, 0.25) * (1.25 + 0.30 * edge * -out.y); c = mix(c, wax * lightness + shine * (0.30 * pow(edge, 3.0) * up + 0.5 * glint), smoothstep(0.35, 0.62, melted)); }
+  // Melted wax lets no light through: its own colour, thick and shiny. Syrup is a jelly that runs: what is behind shows through its colour, more so where it is thin.
+  if (melted > 0.05) {
+    let tint = textureSampleLevel(stain, smooth_, uv, 0.0).rgb / max(pool.a, 1e-3); let clear = clamp(-pool.b / max(pool.a, 1e-3), 0.0, 1.0);
+    var thick = tint * max(light, 0.25) * (2.10 + 0.30 * edge * -out.y) + shine * (0.30 * pow(edge, 3.0) * up + 0.5 * glint);
+    if (clear > 0.0) {
+      let skin = 1.0 - inner; let own = tint * max(light, 0.08) * (1.80 + 0.40 * smoothstep(0.0, 0.8, depth) - 0.45 * skin) + 0.10 * light * skin;
+      let through = room(uv - 0.16 * edge * out / size) * mix(vec3f(1.0), tint / max(max(tint.r, max(tint.g, tint.b)), 0.05), 0.40);
+      let wide = max(pow(max(dot(n, normalize(vec3f(-0.38, -0.62, 1.686))), 0.0), 14.0) - 0.32, 0.0);
+      thick = mix(thick, mix(through, own, mix(0.75, 0.66, inner)) + shine * (0.40 * pow(edge, 3.0) * up + 0.55 * wide), clear);
+    }
+    c = mix(c, thick, smoothstep(0.35, 0.62, melted));
+  }
   return mix(behind, c, cover);
 }
 // All the flames of a burner are one fire: torn by the same rising noise, coloured by its heat.
@@ -743,7 +756,7 @@ export async function makeRenderer(device, canvas) {
     canvas.width = w; canvas.height = h;
     for (const v of targets?.views ?? []) { owned.get(v).destroy(); owned.delete(v); }
     const scene = texture(w, h, "rgba16float"), medium = texture(w, h, "rgba16float"), solid = texture(w, h, "r8unorm"), [field, stain, fire] = [0, 1, 2].map(() => texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float")), beams = texture(Math.ceil(w / 2), Math.ceil(h / 2), "rgba16float"), [shadeA, shadeB] = [0, 1].map(() => texture(Math.ceil(w / 4), Math.ceil(h / 4), "r8unorm"));
-    targets = { w, h, scene, medium, solid, field, stain, fire, beams, shadeA, shadeB, views: [scene, medium, solid, field, stain, fire, beams, shadeA, shadeB], groups: { spots: group(spots, [[0, view], [2, drops]]), back: null, body: group(body, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), bent: group(bent, [[0, view], [1, cards], [4, sampler], [17, eatenView], [21, skin]]), ghost: group(ghost, [[0, view], [1, cards], [4, sampler], [17, eatenView]]), puff: group(puff, [[0, view], [9, puffs]]), gas: group(gas, [[0, view], [9, puffs]]), rays: group(rays, [[0, view], [10, lines]]), grain: group(grain, [[0, view], [20, grains]]), end: null,
+    targets = { w, h, scene, medium, solid, field, stain, fire, beams, shadeA, shadeB, views: [scene, medium, solid, field, stain, fire, beams, shadeA, shadeB], groups: { spots: group(spots, [[0, view], [2, drops]]), back: null, body: group(body, [[0, view], [1, cards], [3, field], [4, sampler], [17, eatenView]]), bent: group(bent, [[0, view], [1, cards], [3, field], [4, sampler], [17, eatenView], [21, skin]]), ghost: group(ghost, [[0, view], [1, cards], [3, field], [4, sampler], [17, eatenView]]), puff: group(puff, [[0, view], [9, puffs]]), gas: group(gas, [[0, view], [9, puffs]]), rays: group(rays, [[0, view], [10, lines]]), grain: group(grain, [[0, view], [20, grains]]), end: null,
       mask: group(mask, [[0, view], [4, sampler], [6, scene], [7, medium]]), across: group(across, [[0, view], [4, sampler], [8, shadeA]]), down: group(down, [[0, view], [4, sampler], [8, shadeB]]) }, lit: null };
   }
   // Layer of the picture of these cells, 0 when all are taken.
@@ -769,7 +782,7 @@ export async function makeRenderer(device, canvas) {
       card(b.x + b.vx * ahead, b.y + b.vy * ahead, cos, sin, b.look, b.reach, b.color, b.kind, b.glow, b.shape === "projector" || b.shape === "fan" ? b.beam : b.shape === "cooler" ? b.chill : b.shape === "boiler" ? Math.min(1, (b.press ?? 0) / 40) : b.shape === "aerostat" ? (b.fire ? 1 : 0) : b.shape === "switch" ? b.beam : b.shape === "coil" ? Math.min(1, .5 * Math.abs(b.power ?? 0)) : b.burning ? b.fed : b.wet, b.seed, (b === marked ? 1 : 0) + (b.burning ? 4 : 0) + Math.min(.99, b.char), b.cells, !!b.material.melts || b.shape === "lump", b.spec.cut);
     }
     const stiff = count; let corners = 0; bends.length = 0;
-    for (const b of world.soft.list) { const [cos, sin] = world.soft.turnOf(b), n = world.soft.draw(b, skinData, corners, ahead); if (!n) continue; bends.push([count, corners, n]); corners += n; card(b.x, b.y, cos, sin, b.look, b.reach, b.color, b.nodes[0].kind, b.glow, b.wet ?? 0, b.seed, (b === marked?.soft ? 1 : 0) + (b.flames?.length ? 4 : 0), b.cells, false, b.spec.cut); }
+    for (const b of world.soft.list) { const [cos, sin] = world.soft.turnOf(b), n = world.soft.draw(b, skinData, corners, ahead); if (!n) continue; bends.push([count, corners, n]); corners += n; card(b.x, b.y, cos, sin, b.look, b.reach, b.color, b.nodes[0].kind, b.glow, b.wet ?? 0, b.seed, (b === marked?.soft ? 1 : 0) + (b.flames?.length ? 4 : 0) + .99 * Math.max(0, b.fresh ?? 0), b.cells, false, b.spec.cut); }
     if (corners) device.queue.writeBuffer(skin, 0, skinData, 0, 6 * corners);
     const pins = count;
     for (const l of world.links) if (!l.b && (l.a.look[0] > 3 || l.a.soft)) card(l.a.x, l.a.y, l.a.cos, l.a.sin, l.speed ? [2, .13, 6, 0] : l.locked ? [0, .09, .09, 0] : [1, .09, 0, 0], .13, l.speed ? [.96, .72, .30] : [.75, .78, .82], 0);
@@ -780,7 +793,7 @@ export async function makeRenderer(device, canvas) {
     device.queue.writeBuffer(cards, 0, cardData, 0, count * FLOATS);
     const water = world.water, n = water.count;
     // A drop on its own is drawn stronger: its spot alone would stay below the surface level, and a rain of single drops would not be seen.
-    for (let i = 0; i < n; i++) dropData.set([water.x[i] + water.vx[i] * ahead, water.y[i] + water.vy[i] * ahead + water.lift(i), water.vx[i], water.vy[i], SPOT_TOP * (1 + (water.fire[i] > 0 ? .34 : .55) * water.alone[i]), water.depth(i), water.foam[i], water.alone[i], water.dye[0][i], water.dye[1][i], water.dye[2][i], Math.min(2, water.oil[i])], 12 * i);
+    for (let i = 0; i < n; i++) dropData.set([water.x[i] + water.vx[i] * ahead, water.y[i] + water.vy[i] * ahead + water.lift(i), water.vx[i], water.vy[i], SPOT_TOP * (1 + (water.fire[i] > 0 ? .34 : .55) * water.alone[i]), water.depth(i), water.oil[i] > 1 ? -(KINDS[water.oil[i]].clear ?? 0) : water.foam[i], water.alone[i], water.dye[0][i], water.dye[1][i], water.dye[2][i], Math.min(2, water.oil[i])], 12 * i);
     if (n) device.queue.writeBuffer(drops, 0, dropData, 0, 12 * n);
     const columns = water.pools(poolData.subarray(4), COLUMNS); poolData.set([water.poolStart, water.WIDE, columns, 0]);
     // Water also fills the sand below it.
