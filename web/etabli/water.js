@@ -266,17 +266,18 @@ export function makeWater(limit = 5000, cold = 20) {
   // Column by column, `settle` measures how far the drawn surface is from the level of its pool, and `lift` moves the drops by that much in the picture.
   // Only where the water is quiet: waves, streams and splashes are drawn as they are.
   const WIDE = .08, TALL = .12, DEEP = 3; // columns, rows, and the rows of water that make a pool
+  const STILL = .05; // metres per second: drops at rest still tremble a little
   // SKIN: metres of water that the wind moves; GUST: push of a gust for a wind of one metre per second; SWELL: for each length of wave, its turns in one metre, in one second, and its share.
   const SKIN = .6, GUST = 2.3, SWELL = [[2.6, .6], [1.7, .4]].map(([l, share]) => [6.283 / l, .9 * Math.sqrt(9.81 * 6.283 / l), share]);
   let gust = new Float32Array(0), drag = gust, white = gust, gale = 0, clock = 0; // gale: seconds during which the picture still takes the wind into account
-  let first = 0, across = 0, filled = new Uint8Array(0), heads = new Float32Array(0), above = new Float32Array(0), under = new Float32Array(0), stain = new Float32Array(0), feet = new Float32Array(0), rise = new Float32Array(0);
+  let first = 0, across = 0, filled = new Uint8Array(0), heads = new Float32Array(0), above = new Float32Array(0), under = new Float32Array(0), bed = new Float32Array(0), stain = new Float32Array(0), feet = new Float32Array(0), rise = new Float32Array(0), unrest = new Float32Array(0);
   function settle(dt) {
     if (!count || !starts.length) { across = 0; return; }
     gale -= dt; whip(dt); if (dyed) { dyed = false; for (let i = 0; i < count && !dyed; i++) dyed = dye[0][i] + dye[1][i] + dye[2][i] > 1e-4; }
     const begin = Math.floor(left / WIDE), n = Math.ceil((left + columns * REACH) / WIDE) - begin + 1, high = Math.ceil(rows * REACH / TALL) + 2;
-    const before = rise, shift = begin - first, held = across, speed = new Float32Array(n), weight = new Float32Array(n);
+    const before = rise, stirred = unrest, shift = begin - first, held = across, speed = new Float32Array(n), low = new Float32Array(n), weight = new Float32Array(n);
     if (filled.length < n * high) filled = new Uint8Array(n * high); else filled.fill(0);
-    heads = new Float32Array(n).fill(NaN); feet = new Float32Array(n); rise = new Float32Array(n); above = new Float32Array(n).fill(NaN); under = new Float32Array(n); first = begin; across = n;
+    heads = new Float32Array(n).fill(NaN); feet = new Float32Array(n); rise = new Float32Array(n); unrest = new Float32Array(n); above = new Float32Array(n).fill(NaN); under = new Float32Array(n); bed = new Float32Array(n); first = begin; across = n;
     const strip = [], columnOf = i => Math.min(n - 1, Math.max(0, Math.floor(x[i] / WIDE) - begin));
     for (let i = 0; i < count; i++) filled[columnOf(i) * high + Math.min(high - 1, Math.max(0, (y[i] - top) / TALL | 0))] = 1;
     // Three columns side by side hold every row of drops: together they tell where water stands without a gap.
@@ -288,39 +289,47 @@ export function makeWater(limit = 5000, cold = 20) {
       const ceiling = top + (end - best + 1) * TALL;
       heads[c] = surfaceAt((c + begin + .5) * WIDE, ceiling - .5 * SPOT, ceiling + 2.5 * TALL); feet[c] = top + (end + 1) * TALL;
     }
-    for (let i = 0; i < count; i++) { const c = columnOf(i); if (Math.abs(y[i] - heads[c]) < .3) { speed[c] += Math.hypot(vx[i], vy[i]); weight[c]++; } }
+    for (let i = 0; i < count; i++) { const c = columnOf(i); if (y[i] < feet[c]) low[c] = Math.max(low[c], y[i]); if (Math.abs(y[i] - heads[c]) < .3) { speed[c] += Math.hypot(vx[i], vy[i]); weight[c]++; } }
     // Columns that touch below the surface are one pool. Its level is the middle value: floating bodies and splashes do not move it.
     for (let c = 0; c < n;) {
       if (Number.isNaN(heads[c])) { c++; continue; }
       let e = c + 1; while (e < n && heads[e] < feet[e - 1] - TALL && heads[e - 1] < feet[e] - TALL) e++;
       const level = heads.slice(c, e).sort()[(e - c) >> 1]; let waves = false; if (gale > 0) for (let k = c; k < e; k++) if (drag[k + shift]) waves = true;
-      if (e - c > 4) for (let k = c; k < e; k++) {
+      for (let k = c; k < e; k++) {
         let sum = 0, all = 0; for (let j = Math.max(c, k - 6); j <= Math.min(e - 1, k + 6); j++) { sum += speed[j]; all += weight[j]; }
-        const gap = level - heads[k], calm = Math.min(1, Math.max(0, (.45 - sum / Math.max(1, all)) / .3)), near = Math.min(1, Math.max(0, (.26 - Math.abs(gap)) / .1));
+        const quick = sum / Math.max(1, all); unrest[k] = Math.min(1, Math.max(0, (quick - STILL) / .22)); if (e - c <= 4) continue;
+        const gap = level - heads[k], calm = Math.min(1, Math.max(0, (.45 - quick) / .3)), near = Math.min(1, Math.max(0, (.26 - Math.abs(gap)) / .1));
         rise[k] = waves ? 0 : gap * calm * near; // waves are drawn as they are
       }
       // A body in the pool hides the water below it: the depth is counted from the highest water nearby, less far among waves.
-      if (e - c > 11) for (let k = c; k < e; k++) for (let far = waves ? 3 : 14, j = Math.max(c, k - far); j <= Math.min(e - 1, k + far); j++) { if (!(above[k] <= heads[j])) above[k] = heads[j]; under[k] = Math.max(under[k], feet[j]); }
+      // `bed`: the lowest drops found on both sides, so that a block on the bottom is under water down to its foot, but not the inside of a slope.
+      if (e - c > 11) for (let k = c; k < e; k++) {
+        let l = 0, r = 0; for (let far = waves ? 3 : 14, j = Math.max(c, k - far); j <= Math.min(e - 1, k + far); j++) { if (!(above[k] <= heads[j])) above[k] = heads[j]; under[k] = Math.max(under[k], feet[j]); if (j <= k) l = Math.max(l, low[j]); if (j >= k) r = Math.max(r, low[j]); }
+        bed[k] = Math.max(Math.min(l, r), Math.max(l, r) - .14);
+      }
       c = e;
     }
     // Between a floating body and a wall, a narrow strip of water belongs to the pool beside it when both stand on the same bottom.
     for (let c = 0; c < n; c++) if (above[c] !== above[c] && heads[c] === heads[c]) for (let far = 1; far < 14; far++) {
       const k = [c - far, c + far].find(k => k >= 0 && k < n && above[k] === above[k] && under[k] - feet[k] < 1 && Math.abs(feet[k] - feet[c]) < .25 && heads[c] > above[k] - .3); if (k === undefined) continue;
-      strip.push([c, above[k], feet[c]]); break;
+      strip.push([c, above[k], feet[c], Math.max(low[c], bed[k])]); break;
     }
-    for (const [c, a, u] of strip) { above[c] = a; under[c] = u; }
+    for (const [c, a, u, b] of strip) { above[c] = a; under[c] = u; bed[c] = b; }
     // Mean dye of each column, for the bodies seen through the water.
     stain = new Float32Array(3 * n); if (dyed) { weight.fill(0); for (let i = 0; i < count; i++) if (!oil[i]) { const c = columnOf(i); weight[c]++; for (let k = 0; k < 3; k++) stain[3 * c + k] += dye[k][i]; } for (let c = 0; c < n; c++) for (let k = 0; k < 3; k++) stain[3 * c + k] /= Math.max(1, weight[c]); }
     // Where a body leaves no clear column of water, the pool goes on if it is as high on both sides.
     for (let c = 1, last = -1; c < n; c++) if (above[c] === above[c]) {
-      if (last >= 0 && c - last > 1 && c - last < 14 && Math.abs(above[c] - above[last]) < .4) for (let k = last + 1; k < c; k++) { above[k] = Math.min(above[c], above[last]); under[k] = Math.max(under[c], under[last]); if (dyed) for (let q = 0; q < 3; q++) stain[3 * k + q] ||= stain[3 * last + q]; }
+      if (last >= 0 && c - last > 1 && c - last < 14 && Math.abs(above[c] - above[last]) < .4) for (let k = last + 1; k < c; k++) { above[k] = Math.min(above[c], above[last]); under[k] = Math.max(under[c], under[last]); bed[k] = Math.max(bed[c], bed[last]); if (dyed) for (let q = 0; q < 3; q++) stain[3 * k + q] ||= stain[3 * last + q]; }
       last = c;
     }
-    const ease = Math.min(1, 4 * dt);
-    for (let c = 0; c < n; c++) { const k = c + shift, old = k >= 0 && k < held ? before[k] : 0; rise[c] = old + (rise[c] - old) * ease; }
+    const ease = Math.min(1, 4 * dt), slow = Math.min(1, dt);
+    for (let c = 0; c < n; c++) {
+      const k = c + shift, kept = k >= 0 && k < held, old = kept ? before[k] : 0, was = kept ? stirred[k] : 0; rise[c] = old + (rise[c] - old) * ease;
+      if (heads[c] !== heads[c] && c) unrest[c] = unrest[c - 1]; else unrest[c] = was + (unrest[c] - was) * slow; // a hole under a body goes on like the water beside it
+    }
   }
   // Pools as the picture needs them, without their very edge, where the walls stand: for each column of water its top, its bottom, and its dye. Gives the number of columns; the first one starts at `poolStart`.
-  function pools(to, most) { const n = count ? Math.min(most, across) : 0; for (let c = 0; c < n; c++) to.set([above[c] === above[c] && above[c - 1] < 1e6 && above[c + 1] < 1e6 ? above[c] : 1e6, under[c] - .14, 0, 0, stain[3 * c], stain[3 * c + 1], stain[3 * c + 2], 0], 8 * c); return n; }
+  function pools(to, most) { const n = count ? Math.min(most, across) : 0; for (let c = 0; c < n; c++) to.set([above[c] === above[c] && above[c - 1] < 1e6 && above[c + 1] < 1e6 ? above[c] : 1e6, bed[c] + .04, unrest[c], 0, stain[3 * c], stain[3 * c + 1], stain[3 * c + 2], 0], 8 * c); return n; }
   // Drops that meet fast catch air. The foam goes out in about a second, sooner in deep water, where there is no air to catch.
   function whip(dt) {
     shock.fill(0, 0, count);

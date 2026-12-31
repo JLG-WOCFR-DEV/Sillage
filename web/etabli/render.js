@@ -34,7 +34,7 @@ struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f,
 @group(0) @binding(13) var solid: texture_2d<f32>; // 1 on a body
 @group(0) @binding(14) var stain: texture_2d<f32>; // dye of the water, share of oil
 @group(0) @binding(15) var mist: texture_2d<f32>; // steam and smoke of smoke.js: how much, the dark part of it, its heat
-@group(0) @binding(16) var<storage, read> pools: array<vec4f>; // first column, width, number · then for each column: top, bottom · dye
+@group(0) @binding(16) var<storage, read> pools: array<vec4f>; // first column, width, number · then for each column: top, bottom, agitation · dye
 
 @group(0) @binding(17) var cells: texture_2d_array<f32>; // of the bodies that burn or have burnt: matter, black, embers
 @group(0) @binding(18) var mistLight: texture_2d<f32>; // smoke before the workshop light, glow of the fire
@@ -43,6 +43,7 @@ struct Card { place: vec4f, look: vec4f, tint: vec4f, state: vec4f, grid: vec4f,
 @group(0) @binding(20) var<storage, read> grains: array<vec4f>; // embers: x, y, half size, heat in 255 parts + number
 
 const TAU = 6.2831853; const SURFACE = ${SURFACE};
+const CALM = 0.35; // light patterns under still water
 const THIN = 0.25; // what a thin piece stops of the light
 fn hash(p: vec2f) -> f32 { var q = fract(vec3f(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 fn noise(p: vec2f) -> f32 {
@@ -399,9 +400,13 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
   // Light is worked out in the flat plane, where a rope or a thin plank would stop it like a wall. In a real room it passes in front and behind: thin pieces stop little of it.
   let girth = select(select(1.0, c.look.y, c.look.x == 15.0), min(c.look.y, c.look.z), c.look.x == 0.0 || c.look.x == 7.0);
   var alpha = cover; var dim = max(6.0 * pow(view.light.y, 2.5), 0.02); dim = mix(min(dim, THIN), dim, smoothstep(0.075, 0.25, girth)); var emit = c.tint.rgb * glow * view.light.x;
-  if (kind == 3u && glow <= 0.0) { // glass: a clear body with a bright edge, and two streaks of light
-    let edge = smoothstep(0.045, 0.0, -d) * select(1.0, 0.6 * smoothstep(0.018, 0.0, -d) + 0.2, c.eaten.w > 0.0); let streak = smoothstep(0.80, 0.92, sin((turned.x + turned.y) * 9.0 + seed * 6.0)) * 0.22 * view.light.w;
-    color = mix(c.tint.rgb * 0.75 + streak, vec3f(0.92, 0.98, 1.0), edge) + hit; alpha *= mix(0.30 + streak, 0.95, edge); dim = 0.12;
+  if (kind == 3u && glow <= 0.0) { // glass: a clear body with a bright edge, and one reflection that follows its outline on the side of the lamp
+    let thick = select(girth, 0.5 * (c.look.y - c.look.z), c.look.x == 4.0);
+    let facing = dot(slope / max(length(slope), 1e-3), vec2f(-0.52, -0.85)); let edge = smoothstep(min(0.045, 0.7 * thick), 0.0, -d) * select(1.0, 0.6 * smoothstep(0.018, 0.0, -d) + 0.2, c.eaten.w > 0.0);
+    let long = select(0.0, abs(dot(turned, vec2f(-slope.y, slope.x))) / max(c.look.y, c.look.z), c.look.x == 0.0); let shine = 0.80 * view.light.w * smoothstep(min(0.034, 0.25 * thick), 0.0, abs(d + min(0.10, 0.5 * thick))) * smoothstep(0.35, 0.95, facing) * smoothstep(1.0, 0.45, long);
+    // Just inside the bright line, a dark one: it shows the edge before a pale wall.
+    let dark = smoothstep(0.006, 0.016, -d) * edge * (0.70 - 0.35 * facing);
+    color = mix(mix(c.tint.rgb * 0.75, vec3f(0.95, 1.0, 1.05), shine), mix(vec3f(0.92, 0.98, 1.0), c.tint.rgb * 0.22, dark), edge) + hit; alpha *= mix(0.30 + 0.6 * shine, 0.95, edge); dim = 0.12;
   }
   // Ice lets some of the room through, and shines at its edge. Wax lets a little light in.
   if (kind == 12u) { let edge = smoothstep(0.09, 0.0, -d); color += 0.10 * edge; alpha *= mix(0.74, 0.92, edge); dim = 0.10; }
@@ -575,6 +580,11 @@ fn web(p: vec2f, t: f32) -> f32 {
   let a = 1.0 - abs(2.0 * noise(q * 2.3 + vec2f(0.6 * t, 0.2 * t)) - 1.0); let b = 1.0 - abs(2.0 * noise(q * 3.1 - vec2f(0.5 * t, 0.3 * t) + 20.0) - 1.0);
   return pow(a * b, 5.0) + 0.35 * pow(max(a, b), 14.0);
 }
+// How much the water moves around x: 0 at rest, 1 among waves. The light under still water is faint and slow.
+fn stirAt(x: f32) -> f32 {
+  let n = pools[0].z; if (n < 2.0) { return 0.0; } let k = clamp((x - pools[0].x) / pools[0].y - 0.5, 0.0, n - 1.01); let i = 1u + 2u * u32(k); return mix(pools[i].z, pools[i + 2u].z, fract(k));
+}
+fn dance(p: vec2f, stir: f32) -> f32 { let q = p * vec2f(0.8, 1.3); return (1.0 - stir) * CALM * web(q, 0.12 * view.room.w) + stir * 1.25 * web(q, 0.40 * view.room.w); }
 // What a thickness of water lets through, and the light it sends back by itself.
 fn drink(c: vec3f, light: f32, path: f32, dye: vec3f, oily: f32) -> vec3f {
   let most = max(dye.r, max(dye.g, dye.b)); let ink = dye * min(1.0, 2.4 / max(most, 1e-4)); let murk = 1.0 - exp(-0.9 * most);
@@ -588,14 +598,18 @@ fn poolAt(x: f32) -> array<vec4f, 2> {
   let i = 1u + 2u * u32(k); return array<vec4f, 2>(pools[i], pools[i + 1u]);
 }
 // A body under water is seen through some of it: tinted, and moved by the waves.
+// 1 at the outline of a body, 0 further inside than 12 cm.
+fn rim(uv: vec2f) -> f32 {
+  var sum = 0.0; for (var i = 0; i < 8; i++) { let a = 0.785398 * f32(i); sum += solidAt(uv + select(0.06, 0.12, (i & 1) == 1) * vec2f(cos(a), sin(a)) / view.map.zw); } return min(1.0, 2.0 - 0.25 * sum);
+}
 fn sunk(c: vec3f, uv: vec2f, p: vec2f) -> vec3f {
   let pool = poolAt(p.x); let depth = p.y - pool[0].x; let cover = smoothstep(0.0, 0.05, depth) * step(p.y, pool[0].y); if (cover <= 0.0) { return c; }
-  let t = view.room.w; let seen = uv + 0.055 * smoothstep(0.0, 0.2, depth) * (vec2f(noise(p * vec2f(2.2, 4.0) + vec2f(0.5 * t, t)), noise(p * vec2f(3.0, 2.4) + vec2f(7.0 - 0.6 * t, 0.8 * t))) - 0.5) / view.map.zw;
+  let t = view.room.w; let stir = stirAt(p.x); let seen = uv + 0.055 * mix(0.35, 1.0, stir) * smoothstep(0.0, 0.2, depth) * mix(0.12, 1.0, rim(uv)) * (vec2f(noise(p * vec2f(2.2, 4.0) + vec2f(0.5 * t, t)), noise(p * vec2f(3.0, 2.4) + vec2f(7.0 - 0.6 * t, 0.8 * t))) - 0.5) / view.map.zw;
   let b = select(c, room(seen), solidAt(seen) > 0.95); let light = dot(c, vec3f(0.3, 0.5, 0.2));
-  return mix(c, drink(b, light, (0.22 + 0.45 * depth) * mix(1.5, 0.12, view.water.y), 0.6 * pool[1].rgb, 0.0) + light * view.water.z * exp(-0.55 * depth) * vec3f(0.55, 0.85, 0.90) * 0.35 * web(p * vec2f(0.8, 1.3), 0.40 * t), cover);
+  return mix(c, drink(b, light, (0.22 + 0.45 * depth) * mix(1.5, 0.12, view.water.y), 0.6 * pool[1].rgb, 0.0) + light * view.water.z * exp(-0.55 * depth) * vec3f(0.55, 0.85, 0.90) * 0.35 * dance(p, stir), cover);
 }
 fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
-  let size = view.map.zw; let t = view.room.w;
+  let size = view.map.zw; let t = view.room.w; let stir = stirAt(p.x);
   // Drops stay a little away from a wall: the water is drawn up to it.
   let f = pool.r * (1.0 + 0.20 * (solidAt(uv + vec2f(0.045, 0.0) / size) + solidAt(uv - vec2f(0.045, 0.0) / size) + solidAt(uv + vec2f(0.09, 0.0) / size) + solidAt(uv - vec2f(0.09, 0.0) / size))); let px = 1.5 / vec2f(textureDimensions(field));
   let grad = vec2f(textureSampleLevel(field, smooth_, uv + vec2f(px.x, 0.0), 0.0).r - textureSampleLevel(field, smooth_, uv - vec2f(px.x, 0.0), 0.0).r,
@@ -608,7 +622,7 @@ fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
   let depth = pool.g / pool.r; let foam = pool.b / pool.r; let melted = pool.a / pool.r; let mixed = textureSampleLevel(stain, smooth_, uv, 0.0) / pool.r * vec4f(vec3f(1.0 - melted), 1.0); let oily = smoothstep(0.38, 0.62, mixed.a); let deep = smoothstep(0.0, 0.30, depth);
   // What is behind, moved by the slope of the surface and by the waves.
   let wave = vec2f(noise(p * vec2f(2.2, 4.0) + vec2f(0.5 * t, t)), noise(p * vec2f(3.0, 2.4) + vec2f(7.0 - 0.6 * t, 0.8 * t))) - 0.5;
-  let seen = uv + (0.10 * wave * inner - 0.16 * edge * out) / size;
+  let seen = uv + (0.10 * mix(0.35, 1.0, stir) * wave * inner - 0.16 * edge * out) / size;
   var c = select(room(seen), behind, solidAt(seen) > 0.05); let light = dot(c, vec3f(0.3, 0.5, 0.2));
   // Water drinks red first, then green: the more water, the bluer.
   let path = mix(0.35, 1.0, inner) * mix(0.16, 1.0, smoothstep(0.0, 0.12, depth)) * (1.3 + 1.1 * depth) * mix(1.9, 0.12, view.water.y);
@@ -617,7 +631,7 @@ fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
   let seam = 1.0 - abs(2.0 * smoothstep(0.30, 0.70, mixed.a) - 1.0); c *= 1.0 - 0.25 * seam * inner * step(0.5, mixed.a); c += light * 0.22 * seam * inner * step(mixed.a, 0.5);
   // Under the surface: light dances, and falls in slanted shafts.
   let slant = p.x + 0.38 * depth; let shaft = noise(vec2f(slant * 2.4 + 0.25 * t, 0.3 * t)) * noise(vec2f(slant * 5.3 - 0.35 * t, 4.0 + 0.2 * t));
-  c += light * view.water.z * deep * exp(-0.55 * depth) * (1.0 - 0.75 * oily) * exp(-0.8 * mixed.rgb) * (vec3f(0.55, 0.85, 0.90) * 0.30 * web(p * vec2f(0.8, 1.3), 0.40 * t) + vec3f(0.35, 0.60, 0.65) * 0.9 * shaft);
+  c += light * view.water.z * deep * exp(-0.55 * depth) * (1.0 - 0.75 * oily) * exp(-0.8 * mixed.rgb) * (vec3f(0.55, 0.85, 0.90) * 0.30 * dance(p, stir) + vec3f(0.35, 0.60, 0.65) * mix(0.5, 1.0, stir) * 0.9 * shaft);
   // Seen from below, the surface is a mirror; seen from the side, a thin bright line over a dark one.
   let shine = view.water.z * light; let up = clamp(-out.y, 0.0, 1.0);
   c *= 1.0 + 0.55 * edge * out.y * (1.0 - 0.6 * deep) - 0.22 * edge * (1.0 - edge);
@@ -634,7 +648,7 @@ fn throughWater(behind: vec3f, uv: vec2f, p: vec2f, pool: vec4f) -> vec3f {
   }
   c += shine * (vec3f(0.95, 1.05, 1.10) * (1.15 * pow(edge, 2.0) * up * ripple + 0.35 * pow(edge, 4.0)) + 0.6 * glint);
   // Foam: many small bubbles, white because they send all the light back.
-  let bubbles = 0.6 * noise(p * 15.0 + vec2f(0.0, 0.8 * t)) + 0.4 * noise(p * 38.0 - vec2f(0.5 * t, 0.0)); let white = smoothstep(0.95 - 0.9 * foam, 1.30 - 0.9 * foam, bubbles + 0.25) * smoothstep(0.03, 0.25, foam);
+  let bubbles = 0.6 * noise(p * 15.0 + vec2f(0.0, 0.8 * t)) + 0.4 * noise(p * 38.0 - vec2f(0.5 * t, 0.0)); let white = smoothstep(0.95 - 0.9 * foam, 1.30 - 0.9 * foam, bubbles + 0.25) * smoothstep(0.12, 0.42, foam);
   c = mix(c, light * vec3f(1.42, 1.52, 1.56) * (0.78 + 0.40 * bubbles), 0.90 * white);
   // Melted wax lets no light through: its own colour, thick and shiny.
   if (melted > 0.05) { let wax = textureSampleLevel(stain, smooth_, uv, 0.0).rgb / max(pool.a, 1e-3); let lightness = max(light, 0.25) * (1.25 + 0.30 * edge * -out.y); c = mix(c, wax * lightness + shine * (0.30 * pow(edge, 3.0) * up + 0.5 * glint), smoothstep(0.35, 0.62, melted)); }

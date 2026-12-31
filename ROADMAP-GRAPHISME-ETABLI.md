@@ -143,9 +143,9 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 
 ### 4. Lire la surface de l’eau et l’épaisseur du verre
 
-- [ ] Reprendre `throughWater`, `sunk` et `web`. L’eau possède déjà réfraction, écume et motifs lumineux au fond. Lier davantage ces motifs à la pente mesurée de la surface. Les calmer dans un bac immobile. Limiter la réfraction au voisinage du contour des objets.
-- [ ] Sur `melanges`, conserver la séparation huile/eau et les colorants. Sur `vagues`, concentrer l’écume là où les gouttes portent déjà un signal `foam`. Éviter une bande blanche continue.
-- [ ] Dans `fsBody`, réduire les stries répétées du verre. Donner un éclat aux arêtes exposées et conserver un bord lisible sur fond clair. Contrôler le raccord avec [surface.js](web/etabli/surface.js), utilisé par les rayons.
+- [x] Reprendre `throughWater`, `sunk` et `web`. L’eau possède déjà réfraction, écume et motifs lumineux au fond. Lier davantage ces motifs à la pente mesurée de la surface. Les calmer dans un bac immobile. Limiter la réfraction au voisinage du contour des objets.
+- [x] Sur `melanges`, conserver la séparation huile/eau et les colorants. Sur `vagues`, concentrer l’écume là où les gouttes portent déjà un signal `foam`. Éviter une bande blanche continue.
+- [x] Dans `fsBody`, réduire les stries répétées du verre. Donner un éclat aux arêtes exposées et conserver un bord lisible sur fond clair. Contrôler le raccord avec [surface.js](web/etabli/surface.js), utilisé par les rayons.
 
 **Accepter si** la ligne d’eau rejoint le bac sans jour, si un objet à moitié immergé garde un contour continu, et si le rayon de `miroirs` change de direction au niveau de la surface visible. Vérifier au repos, en mouvement et en pause.
 
@@ -159,6 +159,10 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 6. Avancer un effet à la fois, avec une planche pour chacun. Cinq changements mêlés ne se jugent pas.
 
 **Piège** · Ne pas déplacer la ligne d’eau. Les rayons lisent la même surface dans [surface.js](web/etabli/surface.js) : la règle de Snell reste contrôlée par les tests de physique.
+
+**Résultat** · `settle` mesure l’agitation de chaque colonne d’eau (case 3 de `pools`), lissée sur une seconde. Les motifs lumineux et la déformation du fond la suivent : faibles au repos, forts dans les vagues. Ils suivent la vitesse près de la surface, pas la forme de chaque vague. Un objet immergé ne bouge plus qu’à son contour (`rim`). Le verre a un seul reflet, parallèle à son contour côté lampe, et un trait sombre dans son bord. L’écume demande un signal `foam` plus fort. En plus : les 14 derniers centimètres d’un objet posé au fond n’étaient pas teintés par l’eau. `bed` suit maintenant les gouttes les plus basses.
+
+**Mesures** · Carte graphique, médianes de trois passages alternés : `bassin` 1,76 puis 1,78 ms, `vagues` 1,70 puis 1,80 ms.
 
 ### 5. Rendre visible la prise de la gelée
 
