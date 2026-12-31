@@ -2,7 +2,7 @@
 // with their neighbours and turn with the current; where they bend, they push the fluid. The bends grow by themselves,
 // curl into vortices and leave defects around which every direction meets.
 // The filaments are a picture of their own: carried by the current, they sharpen across the rods and melt along them, so a
-// filament keeps its place in the fluid and has no reason to break. A little fresh dust at every image keeps them all
+// filament keeps its place in the fluid and has no reason to break. A little fresh dust where the fluid moves keeps them all
 // different: some thick, some faint, and none with a hard end.
 const shaderCode = `
 struct Params {
@@ -110,9 +110,9 @@ fn pitch(size: vec2u) -> f32 { return 0.88 * cfg.look.y * select(f32(size.y) / 4
     let x = f32(k);
     sum += (0.729 * exp(-1.389 * x * x) - 0.0633 * exp(-0.0408 * x * x)) * textureSampleLevel(threads, smooth_, back + n * x, 0.0).x;
   }
-  // The dust falls at the same pace on a fast screen, and hardly at all where the crystal rests: nothing shimmers there.
+  // The dust falls at the same pace on a fast screen, and never where the crystal rests: the thinnest threads would tremble there.
   let pace = select(sqrt(min(cfg.step.x * 60.0, 1.0)), 1.0, cfg.step.z > 0.5);
-  sum += (0.2 + 0.5 * smoothstep(0.5, 14.0, length(v))) * pace * (hash(vec2i(id.xy), u32(cfg.step.y * 997.0)) - 0.5);
+  sum += 0.7 * smoothstep(0.5, 14.0, length(v)) * pace * (hash(vec2i(id.xy), u32(cfg.step.y * 997.0)) - 0.5);
   textureStore(out_, id.xy, vec4f(sum, 0.0, 0.0, 0.0));
 }
 @compute @workgroup_size(8, 8) fn lengthwise(@builtin(global_invocation_id) id: vec3u) {

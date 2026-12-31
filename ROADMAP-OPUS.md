@@ -474,6 +474,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
    - **Fait :** [nematic.js](web/nematic.js), écrit sans reprendre de code. Le champ d’orientation est porté et tourné par le fluide, puis il pousse le fluide là où les filaments se plient. Les filaments sont deux images (fils et mèches) portées par le courant, affûtées en largeur et fondues en longueur.
    - **Mesure :** 0,98 ms par image en Ultra 2560 × 1440 (RTX 4080), dont 0,23 ms pour le moteur et 0,33 ms pour le dessin.
    - **Leçons :** un filtre trop sélectif donne un « velours côtelé » régulier, un peu de poussière fraîche rend chaque brin différent. La pente le long d’un filament allumait un point blanc à chaque bout : seule la pente en travers est éclairée.
+   - **Au repos :** la poussière ne tombe plus que là où le fluide bouge. Les fils les plus fins ne tremblent plus (variation d’une image à l’autre : 1,10 à 0,07 niveau sur 255 après une minute), et ils restent tous différents.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
 
