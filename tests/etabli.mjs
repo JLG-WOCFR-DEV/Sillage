@@ -372,6 +372,11 @@ const floor = 9.88;
   const before = copy.water.count, pieces = copy.soft.slice(same, same.x, same.y, 0, 1), sum = pieces?.reduce((s, q) => s + q.drops * q.whole.length, 0) ?? 0; for (const n of copy.soft.list.flatMap(q => q.nodes)) n.hot = 400; run(copy, 1);
   check("moule : la gelée se coupe et refond sans perte", pieces?.length === 2 && Math.abs(sum / poured - 1) < .03 && !copy.soft.list.length && Math.abs(copy.water.count - before - poured) < .03 * poured, `${sum.toFixed(0)} gouttes en deux morceaux, ${copy.water.count - before} après la fonte`);
 }
+{ // After Undo, which makes every body anew, the scenes still act on their own bodies.
+  const spans = { aimants: [14, w => w.bodies.find(b => b.shape === "coil").x, l => Math.max(...l) - Math.min(...l) > 4], canon: [18, w => w.bodies.filter(b => b.spec.name === "boulet").length, l => l.at(-1) > l[0]], toile: [6, w => w.water.count, l => l.at(-1) > l[0] + 60], tissus: [3, w => w.bodies.filter(b => b.fire).length, l => l.at(-1) === 2], gelee: [30, w => w.named("feu du bain")?.fire, l => l.includes(1) && l.includes(0)] }, stuck = [];
+  for (const [key, [seconds, read, alive]] of Object.entries(spans)) { const w = makeWorld(R, { width: 16 }), made = scenes[key].build(w, 16), seen = []; run(w, key === "toile" ? 3 : .5, made.update); w.load(JSON.parse(JSON.stringify(w.save())), w.time); run(w, seconds, t => { made.update(t); seen.push(read(w)); }); if (!alive(seen)) stuck.push(key); }
+  check("annuler : les scènes retrouvent leurs objets par leur nom", !stuck.length, stuck.join(" "));
+}
 { // A creation in a file comes back as it was, for every scene. A broken file is refused before the bench is touched.
   let worst = 0, count = 0, text = ""; for (const [key, scene] of Object.entries(scenes)) {
     const w = makeWorld(R, { width: 16 }), made = scene.build(w, 16) ?? {}; run(w, .5, made.update); const file = pack({ scene: key, light: scene.light, width: 16, ...w.save() }), v = makeWorld(R, { width: 16 }); v.load(unpack(file, scenes)); if (key === "souple") text = file;

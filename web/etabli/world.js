@@ -329,7 +329,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
   function clear() { held = null; chains.clear(); soft.clear(); for (const item of [...bodies]) remove(item); links.length = 0; water.clear(); heat.clear(); embers.clear(); powder.clear(); burning.clear(); oilfire.clear(); melting.clear(); softmelt.clear(); blade.clear(); breaking.clear(); pressure.clear(); air.clear(); electric.clear(); wind.clear(); optics.clear(); lost = 0; time = 0; }
   setRoom(width, true);
 
-  return { bodies, links, soft, blade, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, electric, wind, optics, turn, aim, add, remove, hinge, axleOf, motor, rest, pinAt, named: name => bodies.find(b => b.spec.name === name), unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
+  return { bodies, links, soft, blade, water, heat, embers, powder, burning, oilfire, breaking, pressure, air, electric, wind, optics, turn, aim, add, remove, hinge, axleOf, motor, rest, pinAt, named: name => bodies.find(b => b.spec.name === name) ?? soft.list.find(b => b.spec.name === name), unpin, chains, at, grab, step, clear, save, load, setRoom, STEP, DROP,
     move(x, y) { if (held) { held.x = x; held.y = y; } }, release() { held = null; },
     get held() { return held; }, get time() { return time; }, get edges() { return edges; }, get floor() { return floor; }, get lost() { return lost; }, get asleep() { return bodies.filter(b => !b.fixed && b.body.isSleeping()).length; } };
 }

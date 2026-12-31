@@ -33,7 +33,7 @@ const TAU = 2 * Math.PI;
 
 export function makeSoft({ R, world, add, discard, forget, rehang, room, shapes, readPart, walls }) {
   const list = []; let turn = 0;
-  function make({ shape, size, material, x, y, angle = 0, fixed = false, color = null, glow = 0, seed = list.length * .618 % 1, nodes = null, keep = null, cut = null, form: free = null }, m, from = null) {
+  function make({ shape, size, material, x, y, angle = 0, fixed = false, color = null, glow = 0, seed = list.length * .618 % 1, nodes = null, keep = null, cut = null, form: free = null, name }, m, from = null) {
     const dims = [size].flat(), slender = (thin[shape]?.(dims) ?? 9) < .4, sheet = shape === "sheet", form = shapes[shape](...dims), outline = solidOf({ shape, size, form: free }, null), parts = (cut ? cutParts(outline, cut) : outline).map(p => ({ ...p, ...readPart(p) })), c = Math.cos(angle), s = Math.sin(angle);
     const sizeOf = list => list.reduce((a, p) => a + (p.ball ? Math.PI * p.ball ** 2 : areaOf(p.points)), 0), area = sizeOf(parts); if (!parts.length) return null;
     const spots = (cut || free) && parts.flatMap(p => p.points).filter((_, i) => !free || i % 4 === 0), thick = spots ? area / spots.reduce((far, a) => spots.reduce((far, b) => Math.max(far, Math.hypot(a[0] - b[0], a[1] - b[1])), far), .01) : 9; // a slice is as thin as its area for its length
@@ -51,7 +51,7 @@ export function makeSoft({ R, world, add, discard, forget, rehang, room, shapes,
     if (places.length < 2 || room() < places.length) return null;
     // One bit of the collision groups for each soft body: its own balls do not push each other.
     const bit = 3 + turn++ % 13, group = ((1 << bit) << 16 | 0xffff & ~(1 << bit)) >>> 0, low = Math.max(...all.map(p => p[1])), row = all.every(p => Math.abs(p[1] - low) < .01);
-    const body = { shape, size: dims, ball: r, drops: area * (free?.dense ?? m.density) / DROP / all.length, cells: free && formCells(free), spec: { shape, size: dims, material, fixed, cut, form: free ?? undefined }, material: m, look: form.look, reach: form.reach, color: color ?? m.color, glow, seed, kind, sheet, gap, far, bit, whole: all, own: keep ?? all.map((_, i) => i), rest: places, still: 0, since: null, asleep: false, nodes: [], angle, x, y };
+    const body = { shape, size: dims, ball: r, drops: area * (free?.dense ?? m.density) / DROP / all.length, cells: free && formCells(free), spec: { shape, size: dims, material, fixed, cut, form: free ?? undefined, name }, material: m, look: form.look, reach: form.reach, color: color ?? m.color, glow, seed, kind, sheet, gap, far, bit, whole: all, own: keep ?? all.map((_, i) => i), rest: places, still: 0, since: null, asleep: false, nodes: [], angle, x, y };
     if (from) nodes = places.map(p => follow(from, p));
     const lowest = Math.max(...outline.flatMap(p => p.ball ? [p.ball] : p.points.map(q => q[1]))), density = (sheet ? 1 : free?.dense ?? m.density) * (sheet ? 4 * dims[0] * .05 / (Math.round(2 * dims[0] / gap) + 1) : area / all.length) / (Math.PI * r * r);
     places.forEach(([px, py], i) => {

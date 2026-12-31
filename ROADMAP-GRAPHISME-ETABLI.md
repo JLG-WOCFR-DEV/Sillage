@@ -214,10 +214,10 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 
 ### 7. Vérifier les réglages et les fichiers livrés
 
-- [ ] Comparer Léger, Normal et Ultra dans [image.js](web/etabli/image.js). Garder les mêmes indices essentiels sur les trois profils. Réduire d’abord les détails sous le pixel et les reflets secondaires. Vérifier les valeurs extrêmes et « Tout remettre ».
-- [ ] Avec [shot.js](web/etabli/shot.js), produire un PNG et une courte vidéo pendant un geste. Les rouvrir, contrôler les dimensions, la durée et les images de début, milieu et fin. Chercher une image noire, un gel, des outils visibles ou un déplacement de fumée au changement de résolution.
-- [ ] Repasser les scènes `engrenages`, `bricabrac`, `souple` et `toile`. Comparer les contours fins en mouvement et les textures sur une matière déformée. Vérifier qu’une création déjà enregistrée se rouvre avec les mêmes positions et les mêmes couleurs choisies.
-- [ ] Dans `canon` et `toile`, retrouver l’objet surveillé par son nom, comme dans `eponge`. Aujourd’hui, Annuler les laisse surveiller l’ancien objet.
+- [x] Comparer Léger, Normal et Ultra dans [image.js](web/etabli/image.js). Garder les mêmes indices essentiels sur les trois profils. Réduire d’abord les détails sous le pixel et les reflets secondaires. Vérifier les valeurs extrêmes et « Tout remettre ».
+- [x] Avec [shot.js](web/etabli/shot.js), produire un PNG et une courte vidéo pendant un geste. Les rouvrir, contrôler les dimensions, la durée et les images de début, milieu et fin. Chercher une image noire, un gel, des outils visibles ou un déplacement de fumée au changement de résolution.
+- [x] Repasser les scènes `engrenages`, `bricabrac`, `souple` et `toile`. Comparer les contours fins en mouvement et les textures sur une matière déformée. Vérifier qu’une création déjà enregistrée se rouvre avec les mêmes positions et les mêmes couleurs choisies.
+- [x] Dans `canon` et `toile`, retrouver l’objet surveillé par son nom, comme dans `eponge`. Aujourd’hui, Annuler les laisse surveiller l’ancien objet.
 
 **Comment faire**
 
@@ -226,6 +226,12 @@ Dans [render.js](web/etabli/render.js), `vsSpot` allonge déjà les gouttes en v
 3. Garder un PNG et une vidéo pendant un geste, les rouvrir et comparer leur première image à l’écran.
 4. Rouvrir une création enregistrée avant le lot 1 et comparer positions et couleurs.
 5. Relancer toutes les suites, puis mesurer le temps d’image contre `0332035`, la version de départ.
+
+**Résultat** · Aucune image à corriger. 90 images (30 scènes, trois qualités), aucune erreur. Léger garde les gouttes, la matière mouillée et les reflets ; il perd de la finesse et ses rais de lumière sont plus rayés. Réglages au minimum et au maximum : pas d’image cassée. « Tout remettre » rend les valeurs de départ. La photo correspond à l’écran, la fumée ne bouge pas. Vidéo sur grand écran, sur format téléphone et pendant un changement de taille : durée juste, aucune image noire. 31 créations enregistrées avec `0332035` se rouvrent aux mêmes places et avec les mêmes couleurs.
+
+**Correction** · Le défaut d’Annuler touchait huit scènes, pas deux : `aimants`, `ballons`, `canon`, `gelee`, `poudre`, `souple`, `tissus` et `toile`. Elles retrouvent maintenant leurs objets par leur nom. Un test permanent couvre cinq d’entre elles ; il échoue sur les anciennes scènes.
+
+**Mesures** · Carte graphique, `0332035` puis maintenant, médianes de trois passages : `eponge` 1,76 puis 1,77 ms, `bassin` 1,74 puis 1,79 ms, `friture` 1,97 puis 1,96 ms, `moule` 1,79 puis 1,97 ms (95e centile 1,98 puis 2,03 ms). Contours en mouvement, écart d’une image à ses voisines : `engrenages`, `bricabrac` et `souple` inchangés, `toile` 0,27 puis 0,29. Reste à essayer : un vrai téléphone.
 
 ## Règles de décision pour chaque livraison
 

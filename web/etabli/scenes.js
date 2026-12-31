@@ -332,8 +332,8 @@ export const scenes = {
       for (let u = -.8; u < .8; u += SPACING) for (let v = -.45; v < .45; v += .866 * SPACING) { const p = put(u, v); if (p.y > y - .3) world.water.add(p.x, p.y, 0, 0, 90 + 250 * r()); } // about to boil
       // Something to hit.
       const wall = x + 7.2; for (let row = 0; row < 10; row++) for (let i = 0; i < 3; i++) world.add({ shape: "box", size: [.26, .26], material: ["wood", "glass", "ceramic"][(row + i) % 3], x: wall + .53 * i, y: 9.62 - .52 * row });
-      const load = () => world.add({ shape: "ball", size: [.23], material: "stone", ...put(0, -1.1), color: [.30, .32, .36] }); let ball = load(), next = 0, left = 14;
-      return { update(time) { if (time < next) return; next = time + .5; const p = put(0, -1.5); if (left && Math.hypot(ball.x - p.x, ball.y - p.y) > 2.2 && world.bodies.length < 200) { left--; ball = load(); } } };
+      const load = () => world.add({ shape: "ball", size: [.23], material: "stone", ...put(0, -1.1), color: [.30, .32, .36], name: "boulet" }); load(); let next = 0, left = 14;
+      return { update(time) { if (time < next) return; next = time + .5; const p = put(0, -1.5); if (left && world.bodies.length < 200 && !world.bodies.some(b => b.spec.name === "boulet" && b.y < y && Math.hypot(b.x - p.x, b.y - p.y) < 2.2)) { left--; load(); } } };
     }
   },
   ballons: {
@@ -349,15 +349,15 @@ export const scenes = {
       world.add({ shape: "fan", size: [.24, .8], material: "steel", x: b - 1.6, y: 6.4, color: [.52, .56, .62], beam: 1 });
       const end = b + 1.75; for (let i = 0; i < 5; i++) world.add({ shape: "polygon", size: [.24, 3], material: "steel", x: end - .7 + .35 * i, y: 1.3, angle: Math.PI / 2, fixed: true }); world.add({ shape: "box", size: [1, .06], material: "steel", x: end, y: 1.13, fixed: true });
       const wheel = world.add({ shape: "wheel", size: [1, 8], material: "wood", x: end - .55, y: 7.9, color: tints[4], safe: true }); world.hinge(wheel, null, wheel.x, wheel.y);
-      const balls = []; let next = 0, turn = 0;
+      let next = 0, turn = 0;
       // A hot-air balloon with a load.
-      const ship = world.add({ shape: "aerostat", size: [.85], material: "cloth", x: c, y: 7.85, color: tints[1], fire: 1 }); world.add({ shape: "box", size: [.17, .15], material: "wood", x: c, y: 9.42 });
+      world.add({ shape: "aerostat", size: [.85], material: "cloth", x: c, y: 7.85, color: tints[1], fire: 1, name: "montgolfière" }); world.add({ shape: "box", size: [.17, .15], material: "wood", x: c, y: 9.42 });
       return { labels: [{ text: "Ventilateur", x: b - 1.6, y: 7.5 }], update(time) {
         // The pilot: it only acts when the ship is too low or too high.
-        if (!ship.gone) { if (ship.y > 7.7) ship.fire = 1; else if (ship.y < 2.4) ship.fire = 0; }
+        const ship = world.named("montgolfière"); if (ship) { if (ship.y > 7.7) ship.fire = 1; else if (ship.y < 2.4) ship.fire = 0; }
         if (time < next) return; next = time + 3.2;
-        const x = b - .75, one = balloon(x, 8.1, .38, tints[turn++ % 7]), ball = world.add({ shape: "ball", size: [.15], material: "wood", x, y: 9.5 }); if (one && ball) { string({ x, y: 9.35, item: ball }, { x, y: 8.62, item: one }); balls.push(ball); }
-        while (balls.length > 9) { const old = balls.shift(); if (!old.gone) { for (const s of world.chains.list.filter(s => s.ends.some(e => e.item === old))) world.chains.remove(s); world.remove(old); } }
+        const x = b - .75, one = balloon(x, 8.1, .38, tints[turn++ % 7]), ball = world.add({ shape: "ball", size: [.15], material: "wood", x, y: 9.5, name: "bille" }); if (one && ball) { string({ x, y: 9.35, item: ball }, { x, y: 8.62, item: one }); }
+        for (const old of world.bodies.filter(b => b.spec.name === "bille").slice(0, -9)) { for (const s of world.chains.list.filter(s => s.ends.some(e => e.item === old))) world.chains.remove(s); world.remove(old); }
       } };
     }
   },
@@ -388,8 +388,8 @@ export const scenes = {
       const r = dice(11), left = W * .12, right = W * .43, dark = [.24, .25, .29], tub = x => world.add({ shape: "pan", size: [1.15, .42], material: "ceramic", x, y: 9.44, fixed: true, color: [.80, .78, .72] }); tub(left); tub(right);
       for (let i = 0; i < 16; i++) world.add({ shape: "ball", size: [.13], material: i % 4 === 3 ? "wood" : "steel", x: left - .7 + .28 * (i % 6), y: 9.5 - .29 * (i / 6 | 0) });
       world.add({ shape: "box", size: [.5 * (right - left) + .7, .07], material: "steel", x: .5 * (left + right), y: 1.25, fixed: true, color: dark });
-      const coil = world.add({ shape: "coil", size: [.34, .30], material: "steel", x: left, y: 6 }), rope = world.chains.make({ x: left, y: 1.33 }, { x: left, y: 5.72, item: coil }, { length: 4.4 });
-      const mid = .5 * (left + right), own = world.add({ shape: "cell", size: [.42, .2], material: "steel", x: mid, y: 9.3, fixed: true }), k = world.add({ shape: "switch", size: [.34], material: "steel", x: mid, y: 8.2, beam: 0 });
+      const coil = world.add({ shape: "coil", size: [.34, .30], material: "steel", x: left, y: 6, name: "électroaimant" }); world.chains.make({ x: left, y: 1.33 }, { x: left, y: 5.72, item: coil }, { length: 4.4 });
+      const mid = .5 * (left + right), own = world.add({ shape: "cell", size: [.42, .2], material: "steel", x: mid, y: 9.3, fixed: true }), k = world.add({ shape: "switch", size: [.34], material: "steel", x: mid, y: 8.2, beam: 0, name: "interrupteur" });
       const far = 4.6 + .5 * (right - left); plug(world, own, 1, k, 1, 1.4); plug(world, k, 0, coil, 1, far); plug(world, own, 0, coil, 0, far + .6); coil.body.setLinearDamping(1.2);
       // Magnets and steel to play with.
       const x = W * .80, table = world.add({ shape: "box", size: [Math.min(2.3, W * .15), .1], material: "wood", x, y: 7.6, fixed: true, safe: true });
@@ -397,12 +397,12 @@ export const scenes = {
       const hung = world.add({ shape: "magnet", size: [.5], material: "steel", x, y: 4.6, angle: Math.PI / 2 }); world.chains.make({ x, y: 2.2 }, { x, y: 4.12, item: hung }, { cord: true });
       for (let i = 0; i < 14; i++) world.add({ ...pick([{ shape: "ball", size: [.1] }, { shape: "box", size: [.12, .09] }, { shape: "polygon", size: [.13, 6] }], r), material: "steel", x: x - 1.5 + .23 * i, y: 9.6 - .3 * (i % 2) });
       // One turn of the crane, by seconds: down, catch, up, across, down, let go, up. The next turn brings the steel back.
-      let at = left, goal = left, from = 0; const low = 7.35, high = 4.3;
+      let goal = left, from = 0; const low = 7.35, high = 4.3;
       return { labels: [{ text: "Électroaimant", x: mid, y: 1.75 }], update(time) {
-        if (!world.chains.list.includes(rope) || coil.gone) return;
+        const coil = world.named("électroaimant"), k = world.named("interrupteur"), rope = coil && world.chains.list.find(c => !c.wire && c.ends[1].item === coil); if (!rope || !k) return;
         const t = (time - from) % 12, there = goal === left ? right : left; if (time - from >= 12) { from = time; goal = there; }
         k.beam = t > 2.2 && t < 8.6 ? 1 : 0; const deep = t < 3 || t > 7.6 && t < 9.4; world.chains.setLength(rope, deep ? low : high);
-        const aim = t > 4 ? there : goal, pace = (right - left) / 340; at += Math.max(-pace, Math.min(pace, aim - at)); if (Math.abs(aim - rope.ends[0].x) > 1e-3) world.chains.moveEnd(rope, 0, at, 1.33);
+        const aim = t > 4 ? there : goal, pace = (right - left) / 340, at = rope.ends[0].x; if (Math.abs(aim - at) > 1e-3) world.chains.moveEnd(rope, 0, at + Math.max(-pace, Math.min(pace, aim - at)), 1.33);
       } };
     }
   },
@@ -412,10 +412,10 @@ export const scenes = {
       world.setRoom(W, true);
       const x0 = W / 2 - 7, wall = x0 + 8.4, r = dice(5);
       // Left: a shelf with a trail of powder, up to a first keg.
-      const shelf = world.add({ shape: "box", size: [1.9, .1], material: "stone", x: x0 + 2.7, y: 7.5, fixed: true });
+      const shelf = world.add({ shape: "box", size: [1.9, .1], material: "stone", x: x0 + 2.7, y: 7.5, fixed: true, name: "étagère" });
       for (let i = 0; i < 520; i++) world.embers.pour(x0 + 1.25 + 2.85 * r(), 7.36 - .16 * r());
       const first = world.add({ shape: "keg", size: [.22, .28], material: "powder", x: x0 + 4.3, y: 7.11 });
-      const start = world.chains.make({ x: x0 + .25, y: 5 }, { x: x0 + 1.4, y: 7.38, item: shelf }, { length: 2.8, cord: true });
+      world.chains.make({ x: x0 + .25, y: 5 }, { x: x0 + 1.4, y: 7.38, item: shelf }, { length: 2.8, cord: true });
       // Right: a second keg against a wall of bricks, with things to break on top and a shelter behind.
       for (let row = 0; row < 10; row++) for (let i = 0; i < 3; i++) world.add({ shape: "box", size: row & 1 ? i ? [.245, .12] : [.12, .12] : i < 2 ? [.245, .12] : [.12, .12], material: "brick", x: wall + (row & 1 ? [.125, .5, 1][i] : [.25, .75, 1.125][i]), y: 9.76 - .24 * row });
       const second = world.add({ shape: "keg", size: [.34, .44], material: "powder", x: wall - .5, y: 9.44 });
@@ -423,7 +423,7 @@ export const scenes = {
       for (const [dx, m, s] of [[.1, "glass", .22], [.62, "ceramic", .22], [1.14, "glass", .22]]) world.add({ shape: "box", size: [s, s], material: m, x: wall + dx, y: 7.32 - s });
       for (const [dx, y] of [[2.2, 9.6], [2.8, 9.6], [2.5, 9.04]]) world.add({ shape: "box", size: [.28, .28], material: "wood", x: wall + dx, y });
       world.chains.make({ x: first.x, y: first.y - .2, item: first }, { x: second.x, y: 9.1, item: second }, { length: 4.6, cord: true });
-      let lit = false; return { update(time) { if (!lit && time > 1.5) { lit = true; if (world.chains.list.includes(start)) world.powder.light(start.links[0], undefined, undefined, -1); } } };
+      let lit = false; return { update(time) { if (!lit && time > 1.5) { lit = true; const start = world.chains.list.find(c => c.ends[1].item?.spec.name === "étagère"); if (start) world.powder.light(start.links[0], undefined, undefined, -1); } } };
     }
   },
   ventilateur: {
@@ -469,12 +469,12 @@ export const scenes = {
       soft("ball", [.42], W * .08, 4.9, tints[3]); soft("box", [.42, .3], W * .13, 3.2, tints[4]); soft("star", [.5], W * .11, 1.6, tints[6]);
       // Middle: a big jelly takes what falls on it.
       const mid = W * .47; world.add({ shape: "box", size: [1.25, .1], material: "ceramic", x: mid, y: 9.78, fixed: true, color: [.92, .90, .85] }); soft("box", [1, .62], mid, 9.05, tints[0]);
-      const steel = world.add({ shape: "ball", size: [.26], material: "steel", x: mid - .15, y: 3 }), wood = world.add({ shape: "box", size: [.26, .26], material: "wood", x: mid + .3, y: 1 });
+      world.add({ shape: "ball", size: [.26], material: "steel", x: mid - .15, y: 3, name: "bille" }); world.add({ shape: "box", size: [.26, .26], material: "wood", x: mid + .3, y: 1, name: "cube" });
       // Right: the same glass falls on foam and on stone.
       const a = W * .74, b = W * .90; world.add({ shape: "box", size: [.85, .42], material: "stone", x: b, y: 9.46, fixed: true }); soft("box", [.85, .42], a, 9.44, tints[2], "foam");
-      const glass = x => world.add({ shape: "box", size: [.27, .27], material: "glass", x, y: 3.6 }); let next = 1, last = [];
+      const glass = x => world.add({ shape: "box", size: [.27, .27], material: "glass", x, y: 3.6, name: "verre" }); let next = 1;
       return { labels: [{ text: "Gelée", x: mid, y: 7.6 }, { text: "Mousse", x: a, y: 8.3 }, { text: "Pierre", x: b, y: 8.3 }], update(time) {
-        if (time >= next) { next = time + 9; for (const g of last) if (!g.gone) world.remove(g); for (const p of world.bodies.filter(p => p.material.key === "glass" && p.spec.cut)) world.remove(p); last = [glass(a), glass(b)]; for (const [o, x, y] of [[steel, mid - .15, 3], [wood, mid + .3, 1]]) if (!o.gone && world.held?.item !== o) { o.body.setTranslation({ x, y }, true); o.body.setLinvel({ x: 0, y: 0 }, true); o.body.setAngvel(0, true); } }
+        if (time >= next) { next = time + 9; for (const p of world.bodies.filter(p => p.spec.name === "verre" || p.material.key === "glass" && p.spec.cut)) world.remove(p); glass(a); glass(b); for (const [o, x, y] of [[world.named("bille"), mid - .15, 3], [world.named("cube"), mid + .3, 1]]) if (o && world.held?.item !== o) { o.body.setTranslation({ x, y }, true); o.body.setLinvel({ x: 0, y: 0 }, true); o.body.setAngvel(0, true); } }
       } };
     }
   },
@@ -482,7 +482,7 @@ export const scenes = {
     name: "Gelée coupée et fondue", hint: "La lame tranche ce qui tombe dessus. Attrape celle du milieu et pousse sa pointe dans la gelée ; la molette la tourne. Le feu fait couler la gelée, l’eau chaude la dissout et prend sa couleur.", light: 1,
     build(world, W) {
       world.setRoom(W, true);
-      const dark = [.24, .25, .29], soft = (shape, size, x, y, color) => world.add({ shape, size, material: "jelly", x, y, color })?.soft, steel = (x, y, w, h, angle = 0) => world.add({ shape: "box", size: [w, h], material: "steel", x, y, angle, fixed: true, color: dark }), burner = (x, y, w, fire = 1) => world.add({ shape: "burner", size: [w, .2], material: "steel", x, y, color: dark, fixed: true, fire });
+      const dark = [.24, .25, .29], soft = (shape, size, x, y, color) => world.add({ shape, size, material: "jelly", x, y, color })?.soft, steel = (x, y, w, h, angle = 0) => world.add({ shape: "box", size: [w, h], material: "steel", x, y, angle, fixed: true, color: dark }), burner = (x, y, w, name) => world.add({ shape: "burner", size: [w, .2], material: "steel", x, y, color: dark, fixed: true, fire: 1, name });
       // Left: jellies fall on a blade.
       const left = W * .13; world.add({ shape: "blade", size: [.05, .75], material: "steel", x: left, y: 7.2, fixed: true }); steel(left, 8.92, .07, .97);
       const falls = [["box", [.52, .36], tints[0]], ["ball", [.44], tints[3]], ["star", [.58], tints[6]], ["ring", [.52], tints[1]]]; let next = .3, n = 0, old = [];
@@ -491,12 +491,12 @@ export const scenes = {
       // Then: a jelly on a warm slope. A post holds it, what melts runs below the post into a bowl.
       const warm_ = W * .60; steel(warm_, 7.35, 1.05, .05, .17); burner(warm_ - .1, 8.35, .75); steel(warm_ - .1, 9.22, .07, .67); steel(warm_ + .80, 6.90, .04, .32); steel(warm_ - 1.02, 6.88, .04, .32); soft("box", [.55, .42], warm_ - .3, 6.78, tints[7]); world.add({ shape: "pan", size: [.62, .42], material: "glass", x: warm_ + 1.42, y: 9.45, fixed: true });
       // Right: jellies in hot water.
-      const right = W * .87; steel(right, 9.79, .9, .09); const low = burner(right, 9.5, .85), pan = world.add({ shape: "pan", size: [1.05, .75], material: "steel", x: right, y: 8.45, fixed: true, hot: 80 }); world.water.fill(right - .94, 8.25, right + .94, 9.09); for (let i = 0; i < world.water.count; i++) world.water.heat[i] = 75; world.water.warm = true;
+      const right = W * .87; steel(right, 9.79, .9, .09); burner(right, 9.5, .85, "feu du bain"); world.add({ shape: "pan", size: [1.05, .75], material: "steel", x: right, y: 8.45, fixed: true, hot: 80, name: "bain" }); world.water.fill(right - .94, 8.25, right + .94, 9.09); for (let i = 0; i < world.water.count; i++) world.water.heat[i] = 75; world.water.warm = true;
       let bath = 3, count = 0;
       return { labels: [{ text: "Lame", x: left, y: 5.9 }, { text: "À toi de couper", x: mid, y: 5.4 }, { text: "Fondue", x: warm_, y: 5.9 }, { text: "Eau chaude", x: right, y: 7.1 }], update(time) {
         if (time >= next) { next = time + 6; for (const b of world.soft.list.filter(b => old.includes(b.seed))) if (world.held?.item.soft !== b) world.soft.remove(b); const [shape, size, color] = falls[n++ % falls.length], b = soft(shape, size, left + (n % 2 ? .06 : -.05), 2.2, color); old = b ? [b.seed = .01 + n * .001 % .9] : []; }
         if (time >= bath && count < 3) { bath = time + 11; soft(["star", "ball", "box"][count], [[.45], [.36], [.36, .3]][count], right + .1, 5.4, tints[[2, 1, 0][count]]); count++; }
-        low.fire = pan.hot > 95 ? 0 : pan.hot < 78 ? 1 : low.fire;
+        const low = world.named("feu du bain"), pan = world.named("bain"); if (low && pan) low.fire = pan.hot > 95 ? 0 : pan.hot < 78 ? 1 : low.fire;
       } };
     }
   },
@@ -549,30 +549,30 @@ export const scenes = {
       const mid = W * .47; for (const s of [-1, 1]) post(mid + 1.75 * s, 7.5); sheet(mid, 7.45, 1.7, tints[5]);
       world.add({ shape: "ball", size: [.32], material: "wood", x: mid - .3, y: 2.5 }); world.add({ shape: "star", size: [.42], material: "jelly", x: mid + .5, y: 4.4, color: tints[6] });
       // Right: a hammock that fills with rain.
-      const right = W * .82; for (const s of [-1, 1]) post(right + 1.27 * s, 6); const slack = Array.from({ length: 33 }, (_, i) => { const t = i / 16 - 1; return { x: right + 1.2 * t, y: 5.95 + .85 * (1 - t * t) }; }), bed = sheet(right, 5.95, 1.6, tints[1], { nodes: slack }).soft; let next = 1.5, poured = 0; const r = dice(5);
-      return { labels: [{ text: "Drapeau", x: pole, y: 5.9 }, { text: "Trampoline", x: mid, y: 9.2 }, { text: "Hamac", x: right, y: 8.6 }], update(time) { if (time < next || poured > 230 || !world.soft.list.includes(bed)) return; next = time + .035; poured++; world.water.add(right + .5 * (r() - .5), 1.2, 0, 2); } };
+      const right = W * .82; for (const s of [-1, 1]) post(right + 1.27 * s, 6); const slack = Array.from({ length: 33 }, (_, i) => { const t = i / 16 - 1; return { x: right + 1.2 * t, y: 5.95 + .85 * (1 - t * t) }; }); sheet(right, 5.95, 1.6, tints[1], { nodes: slack, name: "hamac" }); let next = 1.5, poured = 0; const r = dice(5);
+      return { labels: [{ text: "Drapeau", x: pole, y: 5.9 }, { text: "Trampoline", x: mid, y: 9.2 }, { text: "Hamac", x: right, y: 8.6 }], update(time) { if (time < next || poured > 230 || !world.named("hamac")) return; next = time + .035; poured++; world.water.add(right + .5 * (r() - .5), 1.2, 0, 2); } };
     }
   },
   tissus: {
     name: "Rideau, matelas et hamac en feu", hint: "Le feu court sur la toile, plus vite vers le haut. La mousse noircit et se troue. Le hamac cède du côté sec : son eau tombe sur le feu de bois. Verse de l’eau pour sauver le reste.", light: 1,
     build(world, W) {
       world.setRoom(W, true);
-      const dark = [.24, .25, .29], steel = (x, y, w, h) => world.add({ shape: "box", size: [w, h], material: "steel", x, y, fixed: true, color: dark }), burner = (x, y, w) => world.add({ shape: "burner", size: [w, .2], material: "steel", x, y, color: dark, fixed: true });
+      const dark = [.24, .25, .29], steel = (x, y, w, h) => world.add({ shape: "box", size: [w, h], material: "steel", x, y, fixed: true, color: dark }), burner = (x, y, w, name) => world.add({ shape: "burner", size: [w, .2], material: "steel", x, y, color: dark, fixed: true, name });
       // Left: a curtain, lit from below.
-      const left = W * .13; steel(left, 3.95, .8, .06); steel(left, 9.6, .8, .28); const low = burner(left, 9.12, .66);
+      const left = W * .13; steel(left, 3.95, .8, .06); steel(left, 9.6, .8, .28); burner(left, 9.12, .66, "feu du rideau");
       for (const [dx, half, color] of [[-.42, 2.2, tints[0]], [.42, 2.05, tints[2]]]) { const s = world.add({ shape: "sheet", size: [half], material: "cloth", x: left + dx, y: 4.1 + half, angle: Math.PI / 2, color }).soft; world.hinge(s.nodes[0], null, s.nodes[0].x, s.nodes[0].y); }
       // Middle: a foam mattress that sticks out of its bed.
       const mid = W * .44; steel(mid + .25, 8.6, 1.1, .08); for (const s of [-.75, 1.25]) steel(mid + s, 9.28, .07, .6); world.add({ shape: "box", size: [1.4, .34], material: "foam", x: mid, y: 8.17, color: tints[2] });
-      steel(mid - 1.15, 9.68, .34, .2); const side = burner(mid - 1.15, 9.28, .26);
+      steel(mid - 1.15, 9.68, .34, .2); burner(mid - 1.15, 9.28, .26, "feu du matelas");
       // Right: a hammock full of water over a wood fire.
       const right = W * .80, slack = Array.from({ length: 33 }, (_, i) => { const t = i / 16 - 1; return { x: right + 1.2 * t, y: 5.2 + .85 * (1 - t * t) }; });
-      for (const s of [-1, 1]) steel(right + 1.36 * s, 7.5, .07, 2.38); const bed = world.add({ shape: "sheet", size: [1.6], material: "cloth", x: right, y: 5.2, fixed: true, nodes: slack, color: tints[5] }).soft;
-      steel(right - 1.62, 6.42, .24, .06); const end = burner(right - 1.05, 6.42, .2);
+      for (const s of [-1, 1]) steel(right + 1.36 * s, 7.5, .07, 2.38); world.add({ shape: "sheet", size: [1.6], material: "cloth", x: right, y: 5.2, fixed: true, nodes: slack, color: tints[5], name: "hamac" });
+      steel(right - 1.62, 6.42, .24, .06); burner(right - 1.05, 6.42, .2, "feu du hamac");
       for (const [x, y, a] of [[-.35, 9.76, 0], [.35, 9.76, 0], [0, 9.52, .1]]) world.add({ shape: "box", size: [.46, .11], material: "wood", x: right + x, y, angle: a, hot: x ? 20 : 330 });
-      let poured = 0, next = .5; const r = dice(5);
+      let poured = 0, next = .5; const r = dice(5), fires = [["feu du rideau", 1], ["feu du matelas", 1.5], ["feu du hamac", 7]];
       return { labels: [{ text: "Rideau", x: left, y: 3.5 }, { text: "Matelas", x: mid, y: 7.3 }, { text: "Hamac", x: right, y: 4.7 }], update(time) {
-        for (const [b, at] of [[low, 1], [side, 1.5], [end, 7]]) if (time >= at && !b.lit) { b.lit = true; b.fire = 1; }
-        if (time >= next && poured < 170 && world.soft.list.includes(bed)) { next = time + .03; poured++; world.water.add(right + .3 * (r() - .5), 4.4, 0, 2); }
+        while (fires.length && time >= fires[0][1]) { const b = world.named(fires.shift()[0]); if (b) b.fire = 1; }
+        if (time >= next && poured < 170 && world.named("hamac")) { next = time + .03; poured++; world.water.add(right + .3 * (r() - .5), 4.4, 0, 2); }
       } };
     }
   },
