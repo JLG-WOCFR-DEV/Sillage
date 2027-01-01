@@ -13,7 +13,7 @@ const modes = { // fundamental, resonance in seconds, two inharmonic partials
 };
 
 function sample(ctx, kind) {
-  const length = sustained.has(kind) ? 1.2 : { blast: 1.45, shell: 1.25, shards: .68, steel: 1.1, glass: .55 }[kind] ?? .32;
+  const length = sustained.has(kind) ? 1.2 : { blast: 1.45, shell: 1.25, shards: .68, steel: 1.1, glass: .55, "rain-steel": .68, "rain-glass": .46 }[kind] ?? .32;
   const buffer = ctx.createBuffer(1, Math.round(rate * length), rate), out = buffer.getChannelData(0);
   // Damped resonance, optionally sliding in frequency (bubbles and elastic impacts).
   function ring(at, hz, decay, level, sweep = 0) {
@@ -36,7 +36,52 @@ function sample(ctx, kind) {
       out[i] += level * (fast - slow) * (t < attack ? t / attack : Math.exp((attack - t) / decay));
     }
   }
-  if (modes[kind]) {
+  // A soft wet attack excites the plate. The small splashes trail the first contact.
+  function spray(n, span, high, level) {
+    for (let k = 0; k < n; k++) {
+      const t = .003 + span * random() ** 2;
+      noise(t, 600, high, .0006, .002 + .006 * random(), level * (1 - .7 * t / span));
+    }
+  }
+  if (kind.startsWith("rain-")) {
+    const surface = kind.slice(5);
+    noise(0, 130, 2100, .001, .009, .62);
+    if (surface === "steel") {
+      ring(0, 515, .106, .28); ring(.001, 528, .087, .13);
+      ring(0, 1420, .058, .2); ring(0, 2460, .024, .105);
+      spray(6, .045, 5700, .19);
+    } else if (surface === "wood") {
+      ring(0, 231, .033, .46, .14); ring(.001, 550, .017, .26); ring(0, 995, .009, .13);
+      noise(.003, 260, 1450, .002, .025, .67);
+    } else if (surface === "plastic") {
+      ring(0, 427, .029, .4, .33); ring(0, 835, .021, .24, .12);
+      ring(.009, 1210, .012, .15, -.17); spray(4, .035, 3800, .26);
+    } else if (surface === "glass") {
+      ring(0, 1550, .074, .30); ring(.001, 1563, .058, .11);
+      ring(0, 3590, .025, .125); ring(.002, 4920, .008, .065);
+      spray(7, .042, 6900, .16);
+    } else if (surface === "ceramic") {
+      ring(0, 860, .042, .37); ring(.001, 2090, .026, .18); ring(0, 3370, .012, .095);
+      noise(0, 750, 4400, .0006, .009, .39); spray(4, .028, 5100, .18);
+    } else if (surface === "rubber") {
+      ring(0, 129, .029, .49, 1.1); ring(.002, 298, .017, .23, .6);
+      noise(.002, 65, 760, .003, .026, .83); spray(3, .042, 1750, .2);
+    } else if (surface === "stone") {
+      noise(0, 440, 6400, .0005, .012, .65);
+      ring(0, 605, .013, .31); ring(.001, 1360, .008, .22);
+      spray(10, .061, 6500, .29);
+    } else if (surface === "brick") {
+      ring(0, 302, .017, .37, .1); ring(.001, 515, .011, .19);
+      noise(.003, 290, 2750, .003, .034, .66); spray(12, .055, 3250, .16);
+    } else if (surface === "sand") {
+      noise(0, 90, 970, .002, .025, .91);
+      noise(.004, 1100, 5300, .009, .038, .24); spray(38, .11, 5600, .19);
+    } else if (surface === "water") {
+      noise(0, 80, 1750, .003, .035, .85); spray(14, .093, 4600, .22);
+      ring(.008, 490, .029, .41, -.58);
+      for (let k = 0; k < 5; k++) ring(.019 + .095 * random(), 630 + 1130 * random(), .013, .10, -.45);
+    }
+  } else if (modes[kind]) {
     const [f, d, p, q] = modes[kind];
     noise(0, 170, kind === "rubber" ? 800 : 5300, .0005, .007, .72);
     ring(0, f, d, kind === "tooth" ? .13 : .34, kind === "rubber" ? .75 : .02);
@@ -109,7 +154,7 @@ export function makeMixer(ctx) {
   function play(kind, level, x = .5, pitch = 1, gap = .065, cut = 0) {
     const t = ctx.currentTime;
     // Keep some voices for sudden events, even when debris is still falling, and for shocks when it rains.
-    const max = kind === "blast" || kind === "pop" ? 26 : level < .12 ? 12 : 24;
+    const max = kind === "blast" || kind === "pop" ? 26 : kind.startsWith("rain-") ? 16 : level < .12 ? 12 : 24;
     if (level <= 0 || t < (next.get(kind) ?? 0) || voices.size >= max) return;
     next.set(kind, t + gap);
     const key = modes[kind] || sustained.has(kind) ? kind : kind + Math.floor(random() * 3);

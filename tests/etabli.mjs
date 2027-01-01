@@ -411,7 +411,14 @@ const floor = 9.88;
   const wood = hear("wood", ball), rubber = hear("rubber", ball), kinds = list => [...new Set(list.map(e => e[1]))].sort().join("+"), cut = list => list[0][6];
   check("sons : les deux matières d’un choc s’entendent, la plus molle l’assourdit", kinds(wood) === "steel+wood" && kinds(rubber) === "rubber+steel" && cut(rubber) < .5 * cut(wood), `${kinds(wood)} ${cut(wood)} Hz, ${kinds(rubber)} ${cut(rubber)} Hz`);
   const drops = hear("glass", w => w.water.drop(8, 6.5, .15)).filter(e => e[1] !== "water"), rest = hear("glass", w => w.water.drop(8, 6.5, .15), 6).filter(e => e[0] > 4);
-  check("sons : une goutte sonne selon ce qu’elle touche, l’eau calme se tait", drops.length > 0 && drops[0][1] === "glass" && !rest.length, `${kinds(drops)}, ${rest.length} bruits au repos`);
+  check("sons : une goutte sonne selon ce qu’elle touche, l’eau calme se tait", drops.length > 0 && drops[0][1] === "rain-glass" && !rest.length, `${kinds(drops)}, ${rest.length} bruits au repos`);
+  // The first shower used to keep only the fastest impact across all ten surfaces.
+  const rain = new Set(), sounds = benchSounds({ active: () => true, play: (kind, level, x) => {
+    if (level > 0 && kind === "rain-" + labels[Math.floor(x * 10)]?.material) rain.add(kind);
+  } });
+  const bench = makeWorld(R), { labels, update } = scenes.matieres.build(bench, 16);
+  for (let i = 0; i < 270; i++) { update(bench.time); bench.step(); sounds.step(bench); }
+  check("sons : la première averse fait entendre les dix matières à leur place", rain.size === 10, [...rain].join(", "));
   const pile = hear("stone", w => { for (let i = 0; i < 150; i++) w.add({ shape: "box", size: [.1, .1], material: "brick", x: 2 + .25 * (i % 50), y: 2 + .3 * (i / 50 | 0) }); }, 3), most = Math.max(...pile.map(e => pile.filter(f => f[0] === e[0]).length));
   check("sons : une avalanche ne joue que quatre chocs par pas", most > 1 && most <= 8, `${pile.length} sons en 3 s, ${most} au plus par pas`);
 }
