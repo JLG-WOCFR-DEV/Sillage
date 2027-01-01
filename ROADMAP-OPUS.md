@@ -288,7 +288,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **La physique ne change pas.** Les bouffées de `burning.js` et `heat.js` guident le gaz : où il naît, où il va, quand il finit. Vent, condensation, Annuler et tests restent donc les mêmes. Les volutes ne servent qu'à l'image.
 - **Lumière.** Clair du côté de la lampe, sombre derrière, lueur du feu à la base, couleur des lampes autour, ombre douce au mur. Un faisceau se voit mieux dans la fumée.
 - **Au repos.** Trois secondes sans bouffée, et le calcul s'arrête.
-- **Limites.** Un objet qui bouge vite ne brasse pas la fumée autour de lui. Une grille suit la taille de l'écran : changer la taille de la fenêtre efface la fumée.
+- **Limites.** Une grille suit la taille de l'écran : changer la taille de la fenêtre efface la fumée.
 
 ### 8a tricies. Glace et cire
 
@@ -484,11 +484,22 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Pièges.** Une attraction constante entre grains fait trembler le tas sans fin : il faut un pont qui se souvient de sa place. Un grain effacé reste dans la liste des voisins jusqu’au relevé suivant : le moteur plantait.
 - **Limites.** L’eau en trop reste dans le sable, sans ruisseler au pied du tas. Le sable mouillé ne pèse pas plus lourd. Un château que l’on n’arrose pas sèche et s’écroule après une minute et demie environ.
 
+<a id="fumee-piece"></a>
+### 8a unquinquagies. La fumée qui remplit la pièce
+
+- **Elle vit seule.** Ses bouffées finies, la fumée reste sur sa grille ([smoke.js](web/etabli/smoke.js)). Une chaleur lente la fait monter, le plafond et les murs la retiennent, puis, froide, elle redescend en plis. La vapeur, elle, finit comme avant.
+- **Ce qui la brasse.** Le ventilateur et les objets rapides l’entraînent, même loin du feu. Elle n’entre ni dans l’eau ni dans l’huile.
+- **Couleur.** Elle prend presque toute la couleur de la lumière autour d’elle : chaude à gauche, bleue à droite, verte près d’une lampe verte.
+- **Réglage.** « Image », « Fumée », « Durée ». À 0 %, elle s’efface comme avant. À 75 % (par défaut), la pièce se voile puis redevient claire une trentaine de secondes après le feu. À 100 %, elle y reste plus d’une minute.
+- **Coût.** De 0,04 à 0,24 ms de plus par image en 1920 × 1080 (RTX 4080, 1,8 à 2,0 ms au total). Le calcul du gaz tourne aussi plus longtemps après le feu : jusqu’à une minute de plus par défaut.
+- **Leçon.** Une vieille bouffée avance lentement et retenait la fumée à mi-hauteur. Elle lâche maintenant prise en deux secondes.
+- **Limites.** Changer la taille de la fenêtre efface toujours la fumée. Annuler et les fichiers ne la gardent pas.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
 2. **Sillage et Établi.** [Tester le chargement et la fluidité](#performance-deux-ateliers). Commencer par le premier geste et le retour à une scène déjà visitée.
-   - **Établi, contenu.** [Rattraper la vidéo de xima](#face-a-la-video) : sable mouillé (fait), fumée qui remplit la pièce, sons, pantin.
+   - **Établi, contenu.** [Rattraper la vidéo de xima](#face-a-la-video) : sable mouillé (fait), fumée qui remplit la pièce (faite), sons, pantin.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.
@@ -542,7 +553,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 | Sujet | Dans la vidéo | Dans l’Établi | Écart |
 |---|---|---|---|
 | Sable | Des milliers de petits grains. Mouillé, il fonce et tient en paquets. | Semis de petits grains. Mouillé, il fonce et tient debout (fait le 1er janvier). Avant : pincées rondes, aucune tenue. | Petit |
-| Fumée | Elle roule dans toute la pièce et prend la couleur des lampes. | Belle près du feu, puis elle s’efface à mi-hauteur. | **Grand** |
+| Fumée | Elle roule dans toute la pièce et prend la couleur des lampes. | Elle monte au plafond, s’étale et prend la couleur des lampes (fait le 1er janvier). Avant : elle s’effaçait à mi-hauteur. | Aucun |
 | Sons | Chaque matière sonne, même sous la pluie. | Six timbres pour toutes les matières, un choc gardé par pas. La pluie sur un objet n’a pas de son propre. | Moyen |
 | Articulations | Pantins, pont de maillons, planches qui plient. | Chaînes, toile et gelée. Ni pantin, ni planche raide qui plie. | Moyen |
 | Scènes | Eau, fumée, lampes et objets dans la même image. | Presque toujours un phénomène par scène. | Moyen |
@@ -556,11 +567,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 1. **Sable fin, qui tient quand il est mouillé (fait).** La colonne mouillée garde 86 à 96 % de sa hauteur, contre 43 à 47 % avant. Détail, mesures et limites : [Le sable mouillé tient](#sable-mouille).
    - **Critère changé.** « 4 000 grains sous 3 ms » n’est pas atteint et ne peut pas l’être avec de vrais corps. 1 300 pincées tiennent le même volume de sable. Elles coûtent 0,24 à 0,41 ms au repos, et non 5,5 ms comme écrit d’abord : cette mesure était prise pendant que le tas s’étalait.
 
-2. **Une fumée qui remplit la pièce.**
-   - **Cause.** Dans [smoke.js](web/etabli/smoke.js), la fumée suit des bouffées qui vivent 4 à 7 s. Après elles, elle s’efface en une demi-seconde environ (`fade` de 1,9 par seconde).
-   - **Essai déjà fait, insuffisant.** Passer `fade` à 0,12 et moins freiner l’air : un peu plus de volutes, même coût, mais la fumée ne monte pas plus haut. Changer deux valeurs ne suffit donc pas.
-   - **À faire.** Laisser la fumée vivre sur sa grille après ses bouffées : chaleur perdue plus lentement, plafond qui la retient et la fait rouler. Lui donner la couleur des lampes dans toute son épaisseur. Ajouter dans « Image » un curseur « Fumée » : elle part vite, ou elle reste. Faire avant la piste 5 de la section 8c, qui touche le même fichier.
-   - **Accepter si** la fumée de « Bois et plastique au feu » touche le plafond et s’étale, si les objets restent lisibles après une minute, et si la hausse reste sous 0,5 ms.
+2. **Une fumée qui remplit la pièce (faite).** Elle touche le plafond et s’étale, et les objets restent lisibles après une minute. Détail, réglage et limites : [La fumée qui remplit la pièce](#fumee-piece).
 
 3. **Des chocs qui sonnent juste.**
    - **Cause.** [sounds.js](web/etabli/sounds.js) garde le choc le plus fort de chaque pas et ignore la matière d’en face, pourtant connue dans [breaking.js](web/etabli/breaking.js). Dans « Casse sous le choc », 163 chocs gardés sur 240 en 10 s. Glace et céramique sonnent comme le verre, la brique comme la pierre.

@@ -1237,7 +1237,7 @@ scenarios.etabli = async () => {
     t.check("établi : l’eau se verse et la Gomme l’enlève", poured > 25 && await read(`w.water.count`) < poured * .5, `${poured} → ${await read(`w.water.count`)} gouttes`);
     const slide = (key, value) => page.ev(`(()=>{const i=document.getElementById("image-${key}");i.value=${value};i.dispatchEvent(new Event("input"))})()`);
     await click(hx, hy, 0); await page.ev(`document.getElementById("imageButton").click();document.getElementById("light").value=2;document.getElementById("light").dispatchEvent(new Event("change"))`); await wait(200);
-    const usual = await shine(); await slide("light", 0); await wait(200); const dim = await shine(); await slide("light", 1);
+    const usual = await shine(); await slide("light", 0); await wait(200); const dim = await shine(); await slide("light", 1); await page.ev(`document.getElementById("imageButton").click()`);
     t.check("établi : le panneau Image règle la lumière", dim < usual * .8, `${usual.toFixed(0)} → ${dim.toFixed(0)}`);
     await page.ev(`__etabli.open("vide");__etabli.choose("place");__etabli.pick("dye")`); await page.ev(`document.querySelector('#inks [data-key="3"]').click()`); await click(800, 780, 300); await page.ev(`__etabli.pick("oil")`); await click(1100, 780, 300);
     const inks = await read(`[w.water.oils,w.water.count,w.water.dye.map(d=>d.reduce((s,v)=>s+v,0)|0)]`); t.check("établi : Poser verse l’huile et le colorant choisi", inks[0] > 5 && inks[1] > inks[0] && inks[2][0] > inks[2][2], inks.join(" · "));

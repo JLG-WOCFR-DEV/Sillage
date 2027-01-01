@@ -1,10 +1,12 @@
 // Smoke and steam as a gas that flows, on the graphics card. The puffs of burning.js and heat.js stay the physics: they say where smoke is born, where it goes and when it ends.
-// Here the gas follows them, and makes its own swirls: speed on one grid, matter on a grid twice as fine. Both cover exactly what the screen shows, so a place on the screen is the same place on the grids.
-const STEP = 1 / 60, ROUNDS = 20, FINE = 1 / 64, LARGEST = 1440, QUIET = 3, MOST = 4600, FLOATS = 12; // FINE: metres of one cell of matter; QUIET: seconds without a puff before the gas stops
+// Here the gas follows them, and makes its own swirls: speed on one grid, matter on a grid twice as fine. Steam ends with the puffs; smoke goes on alone, rises while it is warm, and rolls under the ceiling. Both cover exactly what the screen shows, so a place on the screen is the same place on the grids.
+import { SURFACE } from "./water.js";
+
+const STEP = 1 / 60, ROUNDS = 20, FINE = 1 / 64, LARGEST = 1440, MOST = 4600, FLOATS = 12; // FINE: metres of one cell of matter
 
 const shader = /* wgsl */ `
-struct Setting { size: vec2f, dt: f32, time: f32, keep: f32, ground: f32, cell: f32, none: f32 } // size: metres; keep: 0 forgets everything; ground: height of the floor from 0 to 1; cell: metres of a cell of speed
-struct Puff { place: vec4f, way: vec4f, stuff: vec4f } // x, y, radius, radius where it is born · speed, how much it is still there · smoke per second, dark part, heat
+struct Setting { size: vec2f, dt: f32, time: f32, keep: f32, ground: f32, cell: f32, closed: f32, ends: f32, none1: f32, none2: f32, none3: f32 } // size: metres; keep: 0 forgets everything; ground: height of the floor from 0 to 1; cell: metres of a cell of speed; closed: 1 when the room has walls and a ceiling; ends: part of the smoke that goes each second
+struct Puff { place: vec4f, way: vec4f, stuff: vec4f } // x, y, radius, radius where it is born · speed, how much it is still there, how much it pulls · smoke per second, dark part, heat
 @group(0) @binding(0) var<uniform> setting: Setting;
 @group(0) @binding(1) var smooth_: sampler;
 @group(0) @binding(2) var<storage, read> puffs: array<Puff>;
@@ -15,6 +17,7 @@ struct Puff { place: vec4f, way: vec4f, stuff: vec4f } // x, y, radius, radius w
 @group(0) @binding(7) var solid: texture_2d<f32>;
 @group(0) @binding(8) var flow: texture_2d<f32>; // what flows out of each cell, how it turns, 1 in a body
 @group(0) @binding(9) var press: texture_2d<f32>;
+@group(0) @binding(12) var drops: texture_2d<f32>; // the liquids, as the picture draws them
 @group(0) @binding(10) var soft: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(11) var hard: texture_storage_2d<r32float, write>;
 
@@ -25,7 +28,11 @@ fn noise(p: vec2f) -> f32 {
 }
 fn at(t: texture_2d<f32>, uv: vec2f) -> vec4f { return textureSampleLevel(t, smooth_, uv, 0.0); }
 fn inside(uv: vec2f) -> f32 { return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0); }
-fn wall(uv: vec2f) -> f32 { return max(step(0.4, at(solid, uv).r), step(setting.ground, uv.y)); }
+fn body(uv: vec2f) -> f32 { return max(step(0.4, at(solid, uv).r), step(setting.ground, uv.y)); }
+// The edges of the screen are the walls and the ceiling: one cell of them. What comes from beyond comes from just inside.
+fn wall(uv: vec2f) -> f32 { let one = setting.closed * setting.cell / setting.size; return max(body(uv), f32(uv.x < one.x || uv.x > 1.0 - one.x || uv.y < one.y)); }
+fn within(uv: vec2f) -> vec2f { let one = 1.5 * setting.cell / setting.size; return select(uv, vec2f(clamp(uv.x, one.x, 1.0 - one.x), max(uv.y, one.y)), setting.closed > 0.5); }
+fn smoky(m: vec4f) -> f32 { return smoothstep(0.01, 0.06, m.g / max(m.r, 1e-3)); } // 0 for steam, which has no dark part
 
 // ---- The puffs on the grid of speed.
 struct Spot { @builtin(position) pos: vec4f, @location(0) at: vec2f, @location(1) @interpolate(flat) i: u32 }
@@ -36,7 +43,7 @@ struct Two { @location(0) guide: vec4f, @location(1) born: vec4f }
 }
 @fragment fn fsSpot(s: Spot) -> Two {
   let p = puffs[s.i]; let r2 = dot(s.at, s.at); let w = max(1.0 - r2, 0.0); let near = p.place.z / p.place.w; let b = max(1.0 - r2 * near * near, 0.0);
-  return Two(vec4f(p.way.xy, 1.0, p.way.z) * w * w, vec4f(p.stuff.x, p.stuff.x * p.stuff.y, p.stuff.z, 0.0) * b * b);
+  return Two(vec4f(p.way.xy * p.way.w, p.way.w, p.way.z) * w * w, vec4f(p.stuff.x, p.stuff.x * p.stuff.y, p.stuff.z, p.stuff.x * step(0.01, p.stuff.y)) * b * b);
 }
 
 // ---- Speed: carried by itself, pulled by the puffs, lifted by the heat, and stirred.
@@ -45,10 +52,12 @@ fn stir(p: vec2f) -> f32 { return noise(p * 1.9 + vec2f(0.0, 0.7 * setting.time)
   let many = textureDimensions(speed); if (any(id.xy >= many)) { return; }
   let i = vec2i(id.xy); let one = 1.0 / vec2f(many); let uv = (vec2f(id.xy) + 0.5) * one; let last = vec2i(many) - 1;
   if (wall(uv) > 0.5 || setting.keep < 0.5) { textureStore(soft, i, vec4f(0.0)); return; }
-  let source = uv - setting.dt * at(speed, uv).xy / setting.size; var v = at(speed, source).xy * inside(source) * exp(-0.35 * setting.dt);
-  let g = at(guide, uv); let m = at(matter, uv); let some = smoothstep(0.0, 0.5, m.r);
-  if (g.z > 1e-4) { v += (g.xy / g.z - v) * (1.0 - exp(-3.2 * min(g.z, 1.0) * setting.dt)); } else { v *= exp(-1.2 * setting.dt); }
-  v.y -= 1.5 * min(m.b, 1.5) * setting.dt;
+  let source = within(uv - setting.dt * at(speed, uv).xy / setting.size); var v = at(speed, source).xy * inside(source);
+  let g = at(guide, uv); let m = at(matter, uv); let some = smoothstep(0.0, 0.5, m.r); let alone = smoky(m) * smoothstep(0.0, 0.05, m.r);
+  v *= exp(-mix(0.35, 0.15, alone) * setting.dt);
+  if (g.z > 1e-4) { v += (g.xy / g.z - v) * (1.0 - exp(-3.2 * min(g.z, 1.0) * setting.dt)); } else { v *= exp(-mix(1.2, 0.1, alone) * setting.dt); }
+  // Flames lift it hard, then its own warmth does. Cold smoke is a little heavy, and comes down in folds.
+  v.y -= (1.5 * min(m.b, 1.5) + 1.7 * min(m.a, 1.0) - 0.08 * min(m.r, 1.5) * alone) * setting.dt;
   let p = uv * setting.size; let e = 0.02; let s = stir(p);
   v += vec2f(stir(p + vec2f(0.0, e)) - s, s - stir(p + vec2f(e, 0.0))) / e * 0.85 * some * setting.dt;
   // Small swirls die on a grid: give them back what they lose.
@@ -86,15 +95,15 @@ fn sharp(uv: vec2f, many: vec2f) -> vec4f {
 }
 @compute @workgroup_size(8, 8) fn drift(@builtin(global_invocation_id) id: vec3u) {
   let many = textureDimensions(matter); if (any(id.xy >= many)) { return; }
-  let uv = (vec2f(id.xy) + 0.5) / vec2f(many); let half_ = uv - 0.5 * setting.dt * at(speed, uv).xy / setting.size; let source = uv - setting.dt * at(speed, half_).xy / setting.size;
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(many); let half_ = uv - 0.5 * setting.dt * at(speed, uv).xy / setting.size; let source = within(uv - setting.dt * at(speed, half_).xy / setting.size);
   // It also spreads a little: smoke is softer than ink.
   var m = mix(sharp(source, vec2f(many)), at(matter, source), 0.30) * inside(source) * setting.keep;
   // Born in rags, not in discs.
   let p = uv * setting.size; let rag = smoothstep(0.25, 0.85, noise(p * 9.0 + vec2f(0.0, 5.0 * setting.time)) * 0.65 + 0.5 * noise(p * 21.0 + vec2f(3.0, 8.0 * setting.time)));
   m += at(born, uv) * setting.dt * 2.0 * rag;
-  // It stays as long as the puffs that brought it.
-  let there = smoothstep(0.0, 0.35, at(guide, uv).w); let fade = mix(1.9, 0.16, there) + 5.0 * wall(uv);
-  m = vec4f(m.rg * exp(-fade * setting.dt), m.b * exp(-(3.4 + fade) * setting.dt), 0.0);
+  // Steam stays as long as the puffs that brought it, smoke as long as asked. Its flames cool at once, its warmth in some seconds.
+  let there = smoothstep(0.0, 0.35, at(guide, uv).w); let steam = mix(1.9, 0.16, there); let fade = mix(steam, min(steam, setting.ends * (1.0 + m.r)), smoky(m)) + 5.0 * body(uv) + 20.0 * smoky(m) * step(${SURFACE}, at(drops, uv).r); // no smoke under water
+  m *= exp(-(vec4f(0.0, 0.0, 3.4, 0.10) + fade) * setting.dt);
   textureStore(soft, vec2i(id.xy), min(m, vec4f(6.0)));
 }
 // ---- Light in the smoke: how much smoke stands before the workshop light, and the glow of the fire below.
@@ -111,14 +120,14 @@ export async function makeSmoke(device) {
   const names = ["carry", "measure", "relax", "release", "drift", "shine"], [splat, ...made] = await Promise.all([
     device.createRenderPipelineAsync({ label: "etabli:smoke spots", layout: "auto", vertex: { module, entryPoint: "vsSpot" }, fragment: { module, entryPoint: "fsSpot", targets: [{ format: "rgba16float", blend: plus }, { format: "rgba16float", blend: plus }] }, primitive: { topology: "triangle-strip" } }),
     ...names.map(entryPoint => device.createComputePipelineAsync({ label: "etabli:smoke " + entryPoint, layout: "auto", compute: { module, entryPoint } }))]), pipes = Object.fromEntries(names.map((n, i) => [n, made[i]]));
-  const setting = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), puffs = device.createBuffer({ size: MOST * FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const setting = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), puffs = device.createBuffer({ size: MOST * FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   const data = new Float32Array(MOST * FLOATS), sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-  let textures = [], views = null, groups = null, size = null, count = 0, last = 0, owed = 0, quiet = QUIET + 1, forget = true;
+  let textures = [], views = null, groups = null, size = null, count = 0, last = 0, owed = 0, quiet = 1e9, enough = 3, fed = false, forget = true;
 
-  // `w`, `h`: metres that the screen shows. `solid`: the picture of the bodies.
-  function resize(w, h, solid) {
+  // `w`, `h`: metres that the screen shows. `solid`, `drops`: the pictures of the bodies and of the liquids.
+  function resize(w, h, solid, drops) {
     if (!size || Math.abs(size.w - w) > 1e-3 || Math.abs(size.h - h) > 1e-3) renew(w, h);
-    bind(solid);
+    bind(solid, drops);
   }
   function renew(w, h) {
     for (const t of textures) t.destroy();
@@ -129,22 +138,26 @@ export async function makeSmoke(device) {
     forget = true;
   }
   // Only the picture of the bodies changed: finer pixels, same room. The smoke stays.
-  function bind(solid) {
+  function bind(solid, drops) {
     const group = (pipe, list) => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: Object.entries(list).map(([binding, resource]) => ({ binding: Number(binding), resource: resource instanceof GPUBuffer ? { buffer: resource } : resource })) }), v = views;
     groups = { splat: group(splat, { 0: setting, 2: puffs }), carry: group(pipes.carry, { 0: setting, 1: sampler, 3: v.speed, 4: v.matter, 5: v.guide, 7: solid, 8: v.flow, 10: v.speedB }), measure: group(pipes.measure, { 0: setting, 1: sampler, 3: v.speedB, 7: solid, 10: v.flow }),
       relax: [[v.press, v.pressB], [v.pressB, v.press]].map(([a, b]) => group(pipes.relax, { 0: setting, 8: v.flow, 9: a, 11: b })), release: group(pipes.release, { 3: v.speedB, 8: v.flow, 9: v.press, 10: v.speed }),
-      drift: group(pipes.drift, { 0: setting, 1: sampler, 3: v.speed, 4: v.matter, 5: v.guide, 6: v.born, 7: solid, 10: v.matterB }), shine: group(pipes.shine, { 0: setting, 1: sampler, 3: v.speed, 4: v.matter, 10: v.light }) };
+      drift: group(pipes.drift, { 0: setting, 1: sampler, 3: v.speed, 4: v.matter, 5: v.guide, 6: v.born, 7: solid, 12: drops, 10: v.matterB }), shine: group(pipes.shine, { 0: setting, 1: sampler, 3: v.speed, 4: v.matter, 10: v.light }) };
   }
   // `there`: how much of it is left; `born`: smoke it gives each second, inside `core` metres.
-  function puff(x, y, r, core, vx, vy, there, born, dark, hot) { if (count < MOST) data.set([x, y, r, core, vx, vy, there, 0, born, dark, hot, 0], FLOATS * count++); }
-  // `now`: time of the workbench. It goes back when a scene starts again: the smoke is forgotten. Gives the seconds the picture is late.
-  function step(encoder, eye, floor, now) {
+  function puff(x, y, r, core, vx, vy, there, born, dark, hot, pull = 1) { if (count < MOST) data.set([x, y, r, core, vx, vy, there, pull, born, dark, hot, 0], FLOATS * count++); fed = true; }
+  // Something that moves drags the smoke around it, and brings none.
+  function sweep(x, y, r, vx, vy) { if (still() || count >= MOST) return; data.set([x, y, r, r, vx, vy, 0, 1, 0, 0, 0, 0], FLOATS * count++); }
+  const still = () => !fed && quiet > enough;
+  // `lasts`: from 0, smoke goes with its puffs, to 1, it stays for minutes. `now`: time of the workbench. It goes back when a scene starts again: the smoke is forgotten. Gives the seconds the picture is late.
+  function step(encoder, eye, floor, now, lasts) {
+    const ends = 1.9 * Math.pow(.01, lasts); enough = 3 + 4 / ends; // seconds without a puff before the gas stops
     if (now < last || now > last + 1) forget = true;
-    owed = forget ? STEP : Math.min(owed + now - last, 2 * STEP); quiet = count ? 0 : quiet + Math.max(0, now - last); last = now;
-    const rounds = Math.floor(owed / STEP + 1e-6); if (!rounds || quiet > QUIET && !forget) { if (quiet > QUIET) owed = 0; count = 0; return owed; }
+    owed = forget ? STEP : Math.min(owed + now - last, 2 * STEP); quiet = fed ? 0 : quiet + Math.max(0, now - last); fed = false; last = now;
+    const rounds = Math.floor(owed / STEP + 1e-6); if (!rounds || quiet > enough && !forget) { if (quiet > enough) owed = 0; count = 0; return owed; }
     owed -= rounds * STEP;
     for (let i = 0; i < count; i++) { data[FLOATS * i] -= eye.x; data[FLOATS * i + 1] -= eye.y; }
-    device.queue.writeBuffer(setting, 0, new Float32Array([size.w, size.h, STEP, now % 1000, forget ? 0 : 1, floor ? (9.88 - eye.y) / size.h : 9, size.w / size.small[0], 0])); if (count) device.queue.writeBuffer(puffs, 0, data, 0, FLOATS * count);
+    device.queue.writeBuffer(setting, 0, new Float32Array([size.w, size.h, STEP, now % 1000, forget ? 0 : 1, floor ? (9.88 - eye.y) / size.h : 9, size.w / size.small[0], floor ? 1 : 0, ends, 0, 0, 0])); if (count) device.queue.writeBuffer(puffs, 0, data, 0, FLOATS * count);
     const spots = encoder.beginRenderPass({ colorAttachments: [views.guide, views.born].map(view => ({ view, loadOp: "clear", storeOp: "store" })) });
     if (count) { spots.setPipeline(splat); spots.setBindGroup(0, groups.splat); spots.draw(4, count); } spots.end();
     for (let k = 0; k < rounds; k++) {
@@ -156,5 +169,5 @@ export async function makeSmoke(device) {
     const light = encoder.beginComputePass(); light.setPipeline(pipes.shine); light.setBindGroup(0, groups.shine); light.dispatchWorkgroups(Math.ceil(size.small[0] / 8), Math.ceil(size.small[1] / 8)); light.end();
     forget = false; count = 0; return owed;
   }
-  return { resize, puff, step, get size() { return size; }, get views() { return views; } };
+  return { resize, puff, sweep, step, get size() { return size; }, get views() { return views; } };
 }

@@ -7,6 +7,7 @@ const groups = [
   ["Ombres", [["shadow", "Opacité", 0, 1, 1, "À zéro, la lumière traverse les objets"], ["wall", "Ombre au mur", 0, 1, .6, "Ombre douce des objets sur le fond"]]],
   ["Matières", [["detail", "Détail", 0, 1, 1, "Dessin des matières : veines, grains, joints"], ["relief", "Relief", 0, 2, 1, "Arrondi des bords, creux et reflets"]]],
   ["Eau", [["clear", "Transparence", 0, 1, .25, "Laisse voir le fond et passer la lumière"], ["shine", "Reflets", 0, 2, 1, "Éclat de la surface et lumière dansante"]]],
+  ["Fumée", [["smoke", "Durée", 0, 1, .75, "À zéro, la fumée s’efface vite. Au maximum, elle remplit la pièce et y reste"]]],
   ["Image", [["exposure", "Exposition", .5, 1.8, 1], ["contrast", "Contraste", .6, 1.5, 1], ["colour", "Couleurs", 0, 1.6, 1], ["corners", "Coins sombres", 0, 1, .45]]]
 ];
 const rows = groups.flatMap(([, list]) => list), usual = () => ({ quality: innerWidth < 760 ? "standard" : "ultra", ...Object.fromEntries(rows.map(r => [r[0], r[4]])) });

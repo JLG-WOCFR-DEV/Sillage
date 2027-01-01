@@ -714,7 +714,7 @@ fn burning(p: vec2f, uv: vec2f) -> vec4f {
     let relief = clamp((textureSampleLevel(mist, smooth_, at + o, 0.0).r - textureSampleLevel(mist, smooth_, at - o, 0.0).r) / (0.35 + cloud.r), -1.0, 1.0);
     // The colour of the room around it, so that a coloured lamp colours the smoke.
     let wide = 0.45 / size; let around = 0.25 * (textureSampleLevel(lit, smooth_, at + vec2f(wide.x, 0.0), 0.0).rgb + textureSampleLevel(lit, smooth_, at - vec2f(wide.x, 0.0), 0.0).rgb + textureSampleLevel(lit, smooth_, at + vec2f(0.0, wide.y), 0.0).rgb + textureSampleLevel(lit, smooth_, at - vec2f(0.0, wide.y), 0.0).rgb);
-    let grey = dot(around, vec3f(0.3, 0.5, 0.2)); let room_ = max(mix(vec3f(grey), around, 0.55), vec3f(0.06));
+    let grey = dot(around, vec3f(0.3, 0.5, 0.2)); let room_ = max(mix(vec3f(grey), around, 0.90), vec3f(0.06));
     let through = exp(-mix(1.0, 1.7, dark) * inner.r); let albedo = mix(vec3f(1.0, 1.01, 1.02), vec3f(0.135, 0.128, 0.125), smoothstep(0.0, 1.0, pow(dark, 0.65)));
     var tone = room_ * albedo * (0.62 + 0.98 * through) * (1.0 + 0.32 * relief);
     tone += vec3f(1.25, 0.42, 0.09) * min(inner.g, 1.2) * mix(0.34, 0.20, dark) * (1.0 + 0.5 * relief) * view.light.x;
@@ -822,15 +822,18 @@ export async function makeRenderer(device, canvas) {
     if (embers.powder) for (let i = 0; i < embers.count; i++) if (embers.fuel[i] > 0 && embers.fuel[i] < 1 && embers.seed[i] < .45) { const tall = .13 + .22 * embers.seed[i]; puffAt(embers.x[i], embers.y[i] - tall, .11, tall, .6, 0, 2 * tall, 1); }
     const flames = soft;
     // Steam, smoke, and the smoke of what is about to catch fire. `born`: a puff gives its smoke in its first moments.
-    if (!smoke.size || targets.gasFor !== targets.solid || Math.abs(smoke.size.w - w * eye.scale) > 1e-3) { smoke.resize(w * eye.scale, h * eye.scale, targets.solid); targets.gasFor = targets.solid; targets.lit = null; g.back = group(back, [[0, view], [3, targets.field], [4, sampler], [15, smoke.views.matter]]); }
+    if (!smoke.size || targets.gasFor !== targets.solid || Math.abs(smoke.size.w - w * eye.scale) > 1e-3) { smoke.resize(w * eye.scale, h * eye.scale, targets.solid, targets.field); targets.gasFor = targets.solid; targets.lit = null; g.back = group(back, [[0, view], [3, targets.field], [4, sampler], [15, smoke.views.matter]]); }
     const young = old => old < .5 ? Math.min(1, 6 * old) * (1 - 2 * old) * 2 : 0;
     for (let i = 0; i < heat.count; i++) if (!heat.bubble[i]) {
       const old = heat.age[i], much = Math.min(1, .35 + .02 * (heat.hot[i] - 45));
       smoke.puff(heat.x[i], heat.y[i], .22 + .40 * (1 - Math.exp(-.7 * old)), .17, heat.vx[i], heat.vy[i], much, 3 * much * young(old), 0, 0);
     }
     const fumes = world.burning;
-    for (let i = 0; i < fumes.count; i++) { const old = fumes.age[i]; smoke.puff(fumes.x[i], fumes.y[i], .20 + .45 * (1 - Math.exp(-.45 * old)), .19, fumes.vx[i], fumes.vy[i], 1.2 * Math.pow(1 - Math.min(1, old / fumes.life[i]), .7), 5 * young(old), fumes.soot[i], 5 * young(old)); }
+    for (let i = 0; i < fumes.count; i++) { const old = fumes.age[i]; smoke.puff(fumes.x[i], fumes.y[i], .20 + .45 * (1 - Math.exp(-.45 * old)), .19, fumes.vx[i], fumes.vy[i], 1.2 * Math.pow(1 - Math.min(1, old / fumes.life[i]), .7), 5 * young(old), fumes.soot[i], 5 * young(old), Math.max(.1, 1 - .5 * old)); } // an old puff lets the smoke go
     for (const b of world.bodies) if (b.ember > .05) { const near = Math.min(1, b.ember); for (let k = 0; k < 6; k++) { const old = (.55 * world.time + k / 6) % 1; smoke.puff(b.emberX + .10 * Math.sin(5 * old + 2 * k + world.time) * old, b.emberY - .05 - .9 * old, .12 + .20 * old, .08, 0, -.5, near * (1 - old), old < .3 ? 5 * near : 0, .1, 0); } }
+    // The smoke that is left goes with the wind, and around what moves fast.
+    if (world.wind.blows) for (let x = eye.x + .3; x < eye.x + w * eye.scale; x += .6) for (let y = eye.y + .3; y < 9.9; y += .6) { const air = world.wind.at(x, y); if (Math.hypot(air.x, air.y) > .3) smoke.sweep(x, y, .6, air.x, air.y); }
+    for (const b of world.bodies) if (b.kind !== 8 && !b.fixed && Math.hypot(b.vx, b.vy) > .6) smoke.sweep(b.x, b.y, 1.5 * b.reach, b.vx, b.vy);
     for (let i = 0; i < heat.count; i++) if (heat.bubble[i]) { const r = .022 + .024 * heat.seed[i]; puffAt(heat.x[i] + heat.vx[i] * ahead, heat.y[i] + heat.vy[i] * ahead, r, r, 2, heat.seed[i], .8, 0); }
     const behind = soft; // what follows is drawn over the bodies
     // Each spot of light shines on its surroundings. Before the fire: a red point.
@@ -876,7 +879,7 @@ export async function makeRenderer(device, canvas) {
     const smoking = encoder.beginRenderPass({ colorAttachments: [{ view: targets.fire, loadOp: "clear", storeOp: "store" }, { view: targets.beams, loadOp: "clear", storeOp: "store" }] });
     if (flames) { smoking.setPipeline(gas); smoking.setBindGroup(0, g.gas); smoking.draw(4, flames); }
     smoking.end();
-    device.queue.writeBuffer(view, 76, new Float32Array([smoke.step(encoder, eye, world.floor, world.time)]));
+    device.queue.writeBuffer(view, 76, new Float32Array([smoke.step(encoder, eye, world.floor, world.time, image.smoke)]));
     const shining = encoder.beginRenderPass({ colorAttachments: [{ view: targets.beams, loadOp: "load", storeOp: "store" }] });
     if (optics.count) { shining.setPipeline(rays); shining.setBindGroup(0, g.rays); shining.draw(4, optics.count); }
     shining.end();
