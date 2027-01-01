@@ -1,6 +1,6 @@
 // Scenes of the workbench. `build(world, W)` fills a scene W metres wide and 10 high; it may give labels and an `update`, called at every step.
 import { materials as all, dyeOf } from "./materials.js";
-import { gearDistance, gearPhase } from "./shapes.js";
+import { gearDistance, gearPhase, mouldWall } from "./shapes.js";
 import { SPACING } from "./water.js";
 
 const TAU = 2 * Math.PI, materials = all.slice(0, 10);
@@ -234,6 +234,20 @@ export const scenes = {
         if (n < 80) for (const k of [-1, 1]) world.water.add(xs[1] + .05 * k, 4.6, 0, 1.5, undefined, 1);
         if (n % 16 === 0 && n < 290) { const k = n / 16 % 2; world.water.add(xs[2] + (k ? .6 : -.6), 4.6, 0, 1, undefined, 0, ...dyeOf(k ? [.06, .20, .92] : [.95, .10, .30]).map(v => 14 * v)); }
       } };
+    }
+  },
+  chateau: {
+    name: "Sable sec, sable mouillé", hint: "Soulève les deux moules par le haut : le sable sec s’écroule, le sable mouillé tient debout. Verse ensuite de l’eau sur le tas sec et modèle-le à la Main, ou noie le château : il coule.", light: 2,
+    build(world, W) {
+      world.setRoom(W, true);
+      const r = dice(5), foot = 8.5, w = 1.25, h = 1.05, wall = mouldWall(w - .1, h - .1), named = ["sec", "mouillé"], xs = [.24, .76].map(k => W * k);
+      xs.forEach((x, wet) => {
+        world.add({ shape: "box", size: [2.6, .1], material: "stone", x, y: foot + .1, fixed: true }); world.add({ shape: "mould", size: [w, h], material: "glass", x, y: foot - h - .045, safe: true, name: named[wet] });
+        // Packed as it is at rest: the space between two walls of the mould, at each height.
+        const inside = (u, v) => { let n = 0; for (let k = 1; k < wall.length; k++) { const [a, b] = wall[k - 1], [c, d] = wall[k]; if ((b > v) !== (d > v) && u < a + (v - b) / (d - b) * (c - a)) n++; } return n & 1; };
+        for (let j = 0, v = h - .14; v > -.62 * h; v -= .066, j++) for (let u = -w + .038 * (j & 1); u < w; u += .076) if (inside(Math.abs(u), v)) world.add({ shape: "ball", size: [grain(r)], material: "sand", x: x + u, y: foot - h - .045 + v }).wet = .5 * wet;
+      });
+      return { labels: ["Sable sec", "Sable mouillé"].map((text, i) => ({ text, x: xs[i], y: 5.7 })) };
     }
   },
   friture: {

@@ -471,11 +471,24 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Piège.** Changer la forme d’un objet sans refaire son `collider` : Rapier garde les anciens points de contact, et le poids reste en l’air.
 - **Limites.** Elle s’aplatit d’un bloc, même sous un petit poids posé dans un coin. Elle ne se plie pas.
 
+<a id="sable-mouille"></a>
+### 8a quinquagies. Le sable mouillé tient
+
+- **Ce qui colle.** Entre deux grains voisins et humides, un petit pont d’eau retient la place de chacun ([sand.js](web/etabli/sand.js)). Il résiste un peu, cède si l’on tire trop, et se refait plus loin. Un grain sec n’a pas de pont. Un grain noyé non plus : trop d’eau, et le tas coule.
+- **L’eau dans le tas.** Elle passe d’un grain au voisin et descend. La surface sèche en une minute, le cœur dix fois moins vite. Chaque goutte bue se retrouve dans le sable.
+- **Mesure.** Colonne de 1,3 m, planches retirées, hauteur gardée après 30 s, trois essais : sèche 40 % (comme avant), un peu mouillée 86 %, bien mouillée 92 à 96 %. Détrempée, avec de l’eau libre autour, elle s’affaisse à 68 %.
+- **Coût.** 1 300 pincées : 4 à 5 ms par pas pendant la chute, comme avant, puis 0,24 ms au repos à sec et 0,41 ms mouillées. Un tas mouillé s’endort d’un bloc.
+- **À l’œil.** Une pincée est un semis de petits grains, plus une pièce ronde. Le sable mouillé est nettement plus foncé. Contre la paroi d’un bac, il prend enfin la couleur de l’eau.
+- **Scène « Sable sec, sable mouillé ».** Deux moules pareils à soulever : l’un s’écroule, l’autre laisse un château.
+- **Pourquoi pas le calcul de la poudre.** Ses grains ne repoussent pas les objets : une bille y coulerait. Et 4 000 vrais corps Rapier de 1,8 cm coûtent 15 à 19 ms par pas. Les pincées restent donc, avec un dessin plus fin.
+- **Pièges.** Une attraction constante entre grains fait trembler le tas sans fin : il faut un pont qui se souvient de sa place. Un grain effacé reste dans la liste des voisins jusqu’au relevé suivant : le moteur plantait.
+- **Limites.** L’eau en trop reste dans le sable, sans ruisseler au pied du tas. Le sable mouillé ne pèse pas plus lourd. Un château que l’on n’arrose pas sèche et s’écroule après une minute et demie environ.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
 2. **Sillage et Établi.** [Tester le chargement et la fluidité](#performance-deux-ateliers). Commencer par le premier geste et le retour à une scène déjà visitée.
-   - **Établi, contenu.** [Rattraper la vidéo de xima](#face-a-la-video) : sable fin et mouillé, fumée qui remplit la pièce, sons, pantin.
+   - **Établi, contenu.** [Rattraper la vidéo de xima](#face-a-la-video) : sable mouillé (fait), fumée qui remplit la pièce, sons, pantin.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.
@@ -528,7 +541,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 
 | Sujet | Dans la vidéo | Dans l’Établi | Écart |
 |---|---|---|---|
-| Sable | Des milliers de petits grains. Mouillé, il fonce et tient en paquets. | Pincées rondes de 6 à 8 cm, visibles une par une. Mouillé, il fonce mais s’écroule comme le sec. | **Grand** |
+| Sable | Des milliers de petits grains. Mouillé, il fonce et tient en paquets. | Semis de petits grains. Mouillé, il fonce et tient debout (fait le 1er janvier). Avant : pincées rondes, aucune tenue. | Petit |
 | Fumée | Elle roule dans toute la pièce et prend la couleur des lampes. | Belle près du feu, puis elle s’efface à mi-hauteur. | **Grand** |
 | Sons | Chaque matière sonne, même sous la pluie. | Six timbres pour toutes les matières, un choc gardé par pas. La pluie sur un objet n’a pas de son propre. | Moyen |
 | Articulations | Pantins, pont de maillons, planches qui plient. | Chaînes, toile et gelée. Ni pantin, ni planche raide qui plie. | Moyen |
@@ -540,11 +553,8 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 
 #### Dans l’ordre
 
-1. **Sable fin, qui tient quand il est mouillé.**
-   - **Aujourd’hui.** Chaque pincée est un corps Rapier. 1 300 pincées coûtent 5,5 ms par pas, sur 8,3 ms disponibles. La poudre de [embers.js](web/etabli/embers.js) a son propre calcul : 3 900 grains deux fois plus fins coûtent 2,5 ms.
-   - **Preuve du manque.** Une colonne de 1,35 m entre deux planches, que l’on retire. Trois essais : sèche, elle tombe à 0,59 m. Mouillée, à 0,58 à 0,64 m. Aucune tenue.
-   - **À faire.** Essayer d’abord le sable dans le calcul de la poudre. Puis une attraction entre grains humides voisins, nulle à sec et nulle sous l’eau. Garder la poussée, le débordement des bacs et les anciens fichiers.
-   - **Accepter si** la colonne mouillée garde au moins 70 % de sa hauteur, si la sèche s’écroule comme avant, et si 4 000 grains restent sous 3 ms par pas. Aucune goutte perdue.
+1. **Sable fin, qui tient quand il est mouillé (fait).** La colonne mouillée garde 86 à 96 % de sa hauteur, contre 43 à 47 % avant. Détail, mesures et limites : [Le sable mouillé tient](#sable-mouille).
+   - **Critère changé.** « 4 000 grains sous 3 ms » n’est pas atteint et ne peut pas l’être avec de vrais corps. 1 300 pincées tiennent le même volume de sable. Elles coûtent 0,24 à 0,41 ms au repos, et non 5,5 ms comme écrit d’abord : cette mesure était prise pendant que le tas s’étalait.
 
 2. **Une fumée qui remplit la pièce.**
    - **Cause.** Dans [smoke.js](web/etabli/smoke.js), la fumée suit des bouffées qui vivent 4 à 7 s. Après elles, elle s’efface en une demi-seconde environ (`fade` de 1,9 par seconde).

@@ -113,8 +113,8 @@ export function makeWater(limit = 5000, cold = 20) {
     // A body under water keeps no film: its surface pulls less and less once drops touch more than a quarter of it.
     solid.edge ??= solid.parts.reduce((s, p) => s + (p.ball ? 6.283 : 4) * p.reach, 0) / SPACING;
     const hold = Math.min(1, Math.max(0, 2 - 4 * solid.touched / solid.edge));
-    // Sand that falls in the water, or lies under it, drinks nothing: it takes the place of the water. Its small grains push the drops gently.
-    const grain = solid.room < 1 && m.soak > 0, thirsty = m.soak && !(grain && (solid.touched > .7 * solid.edge || Math.abs(solid.vy) > .4 || inPool(solid.x, solid.y))), most = grain ? 12 * dt : m.melts && (!solid.node || solid.char) ? 2 * dt : 1; // ice that forms among the drops parts them gently, and jelly that melts lets its own drops out
+    // Sand that falls in the water drinks nothing: it takes the place of the water (sand.js wets it). Its small grains push the drops gently.
+    const grain = solid.room < 1 && m.soak > 0, thirsty = m.soak && !(grain && Math.abs(solid.vy) > .4), most = grain ? 12 * dt : m.melts && (!solid.node || solid.char) ? 2 * dt : 1; // ice that forms among the drops parts them gently, and jelly that melts lets its own drops out
     solid.touched = solid.doused = 0; // doused: drops that can put a fire out
     for (const part of solid.parts) {
       const cx = solid.x + part.x * cos - part.y * sin, cy = solid.y + part.x * sin + part.y * cos, r = part.reach + stick, edges = part.edges, sides = edges?.length;
@@ -152,7 +152,7 @@ export function makeWater(limit = 5000, cold = 20) {
           mx = wx * push + wy * grip; my = wy * push - wx * grip;
           if (hit > 1.2) { kickX[i] += wx * hit * m.splash; kickY[i] += wy * hit * m.splash; }
           // A pinch of sand has room for less than one drop: only some of them take one.
-          if (thirsty && !oil[i] && solid.wet < (solid.hold ?? 1) && random() < m.soak * dt * (1 - solid.wet)) { solid.wet = Math.min(1, solid.wet + 1 / Math.max(1, solid.room)); if (solid.room >= 1 || random() < solid.room) { dead[i] = 1; solid.drunk++; if (solid.ink) for (let k = 0; k < 3; k++) solid.ink[k] += (dye[k][i] - solid.ink[k]) / Math.max(1, solid.wet * solid.room); } }
+          if (thirsty && !oil[i] && solid.wet < (solid.hold ?? 1) && random() < m.soak * dt * (1 - solid.wet)) { const gain = Math.min(1 - solid.wet, 1 / solid.room); solid.wet += gain; if (solid.room >= 1 || random() < solid.room * gain) { dead[i] = 1; solid.drunk++; if (solid.ink) for (let k = 0; k < 3; k++) solid.ink[k] += (dye[k][i] - solid.ink[k]) / Math.max(1, solid.wet * solid.room); } }
         }
         x[i] += mx; y[i] += my;
         const heavy = KINDS[oil[i]].weight * away, jx = -mx * heavy, jy = -my * heavy;
@@ -414,5 +414,5 @@ export function makeWater(limit = 5000, cold = 20) {
   function sweep(gone) { let n = 0; for (let i = count - 1; i >= 0; i--) if (gone(x[i], y[i])) { removeAt(i); n++; } return n; }
   function push(px, py, r, sx, sy) { for (let i = 0; i < count; i++) if (Math.hypot(x[i] - px, y[i] - py) < r) { vx[i] += .3 * (sx - vx[i]); vy[i] += .3 * (sy - vy[i]); } }
 
-  return { x, y, vx, vy, heat, alone, foam, oil, fire, flung, bursts, dye, limit, pools, WIDE, get poolStart() { return first * WIDE; }, get oils() { return oils; }, add, light, dissolve, around, boil, setting, take, set enter(f) { enter = f; }, stir, fill, drop, step, sweep, push, settle, blow, lift, depth, clear() { bursts.length = 0; count = oils = gale = 0; warm = dyed = false; hottest = coldest = cold; }, get hottest() { return count ? hottest : cold; }, get coldest() { return count ? coldest : cold; }, get warm() { return warm; }, set warm(on) { warm = on; }, get count() { return count; } };
+  return { x, y, vx, vy, heat, alone, foam, oil, fire, flung, bursts, dye, limit, pools, inPool, WIDE, get poolStart() { return first * WIDE; }, get oils() { return oils; }, add, light, dissolve, around, boil, setting, take, set enter(f) { enter = f; }, stir, fill, drop, step, sweep, push, settle, blow, lift, depth, clear() { bursts.length = 0; count = oils = gale = 0; warm = dyed = false; hottest = coldest = cold; }, get hottest() { return count ? hottest : cold; }, get coldest() { return count ? coldest : cold; }, get warm() { return warm; }, set warm(on) { warm = on; }, get count() { return count; } };
 }

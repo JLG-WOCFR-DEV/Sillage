@@ -346,8 +346,12 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
   if (bends && c.look.x == 0.0) { let r = min(0.09, 0.6 * min(c.look.y, c.look.z)); let q = abs(b.at) - c.look.yz + r; far.x = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r; } // no sharp corner
   // A jelly that has set in a mould: form.js gives how deep each place is.
   if (c.tint.w == 18.0 && c.eaten.x > 0.0) { far.x = ${FIELD.OUT} - ${FIELD.DEEP} * textureSampleLevel(cells, smooth_, clamp((b.at - c.grid.xy) / c.grid.zw, vec2f(0.5), c.eaten.yz - 0.5) / ${GRID}.0, i32(c.eaten.x) - 1, 0.0).r; }
-  // Pinches of sand run into each other, with a rough edge.
-  if (u32(c.tint.w) == 8u) { far.x += 0.007 * hash(floor(b.at * 95.0) + fract(c.state.z) * 97.0) - 0.55 * c.look.y; }
+  // A pinch of sand is a sprinkle of small grains: packed in its middle, a few alone around it. Side by side, pinches fill each other.
+  if (u32(c.tint.w) == 8u) {
+    let place = b.at * 58.0; let id = floor(place); let own = hash(id + fract(c.state.z) * 97.0); let out = length((id + 0.5) / 58.0) / c.look.y;
+    far.x = max((length(fract(place) - 0.5 - 0.3 * (vec2f(own, fract(own * 17.0)) - 0.5)) - 0.5) / 58.0, 0.03 * (own - 1.0 + smoothstep(0.95, 1.75, out)));
+    if (out < 1.05) { far.x = -0.02; }
+  }
   // Where a shock has cut the body: a clean line in glass, a rough one in clay and stone, splinters in wood. Two neighbours keep the same line.
   for (var k = 0u; k < u32(c.eaten.w); k++) {
     let pair = cards[b.i].cut[k / 2u]; let line = select(pair.xy, pair.zw, (k & 1u) == 1u); let n = vec2f(cos(line.x), sin(line.x)); let way = select(-1.0, 1.0, n.x + 0.001 * n.y > 0.0);
@@ -380,7 +384,7 @@ fn spark(p: vec2f) -> f32 { return max(p.y - 0.15, max(-0.854 * (p.x - 0.25) - 0
   let turned = vec2f(b.at.x * c.place.z - b.at.y * c.place.w, b.at.x * c.place.w + b.at.y * c.place.z);
   var color = mix(c.tint.rgb, matter(kind, b.at, c.place.xy + turned, c.look, c.tint.rgb, seed), view.light.w);
   // Water darkens what drinks it.
-  let damp = select(wet, 0.0, c.look.x == 11.0 || c.look.x >= 13.0); if (damp > 0.0) { color = mix(color, color * color * 0.70, 0.75 * clamp(damp + select(1.4, 4.0, kind == 20u) * damp * (1.0 - damp) * (hollow(kind, b.at, c.look, seed) - 0.5), 0.0, 1.0)); }
+  let damp = select(select(wet, 1.0 - exp(-6.0 * wet), kind == 8u), 0.0, c.look.x == 11.0 || c.look.x >= 13.0); if (damp > 0.0) { color = mix(color, color * color * 0.70, 0.75 * clamp(damp + select(1.4, 4.0, kind == 20u) * damp * (1.0 - damp) * (hollow(kind, b.at, c.look, seed) - 0.5), 0.0, 1.0)); }
   // The workshop light comes from the top left: it catches rounded edges, grain and joints.
   let e = max(pixel, 0.004); let h = height(kind, b.at, c.look, seed);
   let dh = vec2f(height(kind, b.at + vec2f(e, 0.0), c.look, seed) - h, height(kind, b.at + vec2f(0.0, e), c.look, seed) - h) / e * view.light.w;
@@ -803,7 +807,12 @@ export async function makeRenderer(device, canvas) {
     if (n) device.queue.writeBuffer(drops, 0, dropData, 0, 12 * n);
     const columns = water.pools(poolData.subarray(4), COLUMNS); poolData.set([water.poolStart, water.WIDE, columns, 0]);
     // Water also fills the sand below it.
-    for (const b of world.bodies) if (b.kind === 8) { const at = 4 + 8 * Math.floor((b.x - water.poolStart) / water.WIDE); if (at >= 4 && at < 4 + 8 * columns && b.y > poolData[at] && b.y < poolData[at + 1] + 1.2) poolData[at + 1] = Math.max(poolData[at + 1], b.y + .06); }
+    for (const b of world.bodies) if (b.kind === 8) {
+      const at = 4 + 8 * Math.floor((b.x - water.poolStart) / water.WIDE); if (at < 4 || at >= 4 + 8 * columns) continue;
+      // Against a wall the sand leaves no drop: its column takes the water of the next one.
+      if (poolData[at] > 1e5 && b.wet > .9) { const next = [8, -8, 16, -16].map(k => at + k).find(k => k >= 4 && k < 4 + 8 * columns && poolData[k] < b.y); if (next) poolData.copyWithin(at, next, next + 8); }
+      if (b.y > poolData[at] && b.y < poolData[at + 1] + 1.2) poolData[at + 1] = Math.max(poolData[at + 1], b.y + .06);
+    }
     device.queue.writeBuffer(levels, 0, poolData, 0, 4 + 8 * columns);
     const heat = world.heat, g = targets.groups; let soft = 0;
     const puffAt = (...numbers) => { if (soft < PUFFS) puffData.set(numbers, 8 * soft++); };

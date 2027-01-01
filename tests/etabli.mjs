@@ -186,6 +186,12 @@ const floor = 9.88;
   const sand = w.bodies.filter(b => b.material.key === "sand"), low = sand.filter(b => b.y > 8).length;
   check("sable : versé dans un bac plein, il coule et fait déborder l’eau", before === 0 && spilt() > 10 && low > .9 * sand.length, `${spilt()} gouttes dehors sur ${start}, ${low}/${sand.length} grains au fond`);
 }
+{ // Two columns of sand lose their boards: the dry one falls down, the wet one stands. Then grains dry and are taken away while they hold their neighbours.
+  const w = makeWorld(R), xs = [4, 12], boards = xs.flatMap(x => [-1, 1].map(k => w.add({ shape: "box", size: [.05, 1.4], material: "steel", x: x + .55 * k, y: 8.5, fixed: true }))), sand = xs.map((x, wet) => Array.from({ length: 240 }, (_, i) => { const b = w.add({ shape: "ball", size: [.036], material: "sand", x: x - .42 + .077 * (i % 12) + .01 * (i / 12 & 1), y: 9.8 - .075 * (i / 12 | 0) }); b.wet = .5 * wet; return b; }));
+  const high = l => 9.9 - l.map(b => b.y).sort((a, b) => a - b)[8]; run(w, 3); const before = sand.map(high); boards.forEach(b => w.remove(b)); run(w, 8); const kept = sand.map((l, i) => high(l) / before[i]), still = sand[1].filter(b => b.body.isSleeping()).length;
+  for (const b of sand[1].slice(0, 120)) { b.wet = 0; w.remove(b); w.step(); }
+  check("sable : sec il s’écroule, mouillé il tient debout, et on peut en effacer", kept[0] < .65 && kept[1] > .8, `sec ${Math.round(100 * kept[0])} %, mouillé ${Math.round(100 * kept[1])} % de la hauteur, ${still}/240 endormis`);
+}
 { // Oil put at the bottom comes back over the water. Dye spreads in the water, stays out of the oil, and no dye is made or lost.
   const w = makeWorld(R, { width: 3 }), W = w.water; W.fill(0, 8.6, 3, floor); W.drop(1.5, 9.3, .45, 0, 0, 1); for (let i = 0; i < 6; i++) W.add(.3 + .05 * i, 8.4, 0, 1, undefined, 0, 1, 5, 9);
   const all = () => W.dye[2].subarray(0, W.count).reduce((s, v) => s + v, 0), start = all(); run(w, 12);

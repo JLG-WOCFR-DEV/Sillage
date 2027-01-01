@@ -21,6 +21,7 @@ import { makeSoftMelt } from "./softmelt.js";
 import { makeBlade } from "./blade.js";
 import { makeMelt } from "./melt.js";
 import { makeSponge } from "./sponge.js";
+import { makeSand } from "./sand.js";
 import { makeBreaking, cutParts, solidOf, within } from "./breaking.js";
 import { makeCells, packCells, outline, nearestCell, pieces } from "./cells.js";
 
@@ -191,6 +192,7 @@ export function makeWorld(R, { width = 16, impact } = {}) {
   const electric = makeElectric({ world, bodies, links, chains, burning }), magnet = makeMagnet({ bodies, nearest: burning.nearest });
   const optics = makeOptics({ R, world, water, bodies, light: burning.light, oilfire });
   const sponge = makeSponge({ world, water, bodies, at, fill, weigh, readPart, inside: (x, y, far) => x > edges.left + far && x < edges.right - far && (!floor || y < HEIGHT - .12 - far), hand: item => held?.item === item ? held.force : null });
+  const sand = makeSand({ water, bodies, step: STEP });
   const axleOf = item => links.find(l => l.a === item && !l.b);
   function motor(link, speed, strength = 400) { if (link.locked) rest(link, false); link.speed = speed; link.strength = strength; link.joint.configureMotorVelocity(speed, strength); link.a.body.wakeUp(); }
   function unpin(link) { world.removeImpulseJoint(link.joint, true); drop(link); }
@@ -270,9 +272,10 @@ export function makeWorld(R, { width = 16, impact } = {}) {
       for (let k = 0; k < WATER_STEPS; k++) water.step(STEP / WATER_STEPS, GRAVITY, solids);
       room.jx = room.jy = room.jt = 0;
       for (const item of bodies) {
-        // A grain is smaller than a drop: drops would carry it. It gets what real water gives, its lift and its drag, and still pushes the drops away.
+        // A grain is smaller than a drop: drops would carry it. It gets what real water gives, its lift and its drag, and still pushes the drops away. At rest, neither one moves it.
         if (item.material.key === "sand" && item.touched && !item.fixed) {
           const under = Math.min(1, item.touched / item.edge), m = item.body.mass(); item.jt = 0;
+          if (item.body.isSleeping()) { item.jx = item.jy = 0; continue; }
           item.jx = -m * under * 6 * STEP * item.vx; item.jy = -m * under * STEP * (GRAVITY / item.material.density + 6 * item.vy);
         }
         if (item.jx || item.jy || item.jt) {
@@ -290,11 +293,11 @@ export function makeWorld(R, { width = 16, impact } = {}) {
     // What the air reaches dries, in one minute: a few drops on the body slow it down, more of them stop it.
     for (const item of bodies) if (item.wet || item.load !== 1) {
       const under = !water.count || !item.touched ? 0 : item.room < 1 ? 1 : item.touched / item.edge;
-      if (under < 1) item.wet = Math.max(0, item.wet - (1 - under) * STEP / 60); weigh(item);
+      if (under < 1) item.wet = Math.max(0, item.wet - (1 - under) * STEP / 60 * (item.room < 1 ? sand.drying(item) : 1)); weigh(item);
     }
     electric.step(STEP); magnet.step(STEP);
     wind.step(STEP); if (wind.blows && water.count) water.blow(wind.at, STEP); heat.step(STEP); pressure.step(STEP); air.step(STEP); burning.step(STEP); softfire.step(STEP); oilfire.step(STEP); melting.step(STEP); softmelt.step(STEP); blade.step(STEP); optics.step(STEP); embers.step(STEP); powder.step(STEP);
-    soft.step(STEP, held);
+    soft.step(STEP, held); sand.step();
     world.step(events, chains.hooks);
     // `ux`, `uy`: speed before this step. A body that loses much of it at once has met something hard.
     struck.length = 0;
