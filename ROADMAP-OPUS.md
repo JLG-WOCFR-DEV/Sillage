@@ -495,11 +495,21 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Leçon.** Une vieille bouffée avance lentement et retenait la fumée à mi-hauteur. Elle lâche maintenant prise en deux secondes.
 - **Limites.** Changer la taille de la fenêtre efface toujours la fumée. Annuler et les fichiers ne la gardent pas.
 
+<a id="chocs-sons"></a>
+### 8a duoquinquagies. Des chocs qui sonnent juste
+
+- **Deux matières.** Un choc fait sonner les deux corps, et le plus mou décide de l’éclat ([sounds.js](web/etabli/sounds.js), timbres dans [effects.js](web/effects.js)). Une boule d’acier sur du bois donne un tintement et un coup sourd. Sur du caoutchouc, presque plus d’aigus. Le sol et la gelée ne sonnent pas.
+- **Timbres.** Brique, céramique et glace ont le leur. L’acier tinte deux fois plus longtemps (0,64 s). La pierre claque plus clair, pour ne plus ressembler au bois.
+- **Plusieurs chocs.** Jusqu’à quatre par pas et 36 par seconde, les plus forts d’abord. Avant, un seul par pas, et le mélangeur refusait encore des chocs forts. Dans « Tours et boulet », 126 sons joués en 8 s, contre 53.
+- **Pluie.** Une goutte rapide donne un petit bruit selon ce qu’elle touche, dix fois par seconde environ. Une eau calme se tait.
+- **Niveau.** Crête de -5,2 dB dans « Tours et boulet », au volume maximal : aucune saturation.
+- **Limites.** Gelée, mousse et toile ne sonnent pas : leurs nœuds ne signalent pas de choc. Une poutre d’acier fixe tinte comme si elle était libre.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
 2. **Sillage et Établi.** [Tester le chargement et la fluidité](#performance-deux-ateliers). Commencer par le premier geste et le retour à une scène déjà visitée.
-   - **Établi, contenu.** [Rattraper la vidéo de xima](#face-a-la-video) : sable mouillé (fait), fumée qui remplit la pièce (faite), sons, pantin.
+   - **Établi, contenu.** [Rattraper la vidéo de xima](#face-a-la-video) : sable mouillé (fait), fumée qui remplit la pièce (faite), sons (faits), pantin.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.
@@ -554,7 +564,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 |---|---|---|---|
 | Sable | Des milliers de petits grains. Mouillé, il fonce et tient en paquets. | Semis de petits grains. Mouillé, il fonce et tient debout (fait le 1er janvier). Avant : pincées rondes, aucune tenue. | Petit |
 | Fumée | Elle roule dans toute la pièce et prend la couleur des lampes. | Elle monte au plafond, s’étale et prend la couleur des lampes (fait le 1er janvier). Avant : elle s’effaçait à mi-hauteur. | Aucun |
-| Sons | Chaque matière sonne, même sous la pluie. | Six timbres pour toutes les matières, un choc gardé par pas. La pluie sur un objet n’a pas de son propre. | Moyen |
+| Sons | Chaque matière sonne, même sous la pluie. | Neuf timbres, les deux matières d’un choc s’entendent, la pluie aussi (fait le 1er janvier). Avant : six timbres, un choc gardé par pas. La gelée et la toile restent muettes. | Petit |
 | Articulations | Pantins, pont de maillons, planches qui plient. | Chaînes, toile et gelée. Ni pantin, ni planche raide qui plie. | Moyen |
 | Scènes | Eau, fumée, lampes et objets dans la même image. | Presque toujours un phénomène par scène. | Moyen |
 | Décor | Grotte aux parois courbes. | Murs droits et blocs. | Petit |
@@ -569,10 +579,7 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 
 2. **Une fumée qui remplit la pièce (faite).** Elle touche le plafond et s’étale, et les objets restent lisibles après une minute. Détail, réglage et limites : [La fumée qui remplit la pièce](#fumee-piece).
 
-3. **Des chocs qui sonnent juste.**
-   - **Cause.** [sounds.js](web/etabli/sounds.js) garde le choc le plus fort de chaque pas et ignore la matière d’en face, pourtant connue dans [breaking.js](web/etabli/breaking.js). Dans « Casse sous le choc », 163 chocs gardés sur 240 en 10 s. Glace et céramique sonnent comme le verre, la brique comme la pierre.
-   - **À faire.** Mélanger les deux matières du choc. Jouer jusqu’à quatre chocs par pas, placés à gauche ou à droite. Donner leur timbre à la brique, à la céramique et à la glace. Ajouter un petit bruit de goutte selon la matière touchée, avec un débit limité.
-   - **Accepter si** l’on reconnaît à l’oreille, sans regarder, acier, bois, verre et caoutchouc. Aucune saturation dans « Tours et boulet ».
+3. **Des chocs qui sonnent juste (fait).** Les deux matières s’entendent, quatre chocs par pas au plus, et la pluie a son bruit. Détail et limites : [Des chocs qui sonnent juste](#chocs-sons).
 
 4. **Pantin et planche qui plie.**
    - **Pantin.** Un objet à poser : tête, buste, bras et jambes, avec des charnières qui s’arrêtent à un angle. Rapier sait le faire, le code ne s’en sert pas encore. Il flotte, brûle et s’accroche comme le reste.

@@ -5,14 +5,15 @@ const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4
 const rate = 24000;
 const sustained = new Set(["water", "fuse", "fire", "grain", "air", "steam"]);
 const modes = { // fundamental, resonance in seconds, two inharmonic partials
-  steel: [490, .103, 2.71, 4.65], glass: [1150, .086, 2.34, 3.78],
+  steel: [490, .2, 2.71, 4.65], glass: [1350, .075, 2.34, 3.78],
+  ceramic: [820, .034, 2.46, 4.3], ice: [1020, .016, 1.52, 2.9],
   wood: [245, .029, 2.28, 4.12], plastic: [370, .019, 1.86, 3.3],
-  stone: [165, .023, 2.84, 5.2], rubber: [126, .028, 1.6, 2.7],
+  stone: [520, .014, 2.3, 4.1], brick: [310, .011, 1.73, 2.6], rubber: [126, .028, 1.6, 2.7],
   tooth: [610, .012, 2.2, 4.7]
 };
 
 function sample(ctx, kind) {
-  const length = sustained.has(kind) ? 1.2 : { blast: 1.45, shell: 1.25, shards: .68, steel: .65, glass: .55 }[kind] ?? .32;
+  const length = sustained.has(kind) ? 1.2 : { blast: 1.45, shell: 1.25, shards: .68, steel: 1.1, glass: .55 }[kind] ?? .32;
   const buffer = ctx.createBuffer(1, Math.round(rate * length), rate), out = buffer.getChannelData(0);
   // Damped resonance, optionally sliding in frequency (bubbles and elastic impacts).
   function ring(at, hz, decay, level, sweep = 0) {
@@ -40,6 +41,7 @@ function sample(ctx, kind) {
     noise(0, 170, kind === "rubber" ? 800 : 5300, .0005, .007, .72);
     ring(0, f, d, kind === "tooth" ? .13 : .34, kind === "rubber" ? .75 : .02);
     ring(0, f * p, d * .66, .21); ring(0, f * q, d * .31, .12);
+    if (kind === "brick") noise(.004, 500, 3600, .002, .018, .4); // grit
     if (kind === "tooth") noise(.021, 300, 4100, .001, .006, .49);
     if (kind === "steel" || kind === "glass") ring(.001, f * 1.017, d * .9, .145);
   } else if (kind === "shards" || kind === "split") {
@@ -103,10 +105,11 @@ export function makeMixer(ctx) {
   });
   master.connect(limiter).connect(headroom).connect(ceiling).connect(ctx.destination);
   const clips = new Map(), voices = new Map(), next = new Map();
-  function play(kind, level, x = .5, pitch = 1, gap = .065) {
+  // `cut`: the highest notes that a soft contact lets through, in hertz.
+  function play(kind, level, x = .5, pitch = 1, gap = .065, cut = 0) {
     const t = ctx.currentTime;
-    // Keep two voices for sudden events, even when debris is still falling.
-    const max = kind === "blast" || kind === "pop" ? 18 : 16;
+    // Keep some voices for sudden events, even when debris is still falling, and for shocks when it rains.
+    const max = kind === "blast" || kind === "pop" ? 26 : level < .12 ? 12 : 24;
     if (level <= 0 || t < (next.get(kind) ?? 0) || voices.size >= max) return;
     next.set(kind, t + gap);
     const key = modes[kind] || sustained.has(kind) ? kind : kind + Math.floor(random() * 3);
@@ -116,7 +119,9 @@ export function makeMixer(ctx) {
     source.playbackRate.value = Math.max(.55, Math.min(1.7, pitch * (.93 + .14 * random())));
     pan.pan.value = Math.max(-.8, Math.min(.8, (x - .5) * 1.6));
     gain.gain.value = Math.min(1, level);
-    source.connect(gain).connect(pan).connect(master);
+    source.connect(gain).connect(pan);
+    if (cut) { const soft = ctx.createBiquadFilter(); soft.type = "lowpass"; soft.frequency.value = Math.min(cut, .45 * ctx.sampleRate); soft.Q.value = .5; pan.connect(soft).connect(master); }
+    else pan.connect(master);
     voices.set(source, gain);
     source.onended = () => voices.delete(source);
     if (sustained.has(kind)) {

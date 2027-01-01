@@ -44,6 +44,7 @@ export function makeWater(limit = 5000, cold = 20) {
   let starts = new Int32Array(0), columns = 0, rows = 0, left = 0, top = 0, count = 0, seed = 1;
   const random = () => { seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9 | 0; return ((seed ^ (seed >>> 13)) >>> 0) / 4294967296; };
 
+  const tap = { hit: 0, x: 0, solid: null }; // the drop that hit a body the fastest, since sounds.js last looked
   const trades = [], bursts = []; let enter = null; // heat that a drop gives to a body that melts, see melt.js
   function add(px, py, sx = 0, sy = 0, degrees = cold, oily = 0, red = 0, green = 0, blue = 0, burns = 0) {
     if (count >= limit) return false;
@@ -150,6 +151,7 @@ export function makeWater(limit = 5000, cold = 20) {
           const ux = (x[i] - oldX[i]) / dt - sx, uy = (y[i] - oldY[i]) / dt - sy, along = ux * -wy + uy * wx, hit = -(ux * wx + uy * wy);
           const grip = (oil[i] && solid.slick === undefined ? Math.min(.9, m.drag + 2 * KINDS[oil[i]].thick) : m.drag) * along * dt; // a thick liquid also clings to what it runs on, unless it is greased
           mx = wx * push + wy * grip; my = wy * push - wx * grip;
+          if (hit > tap.hit) { tap.hit = hit; tap.x = x[i]; tap.solid = solid; }
           if (hit > 1.2) { kickX[i] += wx * hit * m.splash; kickY[i] += wy * hit * m.splash; }
           // A pinch of sand has room for less than one drop: only some of them take one.
           if (thirsty && !oil[i] && solid.wet < (solid.hold ?? 1) && random() < m.soak * dt * (1 - solid.wet)) { const gain = Math.min(1 - solid.wet, 1 / solid.room); solid.wet += gain; if (solid.room >= 1 || random() < solid.room * gain) { dead[i] = 1; solid.drunk++; if (solid.ink) for (let k = 0; k < 3; k++) solid.ink[k] += (dye[k][i] - solid.ink[k]) / Math.max(1, solid.wet * solid.room); } }
@@ -414,5 +416,5 @@ export function makeWater(limit = 5000, cold = 20) {
   function sweep(gone) { let n = 0; for (let i = count - 1; i >= 0; i--) if (gone(x[i], y[i])) { removeAt(i); n++; } return n; }
   function push(px, py, r, sx, sy) { for (let i = 0; i < count; i++) if (Math.hypot(x[i] - px, y[i] - py) < r) { vx[i] += .3 * (sx - vx[i]); vy[i] += .3 * (sy - vy[i]); } }
 
-  return { x, y, vx, vy, heat, alone, foam, oil, fire, flung, bursts, dye, limit, pools, inPool, WIDE, get poolStart() { return first * WIDE; }, get oils() { return oils; }, add, light, dissolve, around, boil, setting, take, set enter(f) { enter = f; }, stir, fill, drop, step, sweep, push, settle, blow, lift, depth, clear() { bursts.length = 0; count = oils = gale = 0; warm = dyed = false; hottest = coldest = cold; }, get hottest() { return count ? hottest : cold; }, get coldest() { return count ? coldest : cold; }, get warm() { return warm; }, set warm(on) { warm = on; }, get count() { return count; } };
+  return { x, y, vx, vy, heat, alone, foam, oil, fire, flung, bursts, tap, dye, limit, pools, inPool, WIDE, get poolStart() { return first * WIDE; }, get oils() { return oils; }, add, light, dissolve, around, boil, setting, take, set enter(f) { enter = f; }, stir, fill, drop, step, sweep, push, settle, blow, lift, depth, clear() { bursts.length = tap.hit = 0; tap.solid = null; count = oils = gale = 0; warm = dyed = false; hottest = coldest = cold; }, get hottest() { return count ? hottest : cold; }, get coldest() { return count ? coldest : cold; }, get warm() { return warm; }, set warm(on) { warm = on; }, get count() { return count; } };
 }

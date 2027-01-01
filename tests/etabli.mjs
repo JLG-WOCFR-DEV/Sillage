@@ -5,6 +5,7 @@ import { scenes } from "../web/etabli/scenes.js";
 import { pack, unpack } from "../web/etabli/file.js";
 import { gearDistance, gearPhase } from "../web/etabli/shapes.js";
 import { SPOT, SPOT_TOP, SURFACE } from "../web/etabli/water.js";
+import { benchSounds } from "../web/etabli/sounds.js";
 
 await R.init();
 let failed = 0, total = 0;
@@ -401,6 +402,18 @@ const floor = 9.88;
   const spoil = change => { const d = JSON.parse(text); change(d); return JSON.stringify(d); }, bad = ["", "bonjour", "null", "[]", text.slice(0, -9), spoil(d => { d.format = "sillage-projet"; }), spoil(d => { d.version = 2; }), spoil(d => { d.bodies[0].shape = "constructor"; }), spoil(d => { d.bodies[0].material = "or"; }), spoil(d => { d.bodies[0].x = null; }), spoil(d => { d.bodies[0].size = [1e9]; }), spoil(d => { d.soft[0].nodes[0].y = "3"; }), spoil(d => { d.water[0] = [1]; }), spoil(d => { d.links = [{ a: 9999, b: -1, x: 1, y: 1 }]; }), spoil(d => { d.soft[0].cut = [[1, "a", 0]]; }), spoil(d => { d.water = Array(10).fill([0]); d.water[5] = [9]; }), spoil(d => { delete d.bodies; })];
   const refused = bad.filter(t => { try { unpack(t, scenes); return false; } catch (e) { return e.message.startsWith("Fichier non ouvert"); } }).length;
   check("fichier : un fichier abîmé est refusé avec un message", refused === bad.length, `${refused} sur ${bad.length}`);
+}
+{ // Both bodies of a shock sound, the softer one makes it duller, and a drop sounds like what it falls on.
+  const hear = (plate, fill, seconds = 1.5) => {
+    const list = [], sounds = benchSounds({ active: () => true, clear() {}, play: (...a) => list.push([w.time, ...a]) }), w = makeWorld(R, { impact: sounds.impact });
+    w.add({ shape: "box", size: [1, .1], material: plate, x: 8, y: 8, fixed: true, safe: true }); fill(w); for (let i = 0; i < seconds * 120; i++) { w.step(); sounds.step(w); } return list;
+  }, ball = w => w.add({ shape: "ball", size: [.2], material: "steel", x: 8, y: 6.5 });
+  const wood = hear("wood", ball), rubber = hear("rubber", ball), kinds = list => [...new Set(list.map(e => e[1]))].sort().join("+"), cut = list => list[0][6];
+  check("sons : les deux matières d’un choc s’entendent, la plus molle l’assourdit", kinds(wood) === "steel+wood" && kinds(rubber) === "rubber+steel" && cut(rubber) < .5 * cut(wood), `${kinds(wood)} ${cut(wood)} Hz, ${kinds(rubber)} ${cut(rubber)} Hz`);
+  const drops = hear("glass", w => w.water.drop(8, 6.5, .15)).filter(e => e[1] !== "water"), rest = hear("glass", w => w.water.drop(8, 6.5, .15), 6).filter(e => e[0] > 4);
+  check("sons : une goutte sonne selon ce qu’elle touche, l’eau calme se tait", drops.length > 0 && drops[0][1] === "glass" && !rest.length, `${kinds(drops)}, ${rest.length} bruits au repos`);
+  const pile = hear("stone", w => { for (let i = 0; i < 150; i++) w.add({ shape: "box", size: [.1, .1], material: "brick", x: 2 + .25 * (i % 50), y: 2 + .3 * (i / 50 | 0) }); }, 3), most = Math.max(...pile.map(e => pile.filter(f => f[0] === e[0]).length));
+  check("sons : une avalanche ne joue que quatre chocs par pas", most > 1 && most <= 8, `${pile.length} sons en 3 s, ${most} au plus par pas`);
 }
 for (const [key, scene] of Object.entries(scenes)) { // Every scene, at two widths: finite, inside, and fast enough for 60 pictures a second.
   for (const W of [16, 21]) {

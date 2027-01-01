@@ -88,7 +88,7 @@ export function makeBreaking({ world, bodies, split, now, impact }) {
       for (let k = item.body.numColliders() - 1; k >= 0; k--) { const mine = item.body.collider(k); world.contactPairsWith(mine, other => world.contactPair(mine, other, pair => { let push = 0; for (let i = 0; i < pair.numContacts(); i++) push += pair.contactImpulse(i); if (push > (best?.push ?? 0) && pair.numSolverContacts()) { const p = pair.solverContactPoint(0); best = { push, other: other.parent()?.userData ?? null, x: p.x, y: p.y }; } })); }
       if (!best) continue;
       const { other: b, x, y } = best, jx = item.vx - item.ux, jy = item.vy - item.uy, jump = Math.hypot(jx, jy), speed = Math.abs((item.ux - (b?.ux ?? 0)) * jx + (item.uy - (b?.uy ?? 0)) * jy) / jump, energy = .5 * mass * jump * speed;
-      impact?.(item, x, energy, false);
+      impact?.(item, x, energy, false, b);
       const load = (a, by) => can(a) ? energy * (SOFT[by?.material.key] ?? 1) / (a.material.breaks.at * a.area / (2 * a.reach)) : 0, mine = load(item, b), its = b ? load(b, item) : 0;
       const [first, by, strong] = mine > its ? [item, b, mine] : [b, item, its]; if (strong < 1) continue;
       if (!crack(first, x, y, strong, speed)) continue;
