@@ -474,7 +474,8 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
-2. **Établi, suite.** À choisir après essai.
+2. **Sillage et Établi.** [Tester le chargement et la fluidité](#performance-deux-ateliers). Commencer par le premier geste et le retour à une scène déjà visitée.
+   - **Établi, contenu.** [Rattraper la vidéo de xima](#face-a-la-video) : sable fin et mouillé, fumée qui remplit la pièce, sons, pantin.
 3. **Scène « Cristal liquide » (faite).** Des filaments qui s’alignent avec leurs voisins, se plient et forment des tourbillons, avec des reflets colorés. On les peint à la souris.
    - **Ce qui manque à Sillage :** un champ d’orientation sans tête ni queue, `Q = (cos 2θ, sin 2θ)`, avec une raideur en largeur et une autre en longueur.
    - **Départ :** un moteur à part, chargé à la demande comme les autres, couplé à la vitesse du fluide. Les autres scènes ne changent pas.
@@ -486,6 +487,86 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
    - **Au repos :** la poussière ne tombe plus que là où le fluide bouge. Les fils les plus fins ne tremblent plus (variation d’une image à l’autre : 1,10 à 0,07 niveau sur 255 après une minute), et ils restent tous différents.
 
 **Hors du périmètre, par choix.** Second écran et OBS, nouveaux « tableaux », partie musicale.
+
+<a id="performance-deux-ateliers"></a>
+### 8c · Chargement et fluidité de Sillage et de l’Établi (31 décembre 2026)
+
+**À tester sur la base de `90b773e`.** Les comptages ci-dessous portent sur le code actuel. Les gains dans Chrome restent à mesurer. Garder la qualité, le pas physique et la fréquence du retour arrière.
+
+#### D’abord, mesurer le premier geste
+
+Étendre [le test de démarrage](tests/startup.mjs) aux deux pages. Il force aujourd’hui `solver.warmUp()` après la première image. Réserver cet appel à une série distincte pour observer le comportement normal pendant les cinq premières secondes.
+
+- Ouvrir Soie irisée et Engrenages avec un profil neuf. Refaire le trajet avec des créations enregistrées, puis passer de Sillage à l’Établi et revenir. Tester aussi la copie statique avec une latence réseau fixe. Le serveur local en `no-store` ne mesure pas le bénéfice du cache public.
+- Relever séparément la fin des téléchargements indispensables, la disponibilité du périphérique, la première image terminée sur le GPU et la première image qui tient compte du geste. Tracer un trait ou tirer un objet. Mesurer aussi la première ouverture de la galerie et le premier changement de scène.
+- Alterner les versions selon [le protocole P1](ROADMAP-SILLAGE.md#performance). Sous Windows, utiliser Chrome sans fenêtre et `gpu mesure`. Garder une piste si l’écart dépasse la dispersion et atteint 10 % du coût ciblé ou 1 ms sur le p95 complet. Rejeter un gain qui décale une saccade au premier clic ou change le résultat.
+
+#### Premier lot, un essai à la fois
+
+1. **Les deux pages, raccourcir la chaîne de chargement.** Le graphe statique compte 58 modules pour Sillage et 40 pour l’Établi, entrée comprise. Dans les deux cas, certains modules sont à trois imports de l’entrée. Tester dans [Sillage](web/index.html) et [l’Établi](web/etabli.html) quelques liens `modulepreload` pour les fichiers indispensables découverts tard, par exemple `solver.js`, `pressure.js`, `etabli/world.js` et `etabli/render.js`. Choisir d’après la chronologie réseau. Vérifier les octets reçus avant le premier geste et l’absence de double requête. Si Rapier passe en import dynamique, lancer son téléchargement dès le début. Son initialisation et le rendu démarrent déjà ensemble une fois le périphérique prêt.
+
+2. **Sillage, éviter que les scènes visitées alourdissent les suivantes.** Dans [le solveur](web/solver.js), `historyFields()` se fie à `colourReady` et `combReady`. À taille constante, les textures peuvent rester allouées après leur remise à zéro. Comparer Soie seule à Cyanotype → Feu & Corps noir → Soie, en Ultra. Une copie couleur de 2 048 × 1 280 représente 20 Mio et une copie de combustion de 960 × 600 représente 4,39 Mio. Compter les octets par capture et les secondes d’historique disponibles. Omettre seulement les champs dont on sait reconstruire l’état vide. Vérifier au pixel près le retour arrière, le marque-page, les variations, la photo importée et la réactivation des deux effets.
+
+3. **Sillage, réutiliser les liaisons de l’éclairage.** Dans [Radiance](web/radiance.js), un changement de `dyeView` efface les onze groupes alors que seuls `buildMedium` et `composite` lisent cette vue. Sur 60 appels à `apply` avec un périphérique simulé, une vue fixe entraîne 11 créations et deux vues alternées en entraînent 660. Mesurer la fréquence réelle avec l’éclairage global actif, en peignant puis au repos. Garder les neuf groupes stables et deux variantes des autres. Invalider les références au changement de taille, de grille ou de périphérique. Contrôler le p95 CPU et les images avec et sans rebond.
+
+4. **Établi, ne dessiner pour la vidéo qu’au rythme utile.** Pendant un film, [la boucle](web/etabli/app.js) copie une image propre à chaque rafraîchissement. Elle redessine la scène si un objet est surligné ou prévisualisé. [La capture](web/etabli/shot.js) demande 60 images/s. À 120 ou 165 Hz, réserver les copies et le second dessin aux échéances vidéo. Garder le suivi de la main à la fréquence de l’écran. Décoder dix secondes de film avec déplacement et pose d’objet. Comparer la régularité des images, le début, la durée et l’absence de surlignage dans le fichier.
+
+#### Ensuite, selon les profils
+
+5. **Établi, supprimer la copie de fumée à chaque pas.** [Le solveur de fumée](web/etabli/smoke.js) recopie `matterB` dans `matter`. À 16 × 10 m, un périphérique simulé compte 300 Mio de copies demandées sur 60 pas actifs (1 024 × 640 en `rgba16float`). Alterner les deux textures en lecture et en écriture. Faire suivre la bonne vue à la lumière, au fond et à la passe finale dans [le rendu](web/etabli/render.js). Comparer fumée et vapeur après zéro, un et deux pas par image, puis après extinction, photo et redimensionnement. Mesurer le temps GPU, car le volume de copies seul ne donne pas le gain.
+
+6. **Établi, économiser le rendu en pause.** [La boucle de dessin](web/etabli/app.js) continue de peindre en pause. Commencer par les scènes entièrement fixes. Réveiller le rendu dès qu’un geste, un réglage, un pas manuel ou un changement de taille modifie l’image. Conserver les animations dépendantes de l’horloge et la capture. Sur Table vide, viser zéro soumission après stabilisation et une réponse dès la prochaine image au survol d’un outil de pose.
+
+7. **Établi, éviter de construire une scène juste avant de l’effacer.** À la reprise et à l’ouverture d’un fichier, [`open`](web/etabli/app.js) construit la scène, puis [`world.load`](web/etabli/world.js) la vide. Sur Tours et boulet, cela crée 352 corps provisoires à 16 m. Essai CPU local sous Node 22, 50 paires après chauffe, hors lecture du fichier et interface. La médiane passe de 4,56 ms pour construction et chargement à 2,27 ms pour le chargement seul. Réserver cette piste aux reprises où le coût se voit. Préserver les légendes et les actions programmées dans [les scènes](web/etabli/scenes.js), notamment la chute des poids dans Presser l’éponge. Vérifier aussi un fichier refusé et l’annulation entre scènes.
+
+<a id="face-a-la-video"></a>
+### 8d · L’Établi face à « A new kind of 2D Physics Solver » (1er janvier 2027)
+
+**Référence.** [Vidéo de xima](https://youtu.be/l5iYPwAlrKA), 2 min 35. Un seul calcul sur la carte graphique pour les solides, l’eau, le sable et les gaz. Ni code ni démo publics à ce jour : on reprend des idées de scènes, rien d’autre.
+
+**Constat.** La section 8c rend l’application plus rapide. Elle ne comble aucun des écarts ci-dessous. Comparaison faite sur huit scènes de l’Établi en 1600 × 900, base `90b773e`, toutes à 165 images/s.
+
+| Sujet | Dans la vidéo | Dans l’Établi | Écart |
+|---|---|---|---|
+| Sable | Des milliers de petits grains. Mouillé, il fonce et tient en paquets. | Pincées rondes de 6 à 8 cm, visibles une par une. Mouillé, il fonce mais s’écroule comme le sec. | **Grand** |
+| Fumée | Elle roule dans toute la pièce et prend la couleur des lampes. | Belle près du feu, puis elle s’efface à mi-hauteur. | **Grand** |
+| Sons | Chaque matière sonne, même sous la pluie. | Six timbres pour toutes les matières, un choc gardé par pas. La pluie sur un objet n’a pas de son propre. | Moyen |
+| Articulations | Pantins, pont de maillons, planches qui plient. | Chaînes, toile et gelée. Ni pantin, ni planche raide qui plie. | Moyen |
+| Scènes | Eau, fumée, lampes et objets dans la même image. | Presque toujours un phénomène par scène. | Moyen |
+| Décor | Grotte aux parois courbes. | Murs droits et blocs. | Petit |
+| Lumière, piles, objets creux | Lumière 2D qui rebondit, tours stables. | Même famille de lumière ([radiance.js](web/radiance.js)). Une tour de 30 blocs dévie de 5 mm en 20 s, avec mise en sommeil. | Aucun |
+
+**Déjà mieux chez nous, à préserver.** Matières détaillées, contours nets (les siens montrent leurs pixels), casse, électricité, aimants, optique, vapeur sous pression, enregistrement et Annuler. L’auteur dit que ses corps mous sont expérimentaux et que la casse n’existe pas encore.
+
+#### Dans l’ordre
+
+1. **Sable fin, qui tient quand il est mouillé.**
+   - **Aujourd’hui.** Chaque pincée est un corps Rapier. 1 300 pincées coûtent 5,5 ms par pas, sur 8,3 ms disponibles. La poudre de [embers.js](web/etabli/embers.js) a son propre calcul : 3 900 grains deux fois plus fins coûtent 2,5 ms.
+   - **Preuve du manque.** Une colonne de 1,35 m entre deux planches, que l’on retire. Trois essais : sèche, elle tombe à 0,59 m. Mouillée, à 0,58 à 0,64 m. Aucune tenue.
+   - **À faire.** Essayer d’abord le sable dans le calcul de la poudre. Puis une attraction entre grains humides voisins, nulle à sec et nulle sous l’eau. Garder la poussée, le débordement des bacs et les anciens fichiers.
+   - **Accepter si** la colonne mouillée garde au moins 70 % de sa hauteur, si la sèche s’écroule comme avant, et si 4 000 grains restent sous 3 ms par pas. Aucune goutte perdue.
+
+2. **Une fumée qui remplit la pièce.**
+   - **Cause.** Dans [smoke.js](web/etabli/smoke.js), la fumée suit des bouffées qui vivent 4 à 7 s. Après elles, elle s’efface en une demi-seconde environ (`fade` de 1,9 par seconde).
+   - **Essai déjà fait, insuffisant.** Passer `fade` à 0,12 et moins freiner l’air : un peu plus de volutes, même coût, mais la fumée ne monte pas plus haut. Changer deux valeurs ne suffit donc pas.
+   - **À faire.** Laisser la fumée vivre sur sa grille après ses bouffées : chaleur perdue plus lentement, plafond qui la retient et la fait rouler. Lui donner la couleur des lampes dans toute son épaisseur. Ajouter dans « Image » un curseur « Fumée » : elle part vite, ou elle reste. Faire avant la piste 5 de la section 8c, qui touche le même fichier.
+   - **Accepter si** la fumée de « Bois et plastique au feu » touche le plafond et s’étale, si les objets restent lisibles après une minute, et si la hausse reste sous 0,5 ms.
+
+3. **Des chocs qui sonnent juste.**
+   - **Cause.** [sounds.js](web/etabli/sounds.js) garde le choc le plus fort de chaque pas et ignore la matière d’en face, pourtant connue dans [breaking.js](web/etabli/breaking.js). Dans « Casse sous le choc », 163 chocs gardés sur 240 en 10 s. Glace et céramique sonnent comme le verre, la brique comme la pierre.
+   - **À faire.** Mélanger les deux matières du choc. Jouer jusqu’à quatre chocs par pas, placés à gauche ou à droite. Donner leur timbre à la brique, à la céramique et à la glace. Ajouter un petit bruit de goutte selon la matière touchée, avec un débit limité.
+   - **Accepter si** l’on reconnaît à l’oreille, sans regarder, acier, bois, verre et caoutchouc. Aucune saturation dans « Tours et boulet ».
+
+4. **Pantin et planche qui plie.**
+   - **Pantin.** Un objet à poser : tête, buste, bras et jambes, avec des charnières qui s’arrêtent à un angle. Rapier sait le faire, le code ne s’en sert pas encore. Il flotte, brûle et s’accroche comme le reste.
+   - **Planche.** Une matière raide de plus dans [soft.js](web/etabli/soft.js). Elle plie sous un poids et revient.
+   - **Accepter si** vingt pantins en tas restent calmes après 10 s, sous 3 ms par pas, et reviennent intacts après Annuler et après réouverture d’un fichier.
+
+5. **Une scène qui réunit tout.** Roue à eau, feu, fumée, lampes de couleur et objets en vrac, dans une seule image. À faire après les points 1 et 2, pour qu’elle en profite. **Accepter si** elle tient 60 images/s au 95e centile et si l’on a envie d’y toucher sans lire la consigne.
+
+6. **Dessiner une paroi.** Un trait à main levée devient un mur courbe, pour faire une grotte ou un toboggan. À garder pour plus tard.
+
+**Ne pas faire.** Remplacer notre physique par un calcul unique sur grille. Il faudrait refaire électricité, aimants, chaînes, casse et fichiers, pour des contours moins nets.
 
 ## 1 · Démarrage et confinement des erreurs
 
