@@ -13,49 +13,10 @@ const GI_SIZES = {
 
 const FIXED_SCALE = 4096.0;
 
-const radianceShader = /* wgsl */ `
-struct GiParams {
-  // w, h, K (slopes per quadrant), bouncePass (0 or 1)
-  grid: vec4f,
-  // giStrength, giBounce, giEmit, giDensity
-  optics: vec4f,
-  // giLamps (0..3), giBackdrop (0..1), solidActive (0/1), hasWatermill (0/1)
-  scene: vec4f,
-  // sunX, sunY, canvasW, canvasH
-  view: vec4f,
-  // mode, obstacleShader, time, smokeVol
-  extra: vec4f,
-  // softMatter (0/1), unused
-  soft: vec4f,
-}
-
-@group(0) @binding(0) var<uniform> cfg: GiParams;
-@group(0) @binding(1) var sceneTex: texture_2d<f32>;
-@group(0) @binding(2) var dyeTex: texture_2d<f32>;
-@group(0) @binding(3) var solidTex: texture_2d<f32>;
-@group(0) @binding(4) var wmMediumTex: texture_2d<f32>;
-@group(0) @binding(5) var linSampler: sampler;
-@group(0) @binding(6) var mediumDst: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(7) var albedoDst: texture_storage_2d<rgba16float, write>;
-
-@group(0) @binding(8) var mediumSrc: texture_2d<f32>;
-@group(0) @binding(9) var albedoSrc: texture_2d<f32>;
-@group(0) @binding(10) var giSrc: texture_2d<f32>;
-@group(0) @binding(11) var<storage, read_write> irrAtomic: array<atomic<u32>>;
-@group(0) @binding(12) var giDst: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(13) var compositeDst: texture_storage_2d<rgba16float, write>;
-
-const PI: f32 = 3.14159265359;
-const HALF_PI: f32 = 1.57079632679;
-const FIXED_SCALE: f32 = ${FIXED_SCALE.toFixed(1)};
-
-fn luma(c: vec3f) -> f32 {
-  return dot(c, vec3f(0.2126, 0.7152, 0.0722));
-}
-
+// The lamps of the studio: linear light in rgb, opacity in a. The picture of the workshop (watermill.js) draws them too.
+export const studioLampWGSL = /* wgsl */ `
 // Studio ceiling lamps & movable lamp emitter (returns linear HDR emission + opacity).
-fn studioLamp(uv: vec2f) -> vec4f {
-  let lamps = u32(cfg.scene.x + 0.5);
+fn studioLamp(uv: vec2f, lamps: u32, movable: vec2f) -> vec4f {
   if (lamps == 0u) { return vec4f(0.0); }
 
   if (lamps == 1u) {
@@ -89,11 +50,53 @@ fn studioLamp(uv: vec2f) -> vec4f {
   }
 
   // lamps == 3u: movable round studio lamp at (sunX, sunY).
-  let d = length((uv - cfg.view.xy) * vec2f(1.6, 1.0));
+  let d = length((uv - movable) * vec2f(1.6, 1.0));
   let core = 1.0 - smoothstep(0.020, 0.042, d);
   return vec4f(vec3f(6.8, 5.2, 3.4) * core, core * 4.0);
 }
+`;
 
+const radianceShader = /* wgsl */ `
+struct GiParams {
+  // w, h, K (slopes per quadrant), bouncePass (0 or 1)
+  grid: vec4f,
+  // giStrength, giBounce, giEmit, giDensity
+  optics: vec4f,
+  // giLamps (0..3), giBackdrop (0..1), solidActive (0/1), hasWatermill (0/1)
+  scene: vec4f,
+  // sunX, sunY, canvasW, canvasH
+  view: vec4f,
+  // mode, obstacleShader, time, smokeVol
+  extra: vec4f,
+  // softMatter (0/1), how much the lamps are turned down (the workshop is a dark room), unused
+  soft: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> cfg: GiParams;
+@group(0) @binding(1) var sceneTex: texture_2d<f32>;
+@group(0) @binding(2) var dyeTex: texture_2d<f32>;
+@group(0) @binding(3) var solidTex: texture_2d<f32>;
+@group(0) @binding(4) var wmMediumTex: texture_2d<f32>;
+@group(0) @binding(5) var linSampler: sampler;
+@group(0) @binding(6) var mediumDst: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var albedoDst: texture_storage_2d<rgba16float, write>;
+
+@group(0) @binding(8) var mediumSrc: texture_2d<f32>;
+@group(0) @binding(9) var albedoSrc: texture_2d<f32>;
+@group(0) @binding(10) var giSrc: texture_2d<f32>;
+@group(0) @binding(11) var<storage, read_write> irrAtomic: array<atomic<u32>>;
+@group(0) @binding(12) var giDst: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(13) var compositeDst: texture_storage_2d<rgba16float, write>;
+
+const PI: f32 = 3.14159265359;
+const HALF_PI: f32 = 1.57079632679;
+const FIXED_SCALE: f32 = ${FIXED_SCALE.toFixed(1)};
+
+fn luma(c: vec3f) -> f32 {
+  return dot(c, vec3f(0.2126, 0.7152, 0.0722));
+}
+
+${studioLampWGSL}
 // Pass 1: Build 2D optical medium (rgb = emission, a = extinction per GI texel)
 // and surface diffuse albedo (rgb = bounce color, a = coverage/scatter mask).
 // Uses exact integer-partition pixel reduction over sceneHDR so thousands of 1-px emissive
@@ -207,9 +210,9 @@ fn buildMedium(@builtin(global_invocation_id) id: vec3u) {
   }
 
   // Studio ceiling / movable lamps.
-  let lamp = studioLamp(uv);
+  let lamp = studioLamp(uv, u32(cfg.scene.x + 0.5), cfg.view.xy);
   if (lamp.a > 0.001) {
-    emit += lamp.rgb;
+    emit += lamp.rgb * (1.0 - cfg.soft.y);
     sigma = max(sigma, lamp.a);
     cover = 1.0;
   }
@@ -562,7 +565,7 @@ fn compositeGI(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
-  let lamp = studioLamp(uv);
+  let lamp = studioLamp(uv, u32(cfg.scene.x + 0.5), cfg.view.xy);
 
   let backdrop = cfg.scene.y;
   let strength = cfg.optics.x;
@@ -708,11 +711,11 @@ export async function makeRadiance(device) {
     });
   }
 
-  function apply(encoder, { sceneView, dyeView, solidView, wmMediumView, canvasW, canvasH, config, solidActive, time, quality, timestampWrites }) {
+  function apply(encoder, { sceneView, dyeView, solidView, wmMediumView, canvasW, canvasH, config, solidActive, time, quality, compose, timestampWrites }) {
     active = !!config.giEnabled;
     if (!active || !sceneView || canvasW < 1 || canvasH < 1) return null;
 
-    const [w, h, baseK] = GI_SIZES[quality] ?? GI_SIZES.standard;
+    const [w, h, baseK] = GI_SIZES[compose && quality === "ultra" ? "standard" : quality] ?? GI_SIZES.standard; // the workshop's light is soft: the middle grid is enough
     ensureGiGrid(w, h);
     ensureOutput(canvasW, canvasH);
 
@@ -758,7 +761,7 @@ export async function makeRadiance(device) {
       lamps, backdrop, solidActive ? 1 : 0, wmMediumView ? 1 : 0,
       config.sunX ?? 0.5, config.sunY ?? 0.27, canvasW, canvasH,
       config.mode ?? 0, config.obstacleShader ?? 0, time ?? 0, config.smokeVolumetric !== false ? 1 : 0,
-      config.giSoftMatter ? 1 : 0, 0, 0, 0
+      config.giSoftMatter ? 1 : 0, compose ? 0.5 : 0, 0, 0
     ], 0);
     device.queue.writeBuffer(paramBuf, 0, paramData);
 
@@ -824,9 +827,12 @@ export async function makeRadiance(device) {
     }
 
     // 4. Composite GI onto full-res HDR scene.
-    pass.setPipeline(compositePipe);
-    pass.setBindGroup(0, groups.get("composite"));
-    pass.dispatchWorkgroups(Math.ceil(canvasW / 8), Math.ceil(canvasH / 8));
+    if (compose) compose(pass, { params: paramBuf, giView, sceneView, dyeView, solidView, outView, width: canvasW, height: canvasH });
+    else {
+      pass.setPipeline(compositePipe);
+      pass.setBindGroup(0, groups.get("composite"));
+      pass.dispatchWorkgroups(Math.ceil(canvasW / 8), Math.ceil(canvasH / 8));
+    }
     pass.end();
 
     return outView;

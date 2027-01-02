@@ -1058,6 +1058,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
         solidActive,
         time,
         quality,
+        compose: watermill.getComposer?.(),
         timestampWrites: giTs
       });
       if (giOut) {

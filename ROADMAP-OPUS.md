@@ -513,6 +513,15 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Les escaliers près du reflet** venaient des différences entre pixels, calculées par carrés de deux. La courbure se lit maintenant sur la grille.
 - **Piège.** Une épaisseur arrondie à chaque image ne finit jamais de se lisser : des rayures apparaissent dans le vernis. Sa pente se lit sur un cercle large.
 
+### 8a quaterquinquagies. Atelier lumière & fumée redessiné
+
+- **Pourquoi.** L’eau était un aplat turquoise qui éclairait toute la pièce. La roue était une tache blanche aux bords en escalier.
+- **L’image** (`composeWorkshop` dans [watermill.js](web/watermill.js)). La scène ne passe plus par l’image commune de l’éclairage global : elle lit seulement son champ de lumière. L’eau est claire, déforme ce qui est derrière elle et porte des rides qui suivent le courant. La roue a six tubes à filament, un moyeu de métal sombre, et le fond est un lit de braises.
+- **L’eau qui coulait comme du miel.** Les vitesses voyagent en nombres entiers, et chaque conversion arrondit vers zéro. Avec un pas grossier, la gravité d’un pas de calcul ne valait que quelques unités : l’arrondi freinait tout. Le pas est 64 fois plus fin dans l’Atelier.
+- **Le volume.** La pression se lit sur le nombre de grains autour de chaque grain, et non sur un volume tenu grain par grain. L’eau garde son volume et les jets restent fins.
+- **Coût :** 2,97 → 2,16 ms par image en Ultra 2560 × 1440 (-27 %). La lumière de cette pièce est douce : la grille moyenne suffit.
+- **À faire : Moulin à eau · GI.** Il garde l’ancien calcul, et il se vide en trois minutes environ (défaut ancien). Lui donner les mêmes corrections demande de régler de nouveau ses débits et ses flotteurs.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.

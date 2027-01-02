@@ -6,6 +6,8 @@
 //   - getDustView()   -> rgba16float smoke/mist force & density for Sillage's Navier-Stokes fluid
 // Strictly lazy-allocated: zero GPU buffers, textures, or pipelines when !config.watermillEnabled.
 
+import { studioLampWGSL } from "./radiance.js";
+
 const GRID_W = 160;
 const GRID_H = 100;
 const FIELD_W = 320;
@@ -72,9 +74,15 @@ struct Rigid {
 const DOMAIN: vec2f = vec2f(1.6, 1.0);
 const PI: f32 = 3.14159265359;
 const TAU: f32 = 6.28318530718;
-const MOM_SCALE: f32 = 4096.0;
 const MASS_SCALE: f32 = 16384.0;
 const TORQUE_SCALE: f32 = 32768.0;
+
+// Workshop: mass of water in a full cell, so that all the water covers this area of the picture.
+fn fullCell() -> f32 { return cfg.sim.z * (1.0 - cfg.phys.w) * cfg.grid.x * cfg.grid.x / 0.20; }
+
+// Steps of the whole numbers that carry momentum. Coarse steps round every push down, which brakes the water like
+// honey: the mill is tuned for that, and the workshop uses fine steps so that its water runs and splashes.
+fn momScale() -> f32 { return select(4096.0, 262144.0, cfg.sim.w > 0.5); }
 
 fn hashU32(seedIn: u32) -> f32 {
   var x = seedIn;
@@ -216,16 +224,12 @@ fn seedRigids() {
     rigidsRW[4] = Rigid(vec2f(0.76, 0.70), vec2f(0.0), 0.40, 0.0, 0.027, 4.0, vec4f(0.98, 0.52, 0.28, 1.0));
     rigidsRW[5] = Rigid(vec2f(0.96, 0.71), vec2f(0.0), 0.00, 0.0, 0.026, 5.0, vec4f(0.36, 0.92, 0.58, 1.0));
   } else {
-    // Mode 1 (Video 1): central glowing studio wheel + 3 quiet matte blocks resting at the basin rim.
+    // Mode 1: a wheel of glowing tubes, and no floater.
     rigidsRW[0] = Rigid(
       vec2f(0.80, 0.48), vec2f(0.0), 0.25, 0.55, 0.205, 0.0,
       vec4f(0.96, 0.86, 0.68, 1.0)
     );
-    rigidsRW[1] = Rigid(vec2f(0.28, 0.945), vec2f(0.0), 0.0, 0.0, 0.022, 3.0, vec4f(0.45, 0.78, 0.46, 0.0));
-    rigidsRW[2] = Rigid(vec2f(1.32, 0.945), vec2f(0.0), 0.0, 0.0, 0.022, 3.0, vec4f(0.44, 0.54, 0.86, 0.0));
-    rigidsRW[3] = Rigid(vec2f(-1.0, -1.0), vec2f(0.0), 0.0, 0.0, 0.0, 0.0, vec4f(0.0));
-    rigidsRW[4] = Rigid(vec2f(-1.0, -1.0), vec2f(0.0), 0.0, 0.0, 0.0, 0.0, vec4f(0.0));
-    rigidsRW[5] = Rigid(vec2f(-1.0, -1.0), vec2f(0.0), 0.0, 0.0, 0.0, 0.0, vec4f(0.0));
+    for (var i = 1u; i < ${MAX_RIGIDS}u; i++) { rigidsRW[i] = Rigid(vec2f(-1.0), vec2f(0.0), 0.0, 0.0, 0.0, 0.0, vec4f(0.0)); }
   }
 }
 
@@ -274,21 +278,21 @@ fn seedParticles(@builtin(global_invocation_id) id: vec3u) {
       }
     }
   } else {
-    // Mode 1 (Video 1): sleek turquoise liquid stream on the chute + warm glowing bed in the lower basin.
+    // Mode 1: a stream on the chute, a pool, and a bed of embers under it.
     if (isSand) {
       pos = vec2f(0.36 + u1 * 0.88, 0.935 + u2 * 0.042);
     } else {
       let waterIdx = i - sandCount;
       let waterN = max(n - sandCount, 1u);
       let frac = f32(waterIdx) / f32(waterN);
-      if (frac < 0.26) {
+      if (frac < 0.07) {
         let t = u1;
         let rx = mix(0.03, 0.48, t);
         let ry = mix(0.11, 0.255, t) - u2 * 0.028;
         pos = vec2f(rx, ry);
         vel = vec2f(0.52, 0.16);
       } else {
-        pos = vec2f(0.34 + u1 * 0.92, 0.91 + u2 * 0.065);
+        pos = vec2f(0.30 + u1 * 1.00, 0.74 + u2 * 0.19);
       }
     }
   }
@@ -331,7 +335,7 @@ fn p2g(@builtin(global_invocation_id) id: vec3u) {
   let mass = p.mass;
   // Constitutive stress: weakly compressible liquid (Tait EOS) or dense frictional sand.
   let vol = select(1.0, 0.92, isSand);
-  let bulk = select(0.42, 0.85, isSand);
+  let bulk = select(select(0.42, 0.8, cfg.sim.w > 0.5), 0.85, isSand);
   let jClamped = clamp(p.jp, 0.52, 1.45);
   let pressure = max(0.0, bulk * (pow(1.0 / jClamped, 3.0) - 1.0));
   let visc = select(0.00055, 0.0038, isSand);
@@ -362,8 +366,8 @@ fn p2g(@builtin(global_invocation_id) id: vec3u) {
       let mom = w * (mass * p.vel + vec2f(dot(aff0, dpos), dot(aff1, dpos)));
       let wMass = w * mass;
       let idx = (ny * gw + nx) * 4;
-      atomicAdd(&gridAtomic[idx], i32(clamp(mom.x * MOM_SCALE, -1048576.0, 1048576.0)));
-      atomicAdd(&gridAtomic[idx + 1], i32(clamp(mom.y * MOM_SCALE, -1048576.0, 1048576.0)));
+      atomicAdd(&gridAtomic[idx], i32(clamp(mom.x * momScale(), -1048576.0, 1048576.0)));
+      atomicAdd(&gridAtomic[idx + 1], i32(clamp(mom.y * momScale(), -1048576.0, 1048576.0)));
       if (isSand) {
         atomicAdd(&gridAtomic[idx + 3], i32(clamp(wMass * MASS_SCALE, 0.0, 1048576.0)));
       } else {
@@ -393,8 +397,8 @@ fn updateGrid(@builtin(global_invocation_id) id: vec3u) {
   let dx = cfg.grid.x;
   let p = (vec2f(id.xy) + 0.5) * dx;
   var v = vec2f(
-    f32(atomicLoad(&gridAtomic[idx])) / MOM_SCALE,
-    f32(atomicLoad(&gridAtomic[idx + 1u])) / MOM_SCALE
+    f32(atomicLoad(&gridAtomic[idx])) / momScale(),
+    f32(atomicLoad(&gridAtomic[idx + 1u])) / momScale()
   ) / mass;
 
   // Gravity (heavier pull on sand bed keeps it settled under water).
@@ -501,6 +505,7 @@ fn updateGrid(@builtin(global_invocation_id) id: vec3u) {
     if (spd < 0.22) {
       v *= max(0.0, 1.0 - dt * 6.5 * sandShare);
     }
+    if (mode == 1u) { v *= max(0.0, 1.0 - 0.06 / max(length(v), 1e-4)); } // coals lie still until something pushes hard
   }
 
   // Clamp velocity for CFL stability.
@@ -533,13 +538,16 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
   var newV = vec2f(0.0);
   var c0 = vec2f(0.0);
   var c1 = vec2f(0.0);
+  var around = 0.0;
 
   for (var oy = 0; oy < 3; oy++) {
     let ny = clamp(baseNode.y + oy, 0, gh - 1);
     for (var ox = 0; ox < 3; ox++) {
       let nx = clamp(baseNode.x + ox, 0, gw - 1);
       let w = wx[ox] * wy[oy];
-      let gv = gridVelRO[ny * gw + nx].xy;
+      let node = gridVelRO[ny * gw + nx];
+      let gv = node.xy;
+      around += w * (node.z + node.w);
       let dpos = (vec2f(f32(ox), f32(oy)) - fx) * dx;
       newV += w * gv;
       let sc = 4.0 * w * invDx * invDx;
@@ -557,6 +565,8 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
   p.jp = clamp(p.jp * (1.0 + dt * divV), 0.52, 1.45);
   // Gentle density relaxation avoids permanent clumping.
   p.jp = mix(p.jp, 1.0, dt * 1.4);
+  // In the workshop the crowding itself is measured: the water keeps its volume and its jets stay thin.
+  if (mode == 1u && p.kind < 0.5) { p.jp = clamp(fullCell() / max(around, 1e-3), 0.52, 1.45); }
 
   // Push particles cleanly outside static walls and rotating wheel paddles.
   let dWall = staticWallSdf(p.pos);
@@ -595,9 +605,8 @@ fn g2p(@builtin(global_invocation_id) id: vec3u) {
         p.jp = 1.0;
       }
     } else {
-      // Atelier mode: fluid reaching the outer lower corners cycles back to the upper-left chute.
-      let recycleEdge = (p.pos.y > 0.91 && (p.pos.x < 0.38 || p.pos.x > 1.22) && rnd < 0.09 * cfg.phys.y)
-        || (p.pos.y > 0.94 && rnd < 0.025 * cfg.phys.y);
+      // Workshop: a pump takes water from the bottom of the pool to the chute.
+      let recycleEdge = p.pos.y > 0.86 && rnd < 0.0016 * cfg.phys.y;
       if (recycleEdge) {
         let u1 = hashU32(i * 7u + u32(cfg.sim.y * 60.0));
         let u2 = hashU32(i * 11u + u32(cfg.sim.y * 60.0));
@@ -632,7 +641,8 @@ fn stepRigids() {
   // --- 0: Waterwheel 1-DOF rigid rotation ---
   var wheel = rigidsRW[0];
   let torque = f32(atomicLoad(&wheelAccum[0])) / TORQUE_SCALE;
-  let inertia = 0.036;
+  // The workshop's wheel weighs as much as the water around it: it turns evenly.
+  let inertia = select(0.036, fullCell() * 2.5, mode == 1u);
   // Convert momentum impulse torque over dt into angular acceleration.
   let dOmega = clamp(torque / max(inertia, 1e-4), -3.5, 3.5);
   wheel.omega += dOmega * 0.55;
@@ -662,13 +672,6 @@ fn stepRigids() {
   for (var i = 1u; i < ${MAX_RIGIDS}u; i++) {
     var f = rigidsRW[i];
     if (f.radius < 0.002) { continue; }
-    if (mode == 1u) {
-      // Decorative resting studio blocks at the lower corners in Atelier mode.
-      f.vel = vec2f(0.0);
-      f.omega = 0.0;
-      rigidsRW[i] = f;
-      continue;
-    }
     // Sample water & sand mass and velocity at 5 points around the floater for Archimedes buoyancy.
     let r = f.radius;
     let gC = sampleGridAt(f.pos);
@@ -808,10 +811,11 @@ fn buildFields(@builtin(global_invocation_id) id: vec3u) {
     + (sampleGridBilinear(p + vec2f(o, 0.0)) + sampleGridBilinear(p - vec2f(o, 0.0))
      + sampleGridBilinear(p + vec2f(0.0, o)) + sampleGridBilinear(p - vec2f(0.0, o))) * 0.14;
 
-  let water = cell.z;
-  let sand = cell.w;
+  let full = select(1.0, 1.0 / fullCell(), mode == 1u);
+  let water = cell.z * full;
+  let sand = cell.w * full;
   let spd = length(cell.xy);
-  textureStore(fieldDst, id.xy, vec4f(water, sand, spd, 0.0));
+  textureStore(fieldDst, id.xy, vec4f(water, sand, cell.xy));
 
   // Build optical medium for radiance.js: rgb = linear HDR emission, a = extinction sigma.
   var emit = vec3f(0.0);
@@ -821,12 +825,7 @@ fn buildFields(@builtin(global_invocation_id) id: vec3u) {
   // Translucent water absorbs gently (lets underwater glowing floaters shine through!).
   let wCov = smoothstep(0.16, 0.85, water);
   if (wCov > 0.01) {
-    sigma += wCov * select(0.042, 0.025, mode == 1u);
-    if (mode == 1u) {
-      // Soft luminous turquoise-mint stream & warm glowing pool in Atelier mode (Video 1).
-      let hot = smoothstep(0.89, 0.97, p.y);
-      emit += mix(vec3f(0.08, 0.30, 0.26), vec3f(1.45, 1.05, 0.48), hot) * wCov * 0.38 * glowGain;
-    }
+    sigma += wCov * select(0.042, 0.016, mode == 1u);
   }
 
   // Dense sand bed blocks light strongly (warm glowing embers in Mode 1 basin).
@@ -834,7 +833,7 @@ fn buildFields(@builtin(global_invocation_id) id: vec3u) {
   if (sCov > 0.01) {
     sigma += sCov * 3.8;
     if (mode == 1u) {
-      emit += vec3f(1.95, 1.35, 0.58) * sCov * 0.80 * glowGain;
+      emit += vec3f(1.7, 0.42, 0.06) * sCov * 0.55 * glowGain;
     }
   }
 
@@ -852,7 +851,8 @@ fn buildFields(@builtin(global_invocation_id) id: vec3u) {
     let wg = cfg.ctrl.w;
     if (wg > 0.01) {
       let pulse = 0.90 + 0.10 * sin(cfg.sim.y * 2.2) + 0.12 * min(abs(wheel.omega), 2.5);
-      emit += vec3f(2.65, 2.00, 1.15) * wg * glowGain * pulse;
+      let tube = select(1.0, smoothstep(0.30, 0.36, length(p - wheel.pos) / wheel.radius), mode == 1u); // the hub of the workshop's wheel is dark metal
+      emit += select(vec3f(2.65, 2.00, 1.15), vec3f(4.2, 1.75, 0.50), mode == 1u) * wg * glowGain * pulse * tube;
     }
   }
 
@@ -876,10 +876,11 @@ fn buildFields(@builtin(global_invocation_id) id: vec3u) {
   var dust = vec4f(0.0);
   if (mode == 1u) {
     let whDist = length(p - wheel.pos);
-    // Billowing smoke emitted around the glowing wheel & rising from the warm lower basin.
-    let wheelPlume = smoothstep(0.28, 0.06, whDist) * (0.28 + 0.72 * smoothstep(0.08, 0.55, water + spd * 0.4));
-    let basinPlume = smoothstep(0.84, 0.96, p.y) * smoothstep(0.25, 0.42, p.x) * smoothstep(1.35, 1.18, p.x);
-    let mist = clamp(wheelPlume * 0.022 + basinPlume * 0.018, 0.0, 0.035);
+    // Steam rises where the water touches the hot tubes, and from patches of the pool's surface above the embers.
+    let wheelPlume = smoothstep(0.05, 0.004, dWh) * smoothstep(0.02, 0.5, water);
+    let patches = smoothstep(0.55, 0.95, sin(p.x * 9.0 + cfg.sim.y * 0.35) * 0.5 + sin(p.x * 23.0 - cfg.sim.y * 0.6) * 0.3 + 0.35);
+    let basinPlume = smoothstep(0.02, 0.25, water) * smoothstep(0.75, 0.35, water) * smoothstep(0.66, 0.74, p.y) * patches * step(0.01, staticWallSdf(p)) * step(p.y, 0.90);
+    let mist = clamp(wheelPlume * 0.012 + basinPlume * 0.010, 0.0, 0.035);
     let rel = p - wheel.pos;
     let swirl = select(vec2f(0.0), vec2f(-wheel.omega * rel.y, wheel.omega * rel.x) * 2.2 * smoothstep(0.42, 0.08, whDist), whDist < 0.42);
     let turb = vec2f(sin(p.y * 12.0 + cfg.sim.y * 1.7), -0.45) * mist * 14.0;
@@ -920,7 +921,7 @@ fn fsDraw(in: VertexOut) -> @location(0) vec4f {
 
   let water = fC.x;
   let sand = fC.y;
-  let spd = fC.z;
+  let spd = length(fC.zw);
 
   var col = vec3f(0.0);
   var alpha = 0.0;
@@ -1020,12 +1021,232 @@ fn fsDraw(in: VertexOut) -> @location(0) vec4f {
   if (alpha < 0.002) { discard; }
   return vec4f(col, alpha);
 }
+
+// ---- Picture of the workshop: wall, smoke, water, embers and tubes, all lit by the light field of radiance.js. ----
+struct Light {
+  grid: vec4f,   // width, height of the light field
+  optics: vec4f, // strength, bounce, emission, density
+  scene: vec4f,  // lamps, backdrop, solids, watermill
+  view: vec4f,   // movable lamp, canvas size
+  extra: vec4f,
+  soft: vec4f,
+}
+@group(0) @binding(16) var<uniform> light: Light;
+@group(0) @binding(17) var giTex: texture_2d<f32>;
+@group(0) @binding(18) var sceneTex: texture_2d<f32>;
+@group(0) @binding(19) var dyeTex: texture_2d<f32>;
+@group(0) @binding(20) var composeDst: texture_storage_2d<rgba16float, write>;
+${studioLampWGSL}
+// Cubic spline in four bilinear reads: the coarse field gives round edges and even slopes.
+fn smoothField(uv: vec2f) -> vec4f {
+  let size = vec2f(${FIELD_W}.0, ${FIELD_H}.0);
+  let q = uv * size - 0.5;
+  let i = floor(q);
+  let f = q - i;
+  let w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+  let w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
+  let w3 = f * f * f / 6.0;
+  let w2 = 1.0 - w0 - w1 - w3;
+  let s0 = w0 + w1;
+  let s1 = w2 + w3;
+  let a = (i - 0.5 + w1 / s0) / size;
+  let b = (i + 1.5 + w3 / s1) / size;
+  return (textureSampleLevel(fieldSrc, linSampler, a, 0.0) * s0.x + textureSampleLevel(fieldSrc, linSampler, vec2f(b.x, a.y), 0.0) * s1.x) * s0.y
+    + (textureSampleLevel(fieldSrc, linSampler, vec2f(a.x, b.y), 0.0) * s0.x + textureSampleLevel(fieldSrc, linSampler, b, 0.0) * s1.x) * s1.y;
+}
+
+fn lightAt(uv: vec2f) -> vec3f {
+  return textureSampleLevel(giTex, linSampler, clamp(uv, vec2f(0.004), vec2f(0.996)), 0.0).rgb * light.optics.x * 1.25;
+}
+
+// Ripples carried by the water: two layers of the same noise follow the stream and take turns, so that nothing stretches.
+fn rippleNoise(q: vec2f) -> f32 {
+  let i = floor(q);
+  let f = q - i;
+  let s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  var g: array<f32, 4>;
+  for (var c = 0u; c < 4u; c++) {
+    let o = vec2f(f32(c & 1u), f32(c >> 1u));
+    let k = vec2u(vec2i(i + o) + 4096);
+    let a = TAU * hashU32(k.x * 1973u + k.y * 9277u);
+    g[c] = dot(vec2f(cos(a), sin(a)), f - o);
+  }
+  return mix(mix(g[0], g[1], s.x), mix(g[2], g[3], s.x), s.y);
+}
+
+fn ripples(p: vec2f, v: vec2f) -> f32 {
+  var sum = 0.0;
+  for (var layer = 0; layer < 2; layer++) {
+    let t = cfg.sim.y / 0.45 + 0.5 * f32(layer);
+    let phase = fract(t);
+    let q = p - v * (phase - 0.5) * 0.45;
+    let s = q * 26.0 + vec2f(floor(t) * 7.31, f32(layer) * 19.7);
+    sum += (1.0 - abs(2.0 * phase - 1.0)) * (rippleNoise(s) + 0.45 * rippleNoise(vec2f(0.8 * s.x - 0.6 * s.y, 0.6 * s.x + 0.8 * s.y) * 2.1));
+  }
+  return sum * (0.25 + 0.75 * smoothstep(0.05, 0.6, length(v)));
+}
+
+fn lum(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+
+// Light on the air side of a wall: the coarse field is dark inside the walls, and its steps would show along them.
+fn airLight(uv: vec2f) -> vec3f {
+  let gap = staticWallSdf(uv * DOMAIN);
+  if (gap > 0.014) { return lightAt(uv); }
+  return lightAt(uv + staticWallNormal(uv * DOMAIN) * (0.014 - gap) / DOMAIN);
+}
+
+// The wall of the studio with the smoke in front of it.
+fn roomAt(uv: vec2f) -> vec3f {
+  let lit = airLight(uv);
+  let wall = vec3f(0.060, 0.062, 0.070) * (vec3f(0.045, 0.052, 0.070) + lit);
+  let scene = pow(max(textureSampleLevel(sceneTex, linSampler, uv, 0.0).rgb, vec3f(0.0)), vec3f(2.2));
+  let thick = max(textureSampleLevel(dyeTex, linSampler, uv, 0.0).x, 0.0);
+  let veil = 1.0 - exp(-0.9 * thick);
+  // The smoke shader lights the billows from the wheel: its brightness gives their relief, the light field their colour.
+  let relief = clamp(lum(scene) / max(0.16 * veil, 0.004), 0.25, 2.2);
+  let smoke = vec3f(0.26, 0.265, 0.28) * (vec3f(0.03, 0.034, 0.045) + lit) * relief;
+  return mix(wall, smoke, veil) + lit * 0.012;
+}
+
+// One coal per cell of a loose grid: height of its dome in x, its own number in y.
+fn coalAt(p: vec2f) -> vec2f {
+  let q = p * 105.0;
+  let c = floor(q);
+  var best = vec2f(9.0, 0.0);
+  for (var j = -1; j <= 1; j++) {
+    for (var i = -1; i <= 1; i++) {
+      let n = c + vec2f(f32(i), f32(j));
+      let k = u32(n.x + 64.0) * 1973u + u32(n.y + 64.0) * 9277u;
+      let d = length(n + 0.5 + 0.95 * (vec2f(hashU32(k), hashU32(k + 77u)) - 0.5) - q);
+      if (d < best.x) { best = vec2f(d, hashU32(k + 153u)); }
+    }
+  }
+  return vec2f(1.0 - smoothstep(0.10, 0.72, best.x), best.y);
+}
+
+@compute @workgroup_size(8, 8)
+fn composeWorkshop(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec2u(light.view.zw);
+  if (id.x >= size.x || id.y >= size.y) { return; }
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(size);
+  let p = uv * DOMAIN;
+  let px = 1.0 / light.view.w; // one pixel, in units of the scene
+  let scene = textureLoad(sceneTex, id.xy, 0);
+  let lit = airLight(uv);
+  let glow = cfg.phys.z;
+
+  let e = 1.0 / vec2f(${FIELD_W}.0, ${FIELD_H}.0);
+  let f = smoothField(uv);
+  let all = f.x + f.y;
+  var col = vec3f(0.0);
+
+  // Water: clear, bent at its edges, tinted by its thickness.
+  let near = all > 0.02;
+  var cover = 0.0;
+  if (near) {
+    let r = smoothField(uv + vec2f(e.x, 0.0));
+    let l = smoothField(uv - vec2f(e.x, 0.0));
+    let d = smoothField(uv + vec2f(0.0, e.y));
+    let u = smoothField(uv - vec2f(0.0, e.y));
+    let grad = vec2f(r.x + r.y - l.x - l.y, d.x + d.y - u.x - u.y) / (2.0 * 0.005);
+    let steep = max(length(grad), 2.0);
+    cover = clamp((all - 0.42) / (steep * px) + 0.5, 0.0, 1.0);
+    let thick = smoothstep(0.38, 1.0, all);
+    // The dome of the edge flattens out towards the middle.
+    let h0 = ripples(p, f.zw);
+    let wave = vec2f(ripples(p + vec2f(0.0022, 0.0), f.zw) - h0, ripples(p + vec2f(0.0, 0.0022), f.zw) - h0) / 0.0022;
+    let slope = -grad * 0.026 * (1.0 - thick * 0.80) - wave * 0.038 * thick;
+    let n = normalize(vec3f(slope, 1.0));
+    let bent = uv - n.xy * (0.050 * thick + 0.010) / DOMAIN;
+    let behind = roomAt(bent);
+    let depth = 0.35 + 1.25 * thick;
+    let through = exp(-vec3f(0.95, 0.20, 0.15) * depth);
+    // Light scattered in the water itself.
+    let body = vec3f(0.003, 0.030, 0.038) * (vec3f(0.06) + vec3f(lum(lit)) * 0.6 + lit * 0.4) * thick;
+    // The surface mirrors the light that comes from its own side,
+    // and only the side that faces a light shines.
+    let outside = lightAt(uv + n.xy * 0.085 / DOMAIN);
+    let inside = lightAt(uv - n.xy * 0.085 / DOMAIN);
+    let mirror = outside * max(1.15 - lum(inside) / max(lum(outside), 1e-4), 0.0) * (0.05 + 0.95 * smoothstep(0.02, 0.55, 1.0 - n.z)) * 1.1;
+    let foam = smoothstep(0.9, 2.0, length(f.zw)) * (1.0 - thick * 0.75) * 0.25;
+    col = mix(behind * through * 1.6 + body, vec3f(0.55) * (vec3f(0.03) + lit), foam) + mirror;
+  }
+  if (cover < 0.999) {
+    let spray = smoothstep(0.04, 0.40, all) * smoothstep(0.7, 1.6, length(f.zw)) * 0.20;
+    let room = mix(roomAt(uv), vec3f(0.42, 0.47, 0.50) * (vec3f(0.03) + lit), spray);
+    col = mix(room, col, cover);
+  }
+
+  // Embers under the water: dark coals, and the fire between them.
+  let bed = smoothstep(0.30, 0.62, f.y);
+  if (bed > 0.001) {
+    let coal = coalAt(p);
+    let breath = 0.5 + 0.5 * sin(cfg.sim.y * (0.5 + coal.y * 0.9) + coal.y * 40.0);
+    // Patches of the bed are hot and others go out, slowly.
+    let wave = 0.5 + 0.25 * sin(p.x * 11.0 + 2.0 * sin(p.y * 17.0) + cfg.sim.y * 0.23) + 0.25 * sin(p.x * 27.0 - cfg.sim.y * 0.31 + p.y * 40.0);
+    let heat = clamp((0.20 + 0.70 * wave * wave) * (0.45 + 0.35 * coal.y + 0.30 * breath * coal.y) * (1.25 - 0.75 * coal.x), 0.0, 1.0) * glow;
+    let fire = vec3f(1.9, 0.30, 0.022) * heat * heat + vec3f(1.6, 0.95, 0.30) * pow(heat, 6.0) * 1.6;
+    let ash = vec3f(0.060, 0.050, 0.046) * (0.35 + 0.65 * coal.x) * (vec3f(0.04) + lit);
+    col = mix(col, fire + ash, bed);
+  }
+
+  // Obstacles drawn by the user keep their own picture, under the light of the room.
+  if (light.scene.z > 0.5) {
+    let gap = textureSampleLevel(solidTex, linSampler, uv, 0.0).g;
+    let stone = pow(max(scene.rgb, vec3f(0.0)), vec3f(2.2)) * (0.28 + lit * 1.25);
+    col = mix(stone, col, smoothstep(-0.002, 0.002, gap));
+  }
+
+  // The wheel: six glass tubes with a filament, held by a hub of dark metal.
+  let wheel = rigidsRO[0];
+  let dw = wheelSdf(p, wheel);
+  if (dw < 0.006) {
+    let rel = p - wheel.pos;
+    let away = length(rel);
+    let n = wheelNormal(p, wheel);
+    let edge = clamp(0.5 - dw / px, 0.0, 1.0);
+    let along = away / wheel.radius;
+    let round = clamp(-dw / 0.0115, 0.0, 1.0); // 0 at the edge of the tube, 1 on its axis
+    let on = cfg.ctrl.w * glow;
+    let core = smoothstep(0.62, 0.96, round);
+    let tube = vec3f(0.95, 0.20, 0.022) * (0.25 + 0.75 * round * round) + vec3f(3.0, 1.75, 0.70) * core;
+    let glass = vec3f(0.05) * (vec3f(0.05) + lit) + lightAt(uv + n * 0.03 / DOMAIN) * (1.0 - round) * 0.10;
+    var body = glass + tube * on;
+    let facing = lightAt(uv + n * 0.03 / DOMAIN);
+    let metal = vec3f(0.16, 0.15, 0.145) * (vec3f(0.05) + facing * (1.1 - 0.75 * round) + lit * 0.25) * 0.7;
+    let collar = max(1.0 - smoothstep(0.330, 0.336, along), smoothstep(0.955, 0.961, along));
+    body = mix(body, metal, collar);
+    // The hub: a turned disc with a bolt.
+    let disc = 1.0 - smoothstep(-px, px, away - wheel.radius * 0.22);
+    let turned = 0.94 + 0.06 * cos(away * 700.0);
+    let boltEdge = smoothstep(0.0025, 0.0, abs(away - 0.014));
+    let shine = mix(lightAt((wheel.pos + vec2f(-0.05, -0.20)) / DOMAIN) * 0.6, lightAt(uv + rel * 1.2 / DOMAIN), smoothstep(0.3, 1.0, away / (wheel.radius * 0.22)) * 0.6);
+    let hub = vec3f(0.060, 0.058, 0.060) * (vec3f(0.05) + shine) * turned * (1.0 - 0.6 * boltEdge);
+    body = mix(body, hub, disc);
+    col = mix(col, body, edge);
+  }
+
+  // Walls, chute and ramps: dark painted metal that catches the light on its edges.
+  let gap = staticWallSdf(p);
+  if (gap < 0.004) {
+    let n = staticWallNormal(p);
+    let face = clamp(-gap / 0.011, 0.0, 1.0);
+    let steel = vec3f(0.105, 0.108, 0.118) * (vec3f(0.06) + lightAt(uv + n * 0.022 / DOMAIN) * (0.22 + 0.95 * (1.0 - face) * (1.0 - face)));
+    col = mix(col, steel, clamp(0.5 - gap / px, 0.0, 1.0));
+  }
+
+  let lamp = studioLamp(uv, u32(light.scene.x + 0.5), light.view.xy);
+  if (lamp.a > 0.05) { col = max(col, lamp.rgb * 0.16 * min(lamp.a, 1.0)); }
+
+  let shown = pow(max(col, vec3f(0.0)), vec3f(1.0 / 2.2));
+  textureStore(composeDst, id.xy, vec4f(mix(scene.rgb, shown, min(light.scene.y, 1.0)), 1.0));
+}
 `;
 
 export async function makeWatermill(device, format = "rgba16float") {
   const module = device.createShaderModule({ label: "watermill-mpm", code: watermillShader });
-  const compNames = ["seedRigids", "seedParticles", "clearGrid", "p2g", "updateGrid", "g2p", "stepRigids", "buildFields"];
-  const [seedRigidsPipe, seedParticlesPipe, clearGridPipe, p2gPipe, updateGridPipe, g2pPipe, stepRigidsPipe, buildFieldsPipe] = await Promise.all(
+  const compNames = ["seedRigids", "seedParticles", "clearGrid", "p2g", "updateGrid", "g2p", "stepRigids", "buildFields", "composeWorkshop"];
+  const [seedRigidsPipe, seedParticlesPipe, clearGridPipe, p2gPipe, updateGridPipe, g2pPipe, stepRigidsPipe, buildFieldsPipe, composePipe] = await Promise.all(
     compNames.map(entryPoint => device.createComputePipelineAsync({
       label: "wm:" + entryPoint,
       layout: "auto",
@@ -1058,6 +1279,8 @@ export async function makeWatermill(device, format = "rgba16float") {
 
   let allocated = false;
   let enabled = false;
+  let composed = 0; // 1: the picture of the workshop is made by compose(), and draw() has nothing to do
+  let composeGroup = null, composeViews = [];
   let particleCount = 65536;
   let lastMode = -1;
   let needSeed = true;
@@ -1115,6 +1338,7 @@ export async function makeWatermill(device, format = "rgba16float") {
     allocated = true;
     needSeed = true;
     groups = null;
+    composeViews = [];
   }
 
   function update(pass, _velocityView, solidView, strokeBuf, strokeCount, config, dt, time, reset, canvas, _colors, solidActive) {
@@ -1126,6 +1350,7 @@ export async function makeWatermill(device, format = "rgba16float") {
     ensureAllocated(wantedCount);
 
     const mode = Number(config.watermillMode ?? 0);
+    composed = mode === 1 && config.giEnabled ? Math.min(1, config.giBackdrop ?? 0) : 0;
     if (reset || mode !== lastMode) {
       needSeed = true;
       lastMode = mode;
@@ -1231,11 +1456,25 @@ export async function makeWatermill(device, format = "rgba16float") {
   }
 
   function draw(pass) {
-    if (!enabled || !allocated || !groups) return;
+    if (!enabled || !allocated || !groups || composed === 1) return;
     pass.setPipeline(drawPipe);
     pass.setBindGroup(0, groups.draw);
     pass.draw(3);
   }
+
+  // Picture of the workshop, lit by the light field of radiance.js.
+  function compose(pass, { params, giView, sceneView, dyeView, solidView, outView, width, height }) {
+    const views = [params, giView, sceneView, dyeView, solidView, outView];
+    if (views.some((v, i) => v !== composeViews[i])) {
+      composeViews = views;
+      composeGroup = makeGroup(composePipe, { 0: paramBuf, 7: rigidsBuf, 11: linSampler, 12: fieldView, 16: params, 17: giView, 18: sceneView, 19: dyeView, 10: solidView, 20: outView });
+    }
+    pass.setPipeline(composePipe);
+    pass.setBindGroup(0, composeGroup);
+    pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
+  }
+
+  const getComposer = () => isActive() && composed > 0 ? compose : null;
 
   function isActive() { return enabled && allocated; }
   function getMediumView() { return isActive() ? mediumView : null; }
@@ -1244,5 +1483,5 @@ export async function makeWatermill(device, format = "rgba16float") {
   const keep = () => isActive() ? { gpu: [particlesBuf, rigidsBuf, fieldTex, mediumTex, dustTex], memo: { lastMode } } : null;
   function recall(memo) { ({ lastMode } = memo); }
 
-  return { update, draw, isActive, getMediumView, getDustView, keep, recall };
+  return { update, draw, isActive, getComposer, getMediumView, getDustView, keep, recall };
 }
