@@ -834,7 +834,7 @@ function armSun(kind){sunArmed=kind;showSettings(false);document.body.classList.
 el("placeSun").onclick=()=>armSun("rays");
 el("placeSmokeLight").onclick=()=>armSun("smoke");
 // The light handle shows wherever a light is in use: rays, the swarm, movable GI lamp, or the lit smoke view.
-const lightInUse=()=>config.raysEnabled||config.swarm||(config.giEnabled&&Number(config.giLamps)===3)||(config.mode===4&&((config.smokeShadow??1)>0||(config.smokeBillows??.6)>0));
+const lightInUse=()=>config.raysEnabled||(config.mode===14&&!(config.causticsSource>=4))||config.swarm||(config.giEnabled&&Number(config.giLamps)===3)||(config.mode===4&&((config.smokeShadow??1)>0||(config.smokeBillows??.6)>0));
 function position(e){
   const box=e.currentTarget.getBoundingClientRect(),v=viewMap(box);
   const clip=x=>Math.max(0,Math.min(1,x));
@@ -2592,7 +2592,7 @@ function resizeCanvas(){
 }
 new ResizeObserver(resizeCanvas).observe(canvas);
 // Optional engines that failed to build stay inert; say so instead of showing a silent scene.
-const engineNames={swarm:["swarm","l’Essaim"],rd:["rdEnabled","la réaction-diffusion"],physarum:["physarum","le Physarum"],mpm:["mpmEnabled","la matière MPM"],petals:["petalsEnabled","les pétales"],pour:["pourEnabled","la Coulée"],rigids:["rigidsEnabled","les corps rigides"],ribbons:["ribbonsEnabled","les rubans"],waves:["wavesEnabled","les ondes"],lightning:["lightningEnabled","les arcs électriques"],aurora:["neonCurtain","les rideaux d’aurore"],satin:["licTint","la soie"],nematic:["licTint","le cristal liquide"],foam:["filmFoam","la mousse"],bomb:["filmFoam","la bombe de bain"],inkdrop:["filmFoam","la goutte d’encre"],lava:["combLava","la lave"],sumi:["paperInk","l’encre et l’aquarelle"],glass:["causticsSource","le vitrail"],frost:["causticsSource","le givre"],fireworks:["combLava","le feu d’artifice"],jellies:["causticsSource","les méduses"],icefield:["neonCurtain","la banquise"],lanterns:["combLava","les lanternes"]};
+const engineNames={swarm:["swarm","l’Essaim"],rd:["rdEnabled","la réaction-diffusion"],physarum:["physarum","le Physarum"],mpm:["mpmEnabled","la matière MPM"],petals:["petalsEnabled","les pétales"],pour:["pourEnabled","la Coulée"],rigids:["rigidsEnabled","les corps rigides"],ribbons:["ribbonsEnabled","les rubans"],waves:["wavesEnabled","les ondes"],lightning:["lightningEnabled","les arcs électriques"],aurora:["neonCurtain","les rideaux d’aurore"],satin:["licTint","la soie"],nematic:["licTint","le cristal liquide"],foam:["filmFoam","la mousse"],bomb:["filmFoam","la bombe de bain"],inkdrop:["filmFoam","la goutte d’encre"],lava:["combLava","la lave"],sumi:["paperInk","l’encre et l’aquarelle"],caustics:["causticsSource","le verre liquide"],glass:["causticsSource","le vitrail"],frost:["causticsSource","le givre"],fireworks:["combLava","le feu d’artifice"],jellies:["causticsSource","les méduses"],icefield:["neonCurtain","la banquise"],lanterns:["combLava","les lanternes"]};
 // Shown when even three steps per image cannot keep the tunnel in real time.
 function syncTunnelBehind(){
   const on=tunnelBehindShown?tunnelBehind>.3:tunnelBehind>.6;

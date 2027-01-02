@@ -1887,147 +1887,54 @@ fn licShade(uv: vec2f) -> vec3f {
 }
 
 // ---------------------------------------------------------------------------
-// Mode 14 — Liquid Glass & Analytical Hessian Caustics
+// Mode 14 — Liquid glass and its light
 // ---------------------------------------------------------------------------
-fn causticHeight(p: vec2f) -> f32 {
-  let q = clamp(p, vec2f(0.0), vec2f(1.0));
-  // Four readings cover the cell that the height stands for: a single one skipped fine threads and drew dotted lines.
-  let r = 0.25 / vec2f(320.0, 200.0);
-  let dVal = 0.25 * (textureSampleLevel(dye, linearSampler, q + r, 0).x + textureSampleLevel(dye, linearSampler, q - r, 0).x
-    + textureSampleLevel(dye, linearSampler, q + vec2f(r.x, -r.y), 0).x + textureSampleLevel(dye, linearSampler, q + vec2f(-r.x, r.y), 0).x);
-  let pVal = textureSampleLevel(pressure, linearSampler, q, 0).x;
-  return 0.78 * dVal + 0.22 * clamp(pVal * 0.04, -1.0, 1.0);
-}
-fn causticBg(p: vec2f, hasRealTex: bool) -> vec3f {
-  let q = clamp(p, vec2f(0.0), vec2f(1.0));
-  if (hasRealTex) {
-    return textureSampleLevel(extraTex, linearSampler, q, 0).rgb;
-  }
-  // Procedural architectural studio light-table backdrop harmonized with active palette.
-  let palBase = spectrum(0.18 + cfg.look.z + 0.42 * q.x + 0.24 * q.y + cfg.step.y * cfg.options.w * 0.05);
-  let palHi = spectrum(0.62 + cfg.look.z - 0.25 * q.y);
-  let sunDist = length((q - cfg.sun.xy) * ASPECT);
-  let poolGlow = exp(-sunDist * sunDist * 1.45);
-  let baseGrad = mix(vec3f(0.045, 0.060, 0.088), palBase * 0.46 + vec3f(0.08, 0.11, 0.15), 0.55)
-               + (palHi * 0.32 + vec3f(0.18, 0.21, 0.25)) * poolGlow;
-
-  // Delicate optical ceramic grid so Cauchy refraction bends lines unmistakably.
-  let cellCoord = q * vec2f(16.0, 10.0);
-  let fCell = abs(fract(cellCoord) - 0.5);
-  let majorLine = smoothstep(0.455, 0.495, max(fCell.x, fCell.y));
-  let subCoord = q * vec2f(64.0, 40.0);
-  let fSub = abs(fract(subCoord) - 0.5);
-  let minorLine = smoothstep(0.465, 0.498, max(fSub.x, fSub.y));
-  let nodeDot = 1.0 - smoothstep(0.02, 0.09, length(fract(cellCoord + 0.5) - 0.5));
-  let tileTint = select(0.95, 1.04, ((i32(floor(cellCoord.x)) + i32(floor(cellCoord.y))) & 1) == 0);
-  var col = baseGrad * tileTint;
-  col += (vec3f(0.16, 0.22, 0.28) + palHi * 0.14) * majorLine * (0.45 + 0.55 * poolGlow);
-  col += vec3f(0.055, 0.070, 0.090) * minorLine;
-  col += (vec3f(0.28, 0.34, 0.42) + palHi * 0.22) * nodeDot * (0.4 + 0.6 * poolGlow);
-  return col;
-}
-fn focusSum(x: f32) -> f32 {
-  let m = 0.14;
-  return select(sign(x) * (1.0 + log(max(abs(x), m) / m)), x / m, abs(x) < m);
-}
-// How the glass curves at each texel of the ink: across, down, and twisted, then its height. Kept in a texture, so that the picture
-// can read it many times in each pixel.
-@compute @workgroup_size(8, 8) fn causticBend(@builtin(global_invocation_id) id: vec3u) {
-  let dims = textureDimensions(result);
-  if (any(id.xy >= dims)) { return; }
-  let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
-  let e = 1.0 / vec2f(320.0, 200.0);
-  let h = causticHeight(uv);
-  textureStore(result, id.xy, vec4f(
-    causticHeight(uv - vec2f(e.x, 0.0)) - 2.0 * h + causticHeight(uv + vec2f(e.x, 0.0)),
-    causticHeight(uv - vec2f(0.0, e.y)) - 2.0 * h + causticHeight(uv + vec2f(0.0, e.y)),
-    0.25 * (causticHeight(uv + e) - causticHeight(uv + vec2f(-e.x, e.y)) - causticHeight(uv + vec2f(e.x, -e.y)) + causticHeight(uv - e)),
-    h));
-}
+// aux = light that the glass sends on the floor, and height of the surface (see caustics.js).
 fn glassHeight(p: vec2f) -> f32 { return textureSampleLevel(aux, linearSampler, clamp(p, vec2f(0.0), vec2f(1.0)), 0).w; }
-// Light gathered by a surface curved this way, for the three colours. Mean over the part of the pixel that it stands for.
-fn causticFocus(bend: vec3f, alphaK: vec3f) -> vec3f {
-  let j = (1.0 + alphaK * bend.x) * (1.0 + alphaK * bend.y) - (alphaK * bend.z) * (alphaK * bend.z);
-  let w = clamp(fwidth(j) * 0.25, vec3f(0.02), vec3f(8.0));
-  let sum = vec3f(focusSum(j.x + w.x) - focusSum(j.x - w.x), focusSum(j.y + w.y) - focusSum(j.y - w.y), focusSum(j.z + w.z) - focusSum(j.z - w.z));
-  return clamp(sum / (2.0 * w) - 1.0, vec3f(0.0), vec3f(5.0));
+// The floor under the glass: pale plaster in the sun, or the picture chosen by the user.
+fn causticFloor(p: vec2f, hasRealTex: bool) -> vec3f {
+  let q = clamp(p, vec2f(0.0), vec2f(1.0));
+  if (hasRealTex) { return textureSampleLevel(extraTex, linearSampler, q, 0).rgb; }
+  // The grain is turned twice, or its cells would draw a grid under the glass.
+  let g = q * ASPECT;
+  let grain = valueNoise(mat2x2f(0.80, 0.60, -0.60, 0.80) * g * 47.0) * 0.55 + valueNoise(mat2x2f(0.38, 0.92, -0.92, 0.38) * g * 131.0) * 0.30 + 0.07;
+  return mix(vec3f(0.80, 0.755, 0.69), spectrum(0.95 + cfg.look.z + cfg.step.y * cfg.options.w * 0.05), 0.10) * (0.90 + 0.20 * grain);
 }
 fn causticsShade(uv: vec2f) -> vec3f {
   let hasRealTex = (u32(cfg.obstacleExtra.w) & 32u) != 0u;
   let ior = clamp(cfg.material.y, 1.02, 2.2);
   let disp = max(cfg.material.z, 0.0);
   let cGain = max(cfg.material.w, 0.0);
+  let eps = vec2f(1.5) / vec2f(320.0, 200.0);
+  let here = textureSampleLevel(aux, linearSampler, uv, 0);
+  let gx = glassHeight(uv + vec2f(eps.x, 0.0)) - glassHeight(uv - vec2f(eps.x, 0.0));
+  let gy = glassHeight(uv + vec2f(0.0, eps.y)) - glassHeight(uv - vec2f(0.0, eps.y));
+  let n = normalize(vec3f(-vec2f(gx, gy) * (3.0 + 5.0 * (ior - 1.0)), 1.0));
 
-  let eps = 1.0 / vec2f(320.0, 200.0);
-  let hL = glassHeight(uv - vec2f(eps.x, 0.0));
-  let hR = glassHeight(uv + vec2f(eps.x, 0.0));
-  let hT = glassHeight(uv - vec2f(0.0, eps.y));
-  let hB = glassHeight(uv + vec2f(0.0, eps.y));
-  let hTL = glassHeight(uv + vec2f(-eps.x, -eps.y));
-  let hTR = glassHeight(uv + vec2f(eps.x, -eps.y));
-  let hBL = glassHeight(uv + vec2f(-eps.x, eps.y));
-  let hBR = glassHeight(uv + vec2f(eps.x, eps.y));
+  // What is under the glass, bent a little more in blue than in red.
+  let shift = n.xy * (ior - 1.0) * 0.088;
+  let behind = vec3f(causticFloor(uv - shift * (1.0 - 0.22 * disp), hasRealTex).r, causticFloor(uv - shift, hasRealTex).g, causticFloor(uv - shift * (1.0 + 0.26 * disp), hasRealTex).b);
 
-  let gx = ((hTR + 2.0 * hR + hBR) - (hTL + 2.0 * hL + hBL)) * 0.125;
-  let gy = ((hBL + 2.0 * hB + hBR) - (hTL + 2.0 * hT + hTR)) * 0.125;
-  let slope = 2.8 + 4.8 * (ior - 1.0);
-  let n = normalize(vec3f(-vec2f(gx, gy) * slope, 1.0));
+  // Coloured glass: the thicker it is, the deeper its colour.
+  let body = clamp(here.w - 0.03, 0.0, 1.0);
+  let hue = spectrum(0.02 + cfg.look.z + 0.78 * body + 0.10 * uv.x);
+  let through = exp(-(1.0 - hue * 0.92) * body * 3.6);
 
-  // Cauchy RGB chromatic dispersion refraction
-  let baseBend = (ior - 1.0) * 0.088;
-  let deltaR = n.xy * baseBend * (1.0 - 0.22 * disp);
-  let deltaG = n.xy * baseBend;
-  let deltaB = n.xy * baseBend * (1.0 + 0.26 * disp);
-  let refrCol = vec3f(
-    causticBg(uv - deltaR, hasRealTex).r,
-    causticBg(uv - deltaG, hasRealTex).g,
-    causticBg(uv - deltaB, hasRealTex).b
-  );
+  // The sun on the floor, gathered or spread by the surface.
+  let off = (uv - cfg.sun.xy) * ASPECT;
+  let pool = 0.42 + 0.58 * exp(-dot(off, off) * 1.1);
+  let gathered = max(vec3f(1.0) + (here.rgb - 1.0) * cGain * 0.62, vec3f(0.0));
+  // Under a hollow the floor keeps some of the light of the room.
+  let sunLight = vec3f(1.0, 0.95, 0.87) * pool * select(gathered, pow(gathered, vec3f(0.6)), gathered < vec3f(1.0));
+  let shade = vec3f(0.13, 0.15, 0.19);
+  var col = behind * through * (shade + sunLight * 1.25);
 
-  // Analytical 2D Hessian caustics with RGB spectral offset
-  // The lines are often thinner than a pixel: sixteen readings in each, or they break into dots. Their mean is the one of
-  // the light on the screen, which saturates: otherwise a pixel half lit is as white as a full one.
-  let alphaK = 22.0 * (ior - 1.0) * vec3f(1.0 - 0.11 * disp, 1.0, 1.0 + 0.13 * disp);
-  let across = dpdx(uv);
-  let down = dpdy(uv);
-  var lit = vec3f(0.0);
-  for (var k = 0; k < 16; k++) {
-    let at = (vec2f(f32(k % 4), f32(k / 4)) - 1.5) * 0.25;
-    let bend = textureSampleLevel(aux, linearSampler, uv + at.x * across + at.y * down, 0).xyz;
-    let energy = causticFocus(bend, alphaK) * cGain * 0.40;
-    lit += energy / (1.0 + energy * 2.0) / 16.0;
-  }
-  let causticEnergy = lit / (1.0 - lit * 2.0);
-
-  let dyeDepth = textureSampleLevel(dye, linearSampler, uv, 0).x;
-  let glassTint = mix(
-    vec3f(1.0),
-    0.76 + 0.36 * spectrum(0.20 + cfg.look.z + 0.32 * dyeDepth),
-    clamp(dyeDepth * 0.22, 0.0, 0.34)
-  );
-  let litFloor = refrCol * glassTint * (1.0 + causticEnergy * 1.15)
-               + causticEnergy * vec3f(0.46, 0.48, 0.52);
-
-  // Schlick Fresnel (F0 = 0.04) + GGX specular glint toward movable sun
-  let vDir = vec3f(0.0, 0.0, 1.0);
-  let ndotv = max(n.z, 0.001);
-  let fresnel = 0.04 + 0.96 * pow(max(1.0 - ndotv, 1e-5), 5.0);
-  let lDir = normalize(vec3f((cfg.sun.xy - uv) * ASPECT, 0.72));
-  let hDir = normalize(lDir + vDir);
-  let ndoth = max(dot(n, hDir), 0.0);
-  let ndotl = max(dot(n, lDir), 0.0);
-  let alphaG = 0.09;
-  let a2 = alphaG * alphaG;
-  let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
-  let ggxD = a2 / (3.14159265 * denom * denom);
-  let kG = (alphaG + 1.0) * (alphaG + 1.0) * 0.125;
-  let ggxG = (ndotv / (ndotv * (1.0 - kG) + kG)) * (ndotl / (ndotl * (1.0 - kG) + kG));
-  let ggxSpec = (ggxD * ggxG * fresnel) / max(4.0 * ndotv * ndotl, 0.001) * ndotl * 1.15;
-
-  let reflDir = reflect(-vDir, n);
-  let envRefl = mix(vec3f(0.14, 0.20, 0.30), vec3f(0.95, 0.98, 1.0), smoothstep(-0.25, 0.75, -reflDir.y))
-              + 0.22 * spectrum(0.48 + 0.28 * reflDir.x + cfg.look.z);
-  return litFloor * (1.0 - fresnel * 0.62) + envRefl * fresnel * 0.82 + vec3f(1.0, 0.98, 0.95) * ggxSpec;
+  // The surface itself: a soft reflection at its edges, and the glint of the sun.
+  let fresnel = 0.03 + 0.97 * pow(max(1.0 - n.z, 1e-5), 3.0);
+  let halfDir = normalize(normalize(vec3f(-off, 0.72)) + vec3f(0.0, 0.0, 1.0));
+  let glint = pow(max(dot(n, halfDir), 0.0), 220.0) * smoothstep(0.02, 0.12, 1.0 - n.z);
+  col += vec3f(0.70, 0.82, 1.0) * fresnel * 0.5 * pool + vec3f(1.0, 0.97, 0.92) * glint * 0.9;
+  return col;
 }
 
 // ---------------------------------------------------------------------------

@@ -539,6 +539,16 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Réglage « Mur de la piscine ».** À 0, pas de mur. Les créations déjà enregistrées ne l’ont pas. Le mur est une lumière ajoutée au fond de la scène.
 - **Coût :** environ 0,55 → 1,1 ms par image en Ultra 2560 × 1440. Chiffre indicatif : quatre relevés donnent la même valeur, mais d’autres programmes utilisaient la carte.
 
+### 8a septquinquagies. Verre & Caustiques calcule sa vraie lumière
+
+- Constat : après 10 secondes, des lignes blanches couvraient presque tout. Le calcul estimait la lumière en chaque point, sans la conserver : rien ne s'assombrissait quand une ligne s'allumait.
+- `web/caustics.js` (nouveau moteur) : l'encre devient une couche de verre à la surface lisse. Quatre rayons partent de chaque case, se courbent, et tombent sur le sol. Là où ils se rassemblent, le sol brille. Là où ils partent, il s'assombrit. Rouge, vert et bleu se courbent différemment.
+- `causticsShade` (`web/fluid.wgsl`) : sol en enduit clair à la place de la grille lilas, verre teinté par la palette, reflet du soleil. La photo et la caméra servent toujours de sol.
+- Le soleil se prend avec l’outil « Déplacer » dans cette scène, comme dans les scènes à rayons.
+- Pièges : la hauteur du verre doit être en `rgba32float`, sinon ses paliers se voient dans la lumière. Un seul rayon par case dessine un moiré là où le verre écarte la lumière.
+- Contrôles : 242/242, inventaire 28/28, images à 3, 12, 30 et 90 s, huit palettes, photo, soleil déplacé, obstacle, geste, réglages extrêmes, volume 2,5D, éco, recul d'une image. Vitrail, Givre et Méduses s'affichent toujours.
+- Coût : environ 1,2 → 1,4 ms par image en Ultra 2560 × 1440. Chiffre indicatif : deux relevés de chaque version concordent, mais d’autres programmes utilisaient la carte.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.

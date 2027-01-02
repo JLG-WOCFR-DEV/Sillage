@@ -28,6 +28,7 @@ import {makeIcefield} from "./icefield.js";
 import {makeLanterns} from "./lanterns.js";
 import {makeRadiance} from "./radiance.js";
 import {makeWatermill} from "./watermill.js";
+import {makeCaustics} from "./caustics.js";
 import {withErrorScope, computePercentiles} from "./contracts.js";
 import {makeEngineRegistry, inertEngine} from "./engines.js";
 import {classifyGpu} from "./bridge.js";
@@ -96,7 +97,6 @@ const kernels = {
   cameraFlow:[0,2,3,5,6],
   seedLicNoise:[5],
   ferroHeight:[0,1,2,5,6,7,8],
-  causticBend:[2,4,5,6],
   seedCombust:[0,5,6,7],
   advectReactCombust:[0,1,2,3,5,6,7,8],
   combustBuoyancy:[0,1,2,5,6,7],
@@ -269,10 +269,10 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
 
   // Optional engines, compiled on demand; until then, and for good if one fails, an inert stand-in.
   let tracers = inertEngine, swarm = inertEngine, rd = inertEngine, physarum = inertEngine, mpm = inertEngine, petals = inertEngine,
-    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, nematic = inertEngine, foam = inertEngine, bomb = inertEngine, inkdrop = inertEngine, lava = inertEngine, sumi = inertEngine, glass = inertEngine, frost = inertEngine, fireworks = inertEngine, jellies = inertEngine, icefield = inertEngine, lanterns = inertEngine, radiance = inertEngine, watermill = inertEngine;
+    pour = inertEngine, rigids = inertEngine, ribbons = inertEngine, waves = inertEngine, lightning = inertEngine, aurora = inertEngine, satin = inertEngine, nematic = inertEngine, foam = inertEngine, bomb = inertEngine, inkdrop = inertEngine, lava = inertEngine, sumi = inertEngine, glass = inertEngine, frost = inertEngine, fireworks = inertEngine, jellies = inertEngine, icefield = inertEngine, lanterns = inertEngine, radiance = inertEngine, watermill = inertEngine, caustics = inertEngine;
   const install = {
     tracers: e => tracers = e, swarm: e => swarm = e, rd: e => rd = e, physarum: e => physarum = e, mpm: e => mpm = e, petals: e => petals = e,
-    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, nematic: e => nematic = e, foam: e => foam = e, bomb: e => bomb = e, inkdrop: e => inkdrop = e, lava: e => lava = e, sumi: e => sumi = e, glass: e => glass = e, frost: e => frost = e, fireworks: e => fireworks = e, jellies: e => jellies = e, icefield: e => icefield = e, lanterns: e => lanterns = e, radiance: e => radiance = e, watermill: e => watermill = e
+    pour: e => pour = e, rigids: e => rigids = e, ribbons: e => ribbons = e, waves: e => waves = e, lightning: e => lightning = e, aurora: e => aurora = e, satin: e => satin = e, nematic: e => nematic = e, foam: e => foam = e, bomb: e => bomb = e, inkdrop: e => inkdrop = e, lava: e => lava = e, sumi: e => sumi = e, glass: e => glass = e, frost: e => frost = e, fireworks: e => fireworks = e, jellies: e => jellies = e, icefield: e => icefield = e, lanterns: e => lanterns = e, radiance: e => radiance = e, watermill: e => watermill = e, caustics: e => caustics = e
   };
   const engines = makeEngineRegistry(device, {
     tracers: d => makeTracers(d,"rgba16float"),
@@ -301,7 +301,8 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     icefield: d => makeIcefield(d,"rgba16float"),
     lanterns: d => makeLanterns(d,"rgba16float"),
     radiance: d => makeRadiance(d),
-    watermill: d => makeWatermill(d,"rgba16float")
+    watermill: d => makeWatermill(d,"rgba16float"),
+    caustics: d => makeCaustics(d)
   }, {
     install: (name, engine) => install[name](engine),
     isGone: () => released || lost,
@@ -313,7 +314,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
   const isReady = config => !!displayFor(config) && !engines.missing(config).length;
   const prepare = config => Promise.all([prepareDisplay(config), engines.prepare(config)]).then(() => {});
   // The rest, in the background, once the first image is out.
-  // Passing { engines: false } skips pre-compiling the 27 optional engines (compiled on demand instead).
+  // Passing { engines: false } skips pre-compiling the optional engines (compiled on demand instead).
   // Every caller waits for the same warm-up, also the one that comes while it runs.
   let enginesWarming = null;
   const warmUp = ({ engines: warmEngines = true } = {}) => {
@@ -714,7 +715,6 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       fitTexture("ferroMap", ferroSize);
     }
     const bendsLight = config.mode === 14 && !drawsScenery(config);
-    if (bendsLight) fitTexture("causticMap", inkSize);
     const combSize = [Math.min(inkSize[0], 960), Math.min(inkSize[1], 600)];
     let combAllocated = false;
     if (burning) {
@@ -947,7 +947,6 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     if(config.mode===15){
       run("ferroHeight",{v:currentVelocity,d:"d"+ink,out:"ferroMap"},ferroSize);
     }
-    if(bendsLight)run("causticBend",{d:"d"+ink,p:"p0",out:"causticMap"},inkSize);
     if(burning && combReady){
       run("combustLight",{d:"comb"+combIdx,out:"combShadow"},[320,200]);
     }
@@ -958,6 +957,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
     jellies.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
     fireworks.update(compute,resources[currentVelocity],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive,playEffect);
     frost.update(compute,resources.solid,config,dt,reset,canvas,solidActive);
+    caustics.update(compute,resources["d"+ink],resources.p0,config,time);
     glass.update(compute,resources["d"+ink],resources.solid,config,dt,reset,canvas,paletteSlice,solidActive);
     sumi.update(compute,resources.solid,config,dt,time,reset,canvas,solidActive);
     lava.update(compute,resources[currentVelocity],resources.solid,config,dt,time,reset,canvas,paletteSlice,solidActive);
@@ -1007,7 +1007,7 @@ export async function makeSolver(canvas, onError, { config: opening = null, onEn
       let displayAux = colourReady ? "c" + colourIdx : "empty";
       let displayExtra = "empty";
       if (config.mode === 13 && licReady) displayExtra = "licNoise";
-      else if (bendsLight) { displayExtra = causticsTex; displayAux = "causticMap"; }
+      else if (bendsLight) { displayExtra = causticsTex; const map = caustics.getMap(); displayAux = map ? "causticMap" : "empty"; if (map) borrow("causticMap", map); }
       else if (config.mode === 15 && textures.ferroMap) displayExtra = "ferroMap";
       else if (burning && combReady) {
         displayAux = "comb" + combIdx;
