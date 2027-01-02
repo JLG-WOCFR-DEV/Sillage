@@ -715,7 +715,7 @@ export async function makeRadiance(device) {
     active = !!config.giEnabled;
     if (!active || !sceneView || canvasW < 1 || canvasH < 1) return null;
 
-    const [w, h, baseK] = GI_SIZES[compose && quality === "ultra" ? "standard" : quality] ?? GI_SIZES.standard; // the workshop's light is soft: the middle grid is enough
+    const [w, h, baseK] = GI_SIZES[compose && quality === "ultra" ? "standard" : quality] ?? GI_SIZES.standard; // the picture of the mill reads the light softly: the middle grid is enough
     ensureGiGrid(w, h);
     ensureOutput(canvasW, canvasH);
 
@@ -761,7 +761,7 @@ export async function makeRadiance(device) {
       lamps, backdrop, solidActive ? 1 : 0, wmMediumView ? 1 : 0,
       config.sunX ?? 0.5, config.sunY ?? 0.27, canvasW, canvasH,
       config.mode ?? 0, config.obstacleShader ?? 0, time ?? 0, config.smokeVolumetric !== false ? 1 : 0,
-      config.giSoftMatter ? 1 : 0, compose ? 0.5 : 0, 0, 0
+      config.giSoftMatter ? 1 : 0, compose?.dim ?? 0, 0, 0
     ], 0);
     device.queue.writeBuffer(paramBuf, 0, paramData);
 
@@ -827,7 +827,7 @@ export async function makeRadiance(device) {
     }
 
     // 4. Composite GI onto full-res HDR scene.
-    if (compose) compose(pass, { params: paramBuf, giView, sceneView, dyeView, solidView, outView, width: canvasW, height: canvasH });
+    if (compose) compose.draw(pass, { params: paramBuf, giView, sceneView, dyeView, solidView, outView, width: canvasW, height: canvasH });
     else {
       pass.setPipeline(compositePipe);
       pass.setBindGroup(0, groups.get("composite"));
