@@ -19,7 +19,7 @@ const TILED_MIN = 65536;
 // Size of the surface map. The two-phase models follow their particle count: about 2.4 particles per cell
 // where the tank is full, so that the surface has no holes.
 function splatSize(isBi, matId, count, glass) {
-  if (!isBi) return [320, 200];
+  if (!isBi) return matId === 0 && count >= 131072 && !glass ? [448, 280] : [320, 200]; // finer jets and drops
   const w = 16 * Math.round(Math.sqrt(1.6 * count / (2.4 * (glass ? .2 : BIFLUID_FILL[matId - 4]))) / 16);
   const width = Math.min(640, Math.max(160, w));
   return [width, width / 1.6];
@@ -182,6 +182,8 @@ struct MpmParams {
   aimCfg: vec4f,
   // shadows between the grains: strength (0 = none); grip of the rock on the snow; number of grids and maps, one per body
   shadeCfg: vec4f,
+  // water: tiled wall behind it (0 = none)
+  roomCfg: vec4f,
 }
 
 struct MpmParticle {
@@ -1430,9 +1432,11 @@ fn moveParticle(slot: u32, idx: u32) {
       // Track aerated splash foam memory in jp.
       let spd = length(newVel);
       let shear = length(newC0) + length(newC1);
-      let foamPulse = smoothstep(0.45, 1.55, spd) + 0.45 * smoothstep(7.0, 28.0, shear);
-      let prevFoam = clamp(finiteF32(p.jp, 0.0), 0.0, 1.5);
-      p.jp = clamp(mix(prevFoam * exp(-dtSub * 2.4), max(prevFoam, foamPulse), 0.25), 0.0, 1.5);
+      // Air enters at the surface only, where the water is fast and torn; then the current carries it.
+      let open = 1.0 - smoothstep(0.65, 1.0, density / max(cfg.layerCfg.z, 0.01));
+      let foamPulse = open * smoothstep(0.5, 1.6, spd) * (0.45 + 0.9 * smoothstep(8.0, 40.0, shear));
+      let prevFoam = clamp(finiteF32(p.jp, 0.0), 0.0, 1.5) * exp(-dtSub * 0.8);
+      p.jp = clamp(mix(prevFoam, max(prevFoam, foamPulse), 1.0 - exp(-dtSub * 14.0)), 0.0, 1.5);
     } else {
       // Subtle flow-depth cue (compression + speed) for razor-sharp bifluid internal contrast.
       let cue = clamp((1.0 - jNext) * 4.0 + length(newVel) * 0.16, -0.20, 0.55);
@@ -1672,7 +1676,7 @@ fn resolveSplat(@builtin(global_invocation_id) id: vec3u) {
     textureStore(surfaceDstTex, id.xy, vec4f(full, vec2f(f32(vxFp), f32(vyFp)) / f32(mFp) * full, full));
     return;
   }
-  var baseDens = max(0.85, cfg.simCfg.z / 16000.0);
+  var baseDens = max(0.85, cfg.simCfg.z / 16000.0) * 64000.0 / (cfg.renderCfg.x * cfg.renderCfg.y);
   if (isHourglass()) { baseDens = 1.15 * cfg.layerCfg.z * pow(cfg.gridCfg.y / cfg.renderCfg.y, 2.0); }
   let normDens = clamp(rawMass / baseDens, 0.0, 4.0);
   let invM = 1.0 / max(rawMass, 1e-5);
@@ -2068,6 +2072,102 @@ fn bodyAt(uv: vec2f, body: i32) -> vec4f {
 // Positive in the water: the fine density draws the jets and the drops, the wide one fills the mass.
 fn waterEdge(s: vec4f) -> f32 { return max(s.r - AIR_EDGE, (s.g - 0.5) * 2.2); }
 
+// Direction of the water here, from the grid, and its speed, from the map.
+fn flowAt(q: vec2f, speed: f32) -> vec2f {
+  let size = vec2i(cfg.gridCfg.xy);
+  let at = q * cfg.gridCfg.w;
+  let c = vec2i(floor(at));
+  let f = fract(at);
+  var sum = vec2f(0.0);
+  for (var k = 0; k < 4; k++) {
+    let o = vec2i(k & 1, k >> 1);
+    let n = clamp(c + o, vec2i(0), size - 1);
+    let w = select(1.0 - f, f, o == vec2i(1));
+    sum += gridVelRO[n.y * size.x + n.x].xy * w.x * w.y;
+  }
+  return sum * min(speed / max(length(sum), 1e-3), 1.0);
+}
+
+fn slopeNoise(q: vec2f) -> f32 {
+  let i = floor(q);
+  let f = q - i;
+  let s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  var g: array<f32, 4>;
+  for (var c = 0u; c < 4u; c++) {
+    let o = vec2f(f32(c & 1u), f32(c >> 1u));
+    let k = vec2u(vec2i(i + o) + 4096);
+    let a = 6.2831853 * hashU32(k.x * 1973u + k.y * 9277u);
+    g[c] = dot(vec2f(cos(a), sin(a)), f - o);
+  }
+  return mix(mix(g[0], g[1], s.x), mix(g[2], g[3], s.x), s.y);
+}
+
+// Ripples carried by the current: two layers that fade in and out, so that none is stretched for long.
+fn flowRipples(p: vec2f, v: vec2f) -> f32 {
+  var sum = 0.0;
+  for (var layer = 0; layer < 2; layer++) {
+    let t = cfg.simCfg.y / 0.6 + 0.5 * f32(layer);
+    let phase = fract(t);
+    let s = (p - v * (phase - 0.5) * 0.6) * 19.0 + vec2f(floor(t) * 7.31 % 97.0, f32(layer) * 19.7);
+    sum += (1.0 - abs(2.0 * phase - 1.0)) * (slopeNoise(s) + 0.45 * slopeNoise(vec2f(0.8 * s.x - 0.6 * s.y, 0.6 * s.x + 0.8 * s.y) * 2.1));
+  }
+  return sum * (0.22 + 0.78 * smoothstep(0.05, 0.7, length(v)));
+}
+
+// Fine noise carried by the current, for the foam.
+fn foamLace(p: vec2f, v: vec2f) -> f32 {
+  var sum = 0.0;
+  for (var layer = 0; layer < 2; layer++) {
+    let t = cfg.simCfg.y / 0.22 + 0.5 * f32(layer);
+    let phase = fract(t);
+    let s = (p - v * (phase - 0.5) * 0.22) * 78.0 + vec2f(floor(t) * 5.17 % 83.0, f32(layer) * 31.1);
+    sum += (1.0 - abs(2.0 * phase - 1.0)) * (slopeNoise(s) + 0.6 * slopeNoise(vec2f(0.8 * s.x - 0.6 * s.y, 0.6 * s.x + 0.8 * s.y) * 2.3));
+  }
+  return sum;
+}
+
+// Web of light that a moving surface throws on a wall: bright seams between cells that drift.
+fn lightWeb(p: vec2f, sharp: f32) -> f32 {
+  let t = cfg.simCfg.y;
+  var sum = 0.0;
+  for (var layer = 0; layer < 2; layer++) {
+    let big = 1.0 + 0.9 * f32(layer);
+    let w = p * big + f32(layer) * 11.3;
+    let q = w + 0.22 * vec2f(sin(w.y * 2.3 + t * 0.9) + 0.5 * sin(w.y * 4.9 - t * 1.1), sin(w.x * 1.9 - t * 0.8) + 0.5 * sin(w.x * 5.3 + t));
+    let c = floor(q);
+    var first = 8.0;
+    var second = 8.0;
+    for (var k = 0; k < 9; k++) {
+      let o = vec2f(f32(k % 3 - 1), f32(k / 3 - 1));
+      let n = vec2u(vec2i(c + o) + 4096);
+      let h = hashU32(n.x * 1973u + n.y * 9277u + u32(layer) * 131u) * 6.2831853;
+      let d = length(c + o + 0.5 + 0.40 * vec2f(sin(h + t * 0.75), cos(h * 1.7 + t * 0.65)) - q);
+      second = min(second, max(first, d));
+      first = min(first, d);
+    }
+    let seam = second - first;
+    sum += (exp(-seam * 15.0 * sharp) * 1.1 * sharp + exp(-seam * 4.0) * 0.35) * (0.3 + first) * (1.0 - 0.62 * f32(layer));
+  }
+  // The light gathers here and there, and leaves calmer places between.
+  return sum * (0.35 + 1.3 * valueNoise(p * 0.45 + vec2f(t * 0.11, 40.0 - t * 0.07)));
+}
+
+// Wall of the pool: small glazed tiles. xyz = colour under a white light.
+fn poolTiles(q: vec2f, px: f32) -> vec3f {
+  let middle = vec2f(0.8, cfg.turnCfg.w);
+  let side = select(-1.0, 1.0, q.x >= middle.x); // the same after half a turn of the tank
+  let t = (q - middle) * side / 0.064;
+  let cell = floor(t);
+  let n = vec2u(vec2i(cell) + 4096);
+  let tone = hashU32(n.x * 1973u + n.y * 9277u);
+  let off = abs(fract(t) - 0.5);
+  let edge = max(px / 0.064, 0.012);
+  let joint = 0.6 * smoothstep(0.478 - edge, 0.478 + edge, max(off.x, off.y));
+  let bevel = smoothstep(0.38, 0.47, max(off.x, off.y));
+  let tile = mix(vec3f(0.40, 0.50, 0.56), vec3f(0.56, 0.66, 0.70), tone) * (1.0 - 0.14 * bevel);
+  return mix(tile, vec3f(0.16, 0.20, 0.23), joint);
+}
+
 // Surface map of the water: r = fine density (drops, spray), g = wide density (the mass of water),
 // b = speed, a = foam. b and a are weighted by the wide density.
 @fragment
@@ -2094,78 +2194,128 @@ fn fragWater(v: WaterVert) -> @location(0) vec4f {
   let gap = select(2.05 * cfg.gridCfg.z * INV_ASPECT_VEC + 0.5 / cfg.renderCfg.xy, vec2f(0.0), isHourglass());
   let place = inside + max(gap - inside / 3.0, vec2f(0.0)) - max(gap - (1.0 - inside) / 3.0, vec2f(0.0));
   let s = surfaceAt(place);
-  if (max(s.r, s.g) < 0.06) {
-    return vec4f(0.0);
+
+  let room = cfg.roomCfg.x;
+  let tW = cfg.simCfg.y;
+  let q = inside * ASPECT_VEC;
+  let px = scale.y * cfg.turnCfg.z / cfg.viewCfg.y; // one pixel
+  let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
+  let toSun = (sunUv - uv) * ASPECT_VEC;
+  let lamp = 1.0 / (1.0 + dot(toSun, toSun) * 5.0);
+  let phase = cfg.boundsCfg.w;
+  let down = toTank(vec2f(0.0, 1.0)) * INV_ASPECT_VEC;
+  let show = clamp(cfg.optCfg.x, 0.25, 2.2);
+  let vivid = clamp(cfg.renderCfg.w, 0.0, 2.0);
+
+  let shallowCol = mix(vec3f(0.16, 0.74, 0.82), samplePalette(0.28 + phase), 0.45);
+  let deepCol = mix(vec3f(0.006, 0.07, 0.17), samplePalette(0.06 + phase) * 0.35, 0.35);
+
+  // The dry wall, and the light that the water sends back on it.
+  var dry = vec3f(0.0);
+  if (room > 0.0) {
+    var back = 0.0;
+    var open = 1.0;
+    for (var k = 0; k < 12; k++) {
+      let d = 0.012 + 0.030 * f32(k);
+      let at = inside + down * d;
+      if (at.y > 1.0) { break; }
+      let here = clamp(textureSampleLevel(surfaceSrcTex, linSampler, at, 0.0).g * 1.6, 0.0, 1.0);
+      back += open * here * exp(-d * 5.5);
+      open *= 1.0 - here;
+    }
+    let web = lightWeb(q * vec2f(5.0, 8.5), 0.45);
+    dry = poolTiles(q, px) * (vec3f(0.16, 0.20, 0.25) * (0.20 + 1.5 * lamp) + shallowCol * back * (0.05 + 0.62 * web)) * room;
   }
+
   let texel = 1.5 / cfg.renderCfg.xy;
   let east = surfaceAt(place + vec2f(texel.x, 0.0));
   let west = surfaceAt(place - vec2f(texel.x, 0.0));
   let south = surfaceAt(place + vec2f(0.0, texel.y));
   let north = surfaceAt(place - vec2f(0.0, texel.y));
   // One edge for the mass, the jets and the drops, as sharp as the screen allows.
+  let edge = waterEdge(s);
   let steep = length(vec2f(waterEdge(east) - waterEdge(west), waterEdge(south) - waterEdge(north))) / 3.0;
-  let soft = clamp(steep * 1.1 * cfg.renderCfg.y * cfg.turnCfg.z * scale.y / cfg.viewCfg.y, 0.015, 0.12);
-  let cover = smoothstep(-soft, soft, waterEdge(s));
-  if (cover < 0.004) {
-    return vec4f(0.0);
+  let soft = clamp(steep * 1.1 * cfg.renderCfg.y * px, 0.015, 0.12);
+  let cover = smoothstep(-soft, soft, edge);
+
+  // Top of the water behind the front edge: the tank is seen from slightly above.
+  let reach = 0.020;
+  let under = surfaceAt(place + down * reach);
+  let top = (1.0 - cover) * smoothstep(0.50, 0.60, under.g) * step(0.001, room);
+
+  var rgb = vec3f(0.0);
+  if (cover > 0.004) {
+    let speed = s.b / max(s.g, 0.05);
+    let churn = s.a / max(s.g, 0.05);
+    let spray = 1.0 - smoothstep(0.20, 0.42, s.g);
+
+    // Water crossed by the light before it reaches this point.
+    let slant = clamp((sunUv.x - uv.x) * 0.45, -0.35, 0.35);
+    var crossed = 0.0;
+    for (var k = 0; k < 14; k++) {
+      let d = 0.012 + 0.036 * f32(k);
+      let at = inside + toTank(vec2f(slant, -1.0)) * INV_ASPECT_VEC * d;
+      if (at.y < 0.0) { break; }
+      crossed += min(textureSampleLevel(surfaceSrcTex, linSampler, at, 0.0).g, 1.1) * 0.036;
+    }
+    let light = exp(-crossed * vec3f(5.6, 2.5, 2.1));
+    let thick = smoothstep(0.30, 0.95, s.g);
+
+    // Relief: the round edge of the mass and the drops, and ripples that follow the current.
+    let wide = vec2f(east.g - west.g, south.g - north.g);
+    let fine = vec2f(east.r - west.r, south.r - north.r);
+    let round = mix(fine * 0.9, wide * 2.6 * (1.0 - smoothstep(0.55, 0.95, s.g)), smoothstep(0.25, 0.5, s.g));
+    let flow = flowAt(q, speed);
+    let h0 = flowRipples(q, flow);
+    let wave = vec2f(flowRipples(q + vec2f(0.0024, 0.0), flow) - h0, flowRipples(q + vec2f(0.0, 0.0024), flow) - h0) / 0.0024;
+    let n = normalize(vec3f(-toPicture(round) * 2.0 - wave * 0.020 * thick, 1.0));
+
+    // The wall through the water: bent, tinted, with the web of light on it.
+    let bent = q + toPicture(round) * 0.05 + wave * 0.00030 * thick;
+    let web = lightWeb(bent * vec2f(7.0, 8.0) + vec2f(slant * 3.0, 0.0), 0.72);
+    let ray = (uv.x + slant * INV_ASPECT_VEC.x * uv.y) * 46.0;
+    let shafts = 0.5 + 0.5 * sin(ray + 1.7 * sin(ray * 0.37 + tW * 0.55)) * sin(ray * 0.61 - tW * 0.42 + 2.0);
+    let clear = vec3f(0.34, 0.86, 0.95) * mix(vec3f(1.0), shallowCol / max(max(shallowCol.r, shallowCol.g), shallowCol.b), 0.7);
+    let wall = poolTiles(bent, px) * mix(vec3f(1.0), clear, 0.35 + 0.65 * thick) * light * (0.66 + 1.95 * web * exp(-crossed * 1.2) + 0.9 * lamp);
+    let haze = mix(deepCol, shallowCol, light) * (0.30 + 0.45 * shafts * exp(-crossed * 3.0) * smoothstep(0.0, 0.07, crossed)) * thick;
+    let plain = mix(deepCol, shallowCol, light) * (0.72 + 0.5 * web * exp(-crossed * 4.0) * thick);
+    rgb = mix(plain, wall * 1.25 + haze, min(room, 1.0));
+
+    // Light on the edges and on the drops.
+    let lightDir = normalize(vec3f(toSun, 0.58));
+    let halfVec = normalize(lightDir + vec3f(0.0, 0.0, 1.0));
+    let tilt = 1.0 - n.z;
+    let spec = min(ggxSpec(max(dot(n, halfVec), 0.0), 0.20) * 0.05, 1.6) * smoothstep(0.03, 0.25, tilt);
+    let sky = vec3f(0.78, 0.95, 1.0);
+    rgb += sky * smoothstep(0.05, 0.6, tilt) * (0.10 + 0.45 * max(-n.y, 0.0)) * (0.4 + 0.6 * lamp) + vec3f(1.0, 0.99, 0.96) * spec;
+
+    // Foam: air caught by the breaking water, torn into lace as it grows old.
+    let lace = clamp(0.5 + 1.0 * foamLace(q, flow), 0.0, 1.0);
+    let foam = smoothstep(0.06, 0.62, churn * (0.25 + 1.25 * lace)) * (0.35 + 0.65 * lace) * (1.0 - 0.5 * spray);
+    let mist = spray * smoothstep(0.8, 2.2, speed) * 0.30;
+    let froth = mix(shallowCol, vec3f(0.70, 0.92, 1.0), 0.65) * (1.45 + 0.75 * lamp + 0.35 * max(-n.y, 0.0)) * (0.50 + 0.50 * light.b);
+    rgb = mix(rgb, froth, clamp(max(foam, mist), 0.0, 0.88));
+
+    // The front edge: a thin bright line over a thin dark one.
+    let depth = edge / max(steep * cfg.renderCfg.y, 1e-3);
+    let line = smoothstep(0.0055, 0.0015, depth) * smoothstep(0.3, 0.9, -n.y * 2.0);
+    rgb = mix(rgb, mix(shallowCol, sky, 0.6) * (1.5 + 0.9 * lamp), line * 0.65);
   }
-  let spray = 1.0 - smoothstep(0.20, 0.42, s.g);
 
-  let speed = s.b / max(s.g, 0.05);
-  let churn = s.a / max(s.g, 0.05);
-  let tW = cfg.simCfg.y;
-
-  // Water crossed by the light before it reaches this point: turquoise near the surface, blue in the depths.
-  let sunUv = (cfg.dropCfg.xy - 0.5) * scale + 0.5 + shift;
-  let slant = clamp((sunUv.x - uv.x) * 0.45, -0.35, 0.35);
-  var crossed = 0.0;
-  for (var k = 0; k < 14; k++) {
-    let d = 0.012 + 0.036 * f32(k);
-    let q = inside + toTank(vec2f(slant, -1.0)) * INV_ASPECT_VEC * d;
-    if (q.y < 0.0) { break; }
-    crossed += min(textureSampleLevel(surfaceSrcTex, linSampler, q, 0.0).g, 1.1) * 0.036;
+  if (top > 0.004) {
+    // Seen at a low angle: a mirror of the lamp, broken by the waves.
+    let glint = slopeNoise(vec2f(q.x * 11.0 + tW * 0.3, tW * 0.8 + q.y * 40.0)) + 0.5 * slopeNoise(vec2f(q.x * 37.0, q.y * 110.0 - tW * 1.5));
+    let sheet = shallowCol * (0.45 + 0.5 * lamp) + vec3f(0.9, 0.98, 1.0) * smoothstep(-0.25, 0.75, glint) * (0.25 + 0.8 * lamp);
+    dry = mix(dry, sheet * room, top * 0.85);
   }
 
-  let phase = cfg.boundsCfg.w;
-  let shallowCol = mix(vec3f(0.16, 0.74, 0.82), samplePalette(0.28 + phase), 0.45);
-  let deepCol = mix(vec3f(0.006, 0.07, 0.17), samplePalette(0.06 + phase) * 0.35, 0.35);
-  let light = exp(-crossed * vec3f(9.0, 4.6, 3.6));
-  var rgb = mix(deepCol, shallowCol, light);
-
-  // Light shafts that lean with the sun and fade with the depth.
-  let ray = (uv.x + slant * INV_ASPECT_VEC.x * uv.y) * 46.0;
-  let shafts = sin(ray + 1.7 * sin(ray * 0.37 + tW * 0.55)) * sin(ray * 0.61 - tW * 0.42 + 2.0);
-  rgb *= 1.0 + 0.30 * shafts * smoothstep(0.0, 0.07, crossed) * exp(-crossed * 3.4);
-
-  // Relief of the surface: only the edge of the mass and the drops have a slope.
-  let wide = vec2f(east.g - west.g, south.g - north.g);
-  let fine = vec2f(east.r - west.r, south.r - north.r);
-  let slope = mix(fine * 0.9, wide * 2.6 * (1.0 - smoothstep(0.55, 0.95, s.g)), smoothstep(0.25, 0.5, s.g));
-  let surfN = normalize(vec3f(-toPicture(slope), 0.5));
-
-  let toSun = vec2f((sunUv.x - uv.x) * 1.6, sunUv.y - uv.y);
-  let lightDir = normalize(vec3f(toSun, 0.58));
-  let halfVec = normalize(lightDir + vec3f(0.0, 0.0, 1.0));
-  let tilt = 1.0 - surfN.z;
-  let spec = min(ggxSpec(max(dot(surfN, halfVec), 0.0), 0.16) * 0.05, 1.6) * smoothstep(0.05, 0.3, tilt);
-  let rim = smoothstep(0.02, 0.55, tilt) * (0.35 + 0.65 * max(-surfN.y, 0.0));
-  let skyCol = vec3f(0.78, 0.95, 1.0);
-  rgb += skyCol * rim * 0.42 + vec3f(1.0, 0.99, 0.96) * spec;
-
-  // Foam: air caught by fast water. The fine density gives it its grain.
-  let grain = clamp(0.62 + 0.55 * (s.r - s.g), 0.25, 1.15);
-  let nearTop = exp(-crossed * 9.0);
-  let foam = clamp(
-    smoothstep(0.75, 2.1, speed) * (0.25 + 0.75 * nearTop) * 0.85 +
-    smoothstep(0.35, 1.2, churn) * (0.15 + 0.85 * nearTop) * 0.65 +
-    spray * smoothstep(0.35, 1.0, speed) * 0.7,
-    0.0, 1.0
-  ) * grain;
-  rgb = mix(rgb, vec3f(0.90, 0.97, 1.0) * (0.80 + 0.25 * max(-surfN.y, 0.0)), clamp(foam, 0.0, 0.94));
-
-  let luma = dot(rgb, vec3f(0.2126, 0.7152, 0.0722));
-  rgb = mix(vec3f(luma), rgb, clamp(cfg.renderCfg.w, 0.0, 2.0)) * clamp(cfg.optCfg.x, 0.25, 2.2);
-  return vec4f(max(rgb, vec3f(0.0)), cover * clamp(cfg.optCfg.z, 0.0, 1.0));
+  let opaque = cover * clamp(cfg.optCfg.z, 0.0, 1.0);
+  // The wall is light added to what is already there, so that ink and photos stay visible on it.
+  let least = select(0.0, 0.02, room > 0.0);
+  let alpha = max(opaque, least);
+  var all = rgb * opaque + dry * (1.0 - cover);
+  all = mix(vec3f(dot(all, vec3f(0.2126, 0.7152, 0.0722))), all, vivid) * show;
+  return vec4f(max(all, vec3f(0.0)) / max(alpha, 1e-4), alpha);
 }
 
 // ---------------------------------------------------------------------------
@@ -3006,8 +3156,8 @@ export async function makeMpm(device, format) {
 
   const linSampler = device.createSampler({ minFilter: "linear", magFilter: "linear" });
 
-  // Uniform data (24 * vec4f). Allocated lazily on first activation.
-  const uData = new Float32Array(100);
+  // Uniform data (26 * vec4f). Allocated lazily on first activation.
+  const uData = new Float32Array(104);
   let paramsBuf = null;
   let emptyStrokesBuf = null;
 
@@ -3213,7 +3363,7 @@ export async function makeMpm(device, format) {
     gridVelBuf = device.createBuffer({
       label: "mpmGridVel",
       size: nodeCount * 16,
-      usage: GPUBufferUsage.STORAGE
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST
     });
 
     clearGridGroup = device.createBindGroup({
@@ -3225,6 +3375,7 @@ export async function makeMpm(device, format) {
     });
     p2gGroup = null;
     g2pGroup = null;
+    waterGroup = null;
     tileGroups = null;
     updateGridGroups = new WeakMap();
     return true;
@@ -3420,6 +3571,7 @@ export async function makeMpm(device, format) {
         layout: waterPipe.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: paramsBuf } },
+          { binding: 5, resource: { buffer: gridVelBuf } },
           { binding: 7, resource: ensureBorder().drawn },
           { binding: 10, resource: solidView },
           { binding: 12, resource: linSampler }
@@ -3668,7 +3820,8 @@ export async function makeMpm(device, format) {
       ...fill, Math.sqrt(2 / 3) * 2 * slope / (3 - slope), (wall ? WALL_HOLD * (config.mpmSolid ?? 1) : snow ? SNOW_HOLD * (config.mpmSolid ?? 1) : wetness * WET_HOLD) / stiffness,
       wall ? BALL_AREA / area : 0, wallAction, ...gathering,
       aim[0] * 1.6, aim[1], aiming ? 1 : 0, dusty ? config.mpmDust : 0,
-      shaded ? config.mpmShadow : 0, grip, bodies, 0
+      shaded ? config.mpmShadow : 0, grip, bodies, 0,
+      matId === 0 && !hourglass ? config.mpmRoom ?? 0 : 0, 0, 0, 0
     ], 72);
     device.queue.writeBuffer(paramsBuf, 0, uData);
 
@@ -3944,7 +4097,7 @@ export async function makeMpm(device, format) {
   // What a kept instant needs from this engine (see keepState in solver.js).
   // The surface is only drawn again when the matter moves, so a paused scene needs it too.
   const keep = () => isActive() ? {
-    gpu: [[particlesBuf, initializedCount * 64], surfaceTexA, ...dusty && dust ? [dust.texture] : []],
+    gpu: [[particlesBuf, initializedCount * 64], surfaceTexA, ...currentMatId === 0 ? [[gridVelBuf, gridW * gridRows * 16]] : [], ...dusty && dust ? [dust.texture] : []],
     memo: { initializedCount, activeCount, currentMatId, hourglass, build, wallClock, dropCursor, dropCounter, pendingDrop, mapFresh, turned }
   } : null;
   function recall(memo) { ({ initializedCount, activeCount, currentMatId, hourglass, build, wallClock, dropCursor, dropCounter, pendingDrop, mapFresh, turned } = memo); borderFresh = false; }

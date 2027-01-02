@@ -520,7 +520,24 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **L’eau qui coulait comme du miel.** Les vitesses voyagent en nombres entiers, et chaque conversion arrondit vers zéro. Avec un pas grossier, la gravité d’un pas de calcul ne valait que quelques unités : l’arrondi freinait tout. Le pas est 64 fois plus fin dans l’Atelier.
 - **Le volume.** La pression se lit sur le nombre de grains autour de chaque grain, et non sur un volume tenu grain par grain. L’eau garde son volume et les jets restent fins.
 - **Coût :** 2,97 → 2,16 ms par image en Ultra 2560 × 1440 (-27 %). La lumière de cette pièce est douce : la grille moyenne suffit.
-- **À faire : Moulin à eau · GI.** Il garde l’ancien calcul, et il se vide en trois minutes environ (défaut ancien). Lui donner les mêmes corrections demande de régler de nouveau ses débits et ses flotteurs.
+
+### 8a quinquinquagies. Moulin à eau réparé et redessiné
+
+- **Pourquoi.** Le bassin se vidait en trois minutes environ, et l’eau coulait comme du miel. L’image était un aplat turquoise.
+- **Un vrai circuit d’eau.** Le trop-plein passe par-dessus le petit barrage, puis une pompe remonte cette eau, et elle seule, dans le réservoir. L’eau ne se perd plus. Contrôle en images de 1 s à 5 min : bassin et réservoir pleins, roue qui tourne.
+- **Même calcul que l’Atelier.** Pas de vitesse 64 fois plus fin, volume lu sur le nombre de grains autour de chaque grain. Sans ce second point, l’eau devenue fluide vidait la scène en 30 secondes.
+- **Flotteurs et sable.** Les flotteurs lisent l’eau juste à côté d’eux, car il n’y en a pas à l’intérieur : ils flottent au lieu de couler. Le lit de sable ne glisse plus. Au bout de quelques minutes, le courant pousse les flotteurs vers la gauche : accepté.
+- **L’image.** `composeScene` dessine les deux scènes : eau claire, grains de sable, roue en planches peintes avec un moyeu de fer, flotteurs qui éclairent l’eau. L’Atelier garde son image.
+- **Coût :** aucun chiffre retenu. Les deux mesures ont été dérangées par d’autres programmes.
+
+### 8a sexquinquagies. Eau libre 2D devient une piscine la nuit
+
+- **Pourquoi.** L’eau était un dégradé bleu bordé d’un trait clair de largeur constante, sur un fond noir.
+- **L’image** (`fragWater` dans [mpm.js](web/mpm.js)). L’eau est claire : on voit à travers elle un mur de petits carreaux, courbé par les rides. Un filet de lumière danse sur le mur, sous l’eau et au-dessus. La cuve est vue d’un peu plus haut : le dessus de l’eau se voit derrière le bord avant.
+- **Les rides et l’écume suivent le courant.** L’image lit la vitesse dans la grille du moteur. L’air entre seulement à la surface, là où l’eau est rapide et déchirée, puis le courant l’emporte.
+- **Plus fin.** 131 072 grains au lieu de 65 536, et une carte de surface de 448 × 280 au lieu de 320 × 200. Le balancement passe de 1 à 0,65 : l’eau touche moins souvent le plafond.
+- **Réglage « Mur de la piscine ».** À 0, pas de mur. Les créations déjà enregistrées ne l’ont pas. Le mur est une lumière ajoutée au fond de la scène.
+- **Coût :** environ 0,55 → 1,1 ms par image en Ultra 2560 × 1440. Chiffre indicatif : quatre relevés donnent la même valeur, mais d’autres programmes utilisaient la carte.
 
 ### 8b · Ensuite, dans l’ordre
 

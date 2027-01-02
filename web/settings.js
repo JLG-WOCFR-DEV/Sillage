@@ -123,6 +123,9 @@ const ranges={
   mpmTurnRanges:[
     ["mpmTurn","Retournement de la cuve",0,120,5,0," s"]
   ],
+  mpmWaterRanges:[
+    ["mpmRoom","Mur de la piscine",0,1.5,.05,0,"%"]
+  ],
   mpmSandRanges:[
     ["mpmWetness","Humidité",0,1,.05,0,"%"],
     ["mpmFriction","Frottement des grains",10,45,1,30,"°"]
@@ -396,6 +399,7 @@ export function setupSettings(config,onChange,onPreset){
     el("rdControls").hidden=!config.rdEnabled;
     el("mpmControls").hidden=!config.mpmEnabled;
     el("mpmTankGroup").hidden=![0,2,5].includes(Number(config.mpmMaterial??0));
+    el("mpmWaterRanges").hidden=Number(config.mpmMaterial??0)!==0||Number(config.mpmTank??0)===1;
     el("mpmSandRanges").hidden=Number(config.mpmMaterial??0)!==2;
     el("mpmWallRanges").hidden=![3,6].includes(Number(config.mpmMaterial??0));
     el("mpmShadeRanges").hidden=![2,3,6].includes(Number(config.mpmMaterial??0));
