@@ -294,6 +294,26 @@ fn vividPrism(tIn: f32) -> vec3f {
   return mix(c5, c0, t - 5.0);
 }
 
+// Paint stirred by slow whirls: each turn bends the next one, and no fold is ever sharp.
+fn marble(q: vec2f, seed: f32) -> vec2f {
+  var p = q;
+  var wave = 2.1;
+  for (var k = 1; k <= 5; k++) {
+    p += (0.62 / wave) * sin(p.yx * wave + seed * vec2f(1.7, 2.9) * f32(k));
+    wave *= 1.62;
+  }
+  return p;
+}
+
+// Layers of paint poured one over the other: uneven stripes along u, each of one colour taken around a place of the palette.
+fn layered(u: f32, seed: f32, place: f32, spread: f32) -> vec3f {
+  let k = u + 0.9 * valueNoise(vec2f(u * 0.8, seed));
+  let i = floor(k);
+  let a = samplePalette(place + spread * (hash21(vec2f(i, seed)) - 0.5));
+  let b = samplePalette(place + spread * (hash21(vec2f(i + 1.0, seed)) - 0.5));
+  return mix(a, b, smoothstep(0.72, 1.0, fract(k)));
+}
+
 // ============================================================================
 // 1. SEED CELLULAR POUR (5.1)
 // ============================================================================
@@ -303,68 +323,129 @@ fn seedPour(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= dims)) { return; }
   let uv = (vec2f(id.xy) + 0.5) / vec2f(dims);
   let variant = u32(cfg.ctrlCfg.w + 0.5);
-  // The first seven recipes share these rings: each has its own centre, stretch and noise, so that two of them
-  // never show the same drawing in other colours.
-  let place = array<vec4f, 7>( // centre x and y, stretch x and y
-    vec4f(0.0, 0.0, 1.0, 1.0),
-    vec4f(-0.18, 0.30, 0.42, 1.55),
-    vec4f(0.42, -0.24, 0.92, 0.92),
-    vec4f(-0.06, 0.04, 0.95, 0.95),
-    vec4f(-0.46, 0.34, 0.78, 0.78),
-    vec4f(0.10, 0.12, 1.45, 1.45),
-    vec4f(0.0, 0.0, 1.0, 1.0)
-  );
   var q = (uv - 0.5) * ASPECT;
-  var other = vec2f(0.0);
-  if (variant < 7u) {
-    q = (q - place[variant].xy) * place[variant].zw;
-    other = f32(variant) * vec2f(3.7, 1.9);
-  }
-  let r = length(q);
-  let ang = atan2(q.y, q.x);
+  let plainVeil = mix(samplePalette(0.02), vec3f(0.04, 0.04, 0.06), cfg.ebruCfg.z);
+  var baseCol = vec3f(0.0);
+  var veilCol = plainVeil;
+  var open = 0.0; // distance into the nearest opening of the veil, in heights of the canvas: negative under the veil
+  var thick = 0.6;
+  var silRaw = 0.0;
+  var mica = clamp(smoothstep(0.48, 0.82, fbm(q * 9.0 + vec2f(4.5, 6.2))) * (0.4 + 0.9 * cfg.optCfg.w), 0.0, 1.0);
 
-  let warp = vec2f(fbm(q * 3.8 + vec2f(1.2, 4.1) + other), fbm(q * 3.8 + vec2f(7.4, 2.3) + other)) - 0.5;
-  let qw = q + warp * 0.22;
-  var rw = length(qw);
-  if (variant == 3u) {
-    // Saffman-Taylor: the thin liquid pushes into the thick one in fingers that split.
-    let finger = sin(ang * 9.0 + warp.x * 7.0) + 0.55 * sin(ang * 21.0 + warp.y * 9.0) * smoothstep(0.25, 0.55, rw);
-    rw = max(rw - 0.115 * finger * smoothstep(0.03, 0.42, rw), 0.0);
-  }
-
-  // Rich concentric flip-cup strata for opaque base layer.
-  let band = fract(rw * 3.6 + 0.14 * sin(ang * 3.0) + 0.25 * fbm(qw * 5.2));
-  var baseCol = samplePalette(band * 0.85 + 0.08);
-  var veilCol = mix(samplePalette(0.02), vec3f(0.04, 0.04, 0.06), cfg.ebruCfg.z);
-  if (variant == 2u) {
-    // Gold & Cobalt: deep cobalt base, metallic gold cell-activator veil.
-    baseCol = mixKubelkaMunk(vec3f(0.03, 0.14, 0.48), samplePalette(0.18 + 0.32 * band), 0.55);
-    veilCol = vec3f(0.95, 0.74, 0.26);
+  if (variant == 0u) {
+    // Lacing Néon: round cells of two sizes, swept aside by the card. The veil only stays between them.
+    let p = marble(q, 1.3);
+    let s = vec2f(0.94 * p.x - 0.34 * p.y, 0.34 * p.x + 0.94 * p.y) * vec2f(0.72, 1.18);
+    let big = voronoiCell(s * 5.4 + 3.1);
+    let small = voronoiCell(s * 15.0 + 8.7);
+    let room = mix(0.34, 0.60, big.z);
+    let wide = min(room - big.x, 0.55 * big.y - 0.045) / 5.4;
+    let tiny = min(min(mix(0.26, 0.44, small.z) - small.x, 0.5 * small.y - 0.05) / 15.0, -wide - 0.010);
+    open = max(wide, tiny);
+    let away = select(small.x / 0.44, big.x / room, wide > tiny);
+    let ring = 0.10 * smoothstep(0.34, 0.42, away) + 0.12 * smoothstep(0.68, 0.76, away);
+    // Back and forth between the two dark ends of the palette: a black cell would look like a hole.
+    let hue = 0.30 + 0.62 * s.x + 0.38 * s.y + 0.16 * valueNoise(s * 4.0) + 0.07 * big.z;
+    baseCol = samplePalette(0.52 - 0.34 * cos(3.4 * hue) + 0.6 * ring);
+    baseCol *= 0.80 + 0.45 * smoothstep(0.55, 0.05, away);
+    thick = 0.35 + 0.75 * smoothstep(0.9, 0.0, away);
+  } else if (variant == 1u) {
+    // Swipe Nacré: a card drawn in a wide arc leaves long thin layers, and a veil of pearl torn in the same direction.
+    let p = marble(q, 4.2) * 0.55 + q * 0.45 - vec2f(-0.35, 1.45);
+    let across = length(p);
+    let along = atan2(p.x, -p.y) * 1.5;
+    let hair = valueNoise(vec2f(across * 46.0, along * 3.0));
+    baseCol = layered(across * 17.0 + 2.2 * valueNoise(vec2f(across * 6.0, along * 2.2)), 2.0, 0.22 + 0.5 * across, 0.36) * (0.82 + 0.36 * hair);
+    let sheet = valueNoise(vec2f(across * 7.0, along * 1.5 + 5.0)) * 0.62 + valueNoise(vec2f(across * 19.0, along * 2.6 + 9.0)) * 0.38;
+    let cell = voronoiCell(vec2f(along * 6.5, across * 15.0) + 2.6);
+    let torn = (sheet - 0.50) * 0.16;
+    let holes = min(min(mix(0.16, 0.44, cell.z) - cell.x, 0.5 * cell.y - 0.06) / 15.0, 0.05 + torn);
+    open = max(torn, holes);
+    veilCol = mix(vec3f(0.93, 0.89, 0.90), samplePalette(0.62), 0.10 + 0.22 * hair);
+    thick = 0.45 + 0.5 * hair;
+    mica = 0.55 + 0.45 * hair;
+  } else if (variant == 2u) {
+    // Nervures Or & Cobalt: veins of gold that swell, thin out and fork over layers of cobalt.
+    let p = marble(q, 7.9);
+    let bed = p.y * 1.9 + 0.55 * p.x + 0.9 * valueNoise(p * 2.1 + 3.0);
+    let shade = layered(bed * 5.5, 5.0, 0.18, 0.34);
+    baseCol = mixKubelkaMunk(mix(vec3f(0.015, 0.06, 0.30), vec3f(0.03, 0.20, 0.62), valueNoise(vec2f(bed * 9.0, 2.0))), shade, 0.34);
+    veilCol = vec3f(0.95, 0.70, 0.22) * (0.86 + 0.24 * valueNoise(vec2f(bed * 40.0, p.x * 3.0)));
+    let swell = valueNoise(p * 2.6 + 11.0);
+    let trunk = abs(fract(bed * 1.75) - 0.5) / 3.9 - 0.034 * swell * swell - 0.005;
+    let twig = abs(valueNoise(p * 5.5 + 21.0) - 0.5) / 7.0 - 0.014 * smoothstep(0.25, 0.7, valueNoise(p * 2.2 + 31.0));
+    let drop = voronoiCell(q * 17.0 + 4.0);
+    let fleck = (drop.x - 0.30 * smoothstep(0.55, 0.95, drop.z)) / 17.0 + 0.10 * smoothstep(0.02, 0.10, trunk);
+    open = min(min(trunk, twig), fleck);
+    thick = 0.55 + 0.45 * swell;
+    mica = 0.9 * smoothstep(0.012, -0.004, open) + 0.25;
+  } else if (variant == 3u) {
+    // Digitations Émeraude (Saffman-Taylor): the thin liquid enters the thick one from a few points, in fingers that split in two.
+    let wells = array<vec2f, 4>(vec2f(-0.40, 0.08), vec2f(0.40, -0.20), vec2f(0.30, 0.52), vec2f(-0.16, -0.62));
+    let p = q + 0.045 * vec2f(sin(q.y * 11.0 + 1.0), sin(q.x * 9.0 + 2.0)) + 0.05 * (vec2f(valueNoise(q * 7.0), valueNoise(q * 7.0 + 19.0)) - 0.5);
+    var near = 9.0;
+    var next = 9.0;
+    var well = 0u;
+    for (var k = 0u; k < 4u; k++) {
+      let d = length(p - wells[k]);
+      if (d < near) { next = near; near = d; well = k; } else if (d < next) { next = d; }
+    }
+    let v = p - wells[well];
+    let turn = (4.0 + f32(well % 2u)) * (atan2(v.y, v.x) + 0.9 * f32(well)) + 0.5 * TAU;
+    let level = max(log2(max(near, 0.03) / 0.065), 0.0);
+    let step0 = floor(level);
+    let fork = smoothstep(0.25, 0.80, level - step0);
+    let wave = mix(-cos(exp2(step0) * turn), -cos(exp2(step0 + 1.0) * turn), fork);
+    let span = max(near, 0.065) / (4.5 * exp2(step0)); // half a finger, in heights of the canvas
+    let sides = (wave + mix(1.6, 0.12, smoothstep(0.03, 0.13, near))) * span * 0.55;
+    open = min(sides, 0.5 * (next - near) - 0.010);
+    let heart = smoothstep(0.03, 0.16, near);
+    baseCol = layered(near * 26.0 - 2.4 * wave * heart, f32(well) + 3.0, 0.25 + 0.55 * near, 0.36) * (0.45 + 0.65 * max(smoothstep(0.0, 0.016, open), 1.0 - heart));
+    baseCol = mix(samplePalette(0.44), baseCol, smoothstep(0.04, 0.13, near));
+    thick = 0.45 + 0.5 * clamp(open * 30.0, 0.0, 1.0);
   } else if (variant == 4u) {
-    // Black Lava: incandescent magma base under dark obsidian crust veil.
-    baseCol = samplePalette(0.42 + 0.45 * band);
-    veilCol = vec3f(0.04, 0.03, 0.04);
+    // Lave Noire: plates of crust adrift on the melt. It glows in the cracks between them, and through the holes of its gas.
+    let p = marble(q, 2.6) * 0.6 + q * 0.4;
+    let plate = voronoiCell(p * 3.3 + 6.2);
+    let gas = voronoiCell(p * 12.0 + 1.7);
+    let pull = valueNoise(p * 2.4 + 4.0);
+    let crack = (0.03 + 0.30 * smoothstep(0.40, 0.85, pull) - plate.y) * 0.5 / 3.3;
+    let holes = min(mix(0.10, 0.46, gas.z) - gas.x, 0.5 * gas.y - 0.05) / 12.0 - 0.10 * smoothstep(0.55, 0.30, valueNoise(p * 3.1 + 15.0));
+    open = max(crack, holes);
+    let heat = smoothstep(0.0, 0.034, open);
+    let crease = valueNoise(vec2f(plate.x * 13.0 + 2.5 * valueNoise(p * 5.0), plate.z * 40.0));
+    baseCol = samplePalette(mix(0.38, 0.59, heat) + 0.06 * crease);
+    veilCol = vec3f(0.050, 0.041, 0.042) * (0.35 + 2.0 * crease * crease);
+    thick = 0.25 + 0.9 * crease;
+    mica = 0.25 * crease;
   } else if (variant == 5u) {
-    // Gel & Chrome 3D: vibrant translucent gel under polished silver/chrome walls.
-    baseCol = samplePalette(0.24 + 0.58 * band);
+    // Gel & Chrome 3D: strands of liquid metal over a clear gel, which swells through them in lenses.
+    let p = marble(q, 9.4);
+    let lane = p.y * 3.0 - 1.1 * p.x + 0.8 * valueNoise(p * 1.9 + 8.0);
+    let strand = (abs(fract(lane) - 0.5) - mix(0.10, 0.30, valueNoise(p * 2.2 + 2.0))) / 4.4;
+    let lens = voronoiCell(p * 7.5 + 5.1);
+    let holes = min(mix(0.12, 0.42, lens.z) - lens.x, 0.5 * lens.y - 0.06) / 7.5;
+    open = max(strand, holes);
+    baseCol = samplePalette(0.24 + 0.58 * fract(0.5 * lane + 0.2 * valueNoise(p * 4.0)));
     veilCol = vec3f(0.86, 0.90, 0.96);
+    thick = 0.30 + 0.9 * valueNoise(vec2f(lane * 7.0, p.x * 2.4)) + 0.4 * smoothstep(0.0, 0.05, open);
   } else if (variant == 6u) {
     // Cracked Clay: terracotta / ochre mineral tones.
+    let warp = vec2f(fbm(q * 3.8 + vec2f(23.4, 15.5)), fbm(q * 3.8 + vec2f(29.6, 13.7))) - 0.5;
+    let qw = q + warp * 0.22;
+    let band = fract(length(qw) * 3.6 + 0.25 * fbm(qw * 5.2));
     baseCol = mixKubelkaMunk(vec3f(0.58, 0.24, 0.13), vec3f(0.84, 0.56, 0.34), band);
     veilCol = vec3f(0.26, 0.14, 0.09);
+    open = smoothstep(0.12, 0.36, voronoiEdge(qw * 7.5).y);
+    let grit = fbm(qw * 11.5 + vec2f(25.3, 20.1));
+    silRaw = clamp((grit * 0.65 + fbm(qw * 24.0 + vec2f(31.4, 12.9)) * 0.35 - 0.34) * 2.4 * cfg.cahnCfg.w, 0.0, 1.0);
+    thick = clamp(0.45 + 0.45 * (1.0 - smoothstep(0.1, 0.85, length(q))) + 0.25 * grit, 0.15, 1.25);
   }
 
-  // Initial cellular nucleation: organic silicone droplets break through the veil!
-  let cellField = fbm(qw * 11.5 + vec2f(3.1, 8.7) + other);
-  let microField = fbm(qw * 24.0 + vec2f(9.2, 1.5) + other);
-  let radialVeil = smoothstep(0.06, 0.72, rw);
-  var silRaw = clamp((cellField * 0.65 + microField * 0.35 - 0.34) * 2.4 * cfg.cahnCfg.w, 0.0, 1.0);
-  // phi = 0 inside open cells (showing vivid base), phi = 1 on cell-activator walls/lacing.
-  let rawPhi = clamp(0.52 + 0.38 * sin(rw * 15.0 + cellField * 6.0) - 0.65 * silRaw + 0.18 * radialVeil, 0.02, 0.98);
-  var phi = select(rawPhi, 1.0 - smoothstep(0.12, 0.36, voronoiEdge(qw * 7.5).y), variant == 6u);
-  var thick = clamp(0.45 + 0.45 * (1.0 - smoothstep(0.1, 0.85, r)) + 0.25 * cellField, 0.15, 1.25);
-  var mica = clamp(smoothstep(0.48, 0.82, fbm(qw * 9.0 + vec2f(4.5, 6.2))) * (0.4 + 0.9 * cfg.optCfg.w), 0.0, 1.0);
-  var veilAlpha = 0.85;
+  // phi = 0 inside open cells (showing vivid base), phi = 1 on the veil. The edge takes about four cells of the grid.
+  var phi = select(1.0 - smoothstep(-0.0035, 0.0035, open), 1.0 - open, variant == 6u);
+  if (variant < 6u) { silRaw = 0.35 * (1.0 - phi); }
+  var veilAlpha = select(0.96, 0.85, variant == 6u);
 
   // --- VARIANT 7: Ruban Néon & Noir (vivid rainbow cellular ribbon + punched glossy black bubbles on jet-black negative space) ---
   if (variant == 7u) {
@@ -675,7 +756,10 @@ fn stepCahnHilliard(@builtin(global_invocation_id) id: vec3u) {
   let refill = edge * clamp((veilShare[0] - veilShare[1]) * 60.0, -1.0, 1.0);
   let nextPhi = clamp(c.x + clamp(dtSub * (mob * lapMu + tension + refill), -0.08, 0.08), 0.0, 1.0);
   let nextSil = clamp(c.y + dtSub * 0.18 * (l.y + r.y + t.y + b.y - 4.0 * c.y), 0.0, 1.0);
-  let nextThick = clamp(c.z + dtSub * 0.08 * (l.z + r.z + t.z + b.z - 4.0 * c.z), 0.12, 1.5);
+  // The film of the first recipes levels itself; the crust of the lava and the skin of chrome hold their folds.
+  let holds = abs(cfg.ctrlCfg.w - 4.5) < 1.0 && c.x > 0.5;
+  let level = select(select(0.08, 0.32, cfg.ctrlCfg.w < 5.5), 0.02, holds);
+  let nextThick = clamp(c.z + dtSub * level * (l.z + r.z + t.z + b.z - 4.0 * c.z), 0.12, 1.5);
   textureStore(phaseDst, id.xy, toHalf(vec4f(nextPhi, nextSil, nextThick, c.a)));
 }
 
@@ -780,14 +864,18 @@ fn buildPourHeight(@builtin(global_invocation_id) id: vec3u) {
 
   // 8-direction radial local ambient occlusion around alveoli crests.
   var occ = 0.0;
+  var tilt = vec2f(0.0); // slope of the film itself, read on a wide ring: the grain of the grid must not show in the varnish
   for (var k = 0; k < 8; k++) {
     let a = f32(k) * (TAU / 8.0);
     let off = vec2f(cos(a), sin(a)) * texel * 3.5;
     let hN = evalPourHeightAt(clamp(uv + off, vec2f(0.0), vec2f(1.0)), texel);
     occ += clamp((hN - hC) * 2.4, 0.0, 1.0);
+    tilt += vec2f(cos(a), sin(a)) * (textureSampleLevel(phaseSrc, linSampler, uv + off, 0.0).z + textureSampleLevel(phaseSrc, linSampler, uv + 2.0 * off, 0.0).z);
   }
   let ao = clamp(1.0 - (occ / 8.0) * 1.45, 0.18, 1.0);
-  textureStore(phaseDst, id.xy, vec4f(hC, gx, gy, ao));
+  // The first six recipes show how thick the film is, on the veil too: a sheet of paint is never flat.
+  let film = select(0.0, 0.016 * slope, cfg.ctrlCfg.w < 5.5) * tilt;
+  textureStore(phaseDst, id.xy, vec4f(hC, gx + film.x, gy + film.y, ao));
 }
 
 // ============================================================================
@@ -980,6 +1068,22 @@ fn ggxSpec(n: vec3f, l: vec3f, v: vec3f, rough: f32) -> f32 {
   let a2 = a * a;
   let denom = ndh * ndh * (a2 - 1.0) + 1.0;
   return a2 / (3.14159265 * denom * denom + 1e-5);
+}
+
+// The lamp seen in the varnish: a soft studio light, brighter at its heart, and the faint halo of a varnish that is never perfect.
+// turn: how much the surface turns across one pixel. The image of the lamp then spreads, and fades as much.
+fn lampImage(n: vec3f, l: vec3f, uv: vec2f, turn: f32) -> f32 {
+  let h = normalize(l + vec3f(0.0, 0.0, 1.0));
+  // A liquid at rest still breathes: slow swells of a few hundredths bend the lamp, which would otherwise be a white label.
+  let q = uv * ASPECT;
+  let t = cfg.gridCfg.y;
+  let swell = 0.013 * vec2f(sin(q.y * 31.0 + 2.0 * sin(q.x * 9.0) + t * 0.5) + sin(q.x * 47.0 + q.y * 19.0 - t * 0.37), sin(q.x * 27.0 + 2.0 * sin(q.y * 11.0) - t * 0.43) + sin(q.y * 53.0 - q.x * 23.0 + t * 0.31));
+  let off = h.xy / h.z - n.xy / max(n.z, 0.2) + swell;
+  let side = length(vec2f(off.x * 0.94 + off.y * 0.34, (off.y * 0.94 - off.x * 0.34) * 1.5));
+  let size = 0.032;
+  let share = size / (size + turn);
+  let heart = 1.0 - smoothstep(size * 0.45 - turn, size * 1.35 + turn, side);
+  return heart * share * share + 0.06 / (1.0 + dot(off, off) * 260.0);
 }
 
 // Where the paint of this point comes from, through a cubic curve (B-spline): the map cannot be filtered by the sampler.
@@ -1439,10 +1543,11 @@ fn pourLook(uv: vec2f) -> vec3f {
   let bs = sampleSmooth(baseSrc, pUv + parallaxOff);
 
   var nSurf = normalize(vec3f(-hData.y, -hData.z, 1.0));
-  // Where the surface turns within one pixel, the lamp's reflection is thinner than it: it would only light lone white dots.
-  let bendX = dpdx(nSurf);
-  let bendY = dpdy(nSurf);
-  let steady = 1.0 - smoothstep(0.0003, 0.004, dot(bendX, bendX) + dot(bendY, bendY));
+  // How much the surface turns within one pixel, read on the grid itself: differences between pixels drew steps of two pixels.
+  let cell = 1.0 / vec2f(textureDimensions(heightTex));
+  let bendX = textureSampleLevel(heightTex, linSampler, pUv + vec2f(cell.x, 0.0), 0.0).yz - textureSampleLevel(heightTex, linSampler, pUv - vec2f(cell.x, 0.0), 0.0).yz;
+  let bendY = textureSampleLevel(heightTex, linSampler, pUv + vec2f(0.0, cell.y), 0.0).yz - textureSampleLevel(heightTex, linSampler, pUv - vec2f(0.0, cell.y), 0.0).yz;
+  let turn = 0.5 * length(vec4f(bendX, bendY)) * fwidth(uv.y) / cell.y;
   var ao = hData.a * mix(1.0, pomShadow, 0.72);
   let veilMask = smoothstep(0.38, 0.62, ph.x);
   let variant = u32(cfg.ctrlCfg.w + 0.5);
@@ -1492,12 +1597,10 @@ fn pourLook(uv: vec2f) -> vec3f {
     let ndv = max(dot(nSurf, viewDir), 0.0);
     let fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
     let ndl = clamp(dot(nSurf, lightDir) * 0.62 + 0.38, 0.0, 1.0);
-    let clearRough = select(0.06, 0.045, variant >= 7u && variant != 11u);
-    let clearSpec = ggxSpec(nSurf, lightDir, viewDir, clearRough) * steady;
-    let specGain = select(0.34, 0.42, variant >= 7u && variant != 11u);
+    let clearSpec = lampImage(nSurf, lightDir, pUv, turn);
     col = albedo * (0.28 + 0.84 * ndl) * ao
         + env * (fres * 0.72) * ao
-        + vec3f(1.0, 0.98, 0.95) * (clearSpec * specGain + pearlSparkle * 0.45)
+        + vec3f(1.0, 0.98, 0.95) * (clearSpec * 0.85 + pearlSparkle * 0.45)
         + mix(albedo, vec3f(1.0, 0.92, 0.75), 0.65) * (micaMask * 1.45);
   } else if (finish == 1u) {
     // Finish 1: 3D Metallic Membrane / Translucent Gel
@@ -1509,7 +1612,7 @@ fn pourLook(uv: vec2f) -> vec3f {
     let ndl = clamp(dot(nSurf, lightDir) * 0.65 + 0.35, 0.0, 1.0);
     let metalF0 = mix(vec3f(0.06), clamp(vl.rgb * 1.15 + vec3f(0.12), vec3f(0.45), vec3f(0.98)), veilMask);
     let fres = metalF0 + (1.0 - metalF0) * pow(1.0 - ndv, 5.0);
-    let spec = ggxSpec(nSurf, lightDir, viewDir, mix(0.18, 0.09, veilMask)) * steady;
+    let spec = lampImage(nSurf, lightDir, pUv, turn + 0.03 * (1.0 - veilMask)) * 2.4;
     let gelCol = bs.rgb * (0.35 + 0.85 * ndl) * (0.4 + 0.6 * ao) + env * 0.25;
     let metalCol = env * fres * (0.55 + 0.45 * ao) + metalF0 * (spec * 0.42);
     col = mix(gelCol, metalCol, veilMask) + vec3f(1.0, 0.96, 0.90) * (micaMask * 1.2);

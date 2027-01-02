@@ -505,6 +505,14 @@ Une deuxième page, `/etabli`, avec ses propres modules dans [web/etabli](web/et
 - **Niveau.** Crête de -5,2 dB dans « Tours et boulet », au volume maximal : aucune saturation.
 - **Limites.** Gelée, mousse et toile ne sonnent pas : leurs nœuds ne signalent pas de choc. Une poutre d’acier fixe tinte comme si elle était libre.
 
+### 8a terquinquagies. Six coulées redessinées
+
+- **Pourquoi.** Le relevé des 80 scènes classait six coulées parmi les moins belles : Lacing Néon, Swipe Nacré, Nervures Or & Cobalt, Digitations Émeraude, Lave Noire, Gel & Chrome 3D. Elles partageaient les mêmes anneaux, qui donnaient de grands aplats.
+- **Un dessin par scène** (`seedPour` dans [pour.js](web/pour.js)) : cellules rondes de deux tailles, voile de perle déchiré par la raclette, nervures d’or qui se divisent, doigts qui se dédoublent, plaques de croûte sur la lave, rubans de chrome sur le gel. Les scènes enregistrées repartent du nouveau dessin.
+- **Le reflet.** Une constante contre la division par zéro dépassait le dénominateur : la lampe devenait un disque gris. `lampImage` dessine maintenant une lampe douce, déformée par la surface. Elle sert à toutes les coulées à cellules.
+- **Les escaliers près du reflet** venaient des différences entre pixels, calculées par carrés de deux. La courbure se lit maintenant sur la grille.
+- **Piège.** Une épaisseur arrondie à chaque image ne finit jamais de se lisser : des rayures apparaissent dans le vernis. Sa pente se lit sur un cercle large.
+
 ### 8b · Ensuite, dans l’ordre
 
 1. **Matériel réel.** Un téléphone WebGPU, un GPU intégré, macOS. Rien de cela n’est couvert par les tests de ce PC. Y refaire les mesures `f16` et petites textures : le gain possible est là, pas sur une carte de bureau NVIDIA.
